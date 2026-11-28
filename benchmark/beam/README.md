@@ -562,10 +562,12 @@ unjudged (failed or with a failed judge request). Compare classes separately.
 Injected test transports report `measured: false`. With `--amendments on`
 (default) the stage also judges amended rubric items and reports
 `amendedScores` beside `scores`; see [amendments](#amendments). The stage
-protocol is `memdrive-beam-replay-questions-v4`; `-v3` was the same stage
-without amendments. Accepting v4 replay runs and recording `run.protocol` add
-no question, tool or judging change and keep the output format readable by
-rejudge, so the stage protocol stays v4.
+protocol is `memdrive-beam-replay-questions-v5`. `-v4` was the same stage
+with the earlier text-mode `search` description, which lacked the sentence that
+asks the user which of two contradicting entries is correct, and `-v3` was the
+v4 stage without amendments. Accepting v4 replay runs and recording
+`run.protocol` add no question, tool or judging change and keep the output
+format readable by rejudge, so they did not change the stage protocol.
 
 ### Judging stored answers again
 
@@ -575,7 +577,7 @@ judges the answers a question stage already
 stored, without asking anything and without a store. It needs only
 `LLM_API_KEY`. It reads only stored answers and original judgments, so it also
 accepts the output of the earlier question protocols
-(`memdrive-beam-replay-questions-v1` to `-v3`), whose files have the same
+(`memdrive-beam-replay-questions-v1` to `-v4`), whose files have the same
 format. Its own protocol is `memdrive-beam-replay-rejudge-v2`; `-v1` had no
 amendments. Each rubric item of each answered question is judged
 `--repeats` times (1 to 10, default 1) with the same upstream prompt and
