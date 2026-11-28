@@ -62,7 +62,7 @@ const writeParts = (external: boolean) => [
         : 'Create by path; update, move or delete by fileId after reading the original. Append adds content at the end of a file by path or fileId without reading it, and creates the file when the path has none.',
     ...(external ? [] : ['Prefer exact oldText/newText edits for partial changes; reread on EDIT_CONFLICT.']),
     ...(external ? [] : ['Keep the user\'s wording for what they said.']),
-    ...(external ? [] : ['Save what the user says they want in your answers always or from now on (standing instructions and preferences) in /preferences.md, one per line, replacing the line when the user changes one, and nothing else in that file.']),
+    ...(external ? [] : ['Save what the user says they want in your answers always or from now on, and what they say they prefer, in /preferences.md, one per line, replacing the line when the user changes one, and nothing else in that file.']),
     ...(external
         ? ['When new information differs from what is saved, keep the earlier statement and add the new one with when it was said, unless asked to change the saved text.']
         : ['Outside /preferences.md, record what the user says as entries appended to a file, each with when it was said if known.',

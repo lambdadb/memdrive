@@ -153,8 +153,11 @@ recording what the user says as entries at the end of a file and leaving earlier
 entries as they are. Protocol `memdrive-tool-use-v8` runs had no `append`
 operation and returned each written file's content from `write`. Protocol
 `memdrive-tool-use-v9` runs lacked the text-mode `search` sentence that asks the
-user which of two contradicting entries is correct. None of them validates the
-current wording and catalog (protocol `memdrive-tool-use-v10`). `--instruction` independently
+user which of two contradicting entries is correct. Protocol
+`memdrive-tool-use-v10` runs used the earlier text-mode `write` sentence that
+kept only what the user wants in answers always or from now on in
+`/preferences.md`, without what they say they prefer. None of them validates the
+current wording and catalog (protocol `memdrive-tool-use-v11`). `--instruction` independently
 selects `server` (default), `workflow` (additional developer workflow text), or
 `user` (an explicit reminder appended to the task). Workflow injection approximates
 a loaded bundled skill; skill discovery/loading itself is not tested. Compare
