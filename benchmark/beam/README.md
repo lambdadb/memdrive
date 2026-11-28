@@ -432,6 +432,13 @@ comparable with v4; their stores have the same layout. Runs of
 published forks with `merge`. Their metrics are not comparable with these,
 and the question stage refuses v1 and v2 runs.
 
+The replay protocol tracks the tool catalog, schemas, result shapes and
+harness behavior, not the wording of tool descriptions. Runs made with
+different descriptions under one replay protocol are told apart by the
+manifest's `toolDefinitionsSha256`: v4 runs, for example, span two text-mode
+`search` descriptions, before and after the sentence that asks the user which
+of two contradicting entries is correct.
+
 ### Limits of this measurement
 
 - These are process counts from recorded tool calls. The replay itself
@@ -565,7 +572,11 @@ Injected test transports report `measured: false`. With `--amendments on`
 protocol is `memdrive-beam-replay-questions-v5`. `-v4` was the same stage
 with the earlier text-mode `search` description, which lacked the sentence that
 asks the user which of two contradicting entries is correct, and `-v3` was the
-v4 stage without amendments. Accepting v4 replay runs and recording
+v4 stage without amendments. Before v5 the stage protocol did not track the
+wording of the read-only tool descriptions (#65 changed the `read` description
+under v3), so earlier outputs with different wording are told apart only by
+`toolDefinitionsSha256`; from v5 on, a wording change of those descriptions
+changes the stage protocol. Accepting v4 replay runs and recording
 `run.protocol` add no question, tool or judging change and keep the output
 format readable by rejudge, so they did not change the stage protocol.
 
@@ -578,8 +589,12 @@ stored, without asking anything and without a store. It needs only
 `LLM_API_KEY`. It reads only stored answers and original judgments, so it also
 accepts the output of the earlier question protocols
 (`memdrive-beam-replay-questions-v1` to `-v4`), whose files have the same
-format. Its own protocol is `memdrive-beam-replay-rejudge-v2`; `-v1` had no
-amendments. Each rubric item of each answered question is judged
+format. Its manifest records the protocol of the stage output it read
+(`answers.protocol`; manifests written before that field have none), since
+rejudge outputs of v4 and v5 stages are otherwise alike. Its own protocol is
+`memdrive-beam-replay-rejudge-v2`; `-v1` had no amendments. The field is
+additive and changes no judging, score or other output, so the rejudge
+protocol stays v2. Each rubric item of each answered question is judged
 `--repeats` times (1 to 10, default 1) with the same upstream prompt and
 request as the stage, and any judge model. Use it to see whether the judge
 repeats its own scores and whether another judge model agrees.

@@ -380,6 +380,9 @@ test('stored answers are judged again without asking, and agreement is counted p
         [ids[0], 0.5, [0.5, 2 / 3]], [ids[1], 1, [1, null]], [ids[6], 1, [1, 1]], [ids[9], 1, [1, 1]]]);
     const summary = await json(path.join(files.root, 'again', 'summary.json'));
     assert.deepEqual(summary, JSON.parse(JSON.stringify(again.summary)));
+    // The manifest names the protocol of the stage output it read.
+    assert.deepEqual([again.manifest.answers.protocol, (await json(path.join(files.root, 'again', 'manifest.json'))).answers.protocol],
+        ['memdrive-beam-replay-questions-v5', 'memdrive-beam-replay-questions-v5']);
     // Seven rubric items: one failed in a repeat, one changed between repeats, five stable and equal to the original.
     assert.deepEqual(summary.agreement, { items: 7, scored: 6, stable: 5, unstable: 1, comparable: 5, sameAsOriginal: 5 });
     assert.deepEqual([summary.measured, summary.originalJudgeModel, summary.judgeModel, summary.repeats, summary.questions],
@@ -414,7 +417,7 @@ test('stored answers are judged again without asking, and agreement is counted p
         await writeFile(path.join(files.root, 'first', 'manifest.json'), JSON.stringify({ ...stage, protocol }));
         const earlier = await runRejudge({ answers: path.join(files.root, 'first'), manifest: files.manifest, output: path.join(files.root, protocol), judge: scored(1),
             amendmentsSource: files.amendments });
-        assert.deepEqual(earlier.summary.questions, { stored: 4, judged: 4, complete: true });
+        assert.deepEqual([earlier.summary.questions, earlier.manifest.answers.protocol], [{ stored: 4, judged: 4, complete: true }, protocol]);
     }
     await writeFile(path.join(files.root, 'first', 'manifest.json'), JSON.stringify({ ...stage, protocol: 'memdrive-beam-replay-questions-v0' }));
     await reject({}, /question-stage output/);

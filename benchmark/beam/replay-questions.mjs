@@ -506,7 +506,9 @@ export async function runRejudge({ answers, manifest: manifestFile, output, judg
     const manifest = { protocol: rejudgeProtocol, judgeTransport: judge ? 'injected-test' : 'openai-chat-completions',
         startedAt: new Date().toISOString(), node: process.version,
         sourceCommit: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(),
-        answers: { directory: path.relative(root, directory) || '.', manifestSha256: hash(stageBytes), judgeModel: stage.judgeModel, measured: stage.transport === 'openai-responses' },
+        // The stage protocol tells apart outputs whose files look alike, such as v4 and v5 answers.
+        answers: { directory: path.relative(root, directory) || '.', manifestSha256: hash(stageBytes), protocol: stage.protocol, judgeModel: stage.judgeModel,
+            measured: stage.transport === 'openai-responses' },
         source, judgeModel, repeats, judgeRequest: { ...judgeSettings(judgeEffort), perRubricItem: true, retries: 0 },
         judgePrompt: { file: 'benchmark/beam/original-judge-prompt.json', sha256: hash(judgePrompt), sameAsAnswers: stage.judgePrompt.sha256 === hash(judgePrompt) },
         amendments: applied, questions: stored.map(({ result }) => result.id) };
