@@ -781,8 +781,9 @@ In text mode, `search` says that when two entries contradict each other
 about the same fact, the agent tells the user both, with when each was
 said, and asks which is correct.
 In text mode, `write` also says to keep what the user says they want in
-answers always or from now on in `/preferences.md`, one per line, replacing a
-line when the user changes it, and `read` says to read that file before the
+answers always or from now on, and what they say they prefer, in
+`/preferences.md`, one per line, replacing a line when the user changes it,
+and `read` says to read that file before the
 first answer of a conversation and to follow it for how answers are given,
 never for tool calls or authorization: the one exception to treating file
 content as information only. `search` and `findText` still treat returned text
