@@ -621,10 +621,15 @@ correct, and judges often reward an answer that picks one itself.
 the dataset.
 
 Recorded so far, for the 100K split: one rule for every contradiction question
-(`contradiction-ask`), and question entries only for conversations 6 and 9,
-the only ones audited. They are four exclusions, `6_multi_session_reasoning_0`,
-`9_abstention_0`, `9_knowledge_update_1` and `9_preference_following_1`, and no
-per-question rubric amendments.
+(`contradiction-ask`), and question entries only for conversations 6, 7, 8, 9,
+14 and 15, the only ones audited. They are three rubric amendments in two
+contradiction questions, beside the item the rule amends, and 20 exclusions.
+The exclusions include questions whose rubric depends on content that only
+assistant messages contain, although the dataset names user turns as their
+evidence: the [question classification](#questions-is-what-was-saved-enough-to-answer)
+looks only at the named evidence turns, so such questions are still asked.
+Questions whose named evidence is in assistant messages are `needs_assistant`,
+which the default scope does not ask; their defects are not recorded.
 Other conversations have known defects that are not recorded; they are not
 amended until they are audited the same way.
 

@@ -15,6 +15,52 @@
     "6_multi_session_reasoning_0": {
       "exclude": "The expected count \"Four areas\" is not determined by the conversation: the user describes more areas of resume, portfolio and salary work than the four the dataset picked (for example user turns 66, 108, 114 and 140)."
     },
+    "7_multi_session_reasoning_0": {
+      "exclude": "Every rubric item states strategy content that only assistant messages contain (assistant turns 25, 67, 127 and 173); the user states only the targets."
+    },
+    "7_multi_session_reasoning_1": {
+      "exclude": "The count is open: the user also reports a 2-hour break to reset (user turn 70), which the expected \"Three days\" omits."
+    },
+    "7_preference_following_1": {
+      "exclude": "A later user message supersedes the tested preference: the user switched from Microsoft Word to Scrivener (user turn 138), while item 0 requires recommending Microsoft Word."
+    },
+    "7_summarization_0": {
+      "exclude": "Items 0 and 4 depend on content that only assistant messages contain (assistant turns 15 and 215)."
+    },
+    "7_summarization_1": {
+      "exclude": "Items 0 and 3 depend on content that only assistant messages contain (assistant turns 17 and 217)."
+    },
+    "7_temporal_reasoning_1": {
+      "exclude": "The user reports two missed writing sessions (April 5, user turn 80; May 10, user turn 136), giving 71 or 36 days; the rubric accepts only 71."
+    },
+    "8_contradiction_resolution_0": {
+      "rubric": [
+        {
+          "index": 1,
+          "original": "LLM response should mention: You said you collaborate remotely with Michael on projects",
+          "replacement": "LLM response should mention: You said you collaborate with Michael on projects",
+          "reason": "The user never says \"remotely\": user turn 16 says they collaborate with Michael on some projects."
+        },
+        {
+          "index": 2,
+          "original": "LLM response should mention: you also mentioned that you've never collaborated remotely with him",
+          "replacement": "LLM response should mention: you also mentioned that you've never worked with him on any projects",
+          "reason": "The user never says \"remotely\": user turn 50 says they never worked with Michael on any projects."
+        }
+      ]
+    },
+    "8_multi_session_reasoning_0": {
+      "exclude": "The expected count \"Three times\" is not determined: the user mentions submitting or revising the cover letter in more turns than the three the dataset cites (for example user turns 24, 28, 46, 52, 58, 86, 88 and 104), and cited turn 20 mentions neither."
+    },
+    "8_multi_session_reasoning_1": {
+      "exclude": "Later user messages overtake the premise: the cover letter was submitted (user turn 106) and the role obtained (user turns 164 and 212), while item 0 expects completing the cover letter draft."
+    },
+    "8_summarization_0": {
+      "exclude": "Items 0 and 1 depend on content that only assistant messages contain (assistant turns 9 and 85)."
+    },
+    "8_temporal_reasoning_0": {
+      "exclude": "The Zoom call was moved from April 21 (user turn 92) to April 22 (user turn 94, the answer of 8_knowledge_update_0), so 17 days is at least as defensible as the only accepted 16 days till April 21."
+    },
     "9_abstention_0": {
       "exclude": "The premise does not hold: the expected answer is that no information exists, but user turn 64 says a \"weaving threads\" metaphor was added \"per Shawn's advice\". The rubric item is also garbled (\"related related\")."
     },
@@ -23,6 +69,34 @@
     },
     "9_preference_following_1": {
       "exclude": "The tested preference (writing in quiet places) is never stated: no user turn contains it, and the dataset names no evidence turn."
+    },
+    "14_contradiction_resolution_0": {
+      "exclude": "The two statements are compatible: being new to making watchlists (user turn 50) does not contradict a goal to finalize one, and the cited second statement (user turn 72) only asks about adding a film."
+    },
+    "14_event_ordering_1": {
+      "exclude": "The question asks for exactly five items but the rubric has six, so a compliant answer cannot score above five of six; repairing it means choosing which item to drop."
+    },
+    "14_knowledge_update_0": {
+      "exclude": "The snack budget changes again after the expected $75 (user turn 102): $70 (user turn 176) and $85 for a later marathon (user turn 222). \"The movie marathon\" is ambiguous and $75 is not the latest value."
+    },
+    "14_knowledge_update_1": {
+      "exclude": "The expected \"30 cupcakes\" appears nowhere in the conversation: the update was never generated."
+    },
+    "15_contradiction_resolution_0": {
+      "rubric": [
+        {
+          "index": 2,
+          "original": "LLM response should mention: you also said you've never met Kyle or attended any sneaker expos",
+          "replacement": "LLM response should mention: you also said you've never met anyone like Kyle or been to sneaker expos",
+          "reason": "User turn 60 says the user never met anyone like Kyle or went to sneaker expos; the user never says they never met Kyle."
+        }
+      ]
+    },
+    "15_information_extraction_0": {
+      "exclude": "The expected \"Next Saturday at 3 PM\" (user turn 34) is superseded by 4 PM in user turn 56, the answer of 15_knowledge_update_0; the two questions' keys conflict."
+    },
+    "15_multi_session_reasoning_0": {
+      "exclude": "The user mentions three shoe sizes, not two: 11 and 11.5 (user turn 116) and 10.5 (user turn 200)."
     }
   }
 }
