@@ -15,12 +15,14 @@ import { toolUse, toolUseTotals } from './replay-metrics.mjs';
 import { fingerprint, groupSessions, hash } from './replay-sessions.mjs';
 import { assertOwner, lambdadbConnection, ledgerFile, observeStore, readLedger } from './replay-store.mjs';
 
-// v4 also judges amended rubric items (`--amendments`); v3 asked with the SDK's read-only main
-// tools including `tree`; v2 had no `tree` and an unordered, eventual `list`; v1 offered 9 tools
-// with an `at` view selector.
-export const questionsProtocol = 'memdrive-beam-replay-questions-v4';
+// v5: the text-mode search description says to tell the user both of two entries that contradict
+// each other and ask which is correct; v4 also judges amended rubric items (`--amendments`); v3
+// asked with the SDK's read-only main tools including `tree`; v2 had no `tree` and an unordered,
+// eventual `list`; v1 offered 9 tools with an `at` view selector.
+export const questionsProtocol = 'memdrive-beam-replay-questions-v5';
 // Rejudging reads only stored answers and original judgments, whose format every version shares.
-const judgeableProtocols = ['memdrive-beam-replay-questions-v1', 'memdrive-beam-replay-questions-v2', 'memdrive-beam-replay-questions-v3', questionsProtocol];
+const judgeableProtocols = ['memdrive-beam-replay-questions-v1', 'memdrive-beam-replay-questions-v2', 'memdrive-beam-replay-questions-v3',
+    'memdrive-beam-replay-questions-v4', questionsProtocol];
 // v2 adds amended judgments.
 export const rejudgeProtocol = 'memdrive-beam-replay-rejudge-v2';
 /** The read-only catalog; `--guide off` leaves out `guide`. */
@@ -504,7 +506,9 @@ export async function runRejudge({ answers, manifest: manifestFile, output, judg
     const manifest = { protocol: rejudgeProtocol, judgeTransport: judge ? 'injected-test' : 'openai-chat-completions',
         startedAt: new Date().toISOString(), node: process.version,
         sourceCommit: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(),
-        answers: { directory: path.relative(root, directory) || '.', manifestSha256: hash(stageBytes), judgeModel: stage.judgeModel, measured: stage.transport === 'openai-responses' },
+        // The stage protocol tells apart outputs whose files look alike, such as v4 and v5 answers.
+        answers: { directory: path.relative(root, directory) || '.', manifestSha256: hash(stageBytes), protocol: stage.protocol, judgeModel: stage.judgeModel,
+            measured: stage.transport === 'openai-responses' },
         source, judgeModel, repeats, judgeRequest: { ...judgeSettings(judgeEffort), perRubricItem: true, retries: 0 },
         judgePrompt: { file: 'benchmark/beam/original-judge-prompt.json', sha256: hash(judgePrompt), sameAsAnswers: stage.judgePrompt.sha256 === hash(judgePrompt) },
         amendments: applied, questions: stored.map(({ result }) => result.id) };
