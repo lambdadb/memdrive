@@ -26,15 +26,14 @@ test('file stores round-trip exact text and empty originals by path and stable I
     const empty = await drive.write({ at: research, ...request('/empty.txt') });
     assert.notEqual(empty.fileId, file.fileId);
     assert.notEqual(file.fileId, path);
-    assert.deepEqual(file, { fileId: file.fileId, createdAt: file.createdAt, modifiedAt: file.modifiedAt, path, content });
-    assert.equal(empty.content, '');
+    assert.deepEqual(file, { fileId: file.fileId, createdAt: file.createdAt, modifiedAt: file.modifiedAt, path });
 
     const otherClient = { ...client };
     const reopened = await open({ client: otherClient, name: 'workspace' });
     assert.notStrictEqual(reopened, drive);
-    assert.deepEqual(await reopened.read({ at: research, path }), file);
-    assert.deepEqual(await reopened.read({ at: research, fileId: file.fileId }), file);
-    assert.deepEqual(await reopened.read({ at: research, path: empty.path }), empty);
+    assert.deepEqual(await reopened.read({ at: research, path }), { ...file, content });
+    assert.deepEqual(await reopened.read({ at: research, fileId: file.fileId }), { ...file, content });
+    assert.deepEqual(await reopened.read({ at: research, path: empty.path }), { ...empty, content: '' });
     assert.equal(await drive.read({ fileId: file.fileId }), null);
     assert.equal(await drive.read({ at: { kind: 'main' }, fileId: file.fileId }), null);
     const { at: alternate } = await drive.fork({ name: 'alternate' });
@@ -158,7 +157,8 @@ test('an uncertain write is reported with its targets and does not block later w
     // No fence: the caller inspects and decides. A retry is an ordinary new write.
     fixture.beforeUpsert = undefined;
     assert.equal(await drive.read({ at: research, fileId: details.fileId }), null);
-    assert.equal((await drive.write({ at: research, ...request('/a.txt', 'retried') })).content, 'retried');
+    const retried = await drive.write({ at: research, ...request('/a.txt', 'retried') });
+    assert.equal((await drive.read({ at: research, fileId: retried.fileId })).content, 'retried');
     assert.equal(calls.filter(call => call.kind === 'upsert').length, 2);
     // A definite rejection keeps its status and is not reported as uncertain.
     fixture.beforeUpsert = () => { throw Object.assign(new Error('Too large'), { statusCode: 413 }); };
@@ -203,7 +203,7 @@ test('batched writes and reads share requests, propagate metadata, and validate 
     ] });
     assert.deepEqual(calls.slice(before).map(call => call.kind), ['query', 'upsert', 'fetch']);
     assert.deepEqual(first.metadata, { topic: 'math', ordinal: 2 });
-    assert.equal(second.content, '   \n');
+    assert.equal(second.path, '/second');
     const docs = calls.find(call => call.kind === 'upsert').request.docs;
     assert.equal(docs.length, 3);
     assert.deepEqual(docs[0].metadata, first.metadata);
@@ -215,13 +215,58 @@ test('batched writes and reads share requests, propagate metadata, and validate 
     assert.deepEqual(description.metadataSchema, metadataSchema);
     assert.deepEqual(description.textSearch, { analyzers: ['english'] });
     assert.deepEqual(fixture.collections.get('workspace').metadata.indexConfigs.embedding.embedding.sources, [{ field: 'embeddingText', type: 'text' }]);
-    assert.deepEqual(await reopened.read({ at: research, paths: ['/second', '/missing', '/first'] }), [second, first]);
+    assert.deepEqual(await reopened.read({ at: research, paths: ['/second', '/missing', '/first'] }),
+        [{ ...second, content: '   \n' }, { ...first, content: 'Original content.' }]);
 
     await assert.rejects(reopened.write({ at: research, operations: [request('/untouched'), request('/first')] }), { code: 'PATH_EXISTS' });
     await assert.rejects(reopened.write({ at: research, operations: [request('/untouched'), request('/untouched')] }), { code: 'INVALID_INPUT' });
     await assert.rejects(reopened.write({ at: research, ...request('/invalid'), metadata: { ordinal: '2' } }), { code: 'INVALID_INPUT' });
     assert.equal(await reopened.read({ at: research, path: '/untouched' }), null);
     assert.equal(calls.filter(call => call.kind === 'upsert').length, 1);
+});
+
+test('write results are the list entries of the written files, without content, in every request form and both modes', async () => {
+    const fixture = fileClient();
+    const drive = await create({ client: fixture.client, name: 'workspace', metadataSchema: { topic: { type: 'string' } } });
+    await drive.fork({ name: 'research' });
+    const by = { user: 'user-1', agent: 'agent-1' };
+    /** Each written file equals its list entry on the written view; a deletion is { fileId }. */
+    const listed = async (result, at, target = drive) => {
+        const entries = new Map((await target.list({ at })).files.map(file => [file.fileId, file]));
+        for (const file of [result].flat()) {
+            assert.equal(Object.hasOwn(file, 'content'), false);
+            if (Object.keys(file).length > 1) assert.deepEqual(file, entries.get(file.fileId));
+        }
+        return result;
+    };
+    for (const at of [{ kind: 'main' }, research]) {
+        const created = await listed(await drive.write({ at, by, ...request('/a.md', 'Alpha.'), metadata: { topic: 'x' } }), at);
+        await listed(await drive.write({ at, op: 'update', fileId: created.fileId, edits: [{ oldText: 'Alpha', newText: 'Beta' }] }), at);
+        await listed(await drive.write({ at, by, op: 'update', fileId: created.fileId, content: 'Gamma.' }), at);
+        await listed(await drive.write({ at, op: 'update', fileId: created.fileId, newPath: '/moved/a.md' }), at);
+        await listed(await drive.write({ at, op: 'update', fileId: created.fileId, metadata: {} }), at);
+        await listed(await drive.write({ at, op: 'append', fileId: created.fileId, content: 'By ID.' }), at);
+        await listed(await drive.write({ at, op: 'append', path: '/moved/a.md', content: 'By path.' }), at);
+        await listed(await drive.write({ at, by, op: 'append', path: '/journal/day.md', content: 'New file.' }), at);
+        const doomed = await listed(await drive.write({ at, ...request('/doomed.md') }), at);
+        const batch = await listed(await drive.write({ at, operations: [request('/b.md', 'B.'), { op: 'append', path: '/journal/day.md', content: 'Again.' },
+            { op: 'update', fileId: created.fileId, newPath: '/c.md' }, { op: 'delete', fileId: doomed.fileId }] }), at);
+        assert.deepEqual(batch.map(file => file.path), ['/b.md', '/journal/day.md', '/c.md', undefined]);
+        assert.deepEqual(batch[3], { fileId: doomed.fileId });
+        const saved = await drive.write({ at, op: 'append', path: '/journal/day.md', content: 'Saved.', checkpoint: { name: `one-${at.kind}` } });
+        await listed(saved.result, at);
+        const savedBatch = await drive.write({ at, operations: [{ op: 'update', fileId: batch[0].fileId, content: 'B2.' }, request('/d.md', 'D.')],
+            checkpoint: { name: `two-${at.kind}` } });
+        await listed(savedBatch.result, at);
+        // The stored text is read, not returned.
+        assert.equal((await drive.read({ at, fileId: created.fileId })).content, 'Gamma.\nBy ID.\nBy path.');
+        assert.equal((await drive.read({ at, path: '/journal/day.md' })).content, 'New file.\nAgain.\nSaved.');
+    }
+    const vectors = fileClient();
+    const external = await create({ client: vectors.client, name: 'vectors', embedding: { mode: 'external', dimensions: 64, similarity: 'cosine', identity: 'fixture-v1' } });
+    const vector = [1, ...Array(63).fill(0)];
+    const file = await listed(await external.write({ op: 'create', path: '/v', content: vector }), undefined, external);
+    await listed(await external.write({ operations: [{ op: 'update', fileId: file.fileId, content: vector, newPath: '/w' }] }), undefined, external);
 });
 
 test('managed stores leave original bodies and embedding text unindexed and reject either index', async () => {
@@ -322,10 +367,11 @@ test('text search defaults to semantic retrieval and keeps mode, reranking and f
     const drive = await create({ client: fixture.client, name: 'search-modes', metadataSchema: { topic: { type: 'string' } } });
     const at = fork('draft');
     await drive.fork({ name: 'draft' });
-    const file = await drive.write({ at, ...request('/note', 'Preserve the draft before editing.'), metadata: { topic: 'checkpoint' } });
+    const content = 'Preserve the draft before editing.';
+    const file = await drive.write({ at, ...request('/note', content), metadata: { topic: 'checkpoint' } });
     const defaultResult = await drive.search({ at, query: 'preserve work' });
     assert.equal(defaultResult.reranked, false);
-    assert.deepEqual(defaultResult.hits, [{ ...file, range: { start: 0, end: file.content.length } }]);
+    assert.deepEqual(defaultResult.hits, [{ ...file, content, range: { start: 0, end: content.length } }]);
     const initial = fixture.calls.findLast(call => call.kind === 'query').request;
     assert.deepEqual(initial.query, { knn: { field: 'embedding', queryText: 'preserve work', k: 200,
         filter: { queryString: { query: '"chunk"', defaultField: 'kind' } } } });
@@ -803,16 +849,16 @@ test('working edits preserve identity, resolve substitutions against the origina
     const fixture = fileClient();
     const drive = await create({ client: fixture.client, name: 'workspace', metadataSchema: { topic: { type: 'string' } } });
     await drive.fork({ name: 'research' });
-    const first = await drive.write({ at: research, ...request('/notes/a.txt', 'The 😀 sky is gray. The sea is blue.\r\n'), metadata: { topic: 'test' } });
+    const text = 'The 😀 sky is gray. The sea is blue.\r\n', edited = 'The 😀 sky is blue. The sea is navy.\r\n';
+    const first = await drive.write({ at: research, ...request('/notes/a.txt', text), metadata: { topic: 'test' } });
     const docs = fixture.collections.get('workspace').branches.get('fork-research').docs;
     const originalChunkIds = [...docs.values()].filter(doc => doc.kind === 'chunk').map(doc => doc.id);
 
     const moved = await drive.write({ at: research, op: 'update', fileId: first.fileId, newPath: '/archive/"draft".txt' });
     assert.equal(moved.fileId, first.fileId);
-    assert.equal(moved.content, first.content);
     assert.deepEqual(moved.metadata, first.metadata);
     assert.equal(await drive.read({ at: research, path: first.path }), null);
-    assert.deepEqual(await drive.read({ at: research, path: moved.path }), moved);
+    assert.deepEqual(await drive.read({ at: research, path: moved.path }), { ...moved, content: text });
     const move = fixture.calls.find(call => call.kind === 'update');
     assert(move.request.docs.every(doc => !Object.hasOwn(doc, 'body') && !Object.hasOwn(doc, 'content')));
     assert.deepEqual([...docs.values()].filter(doc => doc.kind === 'chunk').map(doc => doc.id), originalChunkIds);
@@ -821,15 +867,14 @@ test('working edits preserve identity, resolve substitutions against the origina
         { oldText: 'blue', newText: 'navy' },
         { oldText: 'gray', newText: 'blue' },
     ] });
-    assert.equal(changed.content, 'The 😀 sky is blue. The sea is navy.\r\n');
     assert.equal(Object.hasOwn(changed, 'metadata'), false);
-    assert.deepEqual(await drive.read({ at: research, fileId: first.fileId }), changed);
+    assert.deepEqual(await drive.read({ at: research, fileId: first.fileId }), { ...changed, content: edited });
     assert(originalChunkIds.every(id => !docs.has(id)));
     const ranked = await drive.search({ at: research, query: 'navy', rerank: false });
-    assert.deepEqual(ranked.hits, [{ ...changed, range: { start: 0, end: changed.content.length } }]);
+    assert.deepEqual(ranked.hits, [{ ...changed, content: edited, range: { start: 0, end: edited.length } }]);
 
     const empty = await drive.write({ at: research, op: 'update', fileId: first.fileId, content: '' });
-    assert.equal(empty.content, '');
+    assert.deepEqual(await drive.read({ at: research, fileId: first.fileId }), { ...empty, content: '' });
     assert.equal([...docs.values()].filter(doc => doc.kind === 'chunk').length, 0);
     assert.deepEqual(await drive.write({ at: research, op: 'delete', fileId: first.fileId }), { fileId: first.fileId });
     assert.deepEqual(await drive.write({ at: research, op: 'delete', fileId: first.fileId }), { fileId: first.fileId });
@@ -856,13 +901,13 @@ test('edit conflicts and invalid operations fail before the first mutation of a 
     await assert.rejects(drive.write({ at: research, operations: [{ op: 'update', fileId: a.fileId, newPath: '/same' }, request('/same')] }), { code: 'INVALID_INPUT' });
     assert.equal(writes(), before);
     assert.equal(await drive.read({ at: research, path: '/new' }), null);
-    assert.deepEqual(await drive.read({ at: research, fileId: a.fileId }), a);
+    assert.deepEqual(await drive.read({ at: research, fileId: a.fileId }), { ...a, content: 'aaa abcdef' });
 
     const [created, updated, deleted] = await drive.write({ at: research, operations: [
         request('/new', 'new'), { op: 'update', fileId: b.fileId, content: 'changed' }, { op: 'delete', fileId: a.fileId },
     ] });
     assert.equal(created.path, '/new');
-    assert.equal(updated.content, 'changed');
+    assert.deepEqual(await drive.read({ at: research, fileId: b.fileId }), { ...updated, content: 'changed' });
     assert.deepEqual(deleted, { fileId: a.fileId });
     await assert.rejects(drive.write({ at: research, op: 'update', fileId: a.fileId, content: 'later' }), { code: 'FILE_NOT_FOUND' });
 });
@@ -882,7 +927,8 @@ test('a lost update acknowledgement is reported without fencing, and an identica
     fixture.beforeUpsert = undefined;
     // The write landed; the caller inspects, then an identical retry replaces it and cleans the old generation.
     assert.equal((await drive.read({ at: research, fileId: file.fileId })).content, 'second');
-    assert.equal((await drive.write({ at: research, ...update })).content, 'second');
+    const retried = await drive.write({ at: research, ...update });
+    assert.deepEqual(await drive.read({ at: research, fileId: file.fileId }), { ...retried, content: 'second' });
     assert.equal([...docs.values()].filter(doc => doc.kind === 'chunk').length, 1);
 });
 
@@ -905,7 +951,7 @@ test('an applied update or deletion resumes chunk cleanup after reopening', asyn
     fixture.beforeDelete = undefined;
     const reopened = await open({ client: { ...fixture.client }, name: 'workspace' });
     const restored = await reopened.write({ at: research, op: 'update', fileId: file.fileId, content: 'second' });
-    assert.equal(restored.content, 'second');
+    assert.deepEqual(await reopened.read({ at: research, fileId: file.fileId }), { ...restored, content: 'second' });
     assert(oldChunks.every(id => !orig.has(id)));
 
     // The original goes first; a rejected chunk cleanup leaves invisible orphans that a repeated delete removes.
@@ -935,7 +981,8 @@ test('a lost cleanup request can be retried on the same live handle', async () =
     assert(docs.has(oldId));
     assert.equal((await drive.read({ at: research, fileId: file.fileId })).content, 'second');
     fixture.beforeDelete = undefined;
-    assert.equal((await drive.write({ at: research, ...change })).content, 'second');
+    const retried = await drive.write({ at: research, ...change });
+    assert.deepEqual(await drive.read({ at: research, fileId: file.fileId }), { ...retried, content: 'second' });
     assert.equal(docs.has(oldId), false);
 });
 
@@ -996,7 +1043,7 @@ test('racing updates from separate SDK copies that remove each other\'s chunks a
     assert.deepEqual((await drive.search({ query: 'second', rerank: false })).hits, []);
     // Resending the same content, or moving the file, chunks it again instead of failing.
     const repaired = await drive.write({ op: 'update', fileId: file.fileId, content: 'second' });
-    assert.equal(repaired.content, 'second');
+    assert.deepEqual(await drive.read({ fileId: file.fileId }), { ...repaired, content: 'second' });
     assert.equal(chunks().length, 1);
     assert.deepEqual((await drive.search({ query: 'second', rerank: false })).hits.map(hit => hit.content), ['second']);
     for (const doc of chunks()) docs.delete(doc.id);
@@ -1021,7 +1068,8 @@ test('files sharing a path after racing creates in separate SDK copies stay read
     await assert.rejects(drive.read({ path: '/same.txt', maxChars: 10 }), ambiguous);
     assert.equal((await drive.read({ fileId: one.fileId })).content, 'one');
     // Updates that keep the path, moves and deletes by fileId keep working.
-    assert.equal((await drive.write({ op: 'update', fileId: one.fileId, content: 'one, edited' })).content, 'one, edited');
+    assert.equal((await drive.write({ op: 'update', fileId: one.fileId, content: 'one, edited' })).fileId, one.fileId);
+    assert.equal((await drive.read({ fileId: one.fileId })).content, 'one, edited');
     assert.equal((await drive.write({ op: 'update', fileId: two.fileId, metadata: {} })).path, '/same.txt');
     await assert.rejects(drive.write(request('/same.txt', 'three')), { code: 'PATH_EXISTS', details: { paths: ['/same.txt'] } });
     assert.equal((await drive.write({ op: 'update', fileId: two.fileId, newPath: '/two.txt' })).path, '/two.txt');
@@ -1067,7 +1115,9 @@ test('edit preflight rejects an ambiguous identity and cancellation after dispat
     await assert.rejects(drive.write({ at: research, ...update }, { signal: controller.signal }), error =>
         error.code === 'WRITE_UNCONFIRMED' && error.details.stage === 'write-original');
     fixture.afterUpsert = undefined;
-    assert.deepEqual(await drive.read({ at: research, fileId: file.fileId }), await drive.write({ at: research, ...update }));
+    const recovered = await drive.read({ at: research, fileId: file.fileId });
+    assert.deepEqual(recovered, { ...await drive.write({ at: research, ...update }), content: 'after' });
+    assert.deepEqual(await drive.read({ at: research, fileId: file.fileId }), recovered);
 });
 
 test('moves patch persisted chunks across fallback and segmented runtimes in both directions', async () => {
@@ -1134,7 +1184,8 @@ test('checkpoints are read-only tag views and forks copy independent state from 
     const drive = await create({ client, name: 'workspace' });
     const work = fork('saved');
     await drive.fork({ name: 'saved' });
-    const [file, deleted] = await drive.write({ at: work, operations: [request('/file.txt', 'before'), request('/removed.txt', 'remove')] });
+    const [entry, deleted] = await drive.write({ at: work, operations: [request('/file.txt', 'before'), request('/removed.txt', 'remove')] });
+    const file = { ...entry, content: 'before' };
     await drive.write({ at: work, op: 'delete', fileId: deleted.fileId });
     const created = await drive.checkpoint({ at: work, name: 'saved' });
     assert.deepEqual(created, { at: checkpoint('saved') });

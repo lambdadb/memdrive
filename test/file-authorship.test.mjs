@@ -63,7 +63,8 @@ test('modifiedBy follows modifiedAt: updates set or clear it, unchanged updates 
     assert.deepEqual(attribution(cleared), stamp(t1, alice, t3, null));
     assert.deepEqual(attribution(stored(fileId)), stamp(t1, alice, t3, null));
     const edited = await drive.write({ op: 'update', fileId, edits: [{ oldText: 'revised', newText: 'edited' }], by: bob, time: t4 });
-    assert.equal(edited.content, 'Alpha text, edited.');
+    assert.deepEqual(attribution(edited), stamp(t1, alice, t4, bob));
+    assert.equal((await drive.read({ fileId })).content, 'Alpha text, edited.');
     assert.deepEqual(attribution(await drive.read({ fileId })), stamp(t1, alice, t4, bob));
 });
 
@@ -172,8 +173,8 @@ test('a checkpointed write records by and time, and its checkpoint holds them', 
     const next = await drive.write({ at, by: bob, time: t2, operations: [{ op: 'update', fileId: result.fileId, newPath: '/b.md' }],
         checkpoint: { name: 'turn-2' } });
     assert.deepEqual(attribution(next.result[0]), stamp(t1, alice, t2, bob));
-    assert.deepEqual(await drive.read({ at: checkpoint.at, fileId: result.fileId }), result);
-    assert.deepEqual(await drive.read({ at: next.checkpoint.at, fileId: result.fileId }), next.result[0]);
+    assert.deepEqual(await drive.read({ at: checkpoint.at, fileId: result.fileId }), { ...result, content: 'Alpha.' });
+    assert.deepEqual(await drive.read({ at: next.checkpoint.at, fileId: result.fileId }), { ...next.result[0], content: 'Alpha.' });
 });
 
 test('read, list, search and findText return the stored attribution and reject invalid stored values', async () => {

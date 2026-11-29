@@ -42,7 +42,7 @@ test('live local Docling chunks retain exact originals through checkpoints, main
         for (const removed of [{ version: 'v1' }, { asOf: new Date().toISOString() }])
             await assert.rejects(main.fork({ name: 'removed-selector', ...removed }, options()), { code: 'INVALID_INPUT' });
         phase = 'write structured original';
-        const file = await main.write({ at, op: 'create', path: '/note.md', content: '# Heading\n\nHello world.' }, options());
+        const file = { ...await main.write({ at, op: 'create', path: '/note.md', content: '# Heading\n\nHello world.' }, options()), content: '# Heading\n\nHello world.' };
         assert.equal(await main.read({ fileId: file.fileId }, options()), null);
         phase = 'search working chunks';
         const before = await main.search({ at, query: 'Hello world', rerank: false }, options());
@@ -58,14 +58,15 @@ test('live local Docling chunks retain exact originals through checkpoints, main
         assert.deepEqual(await reopened.read({ at, fileId: file.fileId }, options()), file);
 
         phase = 'write a structured original to main';
-        const mainFile = await main.write({ op: 'create', path: '/main.md', content: '# Main\n\nMain world.' }, options());
+        const mainFile = { ...await main.write({ op: 'create', path: '/main.md', content: '# Main\n\nMain world.' }, options()), content: '# Main\n\nMain world.' };
         assert.deepEqual(await reopened.read({ path: '/main.md' }, options()), mainFile);
         assert.equal(await reopened.read({ at, path: '/main.md' }, options()), null);
         const onMain = await reopened.search({ query: 'Main world', rerank: false }, options());
         assert.deepEqual(onMain.hits.map(hit => hit.fileId), [mainFile.fileId]);
 
         phase = 'change the fork after its checkpoint';
-        const updated = await main.write({ at, op: 'update', fileId: file.fileId, content: '# Heading\n\nGoodbye world.' }, options());
+        const updated = { ...await main.write({ at, op: 'update', fileId: file.fileId, content: '# Heading\n\nGoodbye world.' }, options()),
+            content: '# Heading\n\nGoodbye world.' };
         const extra = await main.write({ at, op: 'create', path: '/extra.md', content: '# Extra\n\nAfter the checkpoint.' }, options());
         assert.deepEqual(await main.read({ at, fileId: file.fileId }, options()), updated);
         assert.deepEqual(await main.read({ at: checkpoint, fileId: file.fileId }, options()), file);

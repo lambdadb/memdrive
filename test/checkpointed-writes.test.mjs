@@ -48,7 +48,9 @@ test('a checkpointed write sends the write, one tag creation and one alias retar
     let start = fixture.calls.length;
     const first = await drive.write({ ...create('/one.md'), checkpoint: { name: 'one' } });
     assert.deepEqual(since(start), [...plain, 'tag-create', 'alias-retarget', 'alias-create']);
-    assert.deepEqual(first, { result: await drive.read({ path: '/one.md' }), checkpoint: { at: checkpointAt('one') } });
+    const { content, ...entry } = await drive.read({ path: '/one.md' });
+    assert.equal(content, 'Text of /one.md.');
+    assert.deepEqual(first, { result: entry, checkpoint: { at: checkpointAt('one') } });
     start = fixture.calls.length;
     const second = await drive.write({ operations: [create('/two.md'), { op: 'update', fileId: first.result.fileId, content: 'Changed.' }],
         checkpoint: { name: 'two' } });
@@ -167,7 +169,7 @@ test('an alias move with a lost response that did happen completes the checkpoin
     fixture.afterAliasRetarget = () => { throw failure(undefined, 'Lost response'); };
     const written = await drive.write({ ...create('/new.md'), checkpoint: { name: 'two' } });
     assert.deepEqual(written.checkpoint, { at: checkpointAt('two') });
-    assert.equal((await drive.read({ path: '/new.md' })).content, written.result.content);
+    assert.deepEqual(await drive.read({ path: '/new.md' }), { ...written.result, content: 'Text of /new.md.' });
     assert.equal(state().aliases.get('latest-main').targetName, 'checkpoint-two');
     assert.deepEqual(fixture.calls.slice(start).filter(call => refKinds.includes(call.kind)).map(call => call.kind),
         ['tag-create', 'alias-retarget', 'alias-get']);

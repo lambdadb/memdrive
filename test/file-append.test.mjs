@@ -31,17 +31,19 @@ test('append by fileId or by path adds content after one line break, and by path
     // The same result and record fields as a create, with default chunking.
     assert.deepEqual({ ...created, fileId: 'id' }, { ...reference, fileId: 'id', path: '/log.md' });
     assert.deepEqual(created, { fileId: created.fileId, path: '/log.md', createdAt: time.toISOString(), createdBy: by,
-        modifiedAt: time.toISOString(), modifiedBy: by, content: 'First.' });
+        modifiedAt: time.toISOString(), modifiedBy: by });
+    assert.deepEqual(await drive.read({ fileId: created.fileId }), { ...created, content: 'First.' });
     const byPath = await drive.write({ ...append({ path: '/log.md' }, 'Second.\n'), by: { agent: 'scribe' }, time: later });
-    assert.deepEqual(byPath, { ...created, modifiedAt: later.toISOString(), modifiedBy: { agent: 'scribe' }, content: 'First.\nSecond.\n' });
+    assert.deepEqual(byPath, { ...created, modifiedAt: later.toISOString(), modifiedBy: { agent: 'scribe' } });
+    assert.deepEqual(await drive.read({ fileId: created.fileId }), { ...byPath, content: 'First.\nSecond.\n' });
     const byId = await drive.write(append({ fileId: created.fileId }, 'Third.'));
-    assert.equal(byId.content, 'First.\nSecond.\nThird.');
-    assert.deepEqual(await drive.read({ fileId: created.fileId }), byId);
+    assert.deepEqual(await drive.read({ fileId: created.fileId }), { ...byId, content: 'First.\nSecond.\nThird.' });
 
     // Existing content ending with a line break of the SDK's line model (\n, \r\n or a lone \r) gets no separator; empty content none either.
     for (const [index, [existing, expected]] of [['a\n', 'a\nb'], ['a\r\n', 'a\r\nb'], ['a', 'a\nb'], ['a\r', 'a\rb'], ['', 'b'], ['\n', '\nb'], ['a\r\r', 'a\r\rb']].entries()) {
         const file = await drive.write({ op: 'create', path: `/break-${index}.md`, content: existing });
-        assert.equal((await drive.write(append({ fileId: file.fileId }, 'b'))).content, expected, JSON.stringify(existing));
+        await drive.write(append({ fileId: file.fileId }, 'b'));
+        assert.equal((await drive.read({ fileId: file.fileId })).content, expected, JSON.stringify(existing));
     }
     // A fork appends on its own branch.
     await drive.fork({ name: 'draft' });
@@ -114,7 +116,8 @@ test('append reports a missing file and shared paths like update and read, and i
     await assert.rejects(drive.write({ operations: [append({ path: '/a.md' }, 'x'), append({ path: '/same.md' }, 'three')] }), ambiguous);
     assert.equal(mutations(), start);
     // By fileId each file still takes appends.
-    assert.equal((await drive.write(append({ fileId: one.fileId }, 'three'))).content, 'one\nthree');
+    await drive.write(append({ fileId: one.fileId }, 'three'));
+    assert.equal((await drive.read({ fileId: one.fileId })).content, 'one\nthree');
     // External-vector drives store no text.
     const vectors = await setup({ embedding: { mode: 'external', dimensions: 64, similarity: 'cosine', identity: 'fixture-v1' } });
     const vector = await vectors.drive.write({ op: 'create', path: '/v', content: [1, ...Array(63).fill(0)] });
@@ -129,8 +132,9 @@ test('batches run appends with other operations in input order and reject a file
     const [a, b, , z] = await drive.write({ operations: ['/a.md', '/b.md', '/c.md', '/z.md'].map(path => ({ op: 'create', path, content: path })) });
     const results = await drive.write({ operations: [append({ path: '/new.md' }, 'New.'), { op: 'create', path: '/d.md', content: 'd' },
         append({ fileId: a.fileId }, 'A.'), { op: 'update', fileId: b.fileId, content: 'B.' }, append({ path: '/c.md' }, 'C.'), { op: 'delete', fileId: z.fileId }] });
-    assert.deepEqual(results.map(result => [result.path, result.content]), [['/new.md', 'New.'], ['/d.md', 'd'], ['/a.md', '/a.md\nA.'], ['/b.md', 'B.'],
-        ['/c.md', '/c.md\nC.'], [undefined, undefined]]);
+    assert.deepEqual(results.map(result => result.path), ['/new.md', '/d.md', '/a.md', '/b.md', '/c.md', undefined]);
+    assert.deepEqual(await Promise.all(results.slice(0, 5).map(async result => (await drive.read({ fileId: result.fileId })).content)),
+        ['New.', 'd', '/a.md\nA.', 'B.', '/c.md\nC.']);
     assert.deepEqual(results[5], { fileId: z.fileId });
     assert.deepEqual((await drive.read({ paths: ['/new.md', '/c.md', '/z.md'] })).map(file => file.content), ['New.', '/c.md\nC.']);
 
@@ -164,10 +168,10 @@ test('checkpointed appends record a checkpoint, and a failed one is restored lik
     fixture.beforeTagCreate = undefined;
     assert.equal(await drive.read({ path: '/log.md' }), null);
     const { result, checkpoint } = await drive.write({ ...append({ path: '/log.md' }, 'One.'), checkpoint: { name: 'one' } });
-    assert.deepEqual([result.content, checkpoint, (await drive.describe()).latestCheckpoint], ['One.', { at: { kind: 'checkpoint', name: 'one' } },
-        { at: { kind: 'checkpoint', name: 'one' } }]);
+    assert.deepEqual([(await drive.read({ fileId: result.fileId })).content, checkpoint, (await drive.describe()).latestCheckpoint],
+        ['One.', { at: { kind: 'checkpoint', name: 'one' } }, { at: { kind: 'checkpoint', name: 'one' } }]);
     const { result: [second] } = await drive.write({ operations: [append({ fileId: result.fileId }, 'Two.')], checkpoint: { name: 'two' } });
-    assert.equal(second.content, 'One.\nTwo.');
+    assert.equal((await drive.read({ fileId: second.fileId })).content, 'One.\nTwo.');
     assert.equal((await drive.read({ at: { kind: 'checkpoint', name: 'one' }, fileId: result.fileId })).content, 'One.');
     // A failed append is restored to the latest checkpoint.
     fixture.beforeUpsert = () => { throw Object.assign(new Error('Unavailable'), { statusCode: 503 }); };
@@ -245,5 +249,5 @@ test('appends in one process run in queue order: a new path ends as one file wit
     await deleted;
     await assert.rejects(byId, { code: 'FILE_NOT_FOUND' });
     const recreated = await byPath;
-    assert.deepEqual([recreated.fileId === doomed.fileId, recreated.content], [false, 'Recreated.']);
+    assert.deepEqual([recreated.fileId === doomed.fileId, (await drive.read({ fileId: recreated.fileId })).content], [false, 'Recreated.']);
 });

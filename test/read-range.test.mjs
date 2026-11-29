@@ -14,7 +14,7 @@ async function setup(content) {
 
 test('ranged reads preserve mixed line endings and full reads remain unchanged', async () => {
     const { drive, file } = await setup('first\r\nsecond\rthird\nfourth\n');
-    assert.deepEqual(await drive.read({ at: draft, fileId: file.fileId }), file);
+    assert.deepEqual(await drive.read({ at: draft, fileId: file.fileId }), { ...file, content: 'first\r\nsecond\rthird\nfourth\n' });
     const page = await drive.read({ at: draft, path: file.path, startLine: 2, endLine: 3 });
     assert.equal(page.content, 'second\rthird\n');
     assert.deepEqual(page.range, { startLine: 2, endLine: 3, start: 7, end: 20 });

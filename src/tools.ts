@@ -24,9 +24,7 @@ export interface FileTools {
     readonly definitions: readonly FileToolDefinition[];
     /**
      * Runs the matching SDK method on main and returns its result without view
-     * selectors (`at`). A `write` result holds each created, updated or appended
-     * file as a `FileListEntry`, without content, and each deletion as
-     * `{ fileId }`: one result, or an array in operation order for `operations`.
+     * selectors (`at`). A `write` result is the SDK's plain write result as is.
      * Rejects with SDK or tool errors.
      */
     execute(name: string, input: unknown, options?: RequestOptions): Promise<unknown>;
@@ -147,18 +145,6 @@ function agentFailure(cause: unknown) {
     return failure;
 }
 
-/**
- * A text-mode write result for the agent: each written file as a listing
- * identifies it (fileId, path, creation and modification fields, metadata),
- * without content; delete results are unchanged.
- */
-function withoutContent(result: unknown): unknown {
-    if (Array.isArray(result)) return result.map(withoutContent);
-    if (!isObject(result) || !Object.hasOwn(result, 'content')) return result;
-    const { content: _content, ...entry } = result;
-    return entry;
-}
-
 /** Drop the view selectors of a read page, tree, list or findText result: tools always use main. */
 function withoutAt(result: unknown) {
     if (!isObject(result)) return result;
@@ -211,8 +197,8 @@ export function createFileTools(options: { drive: FileDrive<EmbeddingMode>; tool
             requireInput(!Object.hasOwn(input, 'checkpoint'), 'The host decides checkpoints; omit checkpoint.');
             requireInput(!Object.hasOwn(input, 'by') && !Object.hasOwn(input, 'time'), 'The host supplies by and time; omit them.');
             const request = { ...input, ...(actor === undefined ? {} : { by: actor }), ...(now === undefined ? {} : { time: now() }) };
-            if (checkpoint === undefined) return withoutContent(await sdk.write(request, requestOptions));
-            try { return withoutContent((await sdk.write({ ...request, checkpoint: await checkpoint() }, requestOptions) as { result: unknown }).result); }
+            if (checkpoint === undefined) return sdk.write(request, requestOptions);
+            try { return (await sdk.write({ ...request, checkpoint: await checkpoint() }, requestOptions) as { result: unknown }).result; }
             catch (cause) { throw agentFailure(cause); }
         }
         const result = await sdk[name as Exclude<FileToolName, 'guide' | 'write'>]!(input, requestOptions);
