@@ -156,8 +156,12 @@ operation and returned each written file's content from `write`. Protocol
 user which of two contradicting entries is correct. Protocol
 `memdrive-tool-use-v10` runs used the earlier text-mode `write` sentence that
 kept only what the user wants in answers always or from now on in
-`/preferences.md`, without what they say they prefer. None of them validates the
-current wording and catalog (protocol `memdrive-tool-use-v11`). `--instruction` independently
+`/preferences.md`, without what they say they prefer. Protocol
+`memdrive-tool-use-v11` runs used the earlier text-mode `write` sentence that
+recorded what the user says as entries appended to a file, each with when it was
+said if known, without the default layout (a daily `/journal/` file,
+`/knowledge/` and `/projects/<name>/`). None of them validates the
+current wording and catalog (protocol `memdrive-tool-use-v12`). `--instruction` independently
 selects `server` (default), `workflow` (additional developer workflow text), or
 `user` (an explicit reminder appended to the task). Workflow injection approximates
 a loaded bundled skill; skill discovery/loading itself is not tested. Compare

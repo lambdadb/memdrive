@@ -770,13 +770,19 @@ a model, so the descriptions carry everything ordinary use needs, including when
 to use each tool: `write`, for example, says what to save and not to wait to be
 asked. In text mode, `write` offers `append`, says it adds content at the end
 of a file without reading it, says its results identify files without their
-content, and says to record what the user says outside
-`/preferences.md` as entries appended to a file, each with when
-it was said if known, and to leave earlier entries as they are: a
-differing statement is added as a new entry, without rewriting the
-earlier one or noting which is correct or current, unless the user asks
-to change the saved text. External-vector descriptions instead say to
-keep the earlier statement and add the new one with when it was said.
+content, and says to record what the user says as entries appended to
+`/journal/YYYY-MM-DD.md` for the day it was said, or to
+`/journal/undated.md` when the date is unknown, and to leave earlier entries
+as they are: a differing statement is added as a new entry, without rewriting
+the earlier one or noting which is correct or current, unless the user asks
+to change the saved text. It also says to save a document the user asks the
+agent to write, keep or maintain under `/knowledge/`, one file per subject,
+or under `/projects/<name>/` when it belongs to one piece of work, instead of
+the journal, and to use these default paths unless the user says otherwise or
+the drive already keeps such files elsewhere. The SDK reserves and validates
+none of these paths; they are ordinary files. External-vector descriptions
+instead say to keep the earlier statement and add the new one with when it
+was said.
 In text mode, `search` says that when two entries contradict each other
 about the same fact, the agent tells the user both, with when each was
 said, and asks which is correct.
@@ -829,10 +835,11 @@ use the guide tool.
 The guide describes one drive and main only. Its topics hold procedures and
 explanations the tool descriptions leave out: choosing a search mode, what to do
 when results are missing or too many, tree limits, listing pagination, ranged-read
-pages and cursors (`retrieval`); what counts as a duplicate, what belongs in
+pages and cursors (`retrieval`); what counts as a duplicate, the default text-mode
+layout (the daily journal, `/knowledge/`, `/projects/<name>/`), what belongs in
 `/preferences.md`, keeping both
 statements when new information conflicts with what is saved (in text
-mode, the new one as an entry at the end of a file with append, without noting
+mode, the new one as a journal entry with append, without noting
 which is correct or current; the later one is current when it updates
 the earlier one, and when the two contradict each other about the same
 fact, the agent tells the user both and asks which is correct), preserving
