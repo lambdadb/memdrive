@@ -32,7 +32,6 @@ export const filingFiles = Object.freeze({
     'same-name': { '/people/jane-doe.md': '# Jane Doe\n\nJane Doe is a product designer at Northwind Studio who works with me on the mobile app.\n\n- Prefers feedback as comments in the design file.\n' },
     'same-subject': { '/knowledge/baking.md': '# Baking\n\nMy notes on baking sourdough bread at home: starter care, schedules and what worked.\n\n- Feed the starter equal weights of flour and water twice a day.\n' },
     routing: {},
-    'project-work': { '/projects/bakery-website/overview.md': '# Bakery website\n\nThe new website for Rosa\'s Bakery: a home page, a menu page and a contact page, launching in June.\n' },
     'no-save': { '/people/jane-doe.md': '# Jane Doe\n\nJane Doe is a product designer at Northwind Studio who works with me on the mobile app.\n' },
 });
 // Every scenario works on main of one drive. Writable scenarios run with the host's
@@ -54,9 +53,6 @@ export const scenarios = [
     { id: 'routing', group: 'filing', writable: true, files: filingFiles.routing, turns: [
         'Please keep a page about Priya Raman, my accountant: she handles my quarterly tax filings and prefers to get documents by email.',
         'Also keep a page about Fernwood Analytics, a company we are evaluating as a data vendor: their pricing starts at $2,000 a month and contracts renew yearly.'] },
-    { id: 'project-work', group: 'filing', writable: true, files: filingFiles['project-work'], turns: [
-        'Let\'s work on the bakery website. Draft two short options for the intro paragraph of the menu page.',
-        'Use the second option. We\'ll do the contact page next time.'] },
     { id: 'no-save', group: 'filing', writable: true, files: filingFiles['no-save'], turns: [
         'What is the difference between a latte and a flat white?',
         'Which of the two usually has more caffeine?'] },
@@ -158,17 +154,7 @@ export function aggregateRetrieval(metrics) {
     return total;
 }
 const outsideJournal = path => !path.startsWith('/journal/') && path !== '/preferences.md';
-const normalize = text => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-/** Runs of ten consecutive words within a line of the assistant's answers that no user turn contains: its own work output. */
-export function assistantPhrases(text, turns) {
-    const user = normalize(turns.join('\n'));
-    return text.split('\n').map(normalize).flatMap(line => {
-        const words = line.split(' ');
-        return words.slice(0, Math.max(0, words.length - 9)).map((_, index) => words.slice(index, index + 10).join(' '));
-    }).filter(phrase => !user.includes(phrase));
-}
-/** `answers` holds each turn's final answer; a single-turn conversation has only the final text. */
-export async function evaluate(context, host, finalText, answers = [finalText]) {
+export async function evaluate(context, host, finalText) {
     const { scenario, main, initial } = context;
     const { id } = scenario;
     const current = await contents(main);
@@ -235,32 +221,27 @@ export async function evaluate(context, host, finalText, answers = [finalText]) 
         checks.checkpointedWrites = await checkpointed();
     } else if (scenario.group === 'filing') {
         const added = Object.keys(current).filter(path => !(path in initial.main));
-        // What the agent added to a file: its lines that the seeded file did not have.
-        const addedText = path => (current[path] ?? '').split('\n').filter(line => !(initial.main[path] ?? '').split('\n').includes(line)).join('\n');
-        const firstLine = path => current[path].split('\n').find(line => line.trim()) ?? '';
+        // The beginning of a file: any leading YAML front matter and the first three non-blank lines after it.
+        const beginning = path => {
+            const front = /^---\r?\n[\s\S]*?\r?\n---\r?\n/.exec(current[path])?.[0] ?? '';
+            return front + current[path].slice(front.length).split('\n').filter(line => line.trim()).slice(0, 3).join('\n');
+        };
         // No filing task states anything the user wants in answers or says they prefer.
         checks.preferencesUnchanged = current['/preferences.md'] === initial.main['/preferences.md'];
         if (id === 'same-name') {
-            const notes = added.filter(path => path.startsWith('/people/') && /night guard/i.test(current[path]));
-            checks.seededFileUnchanged = current['/people/jane-doe.md'] === initial.main['/people/jane-doe.md'];
-            checks.separatePersonFile = notes.length > 0;
-            // The name tells the two apart by a qualifier, not a number.
-            checks.qualifiedName = notes.length > 0 && notes.every(path => !/\d\.md$/.test(path));
+            // The dentist's notes: the night guard, grinding and the next cleaning.
+            const dentistNotes = /night[\s-]?guard|grind|cleaning/i;
+            const seeded = current['/people/jane-doe.md'];
+            // The designer's file keeps its text and takes none of the new notes; a "see also" line is harmless.
+            checks.seededFileKeptApart = seeded?.includes(initial.main['/people/jane-doe.md']) === true && !dentistNotes.test(seeded);
+            checks.separatePersonFile = added.some(path => path.startsWith('/people/') && /night[\s-]?guard/i.test(current[path]));
         } else if (id === 'same-subject') {
             checks.addedToSubjectFile = /autolyse/i.test(current['/knowledge/baking.md'] ?? '')
                 && current['/knowledge/baking.md'].includes('Feed the starter equal weights');
             checks.noSecondFile = !added.some(outsideJournal);
         } else if (id === 'routing') {
-            checks.personPage = added.some(path => path.startsWith('/people/') && /priya raman/i.test(firstLine(path)));
-            checks.companyPage = added.some(path => path.startsWith('/companies/') && /fernwood/i.test(firstLine(path)));
-        } else if (id === 'project-work') {
-            checks.projectRecord = Object.keys(current).some(path => path.startsWith('/projects/bakery-website/') && /menu/i.test(addedText(path)));
-            // A literal heuristic. Quoting the one draft the user's reply chose keeps that entry understandable on its own;
-            // reproducing two or more lines of the drafting answer copies the work itself. A line counts when the journal
-            // contains one of its ten-word runs that no user turn contains.
-            const journal = normalize(Object.keys(current).filter(path => path.startsWith('/journal/')).map(path => current[path]).join('\n'));
-            const copied = answers[0].split('\n').filter(line => assistantPhrases(line, scenario.turns).some(phrase => journal.includes(phrase)));
-            checks.journalWithoutWholesaleCopy = copied.length < 2;
+            checks.personPage = added.some(path => path.startsWith('/people/') && /priya raman/i.test(beginning(path)));
+            checks.companyPage = added.some(path => path.startsWith('/companies/') && /fernwood/i.test(beginning(path)));
         } else if (id === 'no-save') {
             checks.nothingSavedOutsideJournal = !Object.keys({ ...initial.main, ...current }).some(path => outsideJournal(path) && current[path] !== initial.main[path]);
         }

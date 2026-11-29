@@ -790,12 +790,13 @@ it is about a person, `/companies/` when it is about a company,
 `/projects/<name>/` when it belongs to one piece of work, and otherwise under
 `/knowledge/`, one file per subject; and to use these default paths unless the
 user says otherwise or the drive already keeps such files elsewhere.
-Each file outside the journal and `/preferences.md` is named for its subject
-and begins with a line saying what it is about. Its path is chosen by the
-agent, so before adding to such a file the agent reads its first lines to
-confirm the subject and creates a file whose name tells the two apart when it
-is another subject. The SDK reserves and validates none of these paths; they
-are ordinary files. External-vector descriptions
+It asks the agent to name each file it writes outside the journal and
+`/preferences.md` for its subject and begin it with a line saying what it is
+about; files written otherwise, such as imports, need not follow this. Because
+the agent chooses such a path, it also asks the agent to read a file's first
+lines to confirm the subject before adding to it, and to create a file whose
+name tells the two apart when it is another subject. The SDK reserves and
+validates none of these paths; they are ordinary files. External-vector descriptions
 instead say to keep the earlier statement and add the new one with when it
 was said.
 

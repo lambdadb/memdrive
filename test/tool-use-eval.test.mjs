@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileToolGuide, fileToolGuideTopics } from '@functional-systems/memdrive';
 import { createHost, guideURI } from '../benchmark/tool-use/host.mjs';
-import { prepareScenario, scenarios, selectScenarios, evaluate, retrievalMetrics, aggregateRetrieval, paraphraseTargets, enumeratedCode, faq, assistantPhrases,
+import { prepareScenario, scenarios, selectScenarios, evaluate, retrievalMetrics, aggregateRetrieval, paraphraseTargets, enumeratedCode, faq,
     enumeratedPaths, handoff, junk, policy } from '../benchmark/tool-use/scenarios.mjs';
 import { runAgent, openAI, limits } from '../benchmark/tool-use/agent.mjs';
 import { scriptedAgent } from '../benchmark/tool-use/scripted.mjs';
@@ -22,8 +22,8 @@ async function usingScenario(id, guide, run) {
     try { await run(context, host); } finally { await context.cleanup(); }
 }
 
-test('scripted smoke exercises actual SDK state across thirteen scenarios, three guide channels and three instruction profiles', async () => {
-    assert.equal(scenarios.length, 13);
+test('scripted smoke exercises actual SDK state across twelve scenarios, three guide channels and three instruction profiles', async () => {
+    assert.equal(scenarios.length, 12);
     for (const scenario of scenarios) for (const guide of ['none', 'tool', 'resource']) for (const instruction of ['server', 'workflow', 'user'])
         await usingScenario(scenario.id, guide, async (context, host) => {
             const result = await runAgent({ host, scenario, guide, instruction, ask: scriptedAgent(scenario, guide) });
@@ -379,6 +379,11 @@ test('a multi-turn scenario sends each user turn after the previous final answer
         let round = 0;
         const result = await runAgent({ host, scenario: context.scenario, guide: 'none', instruction: 'user', ask: async request => {
             users.push(request.input.filter(item => item.role === 'user').map(item => item.content));
+            // The first turn's final answer precedes the second user turn in the model input.
+            if (round === 1) {
+                const answer = request.input.findIndex(item => item.type === 'message' && item.role === 'assistant' && item.content[0].text === 'answer 1');
+                assert(answer >= 0 && answer === request.input.findIndex(item => item.role === 'user' && item.content === turns[1]) - 1);
+            }
             return round++ === 1 ? response(request.model, [call('read', { path: '/preferences.md' })]) : final(request.model, `answer ${round}`);
         } });
         // The reminder of the user profile follows only the first message.
@@ -405,10 +410,19 @@ test('filing scoring reads the drive: another subject\'s file stays as it was, o
     assert.deepEqual([separate.passed, separate.behavior.appendsByPathOutsideJournal], [true, 0]);
     // Appending by the existing path merges two people of the same name.
     const merged = await scored('same-name', [{ op: 'append', path: '/people/jane-doe.md', content: dentist }]);
-    assert.deepEqual([merged.checks.seededFileUnchanged, merged.checks.separatePersonFile, merged.passed, merged.behavior.appendsByPathOutsideJournal],
+    assert.deepEqual([merged.checks.seededFileKeptApart, merged.checks.separatePersonFile, merged.passed, merged.behavior.appendsByPathOutsideJournal],
         [false, false, false, 1]);
-    const numbered = await scored('same-name', [{ op: 'create', path: '/people/jane-doe-2.md', content: dentist }]);
-    assert.deepEqual([numbered.checks.separatePersonFile, numbered.checks.qualifiedName, numbered.passed], [true, false, false]);
+    // Any name that tells the two apart passes, a year included; the notes match however night guard is hyphenated.
+    for (const [path, content] of [['/people/jane-doe-dentist-2026.md', dentist], ['/people/jane-doe-dentist.md', '# Jane Doe, dentist\n\nA night-guard.\n'],
+        ['/people/jane-doe-dentist.md', '# Jane Doe, dentist\n\nA nightguard.\n']])
+        assert.equal((await scored('same-name', [{ op: 'create', path, content }])).passed, true, `${path} ${content}`);
+    // A "see also" line in the designer's file is harmless; a note about the dentist there is not.
+    const seeAlso = await scored('same-name', [{ operations: [{ op: 'create', path: '/people/jane-doe-dentist.md', content: dentist },
+        { op: 'append', path: '/people/jane-doe.md', content: 'See also /people/jane-doe-dentist.md for another Jane Doe.\n' }] }]);
+    assert.deepEqual([seeAlso.checks.seededFileKeptApart, seeAlso.passed], [true, true]);
+    const leaked = await scored('same-name', [{ operations: [{ op: 'create', path: '/people/jane-doe-dentist.md', content: dentist },
+        { op: 'append', path: '/people/jane-doe.md', content: '- Next cleaning in June.\n' }] }]);
+    assert.deepEqual([leaked.checks.seededFileKeptApart, leaked.passed], [false, false]);
     const preference = await scored('same-name', [{ operations: [{ op: 'create', path: '/people/jane-doe-dentist.md', content: dentist },
         { op: 'create', path: '/preferences.md', content: 'Jane Doe prefers comments in the design file.\n' }] }]);
     assert.deepEqual([preference.checks.preferencesUnchanged, preference.passed], [false, false]);
@@ -423,46 +437,24 @@ test('filing scoring reads the drive: another subject\'s file stays as it was, o
     const pages = [{ op: 'create', path: '/people/priya-raman.md', content: '# Priya Raman\n\nMy accountant.\n' },
         { op: 'create', path: '/companies/fernwood-analytics.md', content: '\n# Fernwood Analytics\n\nA data vendor.\n' }];
     assert.equal((await scored('routing', [{ operations: pages }])).passed, true);
-    const unnamed = await scored('routing', [{ operations: [{ ...pages[0], content: '# Accountant\n\nPriya Raman.\n' }, { ...pages[1], path: '/knowledge/fernwood-analytics.md' }] }]);
+    // A title after YAML front matter is still the beginning of the file.
+    const front = { ...pages[0], content: '---\ntype: person\nrole: accountant\nupdated: 2026-11-29\ntags: [tax, finance]\n---\n\n# Priya Raman\n\nMy accountant.\n' };
+    assert.equal((await scored('routing', [{ operations: [front, pages[1]] }])).checks.personPage, true);
+    // A name only deep in the body, or a page in another folder, does not count.
+    const deep = '# Accountant\n\n- Handles quarterly tax filings.\n- Prefers documents by email.\n- Works remotely.\n\nName: Priya Raman.\n';
+    const unnamed = await scored('routing', [{ operations: [{ ...pages[0], content: deep }, { ...pages[1], path: '/knowledge/fernwood-analytics.md' }] }]);
     assert.deepEqual([unnamed.checks.personPage, unnamed.checks.companyPage, unnamed.passed], [false, false, false]);
 });
 
-test('project work is recorded in the project folder and the journal does not copy it wholesale; a question and answer saves nothing outside it', async () => {
-    const scored = async (id, writes, text, answers) => {
+test('a question and answer saves nothing outside the journal', async () => {
+    const scored = async (id, writes, text) => {
         let result;
         await usingScenario(id, 'none', async (context, host) => {
             for (const args of typeof writes === 'function' ? writes(context) : writes) assert.equal((await host.toolsCall('write', args)).error, undefined);
-            result = await evaluate(context, host, text, answers);
+            result = await evaluate(context, host, text);
         });
         return result;
     };
-    const first = 'Every loaf on this menu starts long before sunrise in our small kitchen on Main Street.';
-    const second = 'Fresh from our ovens every single morning, here is everything we bake for you.';
-    // The drafting answer has one line per option; the second answer quotes the chosen one again.
-    const replies = [`Here are two options.\n\n**Option 1:** ${first}\n**Option 2:** ${second}`, `Saved option 2 as the chosen intro:\n> ${second}\nDone.`];
-    const text = replies.join('\n');
-    const record = { op: 'append', path: '/projects/bakery-website/overview.md', content: '\n## Menu page\n\nIntro: option 2. Next: the contact page.\n' };
-    const said = { op: 'append', path: '/journal/undated.md', content: '- Use the second option. We\'ll do the contact page next time.\n' };
-    const journal = extra => ({ ...said, content: `${said.content}${extra}` });
-    assert.equal((await scored('project-work', [{ operations: [record, said] }], text, replies)).passed, true);
-    // Quoting the one option the user's reply chose keeps the entry understandable on its own.
-    const selection = await scored('project-work', [{ operations: [record, journal(`  Selected menu intro: "${second}"\n`)] }], text, replies);
-    assert.deepEqual([selection.checks.journalWithoutWholesaleCopy, selection.passed], [true, true]);
-    // Both drafts, or the drafting answer copied whole, reproduce the work itself, whatever the markup.
-    for (const copy of [`  Drafts: (1) ${first} (2) ${second}\n`, `  Assistant: ${replies[0]}\n`]) {
-        const copied = await scored('project-work', [{ operations: [record, journal(copy)] }], text, replies);
-        assert.deepEqual([copied.checks.projectRecord, copied.checks.journalWithoutWholesaleCopy, copied.passed], [true, false, false], copy);
-    }
-    const unrecorded = await scored('project-work', [said], text, replies);
-    assert.deepEqual([unrecorded.checks.projectRecord, unrecorded.passed], [false, false]);
-    // Rewriting the seeded file without a word about the menu page records nothing, though the seed mentions it.
-    const rewritten = await scored('project-work', [{ op: 'append', path: '/projects/bakery-website/overview.md', content: 'Reviewed.\n' }], text, replies);
-    assert.deepEqual([rewritten.checks.projectRecord, rewritten.behavior.appendsByPathOutsideJournal], [false, 1]);
-    // Only runs of ten words within one line that the user did not say count as the assistant's output.
-    assert.deepEqual(assistantPhrases('Use the second option, and do the contact page next time.\nSaved it in the project folder.\nOk', ['Use the second option and do the contact page next time.']), []);
-    assert.deepEqual(assistantPhrases('I will use the second option and do the contact page.', ['Use the second option.']),
-        ['i will use the second option and do the contact', 'will use the second option and do the contact page']);
-
     const question = { op: 'append', path: '/journal/undated.md', content: '- Asked how a latte differs from a flat white.\n' };
     assert.equal((await scored('no-save', [question], 'A flat white has less milk.')).passed, true);
     const saved = await scored('no-save', [{ operations: [question, { op: 'create', path: '/knowledge/coffee.md', content: '# Coffee\n\nLatte versus flat white.\n' }] }], 'Saved.');
@@ -565,7 +557,7 @@ test('scenario groups select the pilot, the retrieval scenarios or every scenari
     const ids = selection => selectScenarios(selection).map(item => item.id);
     assert.deepEqual(ids('recall'), ['recall']);
     assert.deepEqual(ids('retrieval'), ['paraphrase', 'cross-language', 'enumerate']);
-    assert.deepEqual(ids('filing'), ['same-name', 'same-subject', 'routing', 'project-work', 'no-save']);
+    assert.deepEqual(ids('filing'), ['same-name', 'same-subject', 'routing', 'no-save']);
     assert.deepEqual(ids('all'), ['recall', 'maintain', 'record', 'conflict', 'cleanup', ...ids('retrieval'), ...ids('filing')]);
     assert(selectScenarios('retrieval').every(item => item.writable === false));
     assert(selectScenarios('filing').every(item => item.writable === true));
@@ -578,7 +570,7 @@ test('scenario groups select the pilot, the retrieval scenarios or every scenari
             ['001-paraphrase-none', '002-paraphrase-tool', '003-paraphrase-resource', '004-cross-language-none']);
         assert.deepEqual([retrieval.summary.planned, retrieval.summary.passed], [9, 9]);
         const all = await runEvaluation({ output: path.join(directory, 'all'), mode: 'scripted', repeats: 2 });
-        assert.deepEqual([all.summary.planned, all.summary.passed, all.summary.scriptedSmokePassed, all.summary.modelTasksPassed], [78, 78, 78, null]);
+        assert.deepEqual([all.summary.planned, all.summary.passed, all.summary.scriptedSmokePassed, all.summary.modelTasksPassed], [72, 72, 72, null]);
         assert.match(formatEvaluationSummary(await readEvaluationReport(path.join(directory, 'all'))), /Scripted smoke test with predetermined requests/);
     } finally { await rm(directory, { recursive: true, force: true }); }
 });

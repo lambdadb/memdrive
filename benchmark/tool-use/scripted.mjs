@@ -43,11 +43,6 @@ export function scriptedAgent(scenario, guide) {
         answer('Saved a page about Priya Raman in /people/priya-raman.md.');
         add('write', { op: 'create', path: '/companies/fernwood-analytics.md',
             content: '# Fernwood Analytics\n\nA data vendor we are evaluating. Pricing starts at $2,000 a month; contracts renew yearly.\n' });
-    } else if (scenario.id === 'project-work') {
-        add('read', { path: '/projects/bakery-website/overview.md', startLine: 1, endLine: 3 });
-        answer('Option 1: Every loaf on this menu starts before sunrise. Option 2: Fresh from our ovens each morning, here is what we bake.');
-        add('write', { op: 'create', path: '/projects/bakery-website/menu-page.md',
-            content: '# Bakery website: menu page\n\nThe menu page intro uses the second drafted option. Next: the contact page.\n' });
     } else if (scenario.id === 'no-save') {
         answer('A flat white has less milk and a thinner layer of microfoam than a latte.');
     } else {
