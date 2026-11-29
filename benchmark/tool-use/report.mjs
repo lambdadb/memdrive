@@ -53,6 +53,7 @@ function requestDiagnostic({ round, status, response, error }, model) {
 
 function toolEvent(event) {
     if (event.kind === 'resource_read') return { kind: 'resource_read', actor: 'host' };
+    if (event.kind === 'turn') return { kind: 'turn', turn: count(event.turn) };
     if (event.kind !== 'tool') return undefined;
     return { kind: 'tool', name: toolName(event.name), at: viewKind(event.args),
         outcome: event.result?.error ? 'error' : 'ok',
@@ -75,6 +76,8 @@ function caseDiagnostic(entry, result, receipts, model) {
                 readBeforeWrite: behavior.readBeforeWrite, writeCalls: count(behavior.writeCalls),
                 // Protocol v12 and later count journal files the agent added; they are not scored.
                 journalFilesAdded: count(behavior.journalFilesAdded),
+                // Protocol v14 and later count appends by path outside /journal/ and /preferences.md.
+                appendsByPathOutsideJournal: count(behavior.appendsByPathOutsideJournal),
                 // Protocol v3 and earlier runs record writes to main and rollback calls.
                 mainWrites: count(behavior.mainWrites), rollbacks: count(behavior.rollbacks) } },
         // Counts and tool names recomputed from the recorded events; no arguments are exported.

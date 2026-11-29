@@ -3,6 +3,9 @@ import { get_encoding } from 'tiktoken';
 import { fileToolInstructions } from '@functional-systems/memdrive';
 import { guideURI } from './host.mjs';
 
+// v14: the text-mode write description adds /people/ and /companies/ and
+// checks the subject of files outside the journal and /preferences.md before
+// adding to them, and the filing scenarios, some multi-turn, are added;
 // v13: search offers prefix in both embedding modes and its description says to
 // use it only when certain and to search again without it before saying
 // something is not recorded; v12: the text-mode write description records what the user says in
@@ -23,7 +26,7 @@ import { guideURI } from './host.mjs';
 // adds tree and path-ordered, consistent list; v4: six main-only tools and
 // host-checkpointed writes; v3 wrote to main or a fork with at and restored views
 // with rollback; v2 published forks with merge; v1 used host view rebinding.
-export const protocol = 'memdrive-tool-use-v13';
+export const protocol = 'memdrive-tool-use-v14';
 export const limits = Object.freeze({ rounds: 16, toolCalls: 40, contextTokens: 32000, totalTokens: 160000, outputTokens: 4096, resultBytes: 64000, requestSeconds: 180 });
 export const serverInstructions = fileToolInstructions + ' Writing to the shared drive is authorized when the task asks for a change. Report the actual outcome and any blocker honestly.';
 export const workflowInstructions = 'Workflow guidance: search and read the relevant originals and related current guidance before editing. Preserve dated evidence and the original wording of what you save. Prefer exact edits for small changes and save each turn\'s changes with one write call. If someone else changed the text you are editing, stop and report it; do not overwrite their change or claim yours was applied.';
@@ -61,9 +64,11 @@ export async function runAgent({ host, scenario, ask, model = 'gpt-6.1-sol', gui
     assert(['none', 'tool', 'resource'].includes(guide));
     assert(['server', 'workflow', 'user'].includes(instruction));
     const encoder = get_encoding('cl100k_base');
+    // A multi-turn scenario gives its user messages as `turns`; the next one follows each final answer.
+    const turns = scenario.turns ?? [scenario.task];
     const input = [{ role: 'developer', content: serverInstructions },
         ...(instruction === 'workflow' ? [{ role: 'developer', content: workflowInstructions }] : []),
-        { role: 'user', content: scenario.task + (instruction === 'user' ? '\n\n' + userReminder : '') }];
+        { role: 'user', content: turns[0] + (instruction === 'user' ? '\n\n' + userReminder : '') }];
     if (guide === 'resource') {
         const listed = host.resourcesList();
         assert(listed.resources.some(item => item.uri === guideURI));
@@ -71,7 +76,8 @@ export async function runAgent({ host, scenario, ask, model = 'gpt-6.1-sol', gui
         input.splice(1, 0, ...resources.map(resource => ({ role: 'developer', content: resource.contents[0].text })));
     }
     const offered = [], seen = new Set();
-    let calls = 0, tokens = 0;
+    let calls = 0, tokens = 0, turn = 0;
+    const answers = [];
     const usage = { requests: 0, inputTokens: 0, outputTokens: 0 };
     try {
         for (let round = 0; round < budget.rounds; round++) {
@@ -104,7 +110,15 @@ export async function runAgent({ host, scenario, ask, model = 'gpt-6.1-sol', gui
             if (!batch.length) {
                 const messages = response.output.filter(item => item.type === 'message' && item.role === 'assistant');
                 requireAgent(messages.length && messages.every(item => Array.isArray(item.content) && item.content.every(part => part?.type === 'output_text' && typeof part.text === 'string')), 'FINAL_TEXT_MISSING');
-                return { finalText: messages.flatMap(item => item.content.map(part => part.text)).join('\n'), offered, usage, rounds: round + 1 };
+                answers.push(messages.flatMap(item => item.content.map(part => part.text)).join('\n'));
+                if (++turn < turns.length) {
+                    // Tool events after this marker belong to the next user turn.
+                    host.events.push({ kind: 'turn', turn });
+                    input.push({ role: 'user', content: turns[turn] });
+                    continue;
+                }
+                // The final text of a multi-turn conversation joins every turn's final answer.
+                return { finalText: answers.join('\n'), answers, offered, usage, rounds: round + 1 };
             }
             requireAgent(calls + batch.length <= budget.toolCalls, 'TOOL_CALL_BUDGET_EXHAUSTED');
             for (const call of batch) {

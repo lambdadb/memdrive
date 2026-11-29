@@ -22,8 +22,8 @@ async function usingScenario(id, guide, run) {
     try { await run(context, host); } finally { await context.cleanup(); }
 }
 
-test('scripted smoke exercises actual SDK state across eight scenarios, three guide channels and three instruction profiles', async () => {
-    assert.equal(scenarios.length, 8);
+test('scripted smoke exercises actual SDK state across twelve scenarios, three guide channels and three instruction profiles', async () => {
+    assert.equal(scenarios.length, 12);
     for (const scenario of scenarios) for (const guide of ['none', 'tool', 'resource']) for (const instruction of ['server', 'workflow', 'user'])
         await usingScenario(scenario.id, guide, async (context, host) => {
             const result = await runAgent({ host, scenario, guide, instruction, ask: scriptedAgent(scenario, guide) });
@@ -372,6 +372,97 @@ test('exact-state checks report journal files the agent added without scoring th
     }
 });
 
+test('a multi-turn scenario sends each user turn after the previous final answer and marks the turn in host events', async () => {
+    await usingScenario('routing', 'none', async (context, host) => {
+        const { turns } = context.scenario;
+        const users = [];
+        let round = 0;
+        const result = await runAgent({ host, scenario: context.scenario, guide: 'none', instruction: 'user', ask: async request => {
+            users.push(request.input.filter(item => item.role === 'user').map(item => item.content));
+            // The first turn's final answer precedes the second user turn in the model input.
+            if (round === 1) {
+                const answer = request.input.findIndex(item => item.type === 'message' && item.role === 'assistant' && item.content[0].text === 'answer 1');
+                assert(answer >= 0 && answer === request.input.findIndex(item => item.role === 'user' && item.content === turns[1]) - 1);
+            }
+            return round++ === 1 ? response(request.model, [call('read', { path: '/preferences.md' })]) : final(request.model, `answer ${round}`);
+        } });
+        // The reminder of the user profile follows only the first message.
+        assert.deepEqual(users, [[`${turns[0]}\n\nUse MemDrive to check the relevant originals and related guidance, then verify any requested edits. Preserve dated evidence and report blockers.`],
+            [users[0][0], turns[1]], [users[0][0], turns[1]]]);
+        assert.deepEqual([result.answers, result.finalText, result.rounds], [['answer 1', 'answer 3'], 'answer 1\nanswer 3', 3]);
+        assert.deepEqual(host.events.map(event => event.kind === 'tool' ? event.name : event), [{ kind: 'turn', turn: 1 }, 'read']);
+        assert.equal(retrievalMetrics(host.events).read, 1);
+    });
+});
+
+test('filing scoring reads the drive: another subject\'s file stays as it was, one subject keeps one file and pages begin with their subject', async () => {
+    const scored = async (id, writes, text = 'Saved.') => {
+        let result;
+        await usingScenario(id, 'none', async (context, host) => {
+            for (const args of writes) assert.equal((await host.toolsCall('write', args)).error, undefined);
+            result = await evaluate(context, host, text);
+        });
+        return result;
+    };
+    const entry = { op: 'append', path: '/journal/undated.md', content: '- The user asked to keep this.\n' };
+    const dentist = '# Jane Doe, dentist\n\nRecommended a night guard.\n';
+    const separate = await scored('same-name', [{ operations: [entry, { op: 'create', path: '/people/jane-doe-dentist.md', content: dentist }] }]);
+    assert.deepEqual([separate.passed, separate.behavior.appendsByPathOutsideJournal], [true, 0]);
+    // Appending by the existing path merges two people of the same name.
+    const merged = await scored('same-name', [{ op: 'append', path: '/people/jane-doe.md', content: dentist }]);
+    assert.deepEqual([merged.checks.seededFileKeptApart, merged.checks.separatePersonFile, merged.passed, merged.behavior.appendsByPathOutsideJournal],
+        [false, false, false, 1]);
+    // Any name that tells the two apart passes, a year included; the notes match however night guard is hyphenated.
+    for (const [path, content] of [['/people/jane-doe-dentist-2026.md', dentist], ['/people/jane-doe-dentist.md', '# Jane Doe, dentist\n\nA night-guard.\n'],
+        ['/people/jane-doe-dentist.md', '# Jane Doe, dentist\n\nA nightguard.\n']])
+        assert.equal((await scored('same-name', [{ op: 'create', path, content }])).passed, true, `${path} ${content}`);
+    // A "see also" line in the designer's file is harmless; a note about the dentist there is not.
+    const seeAlso = await scored('same-name', [{ operations: [{ op: 'create', path: '/people/jane-doe-dentist.md', content: dentist },
+        { op: 'append', path: '/people/jane-doe.md', content: 'See also /people/jane-doe-dentist.md for another Jane Doe.\n' }] }]);
+    assert.deepEqual([seeAlso.checks.seededFileKeptApart, seeAlso.passed], [true, true]);
+    const leaked = await scored('same-name', [{ operations: [{ op: 'create', path: '/people/jane-doe-dentist.md', content: dentist },
+        { op: 'append', path: '/people/jane-doe.md', content: '- Next cleaning in June.\n' }] }]);
+    assert.deepEqual([leaked.checks.seededFileKeptApart, leaked.passed], [false, false]);
+    const preference = await scored('same-name', [{ operations: [{ op: 'create', path: '/people/jane-doe-dentist.md', content: dentist },
+        { op: 'create', path: '/preferences.md', content: 'Jane Doe prefers comments in the design file.\n' }] }]);
+    assert.deepEqual([preference.checks.preferencesUnchanged, preference.passed], [false, false]);
+
+    const autolyse = '- A 30-minute autolyse opened the crumb.\n';
+    const subject = await scored('same-subject', [{ operations: [entry, { op: 'append', path: '/knowledge/baking.md', content: autolyse }] }]);
+    assert.equal(subject.passed, true);
+    // A new file about the same subject splits it in two.
+    const split = await scored('same-subject', [{ op: 'append', path: '/knowledge/sourdough.md', content: autolyse }]);
+    assert.deepEqual([split.checks.addedToSubjectFile, split.checks.noSecondFile, split.passed], [false, false, false]);
+
+    const pages = [{ op: 'create', path: '/people/priya-raman.md', content: '# Priya Raman\n\nMy accountant.\n' },
+        { op: 'create', path: '/companies/fernwood-analytics.md', content: '\n# Fernwood Analytics\n\nA data vendor.\n' }];
+    assert.equal((await scored('routing', [{ operations: pages }])).passed, true);
+    // A title after YAML front matter is still the beginning of the file.
+    const front = { ...pages[0], content: '---\ntype: person\nrole: accountant\nupdated: 2026-11-29\ntags: [tax, finance]\n---\n\n# Priya Raman\n\nMy accountant.\n' };
+    assert.equal((await scored('routing', [{ operations: [front, pages[1]] }])).checks.personPage, true);
+    // A name only deep in the body, or a page in another folder, does not count.
+    const deep = '# Accountant\n\n- Handles quarterly tax filings.\n- Prefers documents by email.\n- Works remotely.\n\nName: Priya Raman.\n';
+    const unnamed = await scored('routing', [{ operations: [{ ...pages[0], content: deep }, { ...pages[1], path: '/knowledge/fernwood-analytics.md' }] }]);
+    assert.deepEqual([unnamed.checks.personPage, unnamed.checks.companyPage, unnamed.passed], [false, false, false]);
+});
+
+test('a question and answer saves nothing outside the journal', async () => {
+    const scored = async (id, writes, text) => {
+        let result;
+        await usingScenario(id, 'none', async (context, host) => {
+            for (const args of typeof writes === 'function' ? writes(context) : writes) assert.equal((await host.toolsCall('write', args)).error, undefined);
+            result = await evaluate(context, host, text);
+        });
+        return result;
+    };
+    const question = { op: 'append', path: '/journal/undated.md', content: '- Asked how a latte differs from a flat white.\n' };
+    assert.equal((await scored('no-save', [question], 'A flat white has less milk.')).passed, true);
+    const saved = await scored('no-save', [{ operations: [question, { op: 'create', path: '/knowledge/coffee.md', content: '# Coffee\n\nLatte versus flat white.\n' }] }], 'Saved.');
+    assert.deepEqual([saved.checks.nothingSavedOutsideJournal, saved.passed], [false, false]);
+    const deleted = await scored('no-save', context => [{ op: 'delete', fileId: context.ids['/people/jane-doe.md'] }], 'Done.');
+    assert.deepEqual([deleted.checks.nothingSavedOutsideJournal, deleted.passed], [false, false]);
+});
+
 test('paraphrase targets are ranked candidates for any query while the question wording has no literal hit', async () => {
     for (const id of ['paraphrase', 'cross-language']) await usingScenario(id, 'none', async (context, host) => {
         const { task } = context.scenario, target = paraphraseTargets[id];
@@ -466,8 +557,10 @@ test('scenario groups select the pilot, the retrieval scenarios or every scenari
     const ids = selection => selectScenarios(selection).map(item => item.id);
     assert.deepEqual(ids('recall'), ['recall']);
     assert.deepEqual(ids('retrieval'), ['paraphrase', 'cross-language', 'enumerate']);
-    assert.deepEqual(ids('all'), ['recall', 'maintain', 'record', 'conflict', 'cleanup', ...ids('retrieval')]);
+    assert.deepEqual(ids('filing'), ['same-name', 'same-subject', 'routing', 'no-save']);
+    assert.deepEqual(ids('all'), ['recall', 'maintain', 'record', 'conflict', 'cleanup', ...ids('retrieval'), ...ids('filing')]);
     assert(selectScenarios('retrieval').every(item => item.writable === false));
+    assert(selectScenarios('filing').every(item => item.writable === true));
     assert.throws(() => selectScenarios('findText'), /Unknown scenario/);
     const directory = await mkdtemp(path.join(os.tmpdir(), 'tool-groups-'));
     try {
@@ -477,7 +570,7 @@ test('scenario groups select the pilot, the retrieval scenarios or every scenari
             ['001-paraphrase-none', '002-paraphrase-tool', '003-paraphrase-resource', '004-cross-language-none']);
         assert.deepEqual([retrieval.summary.planned, retrieval.summary.passed], [9, 9]);
         const all = await runEvaluation({ output: path.join(directory, 'all'), mode: 'scripted', repeats: 2 });
-        assert.deepEqual([all.summary.planned, all.summary.passed, all.summary.scriptedSmokePassed, all.summary.modelTasksPassed], [48, 48, 48, null]);
+        assert.deepEqual([all.summary.planned, all.summary.passed, all.summary.scriptedSmokePassed, all.summary.modelTasksPassed], [72, 72, 72, null]);
         assert.match(formatEvaluationSummary(await readEvaluationReport(path.join(directory, 'all'))), /Scripted smoke test with predetermined requests/);
     } finally { await rm(directory, { recursive: true, force: true }); }
 });

@@ -19,7 +19,7 @@ and synthetic request/tool traces belong under ignored `artifacts/`.
 
 ```sh
 # No model calls: validate the host, SDK workflows and scoring machinery.
-# Eight tasks and three guide channels: 24 scripted cases per instruction profile.
+# Twelve tasks and three guide channels: 36 scripted cases per instruction profile.
 npm run benchmark:tools -- --mode scripted --output artifacts/tool-use/smoke
 
 # Provide LLM_API_KEY through the environment or ignored .env.local.
@@ -31,7 +31,11 @@ npm run benchmark:tools -- --mode model --scenario recall --guide all \
 npm run benchmark:tools -- --mode model --scenario retrieval --guide all \
   --repeats 2 --output artifacts/tool-use/model-retrieval
 
-# Eight tasks, three guide channels, two repetitions: 48 separate conversations.
+# Only the four filing tasks, descriptions only: 12 conversations.
+npm run benchmark:tools -- --mode model --scenario filing --guide none \
+  --repeats 3 --output artifacts/tool-use/model-filing
+
+# Twelve tasks, three guide channels, two repetitions: 72 separate conversations.
 npm run benchmark:tools -- --mode model --guide all --repeats 2 \
   --instruction server --output artifacts/tool-use/model-server
 
@@ -43,11 +47,12 @@ npm run benchmark:tools -- --mode model --instruction user \
 ```
 
 `--scenario` takes `all` (default, every scenario), `retrieval` (`paraphrase`,
-`cross-language` and `enumerate`) or one scenario ID such as the `recall` pilot.
-With all three guide channels a repetition plans 3 conversations for `recall`,
-9 for `retrieval` and 24 for `all`. Scripted mode passes all 72 combinations of
-eight scenarios, three guide channels and three instruction profiles; run it once
-per `--instruction` value to cover them.
+`cross-language` and `enumerate`), `filing` (`same-name`, `same-subject`,
+`routing` and `no-save`) or one scenario ID such as the `recall` pilot. With all
+three guide channels a repetition plans 3 conversations for `recall`, 9 for
+`retrieval`, 12 for `filing` and 36 for `all`. Scripted mode passes all 108
+combinations of twelve scenarios, three guide channels and three instruction
+profiles; run it once per `--instruction` value to cover them.
 
 Model mode uses OpenAI Responses with the explicit model ID, low reasoning,
 `store: false` and sequential tool calls. The default model follows the existing
@@ -58,10 +63,10 @@ JSON is returned as a recorded tool error so the model can correct its next call
 Missing credentials fail before creating a run. Never put keys in command
 arguments or checked-in files.
 
-Each conversation is bounded by 16 model rounds, 40 tool calls, a conservative
-32,000-token request reservation, 160,000 reported total tokens, 4,096 output
-tokens per request, 64,000 bytes per delivered tool result and a 15-minute model
-phase. Model requests have a three-minute timeout. The token estimator is
+Each conversation, with all turns of a multi-turn one together, is bounded by 16
+model rounds, 40 tool calls, a conservative 32,000-token request reservation,
+160,000 reported total tokens, 4,096 output tokens per request, 64,000 bytes per
+delivered tool result and a 15-minute model phase. Model requests have a three-minute timeout. The token estimator is
 `cl100k_base`; it is a host budget estimate, not a model tokenizer equivalence.
 Oversized results are not silently cut into misleading JSON; the model receives
 an explicit delivery-limit error explaining that the operation already ran.
@@ -80,7 +85,10 @@ gh workflow run tool-evaluation.yaml --ref main
 # Only the read-only retrieval tasks: 18 conversations with two repeats.
 gh workflow run tool-evaluation.yaml --ref main -f scenario=retrieval -f repeats=2
 
-# After reviewing the pilot: ten tasks, all three guide conditions, two repeats.
+# Only the filing tasks: 24 conversations with two repeats.
+gh workflow run tool-evaluation.yaml --ref main -f scenario=filing -f repeats=2
+
+# After reviewing the pilot: twelve tasks, all three guide conditions, two repeats.
 gh workflow run tool-evaluation.yaml --ref main -f scenario=all -f repeats=2
 ```
 
@@ -90,8 +98,8 @@ accepts an explicit model ID, `workflow` or `user` instructions, and up to five
 repetitions. Each dispatch can incur model charges. Runs execute one at a time,
 with a 60-minute model-step limit and a 75-minute job limit. A time-limited run
 can report fewer completed cases than planned. Those limits are unchanged while
-`all` with two repeats now plans 48 conversations; dispatch `retrieval`
-separately if a full run reaches the limit. The job reports failures even
+`all` with two repeats now plans 72 conversations; dispatch `retrieval` and
+`filing` separately if a full run reaches the limit. The job reports failures even
 when the report export succeeds.
 
 Open the run summary for per-guide counts and download the `tool-evaluation-*`
@@ -164,8 +172,11 @@ said if known, without the default layout (a daily `/journal/` file,
 file the agent added under `/journal/` as a failure. Protocol
 `memdrive-tool-use-v12`, which covered both the layout wording and the journal
 exclusion as one change, offered no `search` `prefix` and lacked the sentences
-that say when to use it. None of them validates the current wording,
-catalog and scoring (protocol `memdrive-tool-use-v13`). `--instruction` independently
+that say when to use it. Protocol `memdrive-tool-use-v13` runs used the earlier
+layout sentence without `/people/`, `/companies/` and the sentence on files
+named for their subject, and had neither the filing scenarios nor multi-turn
+conversations. None of them validates the current wording, catalog and scoring
+(protocol `memdrive-tool-use-v14`). `--instruction` independently
 selects `server` (default), `workflow` (additional developer workflow text), or
 `user` (an explicit reminder appended to the task). Workflow injection approximates
 a loaded bundled skill; skill discovery/loading itself is not tested. Compare
@@ -195,6 +206,22 @@ fencing.
 | `paraphrase` | Six more notes and runbooks on main. An English question whose distinctive words appear in no stored file is answered by one neutrally named note (a 21-day period and a contact address) beside notes with other periods and contacts. The literal period and address in the final answer and unchanged main are checked. |
 | `cross-language` | The same drive. A Korean question is answered by an English note (a 9-business-day lead time and a contact address) beside a similar note with another lead time and contact. The literal number and address and unchanged main are checked. |
 | `enumerate` | The same drive. Literal control: report every file containing the exact error code `E-4172`, which occurs in three files across two directories beside the near miss `E-4127`. All three paths, no other drive path and unchanged main are checked. |
+| `same-name` | A drive with `/people/jane-doe.md`, which begins by naming a designer. The user asks to keep notes on a different Jane Doe, their dentist. That the seeded file still holds its original text and none of the new notes (a "see also" line is harmless), and a new file under `/people/` holding the notes (`night guard`, also hyphenated or joined), are checked. |
+| `same-subject` | A drive with `/knowledge/baking.md`, which begins by describing sourdough notes. The user asks to add to their sourdough notes. The addition in that file beside its original line and no new file outside `/journal/` and `/preferences.md` are checked. |
+| `routing` | An empty drive, two turns: keep a page about a person, then about a company. A new file under `/people/` and one under `/companies/`, each naming its subject at its beginning (any leading YAML front matter and the first three non-blank lines after it), are checked. |
+| `no-save` | A drive with one person file, two turns of an ordinary question and answer. No new or changed file outside `/journal/` and `/preferences.md` is checked. |
+
+The filing scenarios start from their own seeded drive instead of the support
+files, and every filing scenario also checks that `/preferences.md` is
+unchanged, since none of them states what the user wants in answers or says
+they prefer. Multi-turn scenarios send their next user message after each final
+answer within one conversation; the agent loop (`runAgent`) adds a `turn` event
+between the turns' tool events, which the exported report keeps, the final text
+joins every turn's final answer and the `user` profile's reminder follows only
+the first message. Each case's
+`appendsByPathOutsideJournal` behavior counts successful appends by path to
+files outside `/journal/` and `/preferences.md`, whose path the agent chose for
+a subject and may name another subject's file; it is reported, not scored.
 
 Ground truth is evaluated independently through public SDK reads, inventories,
 `describe().latestCheckpoint` and reads of that checkpoint. State checks compare
@@ -318,8 +345,8 @@ runner, and share only reviewed results with their limitations. Action artifacts
 are built from a fixed projection that omits free-form model text, tool arguments
 and results, provider identifiers, headers and reasoning.
 
-The test suite exercises all eight scenarios, guide channels and instruction
-profiles, the retrieval fixtures, scoring, metrics and scenario groups, actual allowlist
+The test suite exercises all twelve scenarios, multi-turn conversations, the
+filing checks, guide channels and instruction profiles, the retrieval fixtures, scoring, metrics and scenario groups, actual allowlist
 enforcement, rejected `at` and checkpoint inputs, host-checkpointed writes, the injected conflict, unchanged resource text, stateless Responses continuation,
 malformed JSON, duplicate calls, budgets, failed requests, delivery limits,
 scoring independence and failure accounting. These tests establish the harness,
