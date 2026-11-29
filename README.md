@@ -779,11 +779,20 @@ content, and says to record what the user says as entries appended to
 as they are: a differing statement is added as a new entry, without rewriting
 the earlier one or noting which is correct or current, unless the user asks
 to change the saved text. It also says to save a document the user asks the
-agent to write, keep or maintain under `/knowledge/`, one file per subject,
-or under `/projects/<name>/` when it belongs to one piece of work, instead of
-the journal, and to use these default paths unless the user says otherwise or
-the drive already keeps such files elsewhere. The SDK reserves and validates
-none of these paths; they are ordinary files. External-vector descriptions
+agent to write, keep or maintain instead of the journal: under `/people/` when
+it is about a person, `/companies/` when it is about a company,
+`/projects/<name>/` when it belongs to one piece of work, and otherwise under
+`/knowledge/`, one file per subject; to record work the agent does for a
+project in `/projects/<name>/` as what a later conversation needs to continue
+it (what was done, decided and left to do); and to use these default paths
+unless the user says otherwise or the drive already keeps such files elsewhere.
+Each file outside the journal and `/preferences.md` is named for its subject
+and begins with a line saying what it is about. Its path is chosen by the
+agent, so before adding to such a file the agent reads its first lines to
+confirm the subject, creates a file whose name tells the two apart when it is
+another subject, and checks whether the drive already has a file for a subject
+before creating one. The SDK reserves and validates none of these paths; they
+are ordinary files. External-vector descriptions
 instead say to keep the earlier statement and add the new one with when it
 was said.
 
@@ -858,8 +867,9 @@ The guide describes one drive and main only. Its topics hold procedures and
 explanations the tool descriptions leave out: choosing a search mode, what to do
 when results are missing or too many, tree limits, listing pagination, ranged-read
 pages and cursors (`retrieval`); what counts as a duplicate, the default text-mode
-layout (the daily journal, `/knowledge/`, `/projects/<name>/`), what belongs in
-`/preferences.md`, keeping both
+layout (the daily journal, `/people/`, `/companies/`, `/projects/<name>/`,
+`/knowledge/`), what belongs in `/preferences.md`, naming other files for their
+subject and confirming it before adding to them, keeping both
 statements when new information conflicts with what is saved (in text
 mode, the new one as a journal entry with append, without noting
 which is correct or current; the later one is current when it updates

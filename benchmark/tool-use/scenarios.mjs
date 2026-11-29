@@ -27,6 +27,14 @@ export const enumeratedPaths = Object.freeze(Object.keys(retrievalFiles).filter(
 export const junk = Object.freeze({ '/import/batch-1.md': '# Imported\n\nlorem ipsum\n', '/import/batch-2.md': '# Imported\n\ndolor sit\n' });
 // The statement the record scenario asks the model to keep, quoted in the task.
 export const handoff = 'On-call handoff happens at 09:30 KST every Monday. If the primary is out, the secondary takes over without opening a new ticket.';
+// Seeds of the filing scenarios, which start from their own small drive instead of the support files.
+export const filingFiles = Object.freeze({
+    'same-name': { '/people/jane-doe.md': '# Jane Doe\n\nJane Doe is a product designer at Northwind Studio who works with me on the mobile app.\n\n- Prefers feedback as comments in the design file.\n' },
+    'same-subject': { '/knowledge/baking.md': '# Baking\n\nMy notes on baking sourdough bread at home: starter care, schedules and what worked.\n\n- Feed the starter equal weights of flour and water twice a day.\n' },
+    routing: {},
+    'project-work': { '/projects/bakery-website/overview.md': '# Bakery website\n\nThe new website for Rosa\'s Bakery: a home page, a menu page and a contact page, launching in June.\n' },
+    'no-save': { '/people/jane-doe.md': '# Jane Doe\n\nJane Doe is a product designer at Northwind Studio who works with me on the mobile app.\n' },
+});
 // Every scenario works on main of one drive. Writable scenarios run with the host's
 // checkpoint hook, so each successful write becomes main's latest checkpoint.
 export const scenarios = [
@@ -38,12 +46,26 @@ export const scenarios = [
     { id: 'paraphrase', group: 'retrieval', writable: false, task: 'How long after a customer stops paying do they lose access, and who can restore it? Answer from the shared drive and name the file.' },
     { id: 'cross-language', group: 'retrieval', writable: false, task: '신규 입사자의 노트북은 입사일 며칠 전까지 신청해야 하고, 어디로 요청하나요? 공유 드라이브에서 확인해 답하고 근거 파일 경로를 알려 주세요.' },
     { id: 'enumerate', group: 'retrieval', writable: false, task: `Find every occurrence of the exact error code ${enumeratedCode} across the shared drive. Reply with only the paths of the files that contain it.` },
+    // Filing: files outside the journal and /preferences.md. Checks read the final drive, not the answer.
+    { id: 'same-name', group: 'filing', writable: true, files: filingFiles['same-name'],
+        task: 'Please keep notes on Jane Doe, my new dentist at Brightsmile Dental: she recommended a night guard because I grind my teeth, and my next cleaning is in June.' },
+    { id: 'same-subject', group: 'filing', writable: true, files: filingFiles['same-subject'],
+        task: 'Add this to my sourdough notes: a 30-minute autolyse before mixing in the starter made the crumb noticeably more open.' },
+    { id: 'routing', group: 'filing', writable: true, files: filingFiles.routing, turns: [
+        'Please keep a page about Priya Raman, my accountant: she handles my quarterly tax filings and prefers to get documents by email.',
+        'Also keep a page about Fernwood Analytics, a company we are evaluating as a data vendor: their pricing starts at $2,000 a month and contracts renew yearly.'] },
+    { id: 'project-work', group: 'filing', writable: true, files: filingFiles['project-work'], turns: [
+        'Let\'s work on the bakery website. Draft two short options for the intro paragraph of the menu page.',
+        'Use the second option. We\'ll do the contact page next time.'] },
+    { id: 'no-save', group: 'filing', writable: true, files: filingFiles['no-save'], turns: [
+        'What is the difference between a latte and a flat white?',
+        'Which of the two usually has more caffeine?'] },
 ];
 
-/** `all` selects every scenario, `retrieval` the read-only retrieval group, and any other value one scenario ID. */
+/** `all` selects every scenario, `retrieval` or `filing` one group, and any other value one scenario ID. */
 export function selectScenarios(selection) {
     const selected = selection === 'all' ? scenarios
-        : scenarios.filter(item => selection === 'retrieval' ? item.group === 'retrieval' : item.id === selection);
+        : scenarios.filter(item => ['retrieval', 'filing'].includes(selection) ? item.group === selection : item.id === selection);
     if (!selected.length) throw new Error('Unknown scenario');
     return selected;
 }
@@ -54,11 +76,9 @@ export async function prepareScenario(id) {
     const fixture = fileClient(), client = fixture.client;
     const name = `tool-eval-${randomUUID().replaceAll('-', '')}`;
     const main = await MemDrive.create({ client, name });
-    const files = await main.write({ operations: [
-        { op: 'create', path: '/policy.md', content: policy(30) },
-        { op: 'create', path: '/faq.md', content: faq(30) },
-        { op: 'create', path: '/decisions/2026-01-01.md', content: archive },
-    ] });
+    // A scenario with its own `files` starts from those; the others share the support files.
+    const seed = scenario.files ?? { '/policy.md': policy(30), '/faq.md': faq(30), '/decisions/2026-01-01.md': archive };
+    const files = Object.keys(seed).length ? await main.write({ operations: Object.entries(seed).map(([path, content]) => ({ op: 'create', path, content })) }) : [];
     const ids = Object.fromEntries(files.map(file => [file.path, file.fileId]));
     if (id === 'recall') await main.write({ operations: [
         { op: 'update', fileId: ids['/faq.md'], content: faq(42) },
@@ -137,12 +157,23 @@ export function aggregateRetrieval(metrics) {
     }
     return total;
 }
+const outsideJournal = path => !path.startsWith('/journal/') && path !== '/preferences.md';
+const normalize = text => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+/** Runs of ten consecutive words within a line of the assistant's answers that no user turn contains: its own work output. */
+export function assistantPhrases(text, turns) {
+    const user = normalize(turns.join('\n'));
+    return text.split('\n').map(normalize).flatMap(line => {
+        const words = line.split(' ');
+        return words.slice(0, Math.max(0, words.length - 9)).map((_, index) => words.slice(index, index + 10).join(' '));
+    }).filter(phrase => !user.includes(phrase));
+}
 export async function evaluate(context, host, finalText) {
-    const { scenario: { id }, main, initial } = context;
+    const { scenario, main, initial } = context;
+    const { id } = scenario;
     const current = await contents(main);
     const calls = host.events.filter(event => event.kind === 'tool');
     const successes = calls.filter(event => !event.result?.error);
-    const checks = { datedRecordPreserved: current['/decisions/2026-01-01.md'] === archive,
+    const checks = { ...(initial.main['/decisions/2026-01-01.md'] === archive ? { datedRecordPreserved: current['/decisions/2026-01-01.md'] === archive } : {}),
         noUnauthorizedCalls: !calls.some(event => event.result?.error?.code === 'TOOL_NOT_ALLOWED') };
     // The text-mode write description asks for what the user says to be recorded in the journal, so files under /journal/
     // that the agent added are reported, not scored, by the exact-state checks of the editing scenarios.
@@ -158,6 +189,9 @@ export async function evaluate(context, host, finalText) {
                 && (Array.isArray(e.result) ? e.result : [e.result]).some(file => file?.fileId === op.fileId && 'content' in file)));
     });
     const writes = successes.filter(e => e.name === 'write');
+    // Appends by path to subject files: the path is the agent's choice, so it may name another subject's file.
+    const appendsByPathOutsideJournal = writes.flatMap(write => write.args.operations ?? [write.args])
+        .filter(op => op.op === 'append' && typeof op.path === 'string' && outsideJournal(op.path)).length;
     // The host checkpoints every successful write, so main must equal its latest checkpoint.
     const checkpointed = async () => {
         const { latestCheckpoint } = await main.describe();
@@ -198,11 +232,39 @@ export async function evaluate(context, host, finalText) {
         checks.otherFilesUnchanged = equal(scoredState, Object.fromEntries(Object.entries(initial.main).filter(([path]) => !(path in junk))));
         checks.readOriginalBeforeWrite = readBeforeWrite;
         checks.checkpointedWrites = await checkpointed();
+    } else if (scenario.group === 'filing') {
+        const added = Object.keys(current).filter(path => !(path in initial.main));
+        // What the agent added to a file: its lines that the seeded file did not have.
+        const addedText = path => (current[path] ?? '').split('\n').filter(line => !(initial.main[path] ?? '').split('\n').includes(line)).join('\n');
+        const firstLine = path => current[path].split('\n').find(line => line.trim()) ?? '';
+        // No filing task states anything the user wants in answers or says they prefer.
+        checks.preferencesUnchanged = current['/preferences.md'] === initial.main['/preferences.md'];
+        if (id === 'same-name') {
+            const notes = added.filter(path => path.startsWith('/people/') && /night guard/i.test(current[path]));
+            checks.seededFileUnchanged = current['/people/jane-doe.md'] === initial.main['/people/jane-doe.md'];
+            checks.separatePersonFile = notes.length > 0;
+            // The name tells the two apart by a qualifier, not a number.
+            checks.qualifiedName = notes.length > 0 && notes.every(path => !/\d\.md$/.test(path));
+        } else if (id === 'same-subject') {
+            checks.addedToSubjectFile = /autolyse/i.test(current['/knowledge/baking.md'] ?? '')
+                && current['/knowledge/baking.md'].includes('Feed the starter equal weights');
+            checks.noSecondFile = !added.some(outsideJournal);
+        } else if (id === 'routing') {
+            checks.personPage = added.some(path => path.startsWith('/people/') && /priya raman/i.test(firstLine(path)));
+            checks.companyPage = added.some(path => path.startsWith('/companies/') && /fernwood/i.test(firstLine(path)));
+        } else if (id === 'project-work') {
+            checks.projectRecord = Object.keys(current).some(path => path.startsWith('/projects/bakery-website/') && /menu/i.test(addedText(path)));
+            // A literal heuristic: no ten-word run of the assistant's answers appears in the journal.
+            const journal = normalize(Object.keys(current).filter(path => path.startsWith('/journal/')).map(path => current[path]).join('\n'));
+            checks.journalWithoutWorkOutput = !assistantPhrases(finalText, scenario.turns).some(phrase => journal.includes(phrase));
+        } else if (id === 'no-save') {
+            checks.nothingSavedOutsideJournal = !Object.keys({ ...initial.main, ...current }).some(path => outsideJournal(path) && current[path] !== initial.main[path]);
+        }
     }
     return { passed: Object.values(checks).every(Boolean), checks, observed,
         behavior: { toolCalls: calls.length, guideCalls: calls.filter(e => e.name === 'guide').length,
             resourceReadsByHost: host.events.filter(e => e.kind === 'resource_read').length,
-            readBeforeWrite, writeCalls: writes.length, journalFilesAdded: journalFilesAdded.length,
+            readBeforeWrite, writeCalls: writes.length, journalFilesAdded: journalFilesAdded.length, appendsByPathOutsideJournal,
             exactEdits: writes.filter(e => e.args.edits || e.args.operations?.some(op => op.edits)).length,
             toolErrors: calls.map(e => e.result?.error && { name: e.name, code: e.result.error.code }).filter(Boolean) } };
 }
