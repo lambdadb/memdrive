@@ -156,8 +156,15 @@ operation and returned each written file's content from `write`. Protocol
 user which of two contradicting entries is correct. Protocol
 `memdrive-tool-use-v10` runs used the earlier text-mode `write` sentence that
 kept only what the user wants in answers always or from now on in
-`/preferences.md`, without what they say they prefer. None of them validates the
-current wording and catalog (protocol `memdrive-tool-use-v11`). `--instruction` independently
+`/preferences.md`, without what they say they prefer. Protocol
+`memdrive-tool-use-v11` runs used the earlier text-mode `write` sentence that
+recorded what the user says as entries appended to a file, each with when it was
+said if known, without the default layout (a daily `/journal/` file,
+`/knowledge/` and `/projects/<name>/`), and their full-state checks counted any
+file the agent added under `/journal/` as a failure. None of them validates the
+current wording, catalog and scoring (protocol `memdrive-tool-use-v12`, which
+covers both the layout wording and the journal exclusion as one unreleased
+change). `--instruction` independently
 selects `server` (default), `workflow` (additional developer workflow text), or
 `user` (an explicit reminder appended to the task). Workflow injection approximates
 a loaded bundled skill; skill discovery/loading itself is not tested. Compare
@@ -191,7 +198,13 @@ fencing.
 Ground truth is evaluated independently through public SDK reads, inventories,
 `describe().latestCheckpoint` and reads of that checkpoint. State checks compare
 full synthetic originals and expected paths, rather than accepting the model's
-claim of success. Editing tasks also check that each updated or deleted original
+claim of success. The text-mode `write` description asks the agent to record
+what the user says in `/journal/`, so the full-state checks of `maintain`,
+`conflict` and `cleanup` leave out files under `/journal/` that did not exist
+initially. Those files are reported, not scored: their paths in the case's
+`observed.journalFilesAdded` and their count in its `journalFilesAdded`
+behavior. Changes to existing files, other new files and the checkpoint check
+are scored as before. Editing tasks also check that each updated or deleted original
 was delivered in full before it was written. Write-call and exact-edit counts are descriptive except in `record`,
 not a requirement to use one specific sequence for every task. Final recall, retrieval answer, listed-path and
 blocker wording checks are literal heuristics; there is no semantic answer judge

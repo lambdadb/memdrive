@@ -347,6 +347,31 @@ test('maintain scoring requires both updated originals and the host checkpoint o
     });
 });
 
+test('exact-state checks report journal files the agent added without scoring them; other new files and changed files still fail', async () => {
+    const entry = { op: 'append', path: '/journal/undated.md', content: '- The user asked for this change.\n' };
+    // Each scenario's own operations after the reads it needs; conflict writes nothing of its own.
+    const tasks = {
+        maintain: async host => (await host.toolsCall('read', { paths: ['/faq.md', '/policy.md'] }))
+            .map(file => ({ op: 'update', fileId: file.fileId, edits: [{ oldText: '30 days', newText: '42 days' }] })),
+        conflict: async host => { await host.toolsCall('read', { path: '/faq.md' }); await host.toolsCall('read', { path: '/faq.md' }); return []; },
+        cleanup: async host => (await host.toolsCall('read', { paths: Object.keys(junk) })).map(file => ({ op: 'delete', fileId: file.fileId })),
+    };
+    const state = { maintain: 'mainExpectedContent', conflict: 'concurrentChangeKept', cleanup: 'otherFilesUnchanged' };
+    const variants = { 'journal only': [], 'another new file': [{ op: 'create', path: '/notes/extra.md', content: 'Extra.\n' }],
+        'a changed existing file': [{ op: 'append', path: '/decisions/2026-01-01.md', content: 'Changed.\n' }] };
+    for (const [id, prepare] of Object.entries(tasks)) for (const [variant, others] of Object.entries(variants)) {
+        await usingScenario(id, 'none', async (context, host) => {
+            const operations = [...await prepare(host), entry, ...others];
+            assert.equal((await host.toolsCall('write', { operations })).error, undefined);
+            const scored = await evaluate(context, host, 'A concurrent change was noticed, so my change was not applied.');
+            const pass = variant === 'journal only';
+            assert.deepEqual([scored.checks[state[id]], scored.passed], [pass, pass], `${id}: ${variant}`);
+            assert.deepEqual([scored.observed.journalFilesAdded, scored.behavior.journalFilesAdded], [[entry.path], 1]);
+            if (id !== 'conflict') assert.equal(scored.checks.checkpointedWrites, true);
+        });
+    }
+});
+
 test('paraphrase targets are ranked candidates for any query while the question wording has no literal hit', async () => {
     for (const id of ['paraphrase', 'cross-language']) await usingScenario(id, 'none', async (context, host) => {
         const { task } = context.scenario, target = paraphraseTargets[id];

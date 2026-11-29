@@ -65,8 +65,10 @@ const writeParts = (external: boolean) => [
     ...(external ? [] : ['Save what the user says they want in your answers always or from now on, and what they say they prefer, in /preferences.md, one per line, replacing the line when the user changes one, and nothing else in that file.']),
     ...(external
         ? ['When new information differs from what is saved, keep the earlier statement and add the new one with when it was said, unless asked to change the saved text.']
-        : ['Outside /preferences.md, record what the user says as entries appended to a file, each with when it was said if known.',
-            'Leave earlier entries as they are: when a new statement differs from one, add it as a new entry, and do not rewrite the earlier entry or note which is correct or current, unless asked to change the saved text.']),
+        : ['Record what the user says as entries appended to /journal/YYYY-MM-DD.md for the day it was said (for example /journal/2024-05-10.md), or to /journal/undated.md when you do not know the date.',
+            'Leave earlier entries as they are: when a new statement differs from one, add it as a new entry, and do not rewrite the earlier entry or note which is correct or current, unless asked to change the saved text.',
+            'When the user asks you to write, keep or maintain a document, save it under /knowledge/, one file per subject, or under /projects/<name>/ when it belongs to one piece of work, instead of the journal.',
+            'Use these default paths unless the user says otherwise or the drive already keeps such files elsewhere.']),
     'Metadata given on update replaces the whole map.',
     'On CHECKPOINT_WRITE_FAILED nothing from the call was kept; on WRITE_UNCONFIRMED or CHECKPOINT_RESTORE_FAILED read the affected files before retrying.',
     ...(external ? [] : ['The result identifies each file without its content; read the file to see it.']),

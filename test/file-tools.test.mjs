@@ -111,28 +111,34 @@ test('in text mode write keeps standing instructions and stated preferences in /
     assert(!external.find(tool => tool.name === 'write').description.includes(save), 'the write sentence is text-mode only');
 });
 
-test('in text mode write records what the user says as appended entries, offers append and returns files without content; external mode keeps the earlier sentences', () => {
+test('in text mode write records what the user says in the day\'s journal file, keeps documents under /knowledge/ or /projects/, offers append and returns files without content; external mode keeps the earlier sentences', () => {
     const keep = 'When new information differs from what is saved, keep the earlier statement and add the new one with when it was said, unless asked to change the saved text.';
     const create = 'Create by path; update, move or delete by fileId after reading the original.';
     const append = 'Append adds content at the end of a file by path or fileId without reading it, and creates the file when the path has none.';
-    const entries = 'Outside /preferences.md, record what the user says as entries appended to a file, each with when it was said if known. '
+    const entries = 'Record what the user says as entries appended to /journal/YYYY-MM-DD.md for the day it was said '
+        + '(for example /journal/2024-05-10.md), or to /journal/undated.md when you do not know the date. '
         + 'Leave earlier entries as they are: when a new statement differs from one, add it as a new entry, and do not rewrite the earlier entry '
-        + 'or note which is correct or current, unless asked to change the saved text.';
+        + 'or note which is correct or current, unless asked to change the saved text. '
+        + 'When the user asks you to write, keep or maintain a document, save it under /knowledge/, one file per subject, '
+        + 'or under /projects/<name>/ when it belongs to one piece of work, instead of the journal. '
+        + 'Use these default paths unless the user says otherwise or the drive already keeps such files elsewhere.';
     const result = 'The result identifies each file without its content; read the file to see it.';
     const [managed] = getFileToolDefinitions({ embeddingMode: 'managed', tools: ['write'] });
     const [external] = getFileToolDefinitions({ embeddingMode: 'external', tools: ['write'] });
-    // The append sentence follows the create sentence; the entry sentences follow the /preferences.md sentence and precede the metadata rule.
+    // The append sentence follows the create sentence; the journal, entry and layout sentences follow the /preferences.md sentence
+    // and precede the metadata rule.
     assert(managed.description.includes(`with 1–100 operations. ${create} ${append} Prefer exact oldText/newText edits`));
-    assert.equal(managed.description.split(entries).length, 2, 'the entry sentences appear once, together and in order');
+    assert.equal(managed.description.split(entries).length, 2, 'the entry and layout sentences appear once, together and in order');
     assert(managed.description.includes(`and nothing else in that file. ${entries} Metadata given on update replaces the whole map.`));
     assert(managed.description.endsWith(`read the affected files before retrying. ${result}`), 'the result sentence comes last');
     assert(!managed.description.includes(keep), 'text mode no longer has the earlier sentence');
+    assert.doesNotMatch(managed.description, /Outside \/preferences\.md|appended to a file|if known/, 'text mode no longer has the unplaced entry sentence');
     assert(external.description.includes(`with 1–100 operations. ${create} ${keep} Metadata given on update replaces the whole map.`));
     assert(external.description.endsWith('read the affected files before retrying.'));
     // The new wording appears only in the text-mode write description and the editing topic.
-    const wording = /end of a file|append|new entry|earlier entr|correct or current|if known|Outside \/preferences|without its content/i;
+    const wording = /end of a file|append|new entry|earlier entr|correct or current|if known|Outside \/preferences|without its content|journal|\/knowledge\/|\/projects\/|default paths/i;
     assert.doesNotMatch(external.description, wording, 'external drives store no text');
-    assert.doesNotMatch(fileToolInstructions, /\bentr(?:y|ies)\b|preferences\.md|append/);
+    assert.doesNotMatch(fileToolInstructions, /\bentr(?:y|ies)\b|preferences\.md|append|journal|knowledge|projects/);
     for (const embeddingMode of ['managed', 'external'])
         for (const tool of getFileToolDefinitions({ embeddingMode, tools: embeddingMode === 'managed'
             ? ['guide', 'read', 'tree', 'list', 'search', 'findText'] : ['guide', 'read', 'tree', 'list', 'search'] }))
@@ -140,7 +146,16 @@ test('in text mode write records what the user says as appended entries, offers 
     assert.doesNotMatch(fileToolGuideTopics.retrieval.content, wording);
     assert.doesNotMatch(fileToolGuide.content, wording);
     const editing = fileToolGuideTopics.editing.content;
-    assert.match(editing, /it records what was said then\. In text mode, add the new statement as an entry at the end of a file with append and leave earlier entries as they are, without noting which is correct or current\. When the later statement updates/);
+    assert.match(editing, /it records what was said then\. In text mode, add the new statement to the journal as an entry with append and leave earlier entries as they are, without noting which is correct or current\. When the later statement updates/);
+    // The editing topic describes the same default layout in one paragraph, just before the /preferences.md paragraph.
+    const layout = editing.split('\n\n').find(paragraph => paragraph.startsWith('In text mode, the default layout'));
+    assert(layout && editing.includes(`${layout}\n\nIn text mode, /preferences.md holds only`));
+    for (const substance of [/keeps what the user says in a journal, one file per day: entries appended to \/journal\/YYYY-MM-DD\.md for the day it was said, or to \/journal\/undated\.md when you do not know the date\./,
+        /A document the user asks you to write, keep or maintain goes under \/knowledge\/, one file per subject, or under \/projects\/<name>\/ when it belongs to one piece of work, and not into the journal\./,
+        /\/preferences\.md holds the user's standing instructions and preferences/,
+        /These paths are defaults: follow the user when they say otherwise and the drive when it already keeps such files elsewhere\./,
+        /They are ordinary files like any other\.$/])
+        assert.match(layout, substance);
 });
 
 test('in text mode search asks the user which of two contradicting entries is correct, just before the data rule; no other text has the sentence', () => {
