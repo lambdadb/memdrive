@@ -8,14 +8,14 @@ import { performance } from 'node:perf_hooks';
 import { get_encoding } from 'tiktoken';
 import { createFileTools, fileToolError, getFileToolDefinitions } from '@functional-systems/memdrive';
 
-// v4: text-mode `write` offers `append` and its results carry no file content.
-// v3 offered the seven main-only tools, with `tree` and a path-ordered, consistent
+// v5: `search` offers a path `prefix`. v4: text-mode `write` offers `append` and
+// its results carry no file content. v3 offered the seven main-only tools, with `tree` and a path-ordered, consistent
 // `list`, and returned each written file's content; v2 offered six tools without
 // `tree` and an unordered, eventual `list`; v1 used 16 tools with an `at` view
 // selector and published forks with merge. Their runs are not comparable.
-export const protocol = 'memdrive-beam-session-replay-v4';
-/** Replay protocols whose retained stores the question stage reads: v3 stores have the same layout. */
-export const readableProtocols = Object.freeze(['memdrive-beam-session-replay-v3', protocol]);
+export const protocol = 'memdrive-beam-session-replay-v5';
+/** Replay protocols whose retained stores the question stage reads: v3 and v4 stores have the same layout. */
+export const readableProtocols = Object.freeze(['memdrive-beam-session-replay-v3', 'memdrive-beam-session-replay-v4', protocol]);
 /** The SDK's whole agent catalog, in its documented order. `--guide off` leaves out `guide`. */
 export const toolNames = Object.freeze(['guide', 'read', 'tree', 'list', 'search', 'findText', 'write']);
 export const guideSettings = Object.freeze(['on', 'off']);

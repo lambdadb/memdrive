@@ -15,14 +15,15 @@ import { toolUse, toolUseTotals } from './replay-metrics.mjs';
 import { fingerprint, groupSessions, hash } from './replay-sessions.mjs';
 import { assertOwner, lambdadbConnection, ledgerFile, observeStore, readLedger } from './replay-store.mjs';
 
-// v5: the text-mode search description says to tell the user both of two entries that contradict
+// v6: `search` offers a path `prefix` and its description says when to use it; v5: the text-mode
+// search description says to tell the user both of two entries that contradict
 // each other and ask which is correct; v4 also judges amended rubric items (`--amendments`); v3
 // asked with the SDK's read-only main tools including `tree`; v2 had no `tree` and an unordered,
 // eventual `list`; v1 offered 9 tools with an `at` view selector.
-export const questionsProtocol = 'memdrive-beam-replay-questions-v5';
+export const questionsProtocol = 'memdrive-beam-replay-questions-v6';
 // Rejudging reads only stored answers and original judgments, whose format every version shares.
 const judgeableProtocols = ['memdrive-beam-replay-questions-v1', 'memdrive-beam-replay-questions-v2', 'memdrive-beam-replay-questions-v3',
-    'memdrive-beam-replay-questions-v4', questionsProtocol];
+    'memdrive-beam-replay-questions-v4', 'memdrive-beam-replay-questions-v5', questionsProtocol];
 // v2 adds amended judgments.
 export const rejudgeProtocol = 'memdrive-beam-replay-rejudge-v2';
 /** The read-only catalog; `--guide off` leaves out `guide`. */
@@ -293,7 +294,7 @@ export async function runQuestions({ run, manifest: manifestFile, output, scope 
     const runManifest = JSON.parse(runManifestBytes);
     assert(typeof runManifest.protocol === 'string' && runManifest.protocol.startsWith('memdrive-beam-session-replay-'), 'Use a BEAM session replay run');
     assert(readableProtocols.includes(runManifest.protocol), `The run used ${runManifest.protocol}; the question stage reads only `
-        + `${readableProtocols.join(' and ')} runs, whose store layout it knows`);
+        + `${readableProtocols.slice(0, -1).join(', ')} and ${readableProtocols.at(-1)} runs, whose store layout it knows`);
     assert(runManifest.backend === 'lambdadb' && runManifest.store?.ledger === ledgerFile, 'Use a LambdaDB replay run; a fixture run keeps no store');
     const runSummary = await readJSON(path.join(runDirectory, 'summary.json'));
     assert(runSummary.protocol === runManifest.protocol && runSummary.cleanup === 'retained' && runSummary.store?.name === runManifest.store.name,

@@ -407,6 +407,11 @@ export type FileFilter =
 interface SearchOptions extends FileAtRequest {
     limit?: number | undefined;
     filter?: FileFilter | undefined;
+    /**
+     * Search only files whose path starts with this case-sensitive absolute path
+     * prefix, validated like `list`'s prefix. Omitted or `/` searches the whole view.
+     */
+    prefix?: string | undefined;
 }
 
 export interface SearchExternalFilesRequest extends SearchOptions {

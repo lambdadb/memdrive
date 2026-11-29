@@ -421,8 +421,10 @@ tool name, and `perTurn`, the model request time and tool-call time of each
 turn, in milliseconds. Wall time per turn is not recorded. Fixture timings
 show only local overhead.
 
-This is protocol `memdrive-beam-session-replay-v4`: text-mode `write` offers
-`append` and its results identify files without their content. Runs of
+This is protocol `memdrive-beam-session-replay-v5`: `search` offers a path
+`prefix`. Runs of `memdrive-beam-session-replay-v4` had no search `prefix` and
+are otherwise the same; their stores have the same layout. Since v4, text-mode
+`write` offers `append` and its results identify files without their content. Runs of
 `memdrive-beam-session-replay-v3` offered no `append` and returned each written
 file's content to the model, so their token and operation metrics are not
 comparable with v4; their stores have the same layout. Runs of
@@ -467,9 +469,9 @@ node benchmark/beam/replay.mjs --questions --run artifacts/beam-replay/live-1 \
   --output artifacts/beam-replay/live-1-questions --env-file /path/to/evaluation.env
 ```
 
-The run must use replay protocol `memdrive-beam-session-replay-v4` or `-v3`
-(whose stores have the same layout; the stage offers only read tools, which did
-not change) and `--backend lambdadb`, have
+The run must use replay protocol `memdrive-beam-session-replay-v5`, `-v4` or `-v3`
+(whose stores have the same layout; the stage offers its own current read
+tools whatever the run offered) and `--backend lambdadb`, have
 finished (`summary.json` reports `cleanup: "retained"`) and still hold its
 store (`store.json` status `ready`). A run of an older protocol is rejected
 with its protocol named, and a fixture run because its store is gone. The run does not record
@@ -569,7 +571,9 @@ unjudged (failed or with a failed judge request). Compare classes separately.
 Injected test transports report `measured: false`. With `--amendments on`
 (default) the stage also judges amended rubric items and reports
 `amendedScores` beside `scores`; see [amendments](#amendments). The stage
-protocol is `memdrive-beam-replay-questions-v5`. `-v4` was the same stage
+protocol is `memdrive-beam-replay-questions-v6`. `-v5` was the same stage
+without the `search` `prefix` and the description sentences that say when to
+use it. `-v4` was the v5 stage
 with the earlier text-mode `search` description, which lacked the sentence that
 asks the user which of two contradicting entries is correct, and `-v3` was the
 v4 stage without amendments. Before v5 the stage protocol did not track the
@@ -588,7 +592,7 @@ judges the answers a question stage already
 stored, without asking anything and without a store. It needs only
 `LLM_API_KEY`. It reads only stored answers and original judgments, so it also
 accepts the output of the earlier question protocols
-(`memdrive-beam-replay-questions-v1` to `-v4`), whose files have the same
+(`memdrive-beam-replay-questions-v1` to `-v5`), whose files have the same
 format. Its manifest records the protocol of the stage output it read
 (`answers.protocol`; manifests written before that field have none), since
 rejudge outputs of v4 and v5 stages are otherwise alike. Its own protocol is
