@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileToolInstructions, getFileToolDefinitions } from '@functional-systems/memdrive';
-import { limits, openAI, toolNames } from '../benchmark/beam/replay-agent.mjs';
+import { limits, openAI, runSession, toolDefinitions, toolNames } from '../benchmark/beam/replay-agent.mjs';
 import { delay } from '../benchmark/openai.mjs';
 import { conversationMetrics, sessionMetrics, toolUse, toolUseTotals } from '../benchmark/beam/replay-metrics.mjs';
 import { describeFailure, runReplay } from '../benchmark/beam/replay.mjs';
@@ -565,11 +565,21 @@ test('a replay records each request\'s retries in its receipt, metrics and summa
     const cut = await run('incomplete', incomplete);
     assert.deepEqual([cut.results[0].error.code, incomplete.seen.length, (await outcome('incomplete')).retries], ['MODEL_RESPONSE_INCOMPLETE', 1, []]);
 
-    // The session deadline ends the wait before the first retry: a timeout, not another request.
+    // The session's signal aborting during the wait before the first retry is a session timeout, not another
+    // request, and the request keeps its outcome receipt. The signal is aborted after the rejection rather than
+    // by a short deadline, which a slow runner can reach while the session is still preparing its first request.
+    const controller = new AbortController(), written = [];
     let attempts = 0;
-    const deadline = await run('deadline', { ask: openAI({ key: 'synthetic-key', fetcher: async () => { attempts++; return new Response('', { status: 503 }); } }) },
-        { budget: { ...limits, sessionSeconds: 0.05 } });
-    assert.deepEqual([deadline.results[0].error.code, attempts, (await outcome('deadline')).retries], ['SESSION_TIMEOUT', 1, [503]]);
+    const ask = openAI({ key: 'synthetic-key', fetcher: async () => {
+        attempts++;
+        setTimeout(() => controller.abort(new Error('session deadline')), 20);
+        return new Response('', { status: 503 });
+    } });
+    const state = { input: [], requests: [], events: [], userTurns: 0 };
+    await assert.rejects(runSession({ session: { index: 0, turns: [{ content: 'hello' }] }, ask, model: 'gpt-6.1-sol', definitions: toolDefinitions(),
+        signal: controller.signal, state, hooks: { receipt: receipt => { written.push(structuredClone(receipt)); } } }), { code: 'SESSION_TIMEOUT' });
+    assert.deepEqual([attempts, written.map(receipt => [receipt.status, receipt.retries, receipt.error])],
+        [1, [['pending', undefined, undefined], ['failed_or_uncertain', [503], { code: 'REQUEST_FAILED' }]]]);
 });
 
 // A synthetic LambdaDB connection backed by the in-memory fixture; no network.
