@@ -66,6 +66,27 @@ test('external file reads and vector searches return references from the selecte
     ]);
 });
 
+test('external vector search scopes file records by prefix inside the knn filter, with k equal to the limit', async () => {
+    const { client, calls } = fileClient();
+    const main = await MemDrive.create({ client, name, embedding });
+    for (const path of ['/notes/a', '/notes/b', '/notesx/c', '/other/d']) await main.write({ op: 'create', path, content: vector() });
+    const kind = { queryString: { query: '"file"', defaultField: 'kind' }, occur: 'filter' };
+    for (const [prefix, clause, paths] of [
+        ['/notes/', { queryString: { query: '"/notes/"', defaultField: 'ancestorPaths' }, occur: 'filter' }, ['/notes/a', '/notes/b']],
+        ['/notes', { queryString: { query: String.raw`/\/notes.*/`, defaultField: 'path' }, occur: 'filter' }, ['/notes/a', '/notes/b', '/notesx/c']],
+    ]) {
+        const { hits } = await main.search({ query: vector(), prefix, limit: 3 });
+        assert.deepEqual(hits.map(hit => hit.path).sort(), paths);
+        const { knn } = calls.at(-1).request.query;
+        assert.deepEqual([knn.k, knn.filter], [3, { bool: [kind, clause] }]);
+    }
+    assert.equal((await main.search({ query: vector(), prefix: '/' })).hits.length, 4);
+    assert.deepEqual(calls.at(-1).request.query.knn.filter, { queryString: kind.queryString });
+    const before = calls.length;
+    for (const prefix of [1, 'notes', '/a\\b']) await assert.rejects(main.search({ query: vector(), prefix }), { code: 'INVALID_INPUT' });
+    assert.equal(calls.length, before);
+});
+
 test('external inputs and incompatible modes fail before dispatch', async () => {
     const { client, calls, collections } = fileClient();
     for (const options of [

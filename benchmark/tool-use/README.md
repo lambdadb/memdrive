@@ -170,11 +170,13 @@ recorded what the user says as entries appended to a file, each with when it was
 said if known, without the default layout (a daily `/journal/` file,
 `/knowledge/` and `/projects/<name>/`), and their full-state checks counted any
 file the agent added under `/journal/` as a failure. Protocol
-`memdrive-tool-use-v12` runs used the earlier layout sentence without `/people/`,
-`/companies/`, project work records and the sentences on files named for their
-subject, and had neither the filing scenarios nor multi-turn conversations. None
-of them validates the current wording, catalog and scoring (protocol
-`memdrive-tool-use-v13`). `--instruction` independently
+`memdrive-tool-use-v12`, which covered both the layout wording and the journal
+exclusion as one change, offered no `search` `prefix` and lacked the sentences
+that say when to use it. Protocol `memdrive-tool-use-v13` runs used the earlier
+layout sentence without `/people/`, `/companies/` and the sentence on files
+named for their subject, and had neither the filing scenarios nor multi-turn
+conversations. None of them validates the current wording, catalog and scoring
+(protocol `memdrive-tool-use-v14`). `--instruction` independently
 selects `server` (default), `workflow` (additional developer workflow text), or
 `user` (an explicit reminder appended to the task). Workflow injection approximates
 a loaded bundled skill; skill discovery/loading itself is not tested. Compare
@@ -268,11 +270,12 @@ rewarded. No model result for these scenarios is recorded in this repository; a
 run's report is a short-lived Actions artifact.
 
 **The fixture's ranked `search` does not rank.** It returns the chunks of the
-selected view whatever the query and mode are. For these three scenarios the
+selected view under the requested `prefix`, if any, whatever the query and mode are. For these three scenarios the
 harness returns them in path order, so every conversation receives the same nine
 candidates: the default limit of 10 returns all of them, with the paraphrase
 target third and the cross-language target fifth, and a smaller `limit` can
-exclude a target. Any `search` call therefore surfaces the answer among
+exclude a target. Any `search` call with the default limit and without a
+`prefix` that excludes the target therefore surfaces the answer among
 distractors. These scenarios measure **tool selection and persistence, not
 retrieval relevance**, and their pass rates cannot rank search modes.
 

@@ -92,6 +92,12 @@ await reopened.search({ at: work, query: 'checkpoint conflict', mode: 'hybrid', 
 
 An optional `embeddingQuery` supplies separate embedding and enabled reranking input, while hybrid preserves `query` for keyword matching. In keyword mode it requires reranking and is used only for that scoring, without query embedding. Omitting it uses `query` for every active stage. External-vector stores keep their vector-only search contract and reject `mode`, `embeddingQuery` and `rerank`.
 
+Pass `prefix` to search only files whose path starts with it, in both embedding modes. It is a case-sensitive absolute path prefix, validated like `list`'s `prefix`; an invalid one fails with `INVALID_INPUT`. Omitting it, or passing `/`, searches the whole view. LambdaDB applies it in the database before ranking, inside the vector `k` and the lexical arm alike, so results are the view's top results among the files under the prefix, never unscoped hits filtered afterwards. A folder prefix ending in `/` matches the folder's indexed ancestor path exactly; any other prefix, such as `/notes/2026-`, matches with an anchored regular expression on the path in which every ASCII character other than letters and digits is escaped.
+
+```ts
+await reopened.search({ query: 'checkpoint conflict', mode: 'hybrid', prefix: '/projects/memdrive/' });
+```
+
 Earlier SDK versions defaulted to hybrid retrieval with reranking. Pass `mode: 'hybrid', rerank: true` to request that behavior explicitly. The LongMemEval and BEAM benchmarks explicitly select hybrid and retain their configured reranking policy; their historical scores do not measure the new defaults.
 
 
@@ -289,7 +295,7 @@ Checkpoint scans return `consistency: 'snapshot'` and read the same tag on every
 
 ## Filter search by metadata
 
-Pass `filter` to either text or external-vector search. The filter limits retrieval candidates before ranking. Text search applies it to chunks in both lexical and vector retrieval. Vector search applies it to file records.
+Pass `filter` to either text or external-vector search. The filter limits retrieval candidates before ranking. Text search applies it to chunks in both lexical and vector retrieval. Vector search applies it to file records. A `prefix` combines with it in the same way.
 
 ```ts
 const { hits: planningHits } = await reopened.search({
@@ -814,6 +820,10 @@ The default layout has consequences for hosts:
 - The layout assumes one user per drive: journal entries do not say who spoke,
   and `/preferences.md` is shared by everyone who writes to the drive.
 
+In both modes, `search` offers `prefix` and says that it limits the search to
+paths starting with it, that the default is the whole drive, to use it only
+when the agent is certain where the information is, and to search again
+without it before saying something is not recorded.
 In text mode, `search` says that when two entries contradict each other
 about the same fact, the agent tells the user both, with when each was
 said, and asks which is correct.
@@ -865,7 +875,7 @@ use the guide tool.
 
 The guide describes one drive and main only. Its topics hold procedures and
 explanations the tool descriptions leave out: choosing a search mode, what to do
-when results are missing or too many, tree limits, listing pagination, ranged-read
+when results are missing or too many (including when to drop a search prefix), tree limits, listing pagination, ranged-read
 pages and cursors (`retrieval`); what counts as a duplicate, the default text-mode
 layout (the daily journal, `/people/`, `/companies/`, `/projects/<name>/`,
 `/knowledge/`), what belongs in `/preferences.md`, naming other files for their

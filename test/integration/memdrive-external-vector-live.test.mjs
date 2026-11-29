@@ -101,8 +101,9 @@ test('live external vectors preserve private application text, checkpoints and r
             return [doc.fileId, doc.embedding];
         }));
     }
-    async function nearest(view, expected, { probe = query, limit = expected.length, filter } = {}) {
-        const { hits, reranked } = await view.drive.search({ at: view.at, query: probe, limit, ...(filter ? { filter } : {}) }, options());
+    async function nearest(view, expected, { probe = query, limit = expected.length, filter, prefix } = {}) {
+        const { hits, reranked } = await view.drive.search({ at: view.at, query: probe, limit, ...(filter ? { filter } : {}),
+            ...(prefix === undefined ? {} : { prefix }) }, options());
         assert.equal(reranked, false);
         assert.deepEqual(hits.map(hit => hit.fileId), expected);
         for (const hit of hits) {
@@ -179,6 +180,25 @@ test('live external vectors preserve private application text, checkpoints and r
         assert.equal(await main.read({ fileId: a.fileId }, options()), null);
         assert.deepEqual((await records(branch('main'), [mainFile.fileId])).get(mainFile.fileId).map(Math.fround), laterVector);
         await nearest(await open(), [mainFile.fileId], { probe: laterVector, limit: 1 });
+
+        phase = 'Scope vector search by path prefix';
+        // Four files outside the prefix are nearer the query than every file under it, so a
+        // limit of 2 finds the prefixed files only if the knn filter applies before top-k.
+        const scoped = await main.write({ operations: [
+            ...[1, 2, 3, 4].map(index => ({ op: 'create', path: `/scope/near-${index}`, content: vector(1, 0.01 * index) })),
+            ...[1, 2].map(index => ({ op: 'create', path: `/scope-target/far-${index}`, content: vector(0.2, 1, 0.05 * index) })),
+            { op: 'create', path: '/scope-targetx', content: vector(0.1, 1, 0.3) },
+            { op: 'create', path: '/Scope-target/upper', content: vector(0.3, 1) },
+        ] }, options());
+        const scopedId = Object.fromEntries(scoped.map(file => [file.path, file.fileId]));
+        const mainView = await open();
+        const [nearOne, nearTwo] = ['/scope/near-1', '/scope/near-2'].map(path => scopedId[path]);
+        await nearest(mainView, [nearOne, nearTwo]);
+        await nearest(mainView, ['/scope-target/far-1', '/scope-target/far-2'].map(path => scopedId[path]), { prefix: '/scope-target/' });
+        await nearest(mainView, ['/scope-target/far-1', '/scope-target/far-2'].map(path => scopedId[path]), { prefix: '/scope-t' });
+        await nearest(mainView, [scopedId['/Scope-target/upper']], { prefix: '/Scope-t', limit: 2 });
+        await nearest(mainView, [], { prefix: '/' + '*'.repeat(4095), limit: 2 });
+        t.diagnostic('The knn prefix filter applied before top-k, to folder and partial prefixes, case-sensitively.');
 
         phase = 'Checkpoint the fork and change it afterwards';
         const checkpointAt = (await main.checkpoint({ at: work.at, name: 'initial-vector-view' }, options())).at;

@@ -311,6 +311,25 @@ test('live file store writes main and forks, searches, lists, checkpoints and ro
         assert.deepEqual((await main.findText({ query: 'zephyrine' }, options())).hits.map(hit => [hit.fileId, hit.range.startLine]), [[log.fileId, 2]]);
         t.diagnostic('Appends by path created a file, extended it and were found by search and findText.');
 
+        // A search prefix is a case-sensitive path prefix applied by LambdaDB in every mode: the
+        // ancestor term for a folder, an escaped anchored regular expression otherwise.
+        const scoped = ['/scope/notes/a.md', '/scope/notes/b.md', '/scope/notesx.md', '/scope/Notes/c.md', '/scope/q"x y/회의.md'];
+        await main.write({ operations: scoped.map((path, index) => ({ op: 'create', path, content: `Quillwort marsh survey ${index}.` })) }, options());
+        for (const mode of ['semantic', 'keyword', 'hybrid']) {
+            for (const [prefix, expected] of [
+                ['/scope/notes/', ['/scope/notes/a.md', '/scope/notes/b.md']],
+                ['/scope/notes', ['/scope/notes/a.md', '/scope/notes/b.md', '/scope/notesx.md']],
+                ['/scope/Notes', ['/scope/Notes/c.md']],
+                ['/scope/q"x y/회', ['/scope/q"x y/회의.md']],
+                // 4096 UTF-8 bytes, every character escaped.
+                ['/' + '*'.repeat(4095), []],
+            ]) {
+                const { hits } = await main.search({ query: 'quillwort marsh survey', mode, prefix, rerank: false, limit: 20 }, options());
+                assert.deepEqual([...new Set(hits.map(hit => hit.path))].sort(), expected, `${mode} ${prefix.slice(0, 20)}`);
+            }
+        }
+        t.diagnostic('Search prefixes scoped all three modes to folders and partial paths, case-sensitively, with escaping.');
+
         await MemDrive.destroy({ client, name }, options());
         await assert.rejects(main.read({ path: '/main.txt' }, options()), { code: 'STORE_NOT_FOUND', status: 404 });
         await assert.rejects(client.collection(name).get(options()), error => statusOf(error) === 404);

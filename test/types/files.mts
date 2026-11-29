@@ -132,6 +132,9 @@ export async function fileConsumer(client: LambdaDBClient, options: OpenFileStor
     }
     // @ts-expect-error Search modes are explicit; there is no automatic routing mode.
     await reopened.search({ query: 'checkpoint', mode: 'auto' });
+    await reopened.search({ at, query: 'checkpoint', mode: 'hybrid', prefix: '/notes/' });
+    // @ts-expect-error A search prefix is a path string.
+    await reopened.search({ query: 'checkpoint', prefix: ['/notes/'] });
     const exact: FindTextResult = await reopened.findText({ at, query: 'Task context', prefix: '/notes/', filter: topicFilter });
     exact.hits[0]?.context.range.start;
     const hit = exact.hits[0];
@@ -212,6 +215,7 @@ export async function externalFileConsumer(client: LambdaDBClient, options: Open
     const saved = await reopened.checkpoint({ at, name: 'saved' });
     await reopened.rollback({ at, to: saved.at });
     await drive.search({ at: saved.at, query: vector });
+    await drive.search({ at: saved.at, query: vector, prefix: '/notes/plan' });
     const modelIdentity: string = (await drive.describe()).embedding.identity;
 
     const mixed = await open(options);

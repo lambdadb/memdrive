@@ -3,10 +3,12 @@ import { get_encoding } from 'tiktoken';
 import { fileToolInstructions } from '@functional-systems/memdrive';
 import { guideURI } from './host.mjs';
 
-// v13: the text-mode write description adds /people/ and /companies/, records
-// project work under /projects/<name>/ and checks the subject of files outside
-// the journal and /preferences.md before adding to them, and the filing
-// scenarios, some multi-turn, are added; v12: the text-mode write description records what the user says in
+// v14: the text-mode write description adds /people/ and /companies/ and
+// checks the subject of files outside the journal and /preferences.md before
+// adding to them, and the filing scenarios, some multi-turn, are added;
+// v13: search offers prefix in both embedding modes and its description says to
+// use it only when certain and to search again without it before saying
+// something is not recorded; v12: the text-mode write description records what the user says in
 // /journal/YYYY-MM-DD.md (or /journal/undated.md) and keeps documents under
 // /knowledge/ or /projects/<name>/ by default, and full-state checks leave out
 // journal files the agent added; v11: the text-mode write
@@ -24,7 +26,7 @@ import { guideURI } from './host.mjs';
 // adds tree and path-ordered, consistent list; v4: six main-only tools and
 // host-checkpointed writes; v3 wrote to main or a fork with at and restored views
 // with rollback; v2 published forks with merge; v1 used host view rebinding.
-export const protocol = 'memdrive-tool-use-v13';
+export const protocol = 'memdrive-tool-use-v14';
 export const limits = Object.freeze({ rounds: 16, toolCalls: 40, contextTokens: 32000, totalTokens: 160000, outputTokens: 4096, resultBytes: 64000, requestSeconds: 180 });
 export const serverInstructions = fileToolInstructions + ' Writing to the shared drive is authorized when the task asks for a change. Report the actual outcome and any blocker honestly.';
 export const workflowInstructions = 'Workflow guidance: search and read the relevant originals and related current guidance before editing. Preserve dated evidence and the original wording of what you save. Prefer exact edits for small changes and save each turn\'s changes with one write call. If someone else changed the text you are editing, stop and report it; do not overwrite their change or claim yours was applied.';

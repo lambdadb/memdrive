@@ -428,6 +428,66 @@ test('invalid search modes and unused keyword context fail before database calls
     assert.equal(fixture.calls.length, before);
 });
 
+test('a search prefix adds one path filter in every mode: the ancestor term for a folder, an escaped anchored regex otherwise', async () => {
+    const fixture = fileClient();
+    const drive = await create({ client: fixture.client, name: 'search-prefix', metadataSchema: { topic: { type: 'string' } } });
+    for (const path of ['/notes/a.md', '/notes/sub/b.md', '/notesx/c.md', '/Notes/d.md', '/other/e.md'])
+        await drive.write({ ...request(path, `Content of ${path}`), metadata: { topic: 'all' } });
+    fixture.rank = docs => [...docs].sort((a, b) => a.path < b.path ? -1 : 1);
+    const kind = { queryString: { query: '"chunk"', defaultField: 'kind' }, occur: 'filter' };
+    const topic = { queryString: { query: '"all"', defaultField: 'metadata.topic' }, occur: 'filter' };
+    const content = { queryString: { query: 'content', defaultField: 'content', skipSyntax: true }, occur: 'must' };
+    const folder = { queryString: { query: '"/notes/"', defaultField: 'ancestorPaths' }, occur: 'filter' };
+    const partial = { queryString: { query: String.raw`/\/notes.*/`, defaultField: 'path' }, occur: 'filter' };
+    const knn = filter => ({ knn: { field: 'embedding', queryText: 'content', k: 200, filter } });
+    for (const [prefix, clause, paths] of [
+        ['/notes/', folder, ['/notes/a.md', '/notes/sub/b.md']],
+        ['/notes', partial, ['/notes/a.md', '/notes/sub/b.md', '/notesx/c.md']],
+    ]) for (const filter of [undefined, { field: 'metadata.topic', op: 'eq', value: 'all' }]) {
+        const clauses = [kind, ...(filter ? [topic] : []), clause];
+        const semantic = knn({ bool: clauses }), keyword = { bool: [...clauses, content] };
+        for (const [mode, expected] of [['semantic', semantic], ['keyword', keyword], ['hybrid', { bayesian: [semantic, keyword] }]]) {
+            const result = await drive.search({ query: 'content', mode, prefix, ...(filter ? { filter } : {}) });
+            assert.deepEqual(result.hits.map(hit => hit.path), paths, `${mode} ${prefix}`);
+            assert.deepEqual(fixture.calls.findLast(call => call.kind === 'query').request.query, expected, `${mode} ${prefix}`);
+        }
+    }
+    // Omitted, undefined, empty and root prefixes search the whole view with the request built before prefixes existed.
+    for (const prefix of [undefined, '', '/']) {
+        const result = await drive.search({ query: 'content', ...(prefix === undefined ? {} : { prefix }) });
+        assert.equal(result.hits.length, 5);
+        assert.deepEqual(fixture.calls.findLast(call => call.kind === 'query').request.query, knn({ queryString: kind.queryString }));
+    }
+});
+
+test('a non-folder search prefix escapes every ASCII character except letters and digits', async () => {
+    const fixture = fileClient();
+    const drive = await create({ client: fixture.client, name: 'search-prefix-escape' });
+    for (const [prefix, expected] of [
+        ['/a b', String.raw`/\/a\ b.*/`],
+        ['/q"x\'', String.raw`/\/q\"x\'.*/`],
+        ['/*?#@~', String.raw`/\/\*\?\#\@\~.*/`],
+        ['/[x]{y}(z)<>', String.raw`/\/\[x\]\{y\}\(z\)\<\>.*/`],
+        ['/MiXed-9_z.md+&|!^$', String.raw`/\/MiXed\-9\_z\.md\+\&\|\!\^\$.*/`],
+        ['/회의 😀/메모', String.raw`/\/회의\ 😀\/메모.*/`],
+    ]) {
+        await drive.search({ query: 'notes', mode: 'keyword', prefix });
+        assert.deepEqual(fixture.calls.findLast(call => call.kind === 'query').request.query.bool[1],
+            { queryString: { query: expected, defaultField: 'path' }, occur: 'filter' }, prefix);
+    }
+});
+
+test('search rejects an invalid prefix as list does, before database calls', async () => {
+    const fixture = fileClient();
+    const drive = await create({ client: fixture.client, name: 'search-prefix-invalid' });
+    const before = fixture.calls.length;
+    for (const prefix of [null, 1, 'notes/', '/a\\b', '/a\u0000', '/a//b', '/' + 'a'.repeat(4096)]) {
+        await assert.rejects(drive.search({ query: 'notes', prefix }), { name: 'MemDriveError', code: 'INVALID_INPUT' }, String(prefix));
+        await assert.rejects(drive.list({ prefix }), { name: 'MemDriveError', code: 'INVALID_INPUT' }, String(prefix));
+    }
+    assert.equal(fixture.calls.length, before);
+});
+
 test('a large file publishes its original only after all chunk requests succeed', async () => {
     const fixture = fileClient();
     const drive = await create({ client: fixture.client, name: 'workspace' });
