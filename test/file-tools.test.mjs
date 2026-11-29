@@ -121,12 +121,9 @@ test('in text mode write records what the user says in the day\'s journal file, 
         + 'or note which is correct or current, unless asked to change the saved text. '
         + 'When the user asks you to write, keep or maintain a document, save it instead of the journal: under /people/ when it is about a person, '
         + '/companies/ when it is about a company, /projects/<name>/ when it belongs to one piece of work, and otherwise /knowledge/, one file per subject. '
-        + 'When you do work that belongs to a project, also record in /projects/<name>/ what a later conversation needs to continue it: '
-        + 'what was done, decided and left to do. '
         + 'Use these default paths unless the user says otherwise or the drive already keeps such files elsewhere. '
         + 'Name each file outside the journal and /preferences.md for its subject and begin it with a line saying what it is about. '
-        + 'Before adding to such a file, read its first lines to confirm it is the same subject; when it is not, create a file whose name tells the two apart. '
-        + 'Before creating one, check whether the drive already has a file for that subject.';
+        + 'Before adding to such a file, read its first lines to confirm it is the same subject; when it is not, create a file whose name tells the two apart.';
     const result = 'The result identifies each file without its content; read the file to see it.';
     const [managed] = getFileToolDefinitions({ embeddingMode: 'managed', tools: ['write'] });
     const [external] = getFileToolDefinitions({ embeddingMode: 'external', tools: ['write'] });
@@ -157,7 +154,6 @@ test('in text mode write records what the user says in the day\'s journal file, 
     assert(layout && editing.includes(`${layout}\n\nIn text mode, /preferences.md holds only`));
     for (const substance of [/keeps what the user says in a journal, one file per day: entries appended to \/journal\/YYYY-MM-DD\.md for the day it was said, or to \/journal\/undated\.md when you do not know the date\./,
         /A document the user asks you to write, keep or maintain goes under \/people\/ when it is about a person, \/companies\/ when it is about a company, \/projects\/<name>\/ when it belongs to one piece of work, and otherwise \/knowledge\/, one file per subject, and not into the journal\./,
-        /Work you do for a project is recorded under \/projects\/<name>\/ as what a later conversation needs to continue it: what was done, decided and left to do\./,
         /\/preferences\.md holds the user's standing instructions and preferences/,
         /These paths are defaults: follow the user when they say otherwise and the drive when it already keeps such files elsewhere\./,
         /They are ordinary files like any other\.$/])
@@ -168,8 +164,7 @@ test('in text mode write records what the user says in the day\'s journal file, 
     for (const substance of [/every other file is named for its subject, and two subjects can share a name/,
         /Name such a file for its subject and begin it with a line saying what it is about\./,
         /Before adding to it, read its first lines, for example with startLine and endLine, to confirm it is the same subject: an append by path adds to whatever file has that path\./,
-        /create a file whose name tells the two apart by a qualifier, such as \/people\/alex-kim-plumber\.md, rather than a number\./,
-        /Before creating one, check whether the drive already has a file for that subject, so that one subject is not split across two files\.$/])
+        /create a file whose name tells the two apart by a qualifier, such as \/people\/alex-kim-plumber\.md, rather than a number\.$/])
         assert.match(subjects, substance);
 });
 

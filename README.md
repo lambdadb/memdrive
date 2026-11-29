@@ -788,16 +788,13 @@ to change the saved text. It also says to save a document the user asks the
 agent to write, keep or maintain instead of the journal: under `/people/` when
 it is about a person, `/companies/` when it is about a company,
 `/projects/<name>/` when it belongs to one piece of work, and otherwise under
-`/knowledge/`, one file per subject; to record work the agent does for a
-project in `/projects/<name>/` as what a later conversation needs to continue
-it (what was done, decided and left to do); and to use these default paths
-unless the user says otherwise or the drive already keeps such files elsewhere.
+`/knowledge/`, one file per subject; and to use these default paths unless the
+user says otherwise or the drive already keeps such files elsewhere.
 Each file outside the journal and `/preferences.md` is named for its subject
 and begins with a line saying what it is about. Its path is chosen by the
 agent, so before adding to such a file the agent reads its first lines to
-confirm the subject, creates a file whose name tells the two apart when it is
-another subject, and checks whether the drive already has a file for a subject
-before creating one. The SDK reserves and validates none of these paths; they
+confirm the subject and creates a file whose name tells the two apart when it
+is another subject. The SDK reserves and validates none of these paths; they
 are ordinary files. External-vector descriptions
 instead say to keep the earlier statement and add the new one with when it
 was said.
