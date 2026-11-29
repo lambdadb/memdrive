@@ -247,7 +247,8 @@ selected view under the requested `prefix`, if any, whatever the query and mode 
 harness returns them in path order, so every conversation receives the same nine
 candidates: the default limit of 10 returns all of them, with the paraphrase
 target third and the cross-language target fifth, and a smaller `limit` can
-exclude a target. Any `search` call therefore surfaces the answer among
+exclude a target. Any `search` call with the default limit and without a
+`prefix` that excludes the target therefore surfaces the answer among
 distractors. These scenarios measure **tool selection and persistence, not
 retrieval relevance**, and their pass rates cannot rank search modes.
 

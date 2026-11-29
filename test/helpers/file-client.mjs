@@ -30,16 +30,16 @@ function matches(doc, { bool, queryString }) {
     throw new Error('Unexpected faceted or path-sorted query filter');
 }
 
-// The path prefix clauses of a search, like LambdaDB: a folder's ancestor term or an
-// anchored, escaped path regular expression, both a case-sensitive path prefix.
-// Other search filters are ignored.
-function inSearchPrefix(doc, { query: { bayesian, bool, knn } }) {
-    const clauses = bayesian ? bayesian[1].bool : bool ?? knn.filter.bool ?? [];
-    return clauses.every(({ queryString }) => {
-        if (queryString?.defaultField === 'ancestorPaths') return doc.path.startsWith(JSON.parse(queryString.query));
+// The path prefix clauses of a search, like LambdaDB: a folder's exact ancestor term or an
+// anchored, escaped path regular expression, a case-sensitive path prefix. Hybrid search
+// fuses the candidates of both arms, so each arm applies its own clauses. Other search
+// filters are ignored.
+function inSearchPrefix(doc, { query }) {
+    return (query.bayesian ?? [query]).some(({ bool, knn }) => (bool ?? knn.filter.bool ?? []).every(({ queryString }) => {
+        if (queryString?.defaultField === 'ancestorPaths') return doc.ancestorPaths.includes(JSON.parse(queryString.query));
         if (queryString?.defaultField === 'path') return doc.path.startsWith(/^\/(.*)\.\*\/$/su.exec(queryString.query)[1].replace(/\\(.)/gsu, '$1'));
         return true;
-    });
+    }));
 }
 
 export function fileClient() {

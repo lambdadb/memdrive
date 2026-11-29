@@ -595,7 +595,7 @@ accepts the output of the earlier question protocols
 (`memdrive-beam-replay-questions-v1` to `-v5`), whose files have the same
 format. Its manifest records the protocol of the stage output it read
 (`answers.protocol`; manifests written before that field have none), since
-rejudge outputs of v4 and v5 stages are otherwise alike. Its own protocol is
+rejudge outputs of v4, v5 and v6 stages are otherwise alike. Its own protocol is
 `memdrive-beam-replay-rejudge-v2`; `-v1` had no amendments. The field is
 additive and changes no judging, score or other output, so the rejudge
 protocol stays v2. Each rubric item of each answered question is judged

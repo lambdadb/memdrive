@@ -45,10 +45,11 @@ export function ancestorFilter(ancestor: string) {
 export const regexLiteral = (text: string) => text.replace(/[\x20-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e]/g, '\\$&');
 
 /**
- * Match files whose path starts with a validated prefix, case-sensitively. A
- * folder prefix uses the exact ancestor term; any other prefix an anchored
- * regular expression on `path` (checked on the live service for punctuation,
- * quotes, spaces and non-ASCII text). An empty prefix or `/` matches every file.
+ * Match files whose path starts with a validated prefix. A folder prefix uses
+ * the exact ancestor term; any other prefix an anchored regular expression on
+ * `path`. Both match case-sensitively, including punctuation, quotes, spaces and
+ * non-ASCII text, as verified on the live service (see the live integration
+ * tests). An empty prefix or `/` matches every file.
  */
 export function pathPrefixFilter(prefix: string) {
     return prefix === '' || prefix.endsWith('/') ? ancestorFilter(prefix) : [{
