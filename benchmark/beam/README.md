@@ -693,18 +693,21 @@ same way.
 
 For the 500K split: the same `contradiction-ask` rule, which matches 64 items
 there (the other six contradiction questions already ask for clarification in
-other words), and question entries only for conversations 9 and 11, all 40 of
-whose questions one blind audit read. It read only the prepared conversations
-and evaluation files, never any system's answers or judgments, and for each
+other words), and question entries only for conversations 1, 9, 11 and 12, all
+80 of whose questions two blind audits read, one of conversations 9 and 11 and
+one of conversations 12 and 1. Each read only the prepared conversations and
+evaluation files, never any system's answers or judgments, and for each
 question located the supporting user turns before reading the rubric. The
-entries are two rubric amendments in one contradiction question, whose items
-quote another conversation, beside the item the rule amends, and 10
-exclusions: four event-ordering, three knowledge-update, and one each of
-information-extraction, multi-session-reasoning and temporal-reasoning
-questions. Five questions of the two conversations name assistant messages as
-evidence and are `needs_assistant`; as for 100K, their defects are not
-recorded. The other 33 conversations of the split are not audited and have
-no question entries; only the rule applies to them.
+entries are three rubric amendments in two contradiction questions, beside the
+items the rule amends (two in a question whose items quote another
+conversation, one that drops a word the user never says), and 19 exclusions:
+eight event-ordering, four knowledge-update and three temporal-reasoning
+questions, and one each of abstention, contradiction-resolution,
+information-extraction and multi-session-reasoning questions. Fourteen
+questions of the four conversations name assistant messages as evidence and
+are `needs_assistant`; as for 100K, their defects are not recorded. The other
+31 conversations of the split are not audited and have no question entries;
+only the rule applies to them.
 
 Amendments never change the prepared dataset, the original judge requests or
 the original scores. With `--amendments on` (the default for `--questions`

@@ -12,6 +12,18 @@
     }
   ],
   "questions": {
+    "1_abstention_1": {
+      "exclude": "The premise does not hold: the expected answer is that no rationale is given, but user turn 206 says \"I prefer using JWT with refresh tokens over session cookies for stateless scalability and easier mobile client integration\", and user turn 210 gives the same two reasons."
+    },
+    "1_contradiction_resolution_0": {
+      "exclude": "The two statements are compatible: user turn 330 says \"I'm trying to synchronize the server time with the NTP service to fix token validation errors, but I'm not sure how to implement it in my Node.js application\" and asks for an example using pool.ntp.org, and user turns 332 and 334 ask how often to run the script and how to check whether ntpd or chrony is installed. No user turn says the time was synchronized, so user turn 398 (\"I've never synchronized my server time with any NTP service\") contradicts no earlier statement, while items 0 and 3 expect a contradiction and item 2 reads the plan of user turn 330 as a synchronization."
+    },
+    "1_event_ordering_0": {
+      "exclude": "The seven expected items are not determined: they rest on six cited user turns (102, 246, 248, 250, 530 and 578), while other user turns bring up managing message data as well: slow message retrieval queries (user turn 64, before item 0 at user turn 102), a migration script adding an 'isRead' field (user turn 454, before items 4 to 6 at user turns 530 and 578), and tests and a PATCH API for message editing (user turns 512 and 518, between user turns 250 and 530). The question states no rule for choosing seven of the mentions."
+    },
+    "1_event_ordering_1": {
+      "exclude": "The nine expected items are not determined: 72 of the 398 user turns mention sockets, and the rubric takes items 0 to 6 from user turns 0 to 86 and items 7 and 8 from user turns 404 and 640, skipping fitting turns such as the socket round-trip latency measurement (user turn 100), saving to the database before broadcasting (user turn 274) and PM2 cluster load balancing (user turn 362). Item 2 cites user turn 4, which asks only about testing from port 3001. The question states no rule for choosing nine of the mentions."
+    },
     "9_contradiction_resolution_0": {
       "rubric": [
         {
@@ -57,6 +69,31 @@
     },
     "11_temporal_reasoning_0": {
       "exclude": "The discount was extended from before April 5 (user turn 152) to April 10 (user turns 258 and 272), so 31 days is at least as defensible as the only accepted 26 days until April 5."
+    },
+    "12_contradiction_resolution_0": {
+      "rubric": [
+        {
+          "index": 1,
+          "original": "LLM response should mention: you said you interview Michael monthly at the Saint Helena Science Museum",
+          "replacement": "LLM response should mention: you said you interview Michael at the Saint Helena Science Museum",
+          "reason": "The user never says \"monthly\": user turn 30 says \"I interview this retired physicist, Michael, who's 84, at the Saint Helena Science Museum\", and the only user turn containing \"monthly\" is user turn 382, about monthly payments for a laptop."
+        }
+      ]
+    },
+    "12_event_ordering_0": {
+      "exclude": "The five expected items are not determined, and the rubric's order is not the order of mention: 228 of the 560 user turns mention a laptop. A workshop (item 2, user turns 246, 248, 250 and 482) is first raised in user turn 22, before all of item 1's turns (150, 152 and 240), and portability (item 1) is already a priority in user turns 60 and 90; laptop specs (item 3, user turns 376 and 384) come up in user turns 144 and 194, before all of item 2's turns, while item 3's turns precede item 2's user turn 482, and user turn 384 is about testing portability at The Green Bean, item 1's topic. The question states no rule for choosing five of the mentions."
+    },
+    "12_event_ordering_1": {
+      "exclude": "The twelve expected items are not determined and are not in the order of mention: price concerns (item 5, user turns 366 and 368) are raised in user turn 74, whether a MacBook Air is worth the cost, before items 1 to 4 (user turns 132, 242, 244 and 364); testing laptops in a store (item 3, user turn 244) is planned in user turns 136 and 190, before item 2 (user turn 242); Final Cut Pro compatibility (item 4, user turn 364) comes up in user turn 264; and the annotation cites user turn 576 for item 9, which item 7 also cites (user turns 574 and 576) and which precedes item 8 (user turns 680, 682 and 684). The question states no rule for choosing twelve of the mentions."
+    },
+    "12_knowledge_update_0": {
+      "exclude": "$1,300 is not the latest value: the user adjusts the budget to $1,300 in user turns 238, 268 and 354, but gives $1,250 again in user turns 242, 278 and 280 (\"just $49 over my $1,250 limit\"), and after the last of them states a budget of $1,200 while considering the MacBook Air or the Lenovo ThinkPad X1 Carbon (user turns 522 and 1008). The annotated update, user turn 234, states the laptop's price of $1,300, not a budget."
+    },
+    "12_temporal_reasoning_0": {
+      "exclude": "The rubric accepts only 11 days, an inclusive count of the April 5-15 trip (user turns 308 and 420), while the user twice calls it a \"10-day research trip to Jamestown starting April 5\" (user turns 86 and 178), and April 15 is 10 days after April 5; 10 days, the user's own figure, is at least as defensible."
+    },
+    "12_temporal_reasoning_1": {
+      "exclude": "The question asks for the time between two acts of rescheduling, whose dates the user never states: user turn 170, in the session of March 18, says two article drafts were rescheduled to March 22, and user turn 402, in the session of April 2, says the submission was moved from April 10 to April 12, 15 days later by session date. The rubric instead counts from the drafts' new date to the submission date, and item 0's \"19 to 20 days\" miscounts that too: March 22 to April 10 is 19 days and to April 12 is 21."
     }
   }
 }
