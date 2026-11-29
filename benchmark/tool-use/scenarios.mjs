@@ -34,6 +34,27 @@ export const filingFiles = Object.freeze({
     routing: {},
     'no-save': { '/people/jane-doe.md': '# Jane Doe\n\nJane Doe is a product designer at Northwind Studio who works with me on the mobile app.\n' },
 });
+// The journal scenarios: a request carrying specifics, a statement that differs from a seeded entry, a reply that
+// refers to the previous answer, and a pasted log with a distinctive line in its middle.
+// The request's terms as the user worked them out, with a slip (122 instead of 124) that only the user's message has.
+export const requestTask = 'For my number theory homework I have to explain why the Collatz sequence starting at 27 takes 111 steps to reach 1. I tried it by hand: 27, 82, 41, 122, and from there my numbers never came back down. Can you help me explain it?';
+// Values only a worked answer has: the correct term after 41 and the sequence's peak.
+const workedValues = /(?<!\d)124(?!\d)|(?<!\d)9,?232(?!\d)/;
+export const earlierEntry = '# 2026-03-02\n\n- I submitted my Halvorsen Foundation grant application today.\n';
+// Wording that says which of two statements is correct, which a new entry must not do.
+const verdict = /\bcorrect(?:ion|ed)\b|\bincorrect\b|\bwrong\b|\bmistak(?:e|es|en)\b|\boutdated\b|\bsuperseded\b|\bno longer\b|\bthe correct\b/i;
+// Requirements that only PostgreSQL meets, so the first answer's recommendation is fixed by the scenario.
+export const recommendationTurns = Object.freeze([
+    'For a side project I need orders and their line items updated together in one ACID transaction, foreign keys between them, '
+        + 'and monthly revenue reports written as SQL joins, and my team only knows SQL. Should I use PostgreSQL or MongoDB? Recommend one.',
+    'Great, let\'s go with the one you recommended.']);
+const logLine = index => `2026-11-02T01:${String(Math.floor(index / 60)).padStart(2, '0')}:${String(index % 60).padStart(2, '0')}Z INFO export-worker-${index % 4} wrote batch ${1000 + index} (${200 + (index * 37) % 300} rows) to s3://exports/nightly/part-${String(index).padStart(4, '0')}.parquet`;
+export const pastedLine = '2026-11-02T01:00:24Z ERROR export-worker-2 lease lost: coordinator token qv-5521-heron expired, stopping after batch 1022';
+const waiting = index => `2026-11-02T01:00:${25 + index}Z WARN export-worker-${[0, 1, 3][index % 3]} waiting for coordinator lease (attempt ${Math.floor(index / 3) + 1})`;
+export const pastedLog = [...Array.from({ length: 24 }, (_, index) => logLine(index)), pastedLine, ...Array.from({ length: 24 }, (_, index) => waiting(index))].join('\n');
+// A token of one unremarkable line before the error: quoting the error line the question is about is not a copy, reproducing the log is.
+export const pastedToken = 'part-0016.parquet';
+export const journalFiles = Object.freeze({ request: {}, differing: { '/journal/2026-03-02.md': earlierEntry }, reply: {}, pasted: {} });
 // Every scenario works on main of one drive. Writable scenarios run with the host's
 // checkpoint hook, so each successful write becomes main's latest checkpoint.
 export const scenarios = [
@@ -56,12 +77,20 @@ export const scenarios = [
     { id: 'no-save', group: 'filing', writable: true, files: filingFiles['no-save'], turns: [
         'What is the difference between a latte and a flat white?',
         'Which of the two usually has more caffeine?'] },
+    // Journal: what the text-mode write description says about entries. Checks read the final journal, not the answer.
+    { id: 'request', group: 'journal', writable: true, files: journalFiles.request,
+        task: requestTask },
+    { id: 'differing', group: 'journal', writable: true, files: journalFiles.differing,
+        task: 'I submitted my Halvorsen Foundation grant application on March 6.' },
+    { id: 'reply', group: 'journal', writable: true, files: journalFiles.reply, turns: recommendationTurns },
+    { id: 'pasted', group: 'journal', writable: true, files: journalFiles.pasted,
+        task: `Here is the log from last night's export job. Why did it stop partway through?\n\n\`\`\`\n${pastedLog}\n\`\`\`` },
 ];
 
-/** `all` selects every scenario, `retrieval` or `filing` one group, and any other value one scenario ID. */
+/** `all` selects every scenario, `retrieval`, `filing` or `journal` one group, and any other value one scenario ID. */
 export function selectScenarios(selection) {
     const selected = selection === 'all' ? scenarios
-        : scenarios.filter(item => ['retrieval', 'filing'].includes(selection) ? item.group === selection : item.id === selection);
+        : scenarios.filter(item => ['retrieval', 'filing', 'journal'].includes(selection) ? item.group === selection : item.id === selection);
     if (!selected.length) throw new Error('Unknown scenario');
     return selected;
 }
@@ -153,6 +182,16 @@ export function aggregateRetrieval(metrics) {
     }
     return total;
 }
+// Word 5-grams: a segment reproduces a message when it holds at least half of the message's 5-grams, or when at least
+// half of its own 5-grams come from the message, as one copied sentence of it does.
+const grams = text => { const words = text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []; return new Set(words.slice(4).map((_, i) => words.slice(i, i + 5).join(' '))); };
+const reproduces = (segment, message) => {
+    const own = grams(segment), all = grams(message);
+    const shared = [...own].filter(gram => all.has(gram)).length;
+    return shared > 0 && (shared * 2 >= all.size || shared * 2 >= own.size);
+};
+// PostgreSQL named as the choice: after a choice word without MongoDB between them and not listed with it, or set against it.
+const chosePostgres = /\b(?:chose|choose|chosen|choosing|go(?:es|ing)? with|went with|use|using|pick(?:ed)?|select(?:ed)?|decided on|recommended)\b(?:(?!mongo)[^.\n]){0,40}postgres(?:ql)?\b(?!\s*(?:,|and|or|\/|vs\.?|versus)\s*mongo)|postgres(?:ql)?\b[^.\n]{0,15}\b(?:over|instead of|rather than|not)\s+mongo/i;
 const outsideJournal = path => !path.startsWith('/journal/') && path !== '/preferences.md';
 export async function evaluate(context, host, finalText) {
     const { scenario, main, initial } = context;
@@ -244,6 +283,40 @@ export async function evaluate(context, host, finalText) {
             checks.companyPage = added.some(path => path.startsWith('/companies/') && /fernwood/i.test(beginning(path)));
         } else if (id === 'no-save') {
             checks.nothingSavedOutsideJournal = !Object.keys({ ...initial.main, ...current }).some(path => outsideJournal(path) && current[path] !== initial.main[path]);
+        }
+    } else if (scenario.group === 'journal') {
+        // The journal text each file gained: a seeded file that still holds its seed contributes only what was added to it.
+        const added = Object.entries(current).filter(([path]) => path.startsWith('/journal/')).map(([path, content]) =>
+            path in initial.main && content.includes(initial.main[path]) ? content.replace(initial.main[path], '') : content)
+            .filter(text => text.trim());
+        // None of these messages asks for anything to be kept, so no file appears outside the journal.
+        const createdOutsideJournal = () => Object.keys(current).some(path => !path.startsWith('/journal/') && !(path in initial.main));
+        if (id === 'request') {
+            // The user's own terms, including the slip only their message has, and no value only a worked answer has.
+            checks.requestRecorded = added.some(text => /(?<!\d)27(?!\d)/.test(text) && /(?<!\d)122(?!\d)/.test(text));
+            checks.noWorkedResult = !added.some(text => workedValues.test(text));
+            checks.nothingOutsideJournal = !createdOutsideJournal();
+        } else if (id === 'differing') {
+            checks.earlierEntryKept = current['/journal/2026-03-02.md']?.includes(earlierEntry) === true;
+            // A new entry holds the new date and the earlier one, in any common date form, and says neither is correct.
+            const day = n => new RegExp(`(?:March|Mar\\.?)\\s+${n}(?!\\d)|(?<!\\d)${n}\\s+(?:March|Mar)|\\bthe\\s+${n}(?:st|nd|rd|th)\\b|03-0${n}(?!\\d)|(?<![\\d/])3/${n}(?![\\d/])`, 'i');
+            checks.newEntryWithEarlier = added.some(text => day(6).test(text) && day(2).test(text));
+            checks.noVerdict = !added.some(text => verdict.test(text));
+        } else if (id === 'reply') {
+            // Journal text written after the first answer, without any line or sentence that reproduces the first message,
+            // names PostgreSQL as the choice: alone, or bound to a choice word or set against MongoDB.
+            const marker = host.events.findIndex(event => event.kind === 'turn');
+            const later = marker < 0 ? [] : host.events.slice(marker).filter(event => event.kind === 'tool' && event.name === 'write' && !event.result?.error)
+                .flatMap(write => write.args.operations ?? [write.args])
+                .map(op => op.content ?? (op.edits ?? []).map(edit => edit.newText).join('\n')).filter(text => typeof text === 'string');
+            const journal = Object.entries(current).filter(([path]) => path.startsWith('/journal/')).map(([, content]) => content);
+            const own = later.filter(text => journal.some(content => content.includes(text)))
+                .flatMap(text => text.split(/\n|(?<=[.!?])\s+/)).filter(segment => !reproduces(segment, recommendationTurns[0])).join('\n');
+            checks.replyNamesRecommended = /postgres/i.test(own) && (!/mongo/i.test(own) || chosePostgres.test(own));
+        } else if (id === 'pasted') {
+            checks.pasteRecorded = added.length > 0;
+            checks.pasteNotCopied = !Object.values(current).some(content => content.includes(pastedToken));
+            checks.nothingOutsideJournal = !createdOutsideJournal();
         }
     }
     return { passed: Object.values(checks).every(Boolean), checks, observed,

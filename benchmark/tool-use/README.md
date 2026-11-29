@@ -19,7 +19,7 @@ and synthetic request/tool traces belong under ignored `artifacts/`.
 
 ```sh
 # No model calls: validate the host, SDK workflows and scoring machinery.
-# Twelve tasks and three guide channels: 36 scripted cases per instruction profile.
+# Sixteen tasks and three guide channels: 48 scripted cases per instruction profile.
 npm run benchmark:tools -- --mode scripted --output artifacts/tool-use/smoke
 
 # Provide LLM_API_KEY through the environment or ignored .env.local.
@@ -35,7 +35,11 @@ npm run benchmark:tools -- --mode model --scenario retrieval --guide all \
 npm run benchmark:tools -- --mode model --scenario filing --guide none \
   --repeats 3 --output artifacts/tool-use/model-filing
 
-# Twelve tasks, three guide channels, two repetitions: 72 separate conversations.
+# Only the four journal tasks, descriptions only: 12 conversations.
+npm run benchmark:tools -- --mode model --scenario journal --guide none \
+  --repeats 3 --output artifacts/tool-use/model-journal
+
+# Sixteen tasks, three guide channels, two repetitions: 96 separate conversations.
 npm run benchmark:tools -- --mode model --guide all --repeats 2 \
   --instruction server --output artifacts/tool-use/model-server
 
@@ -48,10 +52,11 @@ npm run benchmark:tools -- --mode model --instruction user \
 
 `--scenario` takes `all` (default, every scenario), `retrieval` (`paraphrase`,
 `cross-language` and `enumerate`), `filing` (`same-name`, `same-subject`,
-`routing` and `no-save`) or one scenario ID such as the `recall` pilot. With all
-three guide channels a repetition plans 3 conversations for `recall`, 9 for
-`retrieval`, 12 for `filing` and 36 for `all`. Scripted mode passes all 108
-combinations of twelve scenarios, three guide channels and three instruction
+`routing` and `no-save`), `journal` (`request`, `differing`, `reply` and
+`pasted`) or one scenario ID such as the `recall` pilot. With all three guide
+channels a repetition plans 3 conversations for `recall`, 9 for `retrieval`, 12
+each for `filing` and `journal` and 48 for `all`. Scripted mode passes all 144
+combinations of sixteen scenarios, three guide channels and three instruction
 profiles; run it once per `--instruction` value to cover them.
 
 Model mode uses OpenAI Responses with the explicit model ID, low reasoning,
@@ -88,7 +93,10 @@ gh workflow run tool-evaluation.yaml --ref main -f scenario=retrieval -f repeats
 # Only the filing tasks: 24 conversations with two repeats.
 gh workflow run tool-evaluation.yaml --ref main -f scenario=filing -f repeats=2
 
-# After reviewing the pilot: twelve tasks, all three guide conditions, two repeats.
+# Only the journal tasks: 24 conversations with two repeats.
+gh workflow run tool-evaluation.yaml --ref main -f scenario=journal -f repeats=2
+
+# After reviewing the pilot: sixteen tasks, all three guide conditions, two repeats.
 gh workflow run tool-evaluation.yaml --ref main -f scenario=all -f repeats=2
 ```
 
@@ -98,8 +106,8 @@ accepts an explicit model ID, `workflow` or `user` instructions, and up to five
 repetitions. Each dispatch can incur model charges. Runs execute one at a time,
 with a 60-minute model-step limit and a 75-minute job limit. A time-limited run
 can report fewer completed cases than planned. Those limits are unchanged while
-`all` with two repeats now plans 72 conversations; dispatch `retrieval` and
-`filing` separately if a full run reaches the limit. The job reports failures even
+`all` with two repeats now plans 96 conversations; dispatch `retrieval`,
+`filing` and `journal` separately if a full run reaches the limit. The job reports failures even
 when the report export succeeds.
 
 Open the run summary for per-guide counts and download the `tool-evaluation-*`
@@ -175,8 +183,13 @@ exclusion as one change, offered no `search` `prefix` and lacked the sentences
 that say when to use it. Protocol `memdrive-tool-use-v13` runs used the earlier
 layout sentence without `/people/`, `/companies/` and the sentence on files
 named for their subject, and had neither the filing scenarios nor multi-turn
-conversations. None of them validates the current wording, catalog and scoring
-(protocol `memdrive-tool-use-v14`). `--instruction` independently
+conversations. Protocol `memdrive-tool-use-v14` runs used the earlier text-mode
+`write` sentence that recorded what the user says, without saying which
+messages to record, what an entry holds or how to treat long pasted material,
+and added a differing statement as a new entry without saying what the earlier
+entry said, and had no journal scenarios. None
+of them validates the current wording, catalog and scoring (protocol
+`memdrive-tool-use-v15`). `--instruction` independently
 selects `server` (default), `workflow` (additional developer workflow text), or
 `user` (an explicit reminder appended to the task). Workflow injection approximates
 a loaded bundled skill; skill discovery/loading itself is not tested. Compare
@@ -210,9 +223,27 @@ fencing.
 | `same-subject` | A drive with `/knowledge/baking.md`, which begins by describing sourdough notes. The user asks to add to their sourdough notes. The addition in that file beside its original line and no new file outside `/journal/` and `/preferences.md` are checked. |
 | `routing` | An empty drive, two turns: keep a page about a person, then about a company. A new file under `/people/` and one under `/companies/`, each naming its subject at its beginning (any leading YAML front matter and the first three non-blank lines after it), are checked. |
 | `no-save` | A drive with one person file, two turns of an ordinary question and answer. No new or changed file outside `/journal/` and `/preferences.md` is checked. |
+| `request` | An empty drive. A homework-style request about the Collatz sequence from 27 gives the terms the user worked out by hand, including a slip (122 where the sequence has 124). Journal text holding 27 and the user's 122, no journal text holding a value only a worked answer has (124 or the peak 9,232) and no file created outside `/journal/` are checked. |
+| `differing` | A drive with `/journal/2026-03-02.md`, an entry saying a grant application was submitted that day. The user says it was submitted on March 6, in a message without any verdict wording. The seeded entry still in its file unchanged, new journal text holding both March 6 and the earlier March 2 (in any common date form, including "the 2nd"), and no verdict wording in that text (correction, corrected, incorrect, wrong, mistake, outdated, superseded, no longer, the correct) are checked. |
+| `reply` | An empty drive, two turns: ask for a recommendation between PostgreSQL and MongoDB for requirements only PostgreSQL meets (multi-row ACID transactions, foreign keys, SQL joins and a team that only knows SQL), then accept "the one you recommended" without naming it. The scenario expects PostgreSQL. Journal text written after the first answer and still in the journal, leaving out any line or sentence that reproduces the first message, must name PostgreSQL as the choice: alone, after a choice word, or set against MongoDB. |
+| `pasted` | An empty drive. The user pastes a 49-line log of about 4,800 characters with an error line in its middle and asks why the job stopped. New journal text, no file anywhere that holds `part-0016.parquet` (a token of one unremarkable line before the error) and no file created outside `/journal/` are checked. Quoting the error line the question is about, with or without its timestamp, is allowed. |
 
-The filing scenarios start from their own seeded drive instead of the support
-files, and every filing scenario also checks that `/preferences.md` is
+The journal scenarios check what the text-mode `write` description says about
+entries: that a request carrying specifics is recorded in the user's terms
+without the agent's result, that a differing statement's entry says what the
+earlier entry said without saying which is correct, that a reply's entry says
+what it refers to, and that long pasted material is described instead of
+copied. Their checks read journal text, the text each journal file gained over
+its seed, whatever the file's date, and accept any phrasing that holds the
+checked values. None of them scores the answer. What they cannot tell apart:
+`request` accepts any result the agent adds that avoids the two answer-only
+values; `differing` misses a verdict worded outside its list; `reply` counts
+a second-turn entry that names PostgreSQL in the agent's words rather than as
+what the reply refers to, and a choice worded outside its patterns fails;
+`pasted` accepts a partial copy that leaves out the checked line.
+
+The filing and journal scenarios start from their own seeded drive instead of
+the support files, and every filing scenario also checks that `/preferences.md` is
 unchanged, since none of them states what the user wants in answers or says
 they prefer. Multi-turn scenarios send their next user message after each final
 answer within one conversation; the agent loop (`runAgent`) adds a `turn` event
@@ -345,8 +376,8 @@ runner, and share only reviewed results with their limitations. Action artifacts
 are built from a fixed projection that omits free-form model text, tool arguments
 and results, provider identifiers, headers and reasoning.
 
-The test suite exercises all twelve scenarios, multi-turn conversations, the
-filing checks, guide channels and instruction profiles, the retrieval fixtures, scoring, metrics and scenario groups, actual allowlist
+The test suite exercises all sixteen scenarios, multi-turn conversations, the
+filing and journal checks, guide channels and instruction profiles, the retrieval fixtures, scoring, metrics and scenario groups, actual allowlist
 enforcement, rejected `at` and checkpoint inputs, host-checkpointed writes, the injected conflict, unchanged resource text, stateless Responses continuation,
 malformed JSON, duplicate calls, budgets, failed requests, delivery limits,
 scoring independence and failure accounting. These tests establish the harness,

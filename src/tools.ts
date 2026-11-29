@@ -63,8 +63,9 @@ const writeParts = (external: boolean) => [
     ...(external ? [] : ['Save what the user says they want in your answers always or from now on, and what they say they prefer, in /preferences.md, one per line, replacing the line when the user changes one, and nothing else in that file.']),
     ...(external
         ? ['When new information differs from what is saved, keep the earlier statement and add the new one with when it was said, unless asked to change the saved text.']
-        : ['Record what the user says as entries appended to /journal/YYYY-MM-DD.md for the day it was said (for example /journal/2024-05-10.md), or to /journal/undated.md when you do not know the date.',
-            'Leave earlier entries as they are: when a new statement differs from one, add it as a new entry, and do not rewrite the earlier entry or note which is correct or current, unless asked to change the saved text.',
+        : ['Record each user message that says, asks or requests something as an entry appended to /journal/YYYY-MM-DD.md for the day it was said (for example /journal/2024-05-10.md), or to /journal/undated.md when you do not know the date.',
+            'Write an entry in the user\'s wording. Add only what it takes to understand the entry alone, such as what a reply refers to; add no note about what is unspecified or unconfirmed and no result you worked out. For long pasted material such as code, a log or a document, say what it is instead of copying it.',
+            'Leave earlier entries as they are: when a new statement differs from one, add it as a new entry that also says what the earlier entry said and when, and do not rewrite the earlier entry or note which is correct or current, unless asked to change the saved text.',
             'When the user asks you to write, keep or maintain a document, save it instead of the journal: under /people/ when it is about a person, /companies/ when it is about a company, /projects/<name>/ when it belongs to one piece of work, and otherwise /knowledge/, one file per subject.',
             'Use these default paths unless the user says otherwise or the drive already keeps such files elsewhere.',
             'Name each file outside the journal and /preferences.md for its subject and begin it with a line saying what it is about.',

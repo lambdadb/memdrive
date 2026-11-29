@@ -115,9 +115,12 @@ test('in text mode write records what the user says in the day\'s journal file, 
     const keep = 'When new information differs from what is saved, keep the earlier statement and add the new one with when it was said, unless asked to change the saved text.';
     const create = 'Create by path; update, move or delete by fileId after reading the original.';
     const append = 'Append adds content at the end of a file by path or fileId without reading it, and creates the file when the path has none.';
-    const entries = 'Record what the user says as entries appended to /journal/YYYY-MM-DD.md for the day it was said '
+    const entries = 'Record each user message that says, asks or requests something as an entry appended to /journal/YYYY-MM-DD.md for the day it was said '
         + '(for example /journal/2024-05-10.md), or to /journal/undated.md when you do not know the date. '
-        + 'Leave earlier entries as they are: when a new statement differs from one, add it as a new entry, and do not rewrite the earlier entry '
+        + 'Write an entry in the user\'s wording. Add only what it takes to understand the entry alone, such as what a reply refers to; '
+        + 'add no note about what is unspecified or unconfirmed and no result you worked out. '
+        + 'For long pasted material such as code, a log or a document, say what it is instead of copying it. '
+        + 'Leave earlier entries as they are: when a new statement differs from one, add it as a new entry that also says what the earlier entry said and when, and do not rewrite the earlier entry '
         + 'or note which is correct or current, unless asked to change the saved text. '
         + 'When the user asks you to write, keep or maintain a document, save it instead of the journal: under /people/ when it is about a person, '
         + '/companies/ when it is about a company, /projects/<name>/ when it belongs to one piece of work, and otherwise /knowledge/, one file per subject. '
@@ -132,6 +135,8 @@ test('in text mode write records what the user says in the day\'s journal file, 
     assert(managed.description.includes(`with 1–100 operations. ${create} ${append} Prefer exact oldText/newText edits`));
     assert.equal(managed.description.split(entries).length, 2, 'the entry and layout sentences appear once, together and in order');
     assert(managed.description.includes(`and nothing else in that file. ${entries} Metadata given on update replaces the whole map.`));
+    // The general wording sentence is unscoped and stays short; the entry limits belong to the journal sentences.
+    assert(managed.description.includes('reread on EDIT_CONFLICT. Keep the user\'s wording for what they said. Save what the user says they want'));
     assert(managed.description.endsWith(`read the affected files before retrying. ${result}`), 'the result sentence comes last');
     assert(!managed.description.includes(keep), 'text mode no longer has the earlier sentence');
     assert.doesNotMatch(managed.description, /Outside \/preferences\.md|appended to a file|if known/, 'text mode no longer has the unplaced entry sentence');
@@ -148,11 +153,11 @@ test('in text mode write records what the user says in the day\'s journal file, 
     assert.doesNotMatch(fileToolGuideTopics.retrieval.content, wording);
     assert.doesNotMatch(fileToolGuide.content, wording);
     const editing = fileToolGuideTopics.editing.content;
-    assert.match(editing, /it records what was said then\. In text mode, add the new statement to the journal as an entry with append and leave earlier entries as they are, without noting which is correct or current\. When the later statement updates/);
+    assert.match(editing, /it records what was said then\. In text mode, add the new statement to the journal as an entry with append that also says what the earlier entry said and when, giving the earlier entry's date when it has one, and leave earlier entries as they are, without noting which is correct or current\. When the later statement updates/);
     // The editing topic describes the same default layout in one paragraph, just before the /preferences.md paragraph.
     const layout = editing.split('\n\n').find(paragraph => paragraph.startsWith('In text mode, the default layout'));
     assert(layout && editing.includes(`${layout}\n\nIn text mode, /preferences.md holds only`));
-    for (const substance of [/keeps what the user says in a journal, one file per day: entries appended to \/journal\/YYYY-MM-DD\.md for the day it was said, or to \/journal\/undated\.md when you do not know the date\./,
+    for (const substance of [/keeps each user message that says, asks or requests something in a journal, one file per day: entries appended to \/journal\/YYYY-MM-DD\.md for the day it was said, or to \/journal\/undated\.md when you do not know the date\./,
         /A document the user asks you to write, keep or maintain goes under \/people\/ when it is about a person, \/companies\/ when it is about a company, \/projects\/<name>\/ when it belongs to one piece of work, and otherwise \/knowledge\/, one file per subject, and not into the journal\./,
         /\/preferences\.md holds the user's standing instructions and preferences/,
         /These paths are defaults: follow the user when they say otherwise and the drive when it already keeps such files elsewhere\./,
@@ -402,7 +407,16 @@ test('guide index and both topics share immutable content without accessing the 
     assert.doesNotMatch(fileToolInstructions, /\b(?:guide|tree|list|findText|write)\b/);
     const text = JSON.stringify({ index, fileToolGuideTopics });
     assert.doesNotMatch(text, /\bfork|rollback|\bmerge\(|\bat\b:|kind: "|listCheckpoints|history\(/i);
-    assert.match(fileToolGuideTopics.editing.content, /preserve the original wording/);
+    // Journal entries keep the user's wording with only what makes them understandable alone; requested documents are the agent's text.
+    for (const substance of [/a purely social one, such as a greeting or thanks, need not be recorded\./,
+        /A journal entry is the user's message in their wording, with its examples, qualifications and corrections, not a summary or paraphrase\./,
+        /Add only what it takes to understand the entry alone, such as what a reply refers to or what an earlier differing entry said and when;/,
+        /For long pasted material such as code, a log or a document, say what it is instead of copying it\./,
+        /In text mode, journal entries follow the entry rules: record each user message/,
+        /Other saved content, such as a document the user asks you to write, keep or maintain, is your own text and follows the general guidance instead: keep the user's wording for what they said, do not aggressively compress detailed passages into generic summaries, clearly distinguish any added summary from quoted speaker wording, and keep why something matters and when it applies\./,
+        /Keep each passage understandable when retrieved on its own\./])
+        assert.match(fileToolGuideTopics.editing.content, substance);
+    assert.doesNotMatch(fileToolGuideTopics.editing.content, /every utterance|Light structure/);
     assert.match(fileToolGuideTopics.editing.content, /WRITE_UNCONFIRMED and CHECKPOINT_RESTORE_FAILED mean part of the call may have been applied/);
     assert.match(fileToolGuideTopics.editing.content, /Do not rewrite or delete the earlier statement as a mistake/);
     assert.match(fileToolGuideTopics.editing.content, /the later one is current/);

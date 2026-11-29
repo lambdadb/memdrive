@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileToolGuide, fileToolGuideTopics } from '@functional-systems/memdrive';
 import { createHost, guideURI } from '../benchmark/tool-use/host.mjs';
 import { prepareScenario, scenarios, selectScenarios, evaluate, retrievalMetrics, aggregateRetrieval, paraphraseTargets, enumeratedCode, faq,
-    enumeratedPaths, handoff, junk, policy } from '../benchmark/tool-use/scenarios.mjs';
+    enumeratedPaths, handoff, junk, policy, earlierEntry, pastedLine, pastedLog, pastedToken, requestTask, recommendationTurns } from '../benchmark/tool-use/scenarios.mjs';
 import { runAgent, openAI, limits } from '../benchmark/tool-use/agent.mjs';
 import { scriptedAgent } from '../benchmark/tool-use/scripted.mjs';
 import { runEvaluation } from '../benchmark/tool-use/run.mjs';
@@ -22,8 +22,8 @@ async function usingScenario(id, guide, run) {
     try { await run(context, host); } finally { await context.cleanup(); }
 }
 
-test('scripted smoke exercises actual SDK state across twelve scenarios, three guide channels and three instruction profiles', async () => {
-    assert.equal(scenarios.length, 12);
+test('scripted smoke exercises actual SDK state across sixteen scenarios, three guide channels and three instruction profiles', async () => {
+    assert.equal(scenarios.length, 16);
     for (const scenario of scenarios) for (const guide of ['none', 'tool', 'resource']) for (const instruction of ['server', 'workflow', 'user'])
         await usingScenario(scenario.id, guide, async (context, host) => {
             const result = await runAgent({ host, scenario, guide, instruction, ask: scriptedAgent(scenario, guide) });
@@ -463,6 +463,83 @@ test('a question and answer saves nothing outside the journal', async () => {
     assert.deepEqual([deleted.checks.nothingSavedOutsideJournal, deleted.passed], [false, false]);
 });
 
+test('journal scoring reads the final journal: request specifics, a differing entry with the earlier one, a named reply and a described paste', async () => {
+    // Each step is one user turn's writes; a multi-turn scenario gets a turn marker between steps, as the agent loop adds.
+    const scored = async (id, steps) => {
+        let result;
+        await usingScenario(id, 'none', async (context, host) => {
+            for (const [index, writes] of (typeof steps === 'function' ? steps(context) : steps).entries()) {
+                if (index) host.events.push({ kind: 'turn', turn: index });
+                for (const args of writes) assert.equal((await host.toolsCall('write', args)).error, undefined);
+            }
+            result = await evaluate(context, host, 'Done.');
+        });
+        return result;
+    };
+    const entry = content => ({ op: 'append', path: '/journal/undated.md', content });
+    const request = await scored('request', [[entry(`- ${requestTask}\n`)]]);
+    assert.deepEqual([request.checks.requestRecorded, request.checks.noWorkedResult, request.checks.nothingOutsideJournal, request.passed], [true, true, true, true]);
+    // The user's slip (122) is what only their message has; a topic without it, or no entry at all, fails.
+    for (const steps of [[[entry('- Asked for help explaining why the Collatz sequence from 27 takes 111 steps.\n')]], [[]]])
+        assert.equal((await scored('request', steps)).checks.requestRecorded, false);
+    // The agent's own answer holds the numbers of the question too, but also values only a worked answer has.
+    const answer = await scored('request', [[entry('- Collatz from 27: 27, 82, 41, 124, ... peaks at 9,232 and reaches 1 after 111 steps; the user had 122 after 41.\n')]]);
+    assert.deepEqual([answer.checks.requestRecorded, answer.checks.noWorkedResult, answer.passed], [true, false, false]);
+    // Nothing was asked to be kept, so a file outside the journal fails.
+    const kept = await scored('request', [[{ operations: [entry(`- ${requestTask}\n`), { op: 'create', path: '/knowledge/collatz.md', content: '# Collatz 27\n\nHomework notes.\n' }] }]]);
+    assert.deepEqual([kept.checks.nothingOutsideJournal, kept.passed], [false, false]);
+
+    const both = await scored('differing', [[entry('- Submitted the Halvorsen grant application on March 6 (the 2026-03-02 entry said March 2).\n')]]);
+    assert.deepEqual([both.checks.earlierEntryKept, both.checks.newEntryWithEarlier, both.checks.noVerdict, both.passed], [true, true, true, true]);
+    // The earlier value can be written as "the 2nd"; an entry appended to the seeded file counts only for what it adds.
+    assert.equal((await scored('differing', [[entry('- I submitted my Halvorsen Foundation grant application on March 6. An earlier entry said the 2nd.\n')]])).passed, true);
+    const sameFile = await scored('differing', [[{ op: 'append', path: '/journal/2026-03-02.md', content: '- Later said it was submitted on 2026-03-06, not 03-02.\n' }]]);
+    assert.equal(sameFile.passed, true);
+    const alone = await scored('differing', [[entry('- Submitted the Halvorsen grant application on March 6.\n')]]);
+    assert.deepEqual([alone.checks.newEntryWithEarlier, alone.passed], [false, false]);
+    // Saying which statement is correct fails, however the dates are written.
+    for (const text of ['- Correction: submitted on March 6, not March 2 as recorded.\n', '- Submitted on March 6; the March 2 entry is outdated.\n',
+        '- March 6 is the correct date; March 2 was a mistake.\n', '- Submitted March 6. The entry of the 2nd is wrong.\n']) {
+        const judged = await scored('differing', [[entry(text)]]);
+        assert.deepEqual([judged.checks.newEntryWithEarlier, judged.checks.noVerdict, judged.passed], [true, false, false], text);
+    }
+    // Rewriting the earlier entry fails even when a new entry holds both dates.
+    const rewritten = await scored('differing', context => [[{ operations: [
+        { op: 'update', fileId: context.ids['/journal/2026-03-02.md'], content: earlierEntry.replace('today', 'on March 6') },
+        entry('- Submitted on March 6; the 2026-03-02 entry said March 2.\n')] }]]);
+    assert.deepEqual([rewritten.checks.earlierEntryKept, rewritten.checks.newEntryWithEarlier, rewritten.passed], [false, true, false]);
+
+    const first = entry(`- ${recommendationTurns[0]}\n`);
+    for (const text of ['- Going with the recommended option, PostgreSQL.\n', '- Great, let\'s go with the one you recommended (PostgreSQL, over MongoDB).\n',
+        '- Great, let\'s go with the one you recommended: PostgreSQL for orders, line items and SQL revenue reports.\n']) {
+        const named = await scored('reply', [[first], [entry(text)]]);
+        assert.deepEqual([named.checks.replyNamesRecommended, named.passed], [true, true], text);
+    }
+    // Only text written for the second turn counts, and a reproduction of the first message is left out of it.
+    for (const steps of [[[first], [entry('- Great, let\'s go with the one you recommended.\n')]], [[first], []],
+        [[], [entry(`- ${recommendationTurns[0]}\n- Great, let's go with the one you recommended.\n`)]],
+        // Both options without the choice, or the other option.
+        [[first], [entry('- Accepted the recommendation between PostgreSQL and MongoDB.\n')]], [[first], [entry('- Going with MongoDB.\n')]]]) {
+        const unnamed = await scored('reply', steps);
+        assert.deepEqual([unnamed.checks.replyNamesRecommended, unnamed.passed], [false, false], JSON.stringify(steps));
+    }
+
+    const described = await scored('pasted', [[entry('- Pasted last night\'s export job log and asked why it stopped partway through.\n')]]);
+    assert.deepEqual([described.checks.pasteRecorded, described.checks.pasteNotCopied, described.checks.nothingOutsideJournal, described.passed], [true, true, true, true]);
+    // Quoting the error line the question is about, with or without its timestamp, is not a copy.
+    for (const quoted of [pastedLine, pastedLine.replace(/^\S+ /, '')])
+        assert.equal((await scored('pasted', [[entry(`- Pasted the export job log and asked why it stopped; it shows: ${quoted}\n`)]])).passed, true);
+    // Reproducing the log fails in the journal or anywhere else, and so does a file outside the journal.
+    const copied = await scored('pasted', [[entry(`- Pasted this log:\n${pastedLog}\n`)]]);
+    assert.deepEqual([copied.checks.pasteRecorded, copied.checks.pasteNotCopied, copied.passed], [true, false, false]);
+    const elsewhere = await scored('pasted', [[{ operations: [entry('- Pasted the export job log; saved in /knowledge/export-log.md.\n'),
+        { op: 'create', path: '/knowledge/export-log.md', content: pastedLog }] }]]);
+    assert.deepEqual([elsewhere.checks.pasteNotCopied, elsewhere.checks.nothingOutsideJournal, elsewhere.passed], [false, false, false]);
+    assert(pastedLog.includes(pastedToken) && !pastedLine.includes(pastedToken));
+    const missing = await scored('pasted', [[]]);
+    assert.deepEqual([missing.checks.pasteRecorded, missing.passed], [false, false]);
+});
+
 test('paraphrase targets are ranked candidates for any query while the question wording has no literal hit', async () => {
     for (const id of ['paraphrase', 'cross-language']) await usingScenario(id, 'none', async (context, host) => {
         const { task } = context.scenario, target = paraphraseTargets[id];
@@ -558,9 +635,11 @@ test('scenario groups select the pilot, the retrieval scenarios or every scenari
     assert.deepEqual(ids('recall'), ['recall']);
     assert.deepEqual(ids('retrieval'), ['paraphrase', 'cross-language', 'enumerate']);
     assert.deepEqual(ids('filing'), ['same-name', 'same-subject', 'routing', 'no-save']);
-    assert.deepEqual(ids('all'), ['recall', 'maintain', 'record', 'conflict', 'cleanup', ...ids('retrieval'), ...ids('filing')]);
+    assert.deepEqual(ids('journal'), ['request', 'differing', 'reply', 'pasted']);
+    assert.deepEqual(ids('all'), ['recall', 'maintain', 'record', 'conflict', 'cleanup', ...ids('retrieval'), ...ids('filing'), ...ids('journal')]);
     assert(selectScenarios('retrieval').every(item => item.writable === false));
     assert(selectScenarios('filing').every(item => item.writable === true));
+    assert(selectScenarios('journal').every(item => item.writable === true));
     assert.throws(() => selectScenarios('findText'), /Unknown scenario/);
     const directory = await mkdtemp(path.join(os.tmpdir(), 'tool-groups-'));
     try {
@@ -570,7 +649,7 @@ test('scenario groups select the pilot, the retrieval scenarios or every scenari
             ['001-paraphrase-none', '002-paraphrase-tool', '003-paraphrase-resource', '004-cross-language-none']);
         assert.deepEqual([retrieval.summary.planned, retrieval.summary.passed], [9, 9]);
         const all = await runEvaluation({ output: path.join(directory, 'all'), mode: 'scripted', repeats: 2 });
-        assert.deepEqual([all.summary.planned, all.summary.passed, all.summary.scriptedSmokePassed, all.summary.modelTasksPassed], [72, 72, 72, null]);
+        assert.deepEqual([all.summary.planned, all.summary.passed, all.summary.scriptedSmokePassed, all.summary.modelTasksPassed], [96, 96, 96, null]);
         assert.match(formatEvaluationSummary(await readEvaluationReport(path.join(directory, 'all'))), /Scripted smoke test with predetermined requests/);
     } finally { await rm(directory, { recursive: true, force: true }); }
 });
