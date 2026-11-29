@@ -175,8 +175,12 @@ exclusion as one change, offered no `search` `prefix` and lacked the sentences
 that say when to use it. Protocol `memdrive-tool-use-v13` runs used the earlier
 layout sentence without `/people/`, `/companies/` and the sentence on files
 named for their subject, and had neither the filing scenarios nor multi-turn
-conversations. None of them validates the current wording, catalog and scoring
-(protocol `memdrive-tool-use-v14`). `--instruction` independently
+conversations. Protocol `memdrive-tool-use-v14` runs used the earlier text-mode
+`write` sentences that kept the user's wording without saying to add nothing of
+the agent's own, recorded what the user says without naming what a question or
+request tells about them, and added a differing statement as a new entry
+without saying what the earlier entry said. None of them validates the current
+wording, catalog and scoring (protocol `memdrive-tool-use-v15`). `--instruction` independently
 selects `server` (default), `workflow` (additional developer workflow text), or
 `user` (an explicit reminder appended to the task). Workflow injection approximates
 a loaded bundled skill; skill discovery/loading itself is not tested. Compare

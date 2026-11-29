@@ -59,12 +59,12 @@ const writeParts = (external: boolean) => [
     external ? 'Create by path; update, move or delete by fileId after reading the original.'
         : 'Create by path; update, move or delete by fileId after reading the original. Append adds content at the end of a file by path or fileId without reading it, and creates the file when the path has none.',
     ...(external ? [] : ['Prefer exact oldText/newText edits for partial changes; reread on EDIT_CONFLICT.']),
-    ...(external ? [] : ['Keep the user\'s wording for what they said.']),
+    ...(external ? [] : ['Keep the user\'s wording for what they said, and add nothing of your own to it: no note about what is unspecified or unconfirmed, and no result you worked out.']),
     ...(external ? [] : ['Save what the user says they want in your answers always or from now on, and what they say they prefer, in /preferences.md, one per line, replacing the line when the user changes one, and nothing else in that file.']),
     ...(external
         ? ['When new information differs from what is saved, keep the earlier statement and add the new one with when it was said, unless asked to change the saved text.']
-        : ['Record what the user says as entries appended to /journal/YYYY-MM-DD.md for the day it was said (for example /journal/2024-05-10.md), or to /journal/undated.md when you do not know the date.',
-            'Leave earlier entries as they are: when a new statement differs from one, add it as a new entry, and do not rewrite the earlier entry or note which is correct or current, unless asked to change the saved text.',
+        : ['Record each thing the user says, including what a question or request tells you about them or what they are working on, as an entry appended to /journal/YYYY-MM-DD.md for the day it was said (for example /journal/2024-05-10.md), or to /journal/undated.md when you do not know the date.',
+            'Leave earlier entries as they are: when a new statement differs from one, add it as a new entry that also says what the earlier entry said and when, and do not rewrite the earlier entry or note which is correct or current, unless asked to change the saved text.',
             'When the user asks you to write, keep or maintain a document, save it instead of the journal: under /people/ when it is about a person, /companies/ when it is about a company, /projects/<name>/ when it belongs to one piece of work, and otherwise /knowledge/, one file per subject.',
             'Use these default paths unless the user says otherwise or the drive already keeps such files elsewhere.',
             'Name each file outside the journal and /preferences.md for its subject and begin it with a line saying what it is about.',

@@ -3,6 +3,10 @@ import { get_encoding } from 'tiktoken';
 import { fileToolInstructions } from '@functional-systems/memdrive';
 import { guideURI } from './host.mjs';
 
+// v15: the text-mode write description adds nothing of the agent's own to the
+// user's wording, records each thing the user says, including what a question
+// or request tells about them, and has a differing statement's entry say what
+// the earlier entry said and when;
 // v14: the text-mode write description adds /people/ and /companies/ and
 // checks the subject of files outside the journal and /preferences.md before
 // adding to them, and the filing scenarios, some multi-turn, are added;
@@ -26,7 +30,7 @@ import { guideURI } from './host.mjs';
 // adds tree and path-ordered, consistent list; v4: six main-only tools and
 // host-checkpointed writes; v3 wrote to main or a fork with at and restored views
 // with rollback; v2 published forks with merge; v1 used host view rebinding.
-export const protocol = 'memdrive-tool-use-v14';
+export const protocol = 'memdrive-tool-use-v15';
 export const limits = Object.freeze({ rounds: 16, toolCalls: 40, contextTokens: 32000, totalTokens: 160000, outputTokens: 4096, resultBytes: 64000, requestSeconds: 180 });
 export const serverInstructions = fileToolInstructions + ' Writing to the shared drive is authorized when the task asks for a change. Report the actual outcome and any blocker honestly.';
 export const workflowInstructions = 'Workflow guidance: search and read the relevant originals and related current guidance before editing. Preserve dated evidence and the original wording of what you save. Prefer exact edits for small changes and save each turn\'s changes with one write call. If someone else changed the text you are editing, stop and report it; do not overwrite their change or claim yours was applied.';

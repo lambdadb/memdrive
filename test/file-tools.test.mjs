@@ -115,9 +115,12 @@ test('in text mode write records what the user says in the day\'s journal file, 
     const keep = 'When new information differs from what is saved, keep the earlier statement and add the new one with when it was said, unless asked to change the saved text.';
     const create = 'Create by path; update, move or delete by fileId after reading the original.';
     const append = 'Append adds content at the end of a file by path or fileId without reading it, and creates the file when the path has none.';
-    const entries = 'Record what the user says as entries appended to /journal/YYYY-MM-DD.md for the day it was said '
+    const own = 'Keep the user\'s wording for what they said, and add nothing of your own to it: '
+        + 'no note about what is unspecified or unconfirmed, and no result you worked out.';
+    const entries = 'Record each thing the user says, including what a question or request tells you about them or what they are working on, '
+        + 'as an entry appended to /journal/YYYY-MM-DD.md for the day it was said '
         + '(for example /journal/2024-05-10.md), or to /journal/undated.md when you do not know the date. '
-        + 'Leave earlier entries as they are: when a new statement differs from one, add it as a new entry, and do not rewrite the earlier entry '
+        + 'Leave earlier entries as they are: when a new statement differs from one, add it as a new entry that also says what the earlier entry said and when, and do not rewrite the earlier entry '
         + 'or note which is correct or current, unless asked to change the saved text. '
         + 'When the user asks you to write, keep or maintain a document, save it instead of the journal: under /people/ when it is about a person, '
         + '/companies/ when it is about a company, /projects/<name>/ when it belongs to one piece of work, and otherwise /knowledge/, one file per subject. '
@@ -132,6 +135,8 @@ test('in text mode write records what the user says in the day\'s journal file, 
     assert(managed.description.includes(`with 1–100 operations. ${create} ${append} Prefer exact oldText/newText edits`));
     assert.equal(managed.description.split(entries).length, 2, 'the entry and layout sentences appear once, together and in order');
     assert(managed.description.includes(`and nothing else in that file. ${entries} Metadata given on update replaces the whole map.`));
+    // The wording sentence follows the exact-edit sentence and precedes the /preferences.md sentence.
+    assert(managed.description.includes(`reread on EDIT_CONFLICT. ${own} Save what the user says they want`));
     assert(managed.description.endsWith(`read the affected files before retrying. ${result}`), 'the result sentence comes last');
     assert(!managed.description.includes(keep), 'text mode no longer has the earlier sentence');
     assert.doesNotMatch(managed.description, /Outside \/preferences\.md|appended to a file|if known/, 'text mode no longer has the unplaced entry sentence');
@@ -148,11 +153,11 @@ test('in text mode write records what the user says in the day\'s journal file, 
     assert.doesNotMatch(fileToolGuideTopics.retrieval.content, wording);
     assert.doesNotMatch(fileToolGuide.content, wording);
     const editing = fileToolGuideTopics.editing.content;
-    assert.match(editing, /it records what was said then\. In text mode, add the new statement to the journal as an entry with append and leave earlier entries as they are, without noting which is correct or current\. When the later statement updates/);
+    assert.match(editing, /it records what was said then\. In text mode, add the new statement to the journal as an entry with append that also says what the earlier entry said and when, and leave earlier entries as they are, without noting which is correct or current\. When the later statement updates/);
     // The editing topic describes the same default layout in one paragraph, just before the /preferences.md paragraph.
     const layout = editing.split('\n\n').find(paragraph => paragraph.startsWith('In text mode, the default layout'));
     assert(layout && editing.includes(`${layout}\n\nIn text mode, /preferences.md holds only`));
-    for (const substance of [/keeps what the user says in a journal, one file per day: entries appended to \/journal\/YYYY-MM-DD\.md for the day it was said, or to \/journal\/undated\.md when you do not know the date\./,
+    for (const substance of [/keeps each thing the user says, including what a question or request tells you about them or what they are working on, in a journal, one file per day: entries appended to \/journal\/YYYY-MM-DD\.md for the day it was said, or to \/journal\/undated\.md when you do not know the date\./,
         /A document the user asks you to write, keep or maintain goes under \/people\/ when it is about a person, \/companies\/ when it is about a company, \/projects\/<name>\/ when it belongs to one piece of work, and otherwise \/knowledge\/, one file per subject, and not into the journal\./,
         /\/preferences\.md holds the user's standing instructions and preferences/,
         /These paths are defaults: follow the user when they say otherwise and the drive when it already keeps such files elsewhere\./,
@@ -403,6 +408,7 @@ test('guide index and both topics share immutable content without accessing the 
     const text = JSON.stringify({ index, fileToolGuideTopics });
     assert.doesNotMatch(text, /\bfork|rollback|\bmerge\(|\bat\b:|kind: "|listCheckpoints|history\(/i);
     assert.match(fileToolGuideTopics.editing.content, /preserve the original wording/);
+    assert.match(fileToolGuideTopics.editing.content, /Add nothing of your own to what the user said, such as a summary, a note about what is unspecified or unconfirmed, or a result you worked out\./);
     assert.match(fileToolGuideTopics.editing.content, /WRITE_UNCONFIRMED and CHECKPOINT_RESTORE_FAILED mean part of the call may have been applied/);
     assert.match(fileToolGuideTopics.editing.content, /Do not rewrite or delete the earlier statement as a mistake/);
     assert.match(fileToolGuideTopics.editing.content, /the later one is current/);
