@@ -14,18 +14,20 @@ import { createToolHost, failureCodes, limits, openAI, readableProtocols, Replay
 import { toolUse, toolUseTotals } from './replay-metrics.mjs';
 import { fingerprint, groupSessions, hash } from './replay-sessions.mjs';
 import { assertOwner, lambdadbConnection, ledgerFile, observeStore, readLedger } from './replay-store.mjs';
+import { modelRetry } from '../openai.mjs';
 
-// v6: `search` offers a path `prefix` and its description says when to use it; v5: the text-mode
+// v7: an answer or judge request the service rejected with HTTP 429 or 5xx is retried, and the
+// retries are recorded; v6: `search` offers a path `prefix` and its description says when to use it; v5: the text-mode
 // search description says to tell the user both of two entries that contradict
 // each other and ask which is correct; v4 also judges amended rubric items (`--amendments`); v3
 // asked with the SDK's read-only main tools including `tree`; v2 had no `tree` and an unordered,
 // eventual `list`; v1 offered 9 tools with an `at` view selector.
-export const questionsProtocol = 'memdrive-beam-replay-questions-v6';
+export const questionsProtocol = 'memdrive-beam-replay-questions-v7';
 // Rejudging reads only stored answers and original judgments, whose format every version shares.
 const judgeableProtocols = ['memdrive-beam-replay-questions-v1', 'memdrive-beam-replay-questions-v2', 'memdrive-beam-replay-questions-v3',
-    'memdrive-beam-replay-questions-v4', 'memdrive-beam-replay-questions-v5', questionsProtocol];
-// v2 adds amended judgments.
-export const rejudgeProtocol = 'memdrive-beam-replay-rejudge-v2';
+    'memdrive-beam-replay-questions-v4', 'memdrive-beam-replay-questions-v5', 'memdrive-beam-replay-questions-v6', questionsProtocol];
+// v3 retries judge requests the service rejected with HTTP 429 or 5xx and records the retries; v2 adds amended judgments.
+export const rejudgeProtocol = 'memdrive-beam-replay-rejudge-v3';
 /** The read-only catalog; `--guide off` leaves out `guide`. */
 export const readToolNames = Object.freeze(['guide', 'read', 'tree', 'list', 'search', 'findText']);
 export const defaultJudgeModel = 'gpt-4.1-mini-2025-04-14';
@@ -137,17 +139,21 @@ export function parseJudgeOutput(text) {
     return { score: value.score, reason: typeof value.reason === 'string' ? value.reason : null };
 }
 
-/** One Chat Completions judge request for one rubric item, without retry. Never records error bodies. */
+/**
+ * One Chat Completions judge request for one rubric item. Only an attempt the service rejected
+ * with HTTP 429 or 5xx is sent again, and `retries` lists their statuses; a judgment that
+ * returned a response is never repeated. Never records error bodies.
+ */
 export async function judgeItem({ judge, model, item, answer, effort, clock = () => performance.now() }) {
-    const started = clock();
+    const started = clock(), retries = [];
     let response;
-    try { response = await judge(judgeRequest(model, item, answer, effort), {}); } catch (error) {
-        return { status: 'failed', code: 'JUDGE_REQUEST_FAILED', elapsedMs: clock() - started,
+    try { response = await judge(judgeRequest(model, item, answer, effort), { onRetry: status => retries.push(status) }); } catch (error) {
+        return { status: 'failed', code: 'JUDGE_REQUEST_FAILED', elapsedMs: clock() - started, retries,
             ...(error?.code === 'MODEL_HTTP_ERROR' && Number.isInteger(error.status) ? { httpStatus: error.status } : {}) };
     }
     const elapsedMs = clock() - started;
     const usage = response?.usage ?? null, content = response?.choices?.[0]?.message?.content;
-    const outcome = { model: response?.model ?? null, usage, content: typeof content === 'string' ? content : null, elapsedMs };
+    const outcome = { model: response?.model ?? null, usage, content: typeof content === 'string' ? content : null, elapsedMs, retries };
     const fail = code => ({ status: 'failed', code, ...outcome });
     if (response?.model !== model) return fail('JUDGE_IDENTITY_MISMATCH');
     if (!['prompt_tokens', 'completion_tokens'].every(key => Number.isSafeInteger(usage?.[key]) && usage[key] >= 0)) return fail('JUDGE_USAGE_INVALID');
@@ -200,7 +206,7 @@ export function classCounts(classified) {
 
 const validUsage = usage => ['input_tokens', 'output_tokens'].every(key => Number.isSafeInteger(usage?.[key]) && usage[key] >= 0);
 function answerMetrics({ requests, events }) {
-    return { modelRequests: requests.length, inputTokens: sum(requests, request => validUsage(request.usage) ? request.usage.input_tokens : 0),
+    return { modelRequests: requests.length, modelRequestRetries: sum(requests, request => request.retries?.length ?? 0), inputTokens: sum(requests, request => validUsage(request.usage) ? request.usage.input_tokens : 0),
         outputTokens: sum(requests, request => validUsage(request.usage) ? request.usage.output_tokens : 0),
         unknownUsageRequests: requests.filter(request => !validUsage(request.usage)).length,
         toolCalls: events.length, toolCallsByName: tally(events, event => event.name),
@@ -215,6 +221,7 @@ const finalText = response => response.output.filter(item => item.type === 'mess
 const judgeTokens = items => {
     const usage = items.filter(item => ['prompt_tokens', 'completion_tokens'].every(key => Number.isSafeInteger(item.usage?.[key])));
     return { requests: items.length, failedRequests: items.filter(item => item.status === 'failed').length,
+        retries: sum(items, item => item.retries?.length ?? 0),
         prompt: sum(usage, item => item.usage.prompt_tokens), completion: sum(usage, item => item.usage.completion_tokens),
         unknownUsageRequests: items.length - usage.length };
 };
@@ -240,7 +247,7 @@ export function summarizeQuestions(manifest, results, store = null) {
             toolCallsByName: sumMaps(results.map(result => result.metrics.toolCallsByName)),
             toolUse: toolUseTotals(results.map(result => result.metrics.toolUse)) },
         tokens: { answer: { input: sum(results, result => result.metrics.inputTokens), output: sum(results, result => result.metrics.outputTokens),
-            unknownUsageRequests: sum(results, result => result.metrics.unknownUsageRequests) },
+            unknownUsageRequests: sum(results, result => result.metrics.unknownUsageRequests), retries: sum(results, result => result.metrics.modelRequestRetries) },
         judge: judgeTokens(results.flatMap(result => result.judge?.items ?? [])),
         ...(amended ? { amendedJudge: judgeTokens(results.flatMap(result => result.amendedJudge?.items ?? [])) } : {}) },
         timing: Object.fromEntries(['wallMs', 'modelRequestMs', 'toolMs', 'judgeMs'].map(key => [key, sum(results, result => result.timing[key])])),
@@ -250,7 +257,7 @@ export function summarizeQuestions(manifest, results, store = null) {
             ...(result.error ? { error: result.error.code } : {}), score: result.score, judge: result.judge?.status ?? null,
             ...(Object.hasOwn(result, 'amendedScore') ? { amendedScore: result.amendedScore, amendedJudge: result.amendedJudge?.status ?? null } : {}),
             retrievalCall: result.metrics.retrievalCall, toolCallsByName: result.metrics.toolCallsByName })),
-        limitations: ['Rubric judge only: one request per rubric item with upstream BEAM\'s unified judge prompt, no retries and one run. Not a reproduction of the BEAM paper\'s scores.',
+        limitations: ['Rubric judge only: one judgment per rubric item with upstream BEAM\'s unified judge prompt and one run; only a request the service rejected with HTTP 429 or 5xx was sent again. Not a reproduction of the BEAM paper\'s scores.',
             ...(amended ? ['amendedScores judge amended rubric items with their replacement text and leave out excluded questions (benchmark/beam/amendments.json); scores are the original dataset\'s.'] : []),
             'event_ordering reports only the rubric judge score; upstream\'s headline event-ordering metric (Kendall tau-b times F1 after an LLM alignment) is not computed.',
             'The answering model has the run\'s instructions, read-only file tools and its own general knowledge; nothing restricts its answer to the drive.',
@@ -353,8 +360,9 @@ export async function runQuestions({ run, manifest: manifestFile, output, scope 
         sources: { ...Object.fromEntries(await Promise.all(['replay.mjs', 'replay-questions.mjs', 'replay-amendments.mjs', 'replay-agent.mjs', 'replay-metrics.mjs',
             'replay-sessions.mjs', 'replay-store.mjs', 'original-config.json', 'original-judge-prompt.json']
             .map(async name => [`benchmark/beam/${name}`, hash(await readFile(path.join(root, 'benchmark/beam', name)))]))),
+        'benchmark/openai.mjs': hash(await readFile(path.join(root, 'benchmark/openai.mjs'))),
         ...await fingerprint(path.join(root, 'dist/esm'), root), 'package-lock.json': hash(await readFile(path.join(root, 'package-lock.json'))) },
-        // The stage reads runs of two replay protocols; stages that omit it read v3 runs, the only ones accepted before.
+        // The stage reads runs of several replay protocols; stages that omit it read v3 runs, the only ones accepted before.
         run: { directory: path.relative(root, runDirectory) || '.', manifestSha256: hash(runManifestBytes), protocol: runManifest.protocol, transport: runManifest.transport,
             model: runManifest.model, guide: runManifest.guide, complete: runSummary.complete },
         store: { name: ledger.name },
@@ -364,7 +372,9 @@ export async function runQuestions({ run, manifest: manifestFile, output, scope 
         instructions: { source: runManifest.instructions.source, sha256: instructions === null ? null : hash(instructions), runSha256: instructionsSha256,
             sameAsRun: answerPolicy === null, ...(answerPolicy === null ? {} : { answerPolicySha256: hash(answerPolicy), text: instructions }) }, currentDate: date,
         request: { reasoning: { effort: 'low' }, store: false, include: ['reasoning.encrypted_content'], parallel_tool_calls: false },
-        judgeRequest: { ...judgeSettings(judgeEffort), perRubricItem: true, retries: 0 },
+        // Answer and judge requests: which rejected ones are sent again, and after how long.
+        retry: modelRetry,
+        judgeRequest: { ...judgeSettings(judgeEffort), perRubricItem: true, retries: modelRetry.delaysMs.length },
         guide, tools, toolDefinitions: definitions, toolDefinitionsSha256: hash(JSON.stringify(definitions)),
         judgePrompt: { file: 'benchmark/beam/original-judge-prompt.json', name: 'unified_llm_judge_base_prompt', sha256: judgeSha256,
             upstreamRevision: judgeSource.upstreamRevision, upstreamFile: judgeSource.upstreamFile, upstreamFileSha256: judgeSource.upstreamFileSha256 },
@@ -397,7 +407,7 @@ export async function runQuestions({ run, manifest: manifestFile, output, scope 
             result.answer = finalText(state.requests.at(-1).response);
         } catch (error) {
             result.error = { code: error instanceof ReplayFailure && failureCodes.includes(error.code) ? error.code : 'REPLAY_ERROR',
-                message: 'Inspect the request receipts and tool events; no automatic retry was attempted. Not judged.' };
+                message: 'Inspect the request receipts and tool events; only model requests rejected with HTTP 429 or 5xx were retried. Not judged.' };
         }
         const answeredAt = clock();
         result.metrics = answerMetrics(state);
@@ -412,7 +422,8 @@ export async function runQuestions({ run, manifest: manifestFile, output, scope 
             }
             result.score = questionScore(outcomes);
             result.judge = { status: result.score === null ? 'failed' : 'judged',
-                items: outcomes.map(({ index, status, score, code, usage }) => ({ index, status, ...(status === 'scored' ? { score } : { code }), usage: usage ?? null })) };
+                items: outcomes.map(({ index, status, score, code, usage, retries }) => ({ index, status, ...(status === 'scored' ? { score } : { code }), usage: usage ?? null,
+                    retries })) };
             if (change?.items) {
                 // Each amended item is judged once more with its replacement text, apart from the original judgments.
                 const amended = [], logAmended = append('amended-judge.jsonl');
@@ -424,8 +435,8 @@ export async function runQuestions({ run, manifest: manifestFile, output, scope 
                 }
                 result.amendedScore = questionScore(withAmended(outcomes, amended));
                 result.amendedJudge = { status: amended.every(outcome => outcome.status === 'scored') ? 'judged' : 'failed',
-                    items: amended.map(({ index, rubricItem, amendment, status, score, code, usage }) => ({ index, rubricItem, amendment, status,
-                        ...(status === 'scored' ? { score } : { code }), usage: usage ?? null })) };
+                    items: amended.map(({ index, rubricItem, amendment, status, score, code, usage, retries }) => ({ index, rubricItem, amendment, status,
+                        ...(status === 'scored' ? { score } : { code }), usage: usage ?? null, retries })) };
             }
         }
         // A question with amended items that was not answered has no amended score either.
@@ -510,7 +521,7 @@ export async function runRejudge({ answers, manifest: manifestFile, output, judg
         // The stage protocol tells apart outputs whose files look alike, such as v4 and v5 answers.
         answers: { directory: path.relative(root, directory) || '.', manifestSha256: hash(stageBytes), protocol: stage.protocol, judgeModel: stage.judgeModel,
             measured: stage.transport === 'openai-responses' },
-        source, judgeModel, repeats, judgeRequest: { ...judgeSettings(judgeEffort), perRubricItem: true, retries: 0 },
+        source, judgeModel, repeats, retry: modelRetry, judgeRequest: { ...judgeSettings(judgeEffort), perRubricItem: true, retries: modelRetry.delaysMs.length },
         judgePrompt: { file: 'benchmark/beam/original-judge-prompt.json', sha256: hash(judgePrompt), sameAsAnswers: stage.judgePrompt.sha256 === hash(judgePrompt) },
         amendments: applied, questions: stored.map(({ result }) => result.id) };
     output = path.resolve(output);
@@ -523,6 +534,7 @@ export async function runRejudge({ answers, manifest: manifestFile, output, judg
     const tokens = outcomes => {
         const usage = outcomes.filter(outcome => ['prompt_tokens', 'completion_tokens'].every(key => Number.isSafeInteger(outcome.usage?.[key])));
         return { requests: outcomes.length, failedRequests: outcomes.filter(outcome => outcome.status === 'failed').length,
+            retries: sum(outcomes, outcome => outcome.retries.length),
             prompt: sum(usage, outcome => outcome.usage.prompt_tokens), completion: sum(usage, outcome => outcome.usage.completion_tokens) };
     };
     const summarize = () => {
@@ -572,7 +584,8 @@ export async function runRejudge({ answers, manifest: manifestFile, output, judg
         }
         const scoreOf = outcome => outcome.status === 'scored' ? outcome.score : null;
         const original = result.judge.items.map(scoreOf);
-        const summarized = list => list.map(({ repeat, index, status, code, usage }) => ({ repeat, index, status, ...(code ? { code } : {}), usage: usage ?? null }));
+        const summarized = list => list.map(({ repeat, index, status, code, usage, retries }) => ({ repeat, index, status, ...(code ? { code } : {}), usage: usage ?? null,
+            retries }));
         const stageAmended = new Map((result.amendedJudge?.items ?? []).map(item => [item.index, item]));
         const record = { id: result.id, category: result.category, class: result.class, ...(change?.excluded ? { excluded: change.excluded } : {}),
             originalScore: result.score, scores: rounds.map(questionScore),

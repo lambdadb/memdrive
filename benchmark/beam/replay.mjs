@@ -12,6 +12,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs, parseEnv } from 'node:util';
 import { MemDrive, fileToolInstructions } from '@functional-systems/memdrive';
 import { fileClient } from '../../test/helpers/file-client.mjs';
+import { modelRetry } from '../openai.mjs';
 import { checkpointName, createToolHost, failureCodes, limits, openAI, protocol, ReplayFailure, runSession, scriptedTransport, toolDefinitions, toolNames,
     withGuide } from './replay-agent.mjs';
 import { conversationMetrics, sessionMetrics } from './replay-metrics.mjs';
@@ -107,6 +108,7 @@ export async function runReplay({ manifest: manifestFile, conversation, output, 
     const definitions = toolDefinitions(tools);
     const sources = { ...Object.fromEntries(await Promise.all(['replay.mjs', 'replay-agent.mjs', 'replay-metrics.mjs', 'replay-sessions.mjs', 'replay-store.mjs', 'original-config.json']
         .map(async name => [`benchmark/beam/${name}`, hash(await readFile(path.join(root, 'benchmark/beam', name)))]))),
+    'benchmark/openai.mjs': hash(await readFile(path.join(root, 'benchmark/openai.mjs'))),
     ...await fingerprint(path.join(root, 'dist/esm'), root),
     'test/helpers/file-client.mjs': hash(await readFile(path.join(root, 'test/helpers/file-client.mjs'))),
     'package-lock.json': hash(await readFile(path.join(root, 'package-lock.json'))) };
@@ -120,6 +122,8 @@ export async function runReplay({ manifest: manifestFile, conversation, output, 
         // Each session also gets its batch date as a separate developer message, and utterances lose their trailing generation marker.
         context: { currentDate: 'session-date', trailingMarkers: 'stripped' },
         request: { reasoning: { effort: 'low' }, store: false, include: ['reasoning.encrypted_content'], parallel_tool_calls: false },
+        // Which rejected model requests are sent again, and after how long.
+        retry: modelRetry,
         // The host makes every write tool call a checkpointed write on main.
         writes: { checkpointed: true, checkpointNames: 'turn-<base-36 milliseconds>-<8 hex>' },
         guide, tools, toolDefinitions: definitions, toolDefinitionsSha256: hash(JSON.stringify(definitions)), plan };
@@ -153,7 +157,7 @@ export async function runReplay({ manifest: manifestFile, conversation, output, 
                 result.status = 'completed';
             } catch (error) {
                 result.error = { code: error instanceof ReplayFailure && failureCodes.includes(error.code) ? error.code : 'REPLAY_ERROR',
-                    message: 'Inspect the request receipts and tool events; no automatic retry was attempted.' };
+                    message: 'Inspect the request receipts and tool events; only model requests rejected with HTTP 429 or 5xx were retried.' };
             }
             const wallMs = clock() - started;
             const observation = await observe(drive, { latestCheckpointBefore });

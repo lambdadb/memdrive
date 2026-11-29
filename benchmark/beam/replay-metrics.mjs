@@ -143,6 +143,8 @@ export function sessionMetrics({ userTurns, requests, events, observation = null
     return {
         userTurns,
         modelRequests: requests.length,
+        // Attempts the service rejected and the transport sent again; one receipt holds a request and its retries.
+        modelRequestRetries: requests.reduce((sum, request) => sum + (request.retries?.length ?? 0), 0),
         inputTokens: requests.reduce((sum, request) => sum + (validUsage(request.usage) ? request.usage.input_tokens : 0), 0),
         outputTokens: requests.reduce((sum, request) => sum + (validUsage(request.usage) ? request.usage.output_tokens : 0), 0),
         unknownUsageRequests: requests.filter(request => !validUsage(request.usage)).length,
@@ -184,7 +186,7 @@ export function conversationMetrics(sessions) {
     const maxOf = key => sessions.some(session => session[key].max !== null) ? Math.max(...sessions.map(session => session[key].max ?? 0)) : null;
     return {
         sessions: sessions.length,
-        userTurns: turns, modelRequests: sum('modelRequests'), inputTokens: sum('inputTokens'), outputTokens: sum('outputTokens'),
+        userTurns: turns, modelRequests: sum('modelRequests'), modelRequestRetries: sum('modelRequestRetries'), inputTokens: sum('inputTokens'), outputTokens: sum('outputTokens'),
         unknownUsageRequests: sum('unknownUsageRequests'), toolCalls: sum('toolCalls'),
         toolCallsByName: sumMaps(sessions.map(session => session.toolCallsByName)),
         toolErrorsByCode: sumMaps(sessions.map(session => session.toolErrorsByCode)),

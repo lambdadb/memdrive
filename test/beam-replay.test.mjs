@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileToolInstructions, getFileToolDefinitions } from '@functional-systems/memdrive';
-import { limits, openAI, toolNames } from '../benchmark/beam/replay-agent.mjs';
+import { limits, openAI, runSession, toolDefinitions, toolNames } from '../benchmark/beam/replay-agent.mjs';
+import { delay } from '../benchmark/openai.mjs';
 import { conversationMetrics, sessionMetrics, toolUse, toolUseTotals } from '../benchmark/beam/replay-metrics.mjs';
 import { describeFailure, runReplay } from '../benchmark/beam/replay.mjs';
 import { dateOf, groupSessions, hash, loadSessions, stripMarker } from '../benchmark/beam/replay-sessions.mjs';
@@ -122,7 +123,7 @@ test('a scripted replay records tree and list use, lookups, checkpointed writes,
     assert.deepEqual([manifest.guide, manifest.tools, summary.guide, manifest.writes.checkpointed], ['on', [...toolNames], 'on', true]);
 
     const operations = (counts = {}) => ({ create: 0, updateEdits: 0, updateContent: 0, updateOther: 0, append: 0, delete: 0, ...counts });
-    const tokens = { inputTokens: 0, outputTokens: 0, unknownUsageRequests: 0 };
+    const tokens = { modelRequestRetries: 0, inputTokens: 0, outputTokens: 0, unknownUsageRequests: 0 };
     const noList = { listings: 0, continuations: 0, afterTree: 0, withPrefix: 0, withNameContains: 0, withDelimiter: 0, stoppedBeforeEnd: 0 };
     const used = fields => ({ firstTool: 'none', firstNonGuideTool: 'none', tree: { withPrefix: 0, withoutPrefix: 0 }, list: noList, search: 0, findText: 0,
         read: { whole: 0, ranged: 0, wholeChars: 0, rangedChars: 0 }, failedTreesByCode: {}, failedListsByCode: {}, ...fields });
@@ -232,7 +233,7 @@ test('the model request holds only utterances, SDK tool definitions and the sele
     const both = await run('both', { instructions: 'sdk', policyFile });
     const expected = fileToolInstructions + '\n\n' + policy;
     assert.deepEqual(both.manifest.instructions, { source: 'sdk', policySha256: hash(policy), text: expected, sha256: hash(expected) });
-    assert.deepEqual([both.manifest.tools, both.manifest.protocol], [['guide', 'read', 'tree', 'list', 'search', 'findText', 'write'], 'memdrive-beam-session-replay-v5']);
+    assert.deepEqual([both.manifest.tools, both.manifest.protocol], [['guide', 'read', 'tree', 'list', 'search', 'findText', 'write'], 'memdrive-beam-session-replay-v6']);
     assert.deepEqual(both.manifest.toolDefinitions, definitions);
     assert.equal(both.manifest.transport, 'injected-test');
     assert.equal(both.summary.modelBehavior, null, 'An injected transport is never a model measurement');
@@ -325,7 +326,7 @@ test('budget, transport and model-response failures stop the conversation and ke
     const receipts = await jsonl(path.join(files.root, 'transport', 'session-001-s000', 'requests.jsonl'));
     const { elapsedMs, ...receipt } = receipts.at(-1);
     assert(elapsedMs >= 0);
-    assert.deepEqual(receipt, { turn: 0, round: 0, inputItems: 2, status: 'failed_or_uncertain', error: { code: 'MODEL_HTTP_ERROR', status: 429 } });
+    assert.deepEqual(receipt, { turn: 0, round: 0, inputItems: 2, status: 'failed_or_uncertain', retries: [], error: { code: 'MODEL_HTTP_ERROR', status: 429 } });
     assert(!JSON.stringify(receipts).includes('secret'));
 
     const timedOut = await run('timeout', () => untilAborted, { sessionSeconds: 0.05 });
@@ -401,9 +402,9 @@ test('metrics count operations, files, lookups, guide topics and the latest chec
         ok(3, 0, 'write', { op: 'delete', fileId: 'a' }, { fileId: 'a' }, { checkpoint: 'c4' }),
     ];
     const observation = latestCheckpointAfter => ({ latestCheckpointBefore: 'c0', latestCheckpointAfter, inventory: [{ fileId: 'b' }], errors: [] });
-    const metrics = sessionMetrics({ userTurns: 4, requests: [{ usage: { input_tokens: 5, output_tokens: 1 } }, { usage: undefined }], events,
+    const metrics = sessionMetrics({ userTurns: 4, requests: [{ usage: { input_tokens: 5, output_tokens: 1 }, retries: [503, 520] }, { usage: undefined }], events,
         observation: observation('c4') });
-    assert.deepEqual(metrics, { userTurns: 4, modelRequests: 2, inputTokens: 5, outputTokens: 1, unknownUsageRequests: 1, toolCalls: 11,
+    assert.deepEqual(metrics, { userTurns: 4, modelRequests: 2, modelRequestRetries: 2, inputTokens: 5, outputTokens: 1, unknownUsageRequests: 1, toolCalls: 11,
         toolCallsByName: { guide: 3, read: 1, search: 1, write: 6 }, toolErrorsByCode: { CHECKPOINT_WRITE_FAILED: 1, EDIT_CONFLICT: 1, INVALID_INPUT: 2 },
         // Turn 2 made no call; turn 0 used four model rounds with tools.
         toolCallsPerTurn: { mean: 11 / 4, max: 5 }, toolRounds: 9, toolRoundsPerTurn: { mean: 9 / 4, max: 4 },
@@ -424,9 +425,9 @@ test('metrics count operations, files, lookups, guide topics and the latest chec
         observation: { latestCheckpointBefore: 'c0', latestCheckpointAfter: null, inventory: null, errors: [{ step: 'describe', code: 'DATABASE_ERROR' }] } });
     assert.deepEqual([unobserved.filesAfter, unobserved.latestCheckpointAsExpected, unobserved.toolCallsPerTurn], [null, null, { mean: 0, max: 0 }]);
     const totals = conversationMetrics([metrics, unobserved]);
-    assert.deepEqual([totals.sessions, totals.userTurns, totals.toolCallsPerTurn, totals.toolRoundsPerTurn, totals.sessionsWithoutWrite, totals.finalFiles,
-        totals.sessionsWithUnexpectedLatestCheckpoint, totals.operations.updateEdits, totals.guideCalls],
-    [2, 5, { mean: 11 / 5, max: 5 }, { mean: 9 / 5, max: 4 }, 1, null, 0, 1, { index: 1, byTopic: { editing: 1, publication: 1 } }]);
+    assert.deepEqual([totals.sessions, totals.userTurns, totals.modelRequestRetries, totals.toolCallsPerTurn, totals.toolRoundsPerTurn, totals.sessionsWithoutWrite,
+        totals.finalFiles, totals.sessionsWithUnexpectedLatestCheckpoint, totals.operations.updateEdits, totals.guideCalls],
+    [2, 5, 2, { mean: 11 / 5, max: 5 }, { mean: 9 / 5, max: 4 }, 1, null, 0, 1, { index: 1, byTopic: { editing: 1, publication: 1 } }]);
     assert.deepEqual(conversationMetrics([]).toolCallsPerTurn, { mean: null, max: null });
 });
 
@@ -462,19 +463,123 @@ test('a CLI failure names the error code and status without its message, cause o
     assert.deepEqual(describeFailure(undefined).error, 'Error');
 });
 
-test('the Responses transport sends one bounded request and reports only an HTTP status on failure', async () => {
-    assert.throws(() => openAI({ key: ' ' }), /Missing LLM_API_KEY/);
-    const seen = [];
-    const ask = openAI({ key: 'synthetic-key', fetcher: async (url, options) => {
+// A fetcher that answers each attempt with the next status (200 replies to the request), and
+// a transport that records its waits instead of sleeping.
+function scriptedHTTP(statuses, body = request => reply(request)) {
+    const seen = [], waits = [], retried = [];
+    const fetcher = async (url, options) => {
         seen.push({ url, options });
-        return seen.length === 1 ? new Response(JSON.stringify({ status: 'completed' })) : new Response('provider detail', { status: 503 });
-    } });
-    assert.deepEqual(await ask({ model: 'm', input: [] }, {}), { status: 'completed' });
-    assert.equal(seen[0].url, 'https://api.openai.com/v1/responses');
-    assert.deepEqual([seen[0].options.method, seen[0].options.redirect, seen[0].options.headers.authorization, seen[0].options.body],
+        const status = statuses[Math.min(seen.length, statuses.length) - 1];
+        return status === 200 ? new Response(JSON.stringify(body(JSON.parse(options.body)))) : new Response('provider detail', { status });
+    };
+    const ask = openAI({ key: 'synthetic-key', fetcher, wait: async ms => { waits.push(ms); } });
+    return { seen, waits, retried, ask: (request, context = {}) => ask(request, { ...context, onRetry: status => {
+        retried.push(status);
+        context.onRetry?.(status);
+    } }) };
+}
+
+test('the Responses transport sends a bounded request again only after an HTTP 429 or 5xx rejection, with growing waits', async () => {
+    assert.throws(() => openAI({ key: ' ' }), /Missing LLM_API_KEY/);
+    const once = scriptedHTTP([200], () => ({ status: 'completed' }));
+    assert.deepEqual(await once.ask({ model: 'm', input: [] }), { status: 'completed' });
+    assert.equal(once.seen[0].url, 'https://api.openai.com/v1/responses');
+    assert.deepEqual([once.seen[0].options.method, once.seen[0].options.redirect, once.seen[0].options.headers.authorization, once.seen[0].options.body],
         ['POST', 'error', 'Bearer synthetic-key', '{"model":"m","input":[]}']);
-    assert(seen[0].options.signal instanceof AbortSignal);
-    await assert.rejects(ask({ model: 'm', input: [] }, {}), error => error.code === 'MODEL_HTTP_ERROR' && error.status === 503 && !error.message.includes('provider detail'));
+    assert(once.seen[0].options.signal instanceof AbortSignal);
+    assert.deepEqual([once.waits, once.retried], [[], []]);
+
+    // A rejection before any response is sent again, the same request each time.
+    const transient = scriptedHTTP([520, 200]);
+    assert.equal((await transient.ask({ model: 'm', input: [] })).status, 'completed');
+    assert.deepEqual([transient.seen.length, transient.retried, transient.waits], [2, [520], [5000]]);
+    assert.equal(transient.seen[1].options.body, transient.seen[0].options.body);
+    const mixed = scriptedHTTP([429, 500, 200]);
+    await mixed.ask({ model: 'm', input: [] });
+    assert.deepEqual([mixed.seen.length, mixed.retried, mixed.waits], [3, [429, 500], [5000, 15000]]);
+
+    // Rejections that outlast the retries fail with the last status, without the service's text.
+    const outage = scriptedHTTP([503, 503, 503, 503, 502]);
+    await assert.rejects(outage.ask({ model: 'm', input: [] }),
+        error => error.code === 'MODEL_HTTP_ERROR' && error.status === 502 && !error.message.includes('provider detail'));
+    assert.deepEqual([outage.seen.length, outage.retried, outage.waits], [5, [503, 503, 503, 503], [5000, 15000, 45000, 135000]]);
+
+    // Other statuses, network errors and any 2xx response are never sent again.
+    for (const status of [400, 401, 404]) {
+        const rejected = scriptedHTTP([status, 200]);
+        await assert.rejects(rejected.ask({ model: 'm', input: [] }), error => error.status === status);
+        assert.deepEqual([rejected.seen.length, rejected.retried, rejected.waits], [1, [], []]);
+    }
+    const incomplete = scriptedHTTP([200], request => ({ ...reply(request), status: 'incomplete' }));
+    assert.equal((await incomplete.ask({ model: 'm', input: [] })).status, 'incomplete');
+    assert.equal(incomplete.seen.length, 1);
+    let attempts = 0;
+    const offline = openAI({ key: 'synthetic-key', fetcher: async () => { attempts++; throw new TypeError('fetch failed'); }, wait: assert.fail });
+    await assert.rejects(offline({ model: 'm', input: [] }, {}), TypeError);
+    assert.equal(attempts, 1);
+});
+
+test('an aborted signal ends the wait before a retry at once, and no further request is sent', async () => {
+    const controller = new AbortController();
+    let attempts = 0;
+    const retried = [];
+    // The real wait: five seconds before the first retry, cut short by the abort.
+    const ask = openAI({ key: 'synthetic-key', fetcher: async () => {
+        attempts++;
+        setTimeout(() => controller.abort(new Error('session deadline')), 20);
+        return new Response('', { status: 503 });
+    } });
+    const started = performance.now();
+    await assert.rejects(ask({ model: 'm', input: [] }, { signal: controller.signal, onRetry: status => retried.push(status) }), /session deadline/);
+    assert(performance.now() - started < 2000);
+    assert.deepEqual([attempts, retried], [1, [503]]);
+    await assert.rejects(delay(1000, AbortSignal.abort(new Error('already'))), /already/);
+});
+
+test('a replay records each request\'s retries in its receipt, metrics and summary, and counts usage once', async t => {
+    const files = await prepared(t);
+    const run = (name, http, options = {}) => runReplay({ manifest: files.manifest, conversation: '7', output: path.join(files.root, name), mode: 'model',
+        instructions: 'none', sessions: 1, turns: 1, askFactory: () => http.ask, ...options });
+    const outcome = async name => (await jsonl(path.join(files.root, name, 'session-001-s000', 'requests.jsonl'))).at(-1);
+
+    const transient = scriptedHTTP([520, 200]);
+    const recovered = await run('recovered', transient);
+    assert.deepEqual([recovered.summary.complete, transient.seen.length], [true, 2]);
+    const receipt = await outcome('recovered');
+    assert.deepEqual([receipt.status, receipt.retries, receipt.usage], ['completed', [520], { input_tokens: 3, output_tokens: 2 }]);
+    // One request with one retry; the rejected attempt has no usage.
+    const { modelRequests, modelRequestRetries, inputTokens, outputTokens } = recovered.results[0].metrics;
+    assert.deepEqual([modelRequests, modelRequestRetries, inputTokens, outputTokens, recovered.summary.smoke.modelRequestRetries], [1, 1, 3, 2, 1]);
+    assert.deepEqual(recovered.manifest.retry, { httpStatuses: '429, 500-599', delaysMs: [5000, 15000, 45000, 135000] });
+
+    const outage = scriptedHTTP([503]);
+    const failed = await run('outage', outage);
+    assert.deepEqual([failed.results[0].error.code, outage.seen.length, failed.summary.smoke.modelRequestRetries, failed.results[0].metrics.inputTokens],
+        ['MODEL_REQUEST_FAILED', 5, 4, 0]);
+    const { elapsedMs, ...last } = await outcome('outage');
+    assert(elapsedMs >= 0);
+    assert.deepEqual(last, { turn: 0, round: 0, inputItems: 2, status: 'failed_or_uncertain', retries: [503, 503, 503, 503],
+        error: { code: 'MODEL_HTTP_ERROR', status: 503 } });
+
+    const incomplete = scriptedHTTP([200], request => ({ ...reply(request), status: 'incomplete' }));
+    const cut = await run('incomplete', incomplete);
+    assert.deepEqual([cut.results[0].error.code, incomplete.seen.length, (await outcome('incomplete')).retries], ['MODEL_RESPONSE_INCOMPLETE', 1, []]);
+
+    // The session's signal aborting during the wait before the first retry is a session timeout, not another
+    // request, and the request keeps its outcome receipt. The signal is aborted after the rejection rather than
+    // by a short deadline, which a slow runner can reach while the session is still preparing its first request.
+    const controller = new AbortController(), written = [];
+    let attempts = 0;
+    const ask = openAI({ key: 'synthetic-key', fetcher: async () => {
+        attempts++;
+        setTimeout(() => controller.abort(new Error('session deadline')), 20);
+        return new Response('', { status: 503 });
+    } });
+    const state = { input: [], requests: [], events: [], userTurns: 0 };
+    await assert.rejects(runSession({ session: { index: 0, turns: [{ content: 'hello' }] }, ask, model: 'gpt-6.1-sol', definitions: toolDefinitions(),
+        signal: controller.signal, state, hooks: { receipt: receipt => { written.push(structuredClone(receipt)); } } }), { code: 'SESSION_TIMEOUT' });
+    assert.deepEqual([attempts, written.map(receipt => [receipt.status, receipt.retries, receipt.error])],
+        [1, [['pending', undefined, undefined], ['failed_or_uncertain', [503], { code: 'REQUEST_FAILED' }]]]);
 });
 
 // A synthetic LambdaDB connection backed by the in-memory fixture; no network.

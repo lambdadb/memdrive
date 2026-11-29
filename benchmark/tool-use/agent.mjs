@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { get_encoding } from 'tiktoken';
 import { fileToolInstructions } from '@functional-systems/memdrive';
 import { guideURI } from './host.mjs';
+import { openAI as openAITransport } from '../openai.mjs';
 
 // v15: the text-mode write description records each user message that says,
 // asks or requests something, writes an entry in the user's wording with only
@@ -148,19 +149,8 @@ export async function runAgent({ host, scenario, ask, model = 'gpt-6.1-sol', gui
     } finally { encoder.free(); }
 }
 
-export function openAI({ key, fetcher = fetch }) {
-    assert(typeof key === 'string' && key.trim(), 'Missing LLM_API_KEY');
-    return async (request, { signal }) => {
-        const response = await fetcher('https://api.openai.com/v1/responses', {
-            method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
-            body: JSON.stringify(request), redirect: 'error', signal: AbortSignal.any([
-                ...(signal ? [signal] : []), AbortSignal.timeout(limits.requestSeconds * 1000),
-            ]),
-        });
-        // Never record service error bodies, headers, credentials or exception stacks.
-        if (!response.ok) throw Object.assign(new Error(`Model HTTP ${response.status}`), { code: 'MODEL_HTTP_ERROR', status: response.status });
-        const raw = await response.text();
-        assert(!raw.includes(key), 'Response contained a credential');
-        return JSON.parse(raw);
-    };
-}
+/**
+ * OpenAI Responses requests with this benchmark's request timeout. Only a request the service
+ * rejected with HTTP 429 or 5xx is sent again; see `benchmark/openai.mjs`.
+ */
+export const openAI = options => openAITransport({ ...options, endpoint: 'responses', requestSeconds: limits.requestSeconds });

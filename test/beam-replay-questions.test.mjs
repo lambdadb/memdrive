@@ -6,6 +6,7 @@ import test from 'node:test';
 import { fileToolInstructions, getFileToolDefinitions, MemDrive } from '@functional-systems/memdrive';
 import { classCounts, defaultJudgeModel, flattenSourceIds, judgeAgreement, judgeItem, judgePrompt, judgePromptSha256, parseJudgeOutput, questionScore,
     questionsSucceeded, readToolNames, runQuestions, runRejudge, scoreSummary } from '../benchmark/beam/replay-questions.mjs';
+import { openAI } from '../benchmark/beam/replay-agent.mjs';
 import { runReplay } from '../benchmark/beam/replay.mjs';
 import { hash } from '../benchmark/beam/replay-sessions.mjs';
 import { fileClient } from './helpers/file-client.mjs';
@@ -145,7 +146,7 @@ test('each question is a fresh read-only conversation with the run instructions 
         return context.session === 0 && context.round === 0 ? toolCall(request, 'search-1', 'search', { query: 'note' }) : message(request, `Answer ${context.session}`);
     } });
     const definitions = getFileToolDefinitions({ embeddingMode: 'managed', tools: readToolNames });
-    assert.deepEqual([[...readToolNames], manifest.protocol], [['guide', 'read', 'tree', 'list', 'search', 'findText'], 'memdrive-beam-replay-questions-v6']);
+    assert.deepEqual([[...readToolNames], manifest.protocol], [['guide', 'read', 'tree', 'list', 'search', 'findText'], 'memdrive-beam-replay-questions-v7']);
     assert.deepEqual([manifest.tools, manifest.toolDefinitions, manifest.model, manifest.judgeModel], [readToolNames, definitions, 'gpt-6.1-sol', defaultJudgeModel]);
     assert.deepEqual([manifest.guide, manifest.run.guide, summary.guide], ['on', 'on', 'on']);
     assert.equal(manifest.instructions.sha256, hash(fileToolInstructions));
@@ -273,13 +274,16 @@ test('judging follows the upstream per-rubric-item prompt and reports means with
         9: [request => verdict(request, '```json\n{"score": 1.0, "reason": "fenced"}\n```')] };
     const seen = [];
     const { results, summary } = await files.stage('judged', {
-        ask: async (request, { session }) => {
+        ask: async (request, { session, onRetry }) => {
             if (session === 3) throw new Error('offline');
+            // The transport reports a rejected attempt it sent again.
+            if (session === 0) onRetry(429);
             return message(request, `Answer ${session} $& <rubric_item>`);
         },
-        judge: async request => {
+        judge: async (request, { onRetry }) => {
             const [, question, item] = /RUBRIC-MARKER (\d+)\.(\d+)/.exec(request.messages[0].content).map(Number);
             seen.push({ request, question, item });
+            if (question === 0 && item === 0) { onRetry(503); onRetry(520); }
             return responses[question][item](request);
         } });
     assert.deepEqual(seen.map(({ question, item }) => [question, item]), [[0, 0], [0, 1], [0, 2], [1, 0], [1, 1], [6, 0], [9, 0]]);
@@ -309,7 +313,14 @@ test('judging follows the upstream per-rubric-item prompt and reports means with
         byClass: { no_sources: stats(3, 1, 1, 1), user_replayed: stats(2, 0, 1, 0.5) },
         byCategory: { abstention: stats(1, 0, 0, null), contradiction_resolution: stats(1, 0, 0, null), information_extraction: stats(1, 0, 1, 0.5),
             instruction_following: stats(1, 0, 1, 1), preference_following: stats(1, 1, 0, null) } });
-    assert.deepEqual(summary.tokens.judge, { requests: 7, failedRequests: 2, prompt: 70, completion: 35, unknownUsageRequests: 0 });
+    assert.deepEqual(summary.tokens.judge, { requests: 7, failedRequests: 2, retries: 2, prompt: 70, completion: 35, unknownUsageRequests: 0 });
+    // Retries are recorded per request and totaled; usage is counted once per request.
+    assert.deepEqual([log[0].retries, log[1].retries, results[0].judge.items.map(item => item.retries)], [[503, 520], [], [[503, 520], [], []]]);
+    assert.deepEqual([summary.tokens.answer, results[0].metrics.modelRequestRetries, results[1].metrics.modelRequestRetries],
+        [{ input: 12, output: 8, unknownUsageRequests: 1, retries: 1 }, 1, 0]);
+    const receipts = await jsonl(path.join(files.root, 'judged', `question-001-${ids[0]}`, 'requests.jsonl'));
+    assert.deepEqual(receipts.map(receipt => [receipt.status, receipt.retries]), [['pending', undefined], ['completed', [429]]]);
+    assert.deepEqual(files.replay.manifest.retry, (await json(path.join(files.root, 'judged', 'manifest.json'))).retry);
     assert.deepEqual([summary.questions.selected, summary.questions.asked, summary.questions.complete], [5, 5, true]);
     // Every question was attempted, but one was not answered and two were not judged: not a successful measurement.
     assert.deepEqual([summary.scores.overall.unjudged, questionsSucceeded(summary)], [3, false]);
@@ -337,17 +348,37 @@ test('the judge parser follows upstream without repairing JSON, and scores need 
     assert.deepEqual(classCounts([{ class: 'a', category: 'x' }, { class: 'b', category: 'x' }, { class: 'a', category: 'y' }]),
         { total: 3, byClass: { a: 2, b: 1 }, byCategory: { x: { a: 1, b: 1 }, y: { a: 1 } } });
 
-    // Transport and response failures are recorded per item without bodies or retries.
+    // Transport and response failures are recorded per item without bodies; a response is never judged again.
     let calls = 0;
     const judge = respond => judgeItem({ judge: async request => { calls++; return respond(request); }, model: defaultJudgeModel, item: 'i', answer: 'a', clock: () => 0 });
     assert.deepEqual(await judge(() => { throw Object.assign(new Error('secret body'), { code: 'MODEL_HTTP_ERROR', status: 429 }); }),
-        { status: 'failed', code: 'JUDGE_REQUEST_FAILED', elapsedMs: 0, httpStatus: 429 });
+        { status: 'failed', code: 'JUDGE_REQUEST_FAILED', elapsedMs: 0, retries: [], httpStatus: 429 });
     assert.equal((await judge(request => ({ ...scored(1)(request), usage: {} }))).code, 'JUDGE_USAGE_INVALID');
     assert.equal((await judge(request => verdict(request, '{"score": 1}', { choices: [{ finish_reason: 'length', message: { content: '{"score": 1}' } }] }))).code,
         'JUDGE_RESPONSE_INVALID');
     assert.deepEqual(await judge(scored(0.5)), { status: 'scored', score: 0.5, reason: 'scored 0.5', model: defaultJudgeModel,
-        usage: { prompt_tokens: 10, completion_tokens: 5 }, content: '{"score":0.5,"reason":"scored 0.5"}', elapsedMs: 0 });
+        usage: { prompt_tokens: 10, completion_tokens: 5 }, content: '{"score":0.5,"reason":"scored 0.5"}', elapsedMs: 0, retries: [] });
     assert.equal(calls, 4);
+
+    // Through the Chat Completions transport: a 429 is sent again, an unparsable 200 is not.
+    const http = (statuses, content) => {
+        const seen = [];
+        const transport = openAI({ key: 'synthetic-key', endpoint: 'chat/completions', wait: async () => {}, fetcher: async (url, options) => {
+            seen.push(url);
+            const status = statuses[seen.length - 1];
+            return status === 200 ? new Response(JSON.stringify(verdict(JSON.parse(options.body), content))) : new Response('detail', { status });
+        } });
+        return { seen, outcome: () => judgeItem({ judge: transport, model: defaultJudgeModel, item: 'i', answer: 'a', clock: () => 0 }) };
+    };
+    const limited = http([429, 200], '{"score": 1}');
+    assert.deepEqual(await limited.outcome(), { status: 'scored', score: 1, reason: null, model: defaultJudgeModel,
+        usage: { prompt_tokens: 10, completion_tokens: 5 }, content: '{"score": 1}', elapsedMs: 0, retries: [429] });
+    assert.deepEqual(limited.seen, ['https://api.openai.com/v1/chat/completions', 'https://api.openai.com/v1/chat/completions']);
+    const unparsable = http([200, 200], 'not json');
+    assert.deepEqual([(await unparsable.outcome()).code, unparsable.seen.length], ['JUDGE_OUTPUT_INVALID', 1]);
+    const exhausted = http([500, 500, 500, 500, 500, 200], '{"score": 1}');
+    assert.deepEqual(await exhausted.outcome(), { status: 'failed', code: 'JUDGE_REQUEST_FAILED', elapsedMs: 0, retries: [500, 500, 500, 500], httpStatus: 500 });
+    assert.equal(exhausted.seen.length, 5);
 });
 
 test('stored answers are judged again without asking, and agreement is counted per rubric item', async t => {
@@ -382,7 +413,7 @@ test('stored answers are judged again without asking, and agreement is counted p
     assert.deepEqual(summary, JSON.parse(JSON.stringify(again.summary)));
     // The manifest names the protocol of the stage output it read.
     assert.deepEqual([again.manifest.answers.protocol, (await json(path.join(files.root, 'again', 'manifest.json'))).answers.protocol],
-        ['memdrive-beam-replay-questions-v6', 'memdrive-beam-replay-questions-v6']);
+        ['memdrive-beam-replay-questions-v7', 'memdrive-beam-replay-questions-v7']);
     // Seven rubric items: one failed in a repeat, one changed between repeats, five stable and equal to the original.
     assert.deepEqual(summary.agreement, { items: 7, scored: 6, stable: 5, unstable: 1, comparable: 5, sameAsOriginal: 5 });
     assert.deepEqual([summary.measured, summary.originalJudgeModel, summary.judgeModel, summary.repeats, summary.questions],
@@ -407,13 +438,13 @@ test('stored answers are judged again without asking, and agreement is counted p
         amendmentsSource: files.amendments, judgeModel: 'reasoning-judge', judgeEffort: 'high', judge: async request => { efforts.push(request); return scored(1)(request); } });
     assert(efforts.length === 7 && efforts.every(request => request.reasoning_effort === 'high' && !('temperature' in request)));
     assert.deepEqual([reasoned.manifest.judgeRequest, reasoned.summary.judgeRequest],
-        [{ reasoning_effort: 'high', perRubricItem: true, retries: 0 }, { reasoning_effort: 'high', perRubricItem: true, retries: 0 }]);
+        [{ reasoning_effort: 'high', perRubricItem: true, retries: 4 }, { reasoning_effort: 'high', perRubricItem: true, retries: 4 }]);
     await reject({ output: path.join(files.root, 'again') }, { code: 'EEXIST' });
     // Stored answers of the earlier question protocols share this format and are judged the same way.
     const stage = await json(path.join(files.root, 'first', 'manifest.json'));
-    assert.equal(stage.protocol, 'memdrive-beam-replay-questions-v6');
+    assert.equal(stage.protocol, 'memdrive-beam-replay-questions-v7');
     for (const protocol of ['memdrive-beam-replay-questions-v1', 'memdrive-beam-replay-questions-v2', 'memdrive-beam-replay-questions-v3',
-        'memdrive-beam-replay-questions-v4', 'memdrive-beam-replay-questions-v5']) {
+        'memdrive-beam-replay-questions-v4', 'memdrive-beam-replay-questions-v5', 'memdrive-beam-replay-questions-v6']) {
         await writeFile(path.join(files.root, 'first', 'manifest.json'), JSON.stringify({ ...stage, protocol }));
         const earlier = await runRejudge({ answers: path.join(files.root, 'first'), manifest: files.manifest, output: path.join(files.root, protocol), judge: scored(1),
             amendmentsSource: files.amendments });
@@ -463,8 +494,8 @@ test('amended items are judged apart from the original rubric, which keeps its r
         [ids[1], undefined, 0.5, 1], [ids[6], undefined, 1, undefined], [ids[7], undefined, 1, undefined], [ids[9], 'The premise does not hold', 1, undefined]]);
     const usage = { prompt_tokens: 10, completion_tokens: 5 };
     assert.deepEqual([on.results[0].amendedJudge, on.results[1].amendedJudge], [
-        { status: 'judged', items: [{ index: 2, rubricItem: 'AMENDED-RUBRIC 0.2', amendment: { reason: 'Contradicts the answer' }, status: 'scored', score: 1, usage }] },
-        { status: 'judged', items: [{ index: 1, rubricItem: 'AMENDED-RUBRIC 1.1', amendment: { rule: 'r1' }, status: 'scored', score: 1, usage }] }]);
+        { status: 'judged', items: [{ index: 2, rubricItem: 'AMENDED-RUBRIC 0.2', amendment: { reason: 'Contradicts the answer' }, status: 'scored', score: 1, usage, retries: [] }] },
+        { status: 'judged', items: [{ index: 1, rubricItem: 'AMENDED-RUBRIC 1.1', amendment: { rule: 'r1' }, status: 'scored', score: 1, usage, retries: [] }] }]);
     const log = await jsonl(path.join(files.root, 'on', `question-001-${ids[0]}`, 'amended-judge.jsonl'));
     assert.deepEqual(log.map(entry => [entry.index, entry.rubricItem, entry.amendment, entry.score, entry.reason]),
         [[2, 'AMENDED-RUBRIC 0.2', { reason: 'Contradicts the answer' }, 1, 'scored 1']]);
@@ -481,7 +512,7 @@ test('amended items are judged apart from the original rubric, which keeps its r
     assert.deepEqual(on.manifest.amendments, { setting: 'on', sha256: files.sha256, questions: {
         [ids[0]]: { items: [{ index: 2, replacement: 'AMENDED-RUBRIC 0.2', reason: 'Contradicts the answer' }] },
         [ids[1]]: { items: [{ index: 1, replacement: 'AMENDED-RUBRIC 1.1', rule: 'r1' }] }, [ids[9]]: { excluded: 'The premise does not hold' } } });
-    assert.deepEqual(on.summary.tokens.amendedJudge, { requests: 2, failedRequests: 0, prompt: 20, completion: 10, unknownUsageRequests: 0 });
+    assert.deepEqual(on.summary.tokens.amendedJudge, { requests: 2, failedRequests: 0, retries: 0, prompt: 20, completion: 10, unknownUsageRequests: 0 });
     assert.deepEqual([on.summary.questionResults[0].amendedScore, on.summary.questionResults[0].amendedJudge, on.summary.questionResults[4].excluded],
         [2.5 / 3, 'judged', 'The premise does not hold']);
     assert.deepEqual([questionsSucceeded(on.summary), questionsSucceeded(off.summary)], [true, true]);
@@ -551,7 +582,7 @@ test('stored answers from before amendments are judged again under them, with ag
         calls.set(marker, repeat + 1);
         return scored(marker === 'AMENDED-RUBRIC 0.2' && repeat === 1 ? 0.5 : 1);
     }) });
-    assert.equal(again.manifest.protocol, 'memdrive-beam-replay-rejudge-v2');
+    assert.equal(again.manifest.protocol, 'memdrive-beam-replay-rejudge-v3');
     assert.deepEqual(seen.filter(marker => marker.startsWith('AMENDED')), ['AMENDED-RUBRIC 0.2', 'AMENDED-RUBRIC 0.2', 'AMENDED-RUBRIC 1.1', 'AMENDED-RUBRIC 1.1']);
     assert.deepEqual(again.results.map(result => [result.id, result.excluded, result.scores, result.amendedScores]), [
         [ids[0], undefined, [0.5, 0.5], [2.5 / 3, 2 / 3]], [ids[1], undefined, [0.5, 0.5], [1, 1]], [ids[6], undefined, [1, 1], undefined],
@@ -568,8 +599,8 @@ test('stored answers from before amendments are judged again under them, with ag
     assert.deepEqual(summary.scores, { original: { questions: 5, mean: 0.8 }, repeats: [{ questions: 5, mean: 0.8 }, { questions: 5, mean: 0.8 }] });
     assert.deepEqual(summary.amendedScores, { repeats: [{ questions: 4, mean: (2.5 / 3 + 1 + 1 + 1) / 4 }, { questions: 4, mean: (2 / 3 + 1 + 1 + 1) / 4 }] });
     assert.deepEqual(summary.amendments, { setting: 'on', sha256: files.sha256, amendedQuestions: 2, amendedItems: 2, excludedQuestions: 1 });
-    assert.deepEqual([summary.tokens, summary.amendedTokens], [{ requests: 16, failedRequests: 0, prompt: 160, completion: 80 },
-        { requests: 4, failedRequests: 0, prompt: 40, completion: 20 }]);
+    assert.deepEqual([summary.tokens, summary.amendedTokens], [{ requests: 16, failedRequests: 0, retries: 0, prompt: 160, completion: 80 },
+        { requests: 4, failedRequests: 0, retries: 0, prompt: 40, completion: 20 }]);
     assert.deepEqual(summary.questionResults.map(result => [result.excluded, result.amendedScores]), [[undefined, [2.5 / 3, 2 / 3]], [undefined, [1, 1]],
         [undefined, undefined], [undefined, undefined], ['The premise does not hold', undefined]]);
 
@@ -627,7 +658,7 @@ test('runs without a retained store, ledgers from elsewhere and existing outputs
     const runManifest = await json(path.join(files.run, 'manifest.json'));
     for (const earlier of ['memdrive-beam-session-replay-v1', 'memdrive-beam-session-replay-v2']) {
         await writeFile(path.join(files.run, 'manifest.json'), JSON.stringify({ ...runManifest, protocol: earlier }));
-        await rejected('old-run', {}, new RegExp(`used ${earlier}; the question stage reads only memdrive-beam-session-replay-v3, memdrive-beam-session-replay-v4 and memdrive-beam-session-replay-v5 runs`));
+        await rejected('old-run', {}, new RegExp(`used ${earlier}; the question stage reads only memdrive-beam-session-replay-v3, memdrive-beam-session-replay-v4, memdrive-beam-session-replay-v5 and memdrive-beam-session-replay-v6 runs`));
     }
     await writeFile(path.join(files.run, 'manifest.json'), JSON.stringify({ ...runManifest, protocol: 'memdrive-tool-use-v4' }));
     await rejected('other-run', {}, /Use a BEAM session replay run/);
@@ -642,9 +673,9 @@ test('runs without a retained store, ledgers from elsewhere and existing outputs
     const earlier = await files.stage('v3-run');
     assert.deepEqual([runManifest.protocol, earlier.manifest.run.manifestSha256 === hash(JSON.stringify({ ...runManifest, protocol: 'memdrive-beam-session-replay-v3' })),
         earlier.manifest.run.protocol, earlier.summary.questions.complete, earlier.summary.store.unchanged],
-    ['memdrive-beam-session-replay-v5', true, 'memdrive-beam-session-replay-v3', true, true]);
+    ['memdrive-beam-session-replay-v6', true, 'memdrive-beam-session-replay-v3', true, true]);
     // The stage manifest records the replay protocol of the run it read.
     await writeFile(path.join(files.run, 'manifest.json'), JSON.stringify(runManifest));
     await writeFile(path.join(files.run, 'summary.json'), JSON.stringify(runSummary));
-    assert.equal((await files.stage('v5-run')).manifest.run.protocol, 'memdrive-beam-session-replay-v5');
+    assert.equal((await files.stage('v6-run')).manifest.run.protocol, 'memdrive-beam-session-replay-v6');
 });

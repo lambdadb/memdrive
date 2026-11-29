@@ -7,15 +7,18 @@ import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { get_encoding } from 'tiktoken';
 import { createFileTools, fileToolError, getFileToolDefinitions } from '@functional-systems/memdrive';
+import { openAI as openAITransport } from '../openai.mjs';
 
-// v5: `search` offers a path `prefix`. v4: text-mode `write` offers `append` and
+// v6: a model request the service rejected with HTTP 429 or 5xx is retried, and receipts
+// record the retries. v5: `search` offers a path `prefix`. v4: text-mode `write` offers `append` and
 // its results carry no file content. v3 offered the seven main-only tools, with `tree` and a path-ordered, consistent
 // `list`, and returned each written file's content; v2 offered six tools without
 // `tree` and an unordered, eventual `list`; v1 used 16 tools with an `at` view
 // selector and published forks with merge. Their runs are not comparable.
-export const protocol = 'memdrive-beam-session-replay-v5';
-/** Replay protocols whose retained stores the question stage reads: v3 and v4 stores have the same layout. */
-export const readableProtocols = Object.freeze(['memdrive-beam-session-replay-v3', 'memdrive-beam-session-replay-v4', protocol]);
+export const protocol = 'memdrive-beam-session-replay-v6';
+/** Replay protocols whose retained stores the question stage reads: from v3 on, stores have the same layout. */
+export const readableProtocols = Object.freeze(['memdrive-beam-session-replay-v3', 'memdrive-beam-session-replay-v4', 'memdrive-beam-session-replay-v5',
+    protocol]);
 /** The SDK's whole agent catalog, in its documented order. `--guide off` leaves out `guide`. */
 export const toolNames = Object.freeze(['guide', 'read', 'tree', 'list', 'search', 'findText', 'write']);
 export const guideSettings = Object.freeze(['on', 'off']);
@@ -100,7 +103,9 @@ export function createToolHost({ drive, resultBytes = limits.resultBytes, tools:
  * Replay `turns` user utterances of one session in a fresh model conversation.
  * `state` is filled as the session runs so a failure keeps everything observed:
  * input items, request receipts, tool events and the number of utterances sent.
- * Each settled receipt and each tool event carries `elapsedMs` measured with `clock`.
+ * Each settled receipt and each tool event carries `elapsedMs` measured with `clock`; a
+ * receipt's time includes rejected attempts and the waits before their retries, and its
+ * `retries` lists the HTTP status of each attempt the transport sent again.
  */
 export async function runSession({ session, turns = session.turns.length, call, ask, model, instructions = null, definitions,
     budget = limits, signal, state = { input: [], requests: [], events: [], userTurns: 0 }, hooks = {}, clock = () => performance.now(), date = null }) {
@@ -130,12 +135,14 @@ export async function runSession({ session, turns = session.turns.length, call, 
                 state.requests.push(receipt);
                 await hooks.receipt?.(receipt);
                 let response;
+                const retries = [];
                 const started = clock();
                 try {
-                    response = await ask(request, { session: session.index, turn, round, signal });
+                    response = await ask(request, { session: session.index, turn, round, signal, onRetry: status => retries.push(status) });
                 } catch (error) {
                     receipt.elapsedMs = clock() - started;
                     receipt.status = 'failed_or_uncertain';
+                    receipt.retries = retries;
                     // Never record service error bodies, headers, credentials or stacks.
                     receipt.error = error?.code === 'MODEL_HTTP_ERROR' && Number.isInteger(error.status)
                         ? { code: 'MODEL_HTTP_ERROR', status: error.status } : { code: 'REQUEST_FAILED' };
@@ -144,6 +151,7 @@ export async function runSession({ session, turns = session.turns.length, call, 
                 }
                 receipt.elapsedMs = clock() - started;
                 receipt.status = 'completed';
+                receipt.retries = retries;
                 receipt.response = response;
                 receipt.usage = response?.usage;
                 await hooks.receipt?.(receipt);
@@ -188,24 +196,11 @@ export async function runSession({ session, turns = session.turns.length, call, 
     } finally { encoder.free(); }
 }
 
-/** One OpenAI request per call to `responses` or `chat/completions`; never retried. */
-export function openAI({ key, fetcher = fetch, endpoint = 'responses' }) {
-    assert(typeof key === 'string' && key.trim(), 'Missing LLM_API_KEY');
-    assert(['responses', 'chat/completions'].includes(endpoint), 'Unsupported OpenAI endpoint');
-    return async (request, { signal }) => {
-        const response = await fetcher(`https://api.openai.com/v1/${endpoint}`, {
-            method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
-            body: JSON.stringify(request), redirect: 'error', signal: AbortSignal.any([
-                ...(signal ? [signal] : []), AbortSignal.timeout(limits.requestSeconds * 1000),
-            ]),
-        });
-        // Never record service error bodies, headers, credentials or exception stacks.
-        if (!response.ok) throw Object.assign(new Error(`Model HTTP ${response.status}`), { code: 'MODEL_HTTP_ERROR', status: response.status });
-        const raw = await response.text();
-        assert(!raw.includes(key), 'Response contained a credential');
-        return JSON.parse(raw);
-    };
-}
+/**
+ * OpenAI `responses` or `chat/completions` requests with the replay's request timeout. Only a
+ * request the service rejected with HTTP 429 or 5xx is sent again; see `benchmark/openai.mjs`.
+ */
+export const openAI = options => openAITransport({ ...options, requestSeconds: limits.requestSeconds });
 
 /**
  * Deterministic transport and metrics smoke only; never evidence of model behavior.

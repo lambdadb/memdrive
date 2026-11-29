@@ -217,16 +217,27 @@ Model mode uses OpenAI Responses with the explicit model ID (`gpt-6.1-sol` by
 default, or `--model`), low reasoning, `store: false`, sequential tool calls
 and non-strict function schemas. It needs `LLM_API_KEY` in the environment or
 `--env-file`, and fails before creating a run when it is missing. The runner
-validates the returned model identity and usage. It does not retry a model
-request, switch models or repair invalid model output; invalid tool JSON is
-returned to the model as a recorded tool error. `--sessions` and `--turns`
-limit the sessions and the utterances per session. Each output directory must
-be new.
+validates the returned model identity and usage. It does not switch models or
+repair invalid model output; invalid tool JSON is returned to the model as a
+recorded tool error. `--sessions` and `--turns` limit the sessions and the
+utterances per session. Each output directory must be new.
+
+A model request is sent again only when the service rejected it with HTTP 429
+or a 5xx status, which returns no response and no usage. Up to four retries
+wait 5, 15, 45 and 135 seconds, 200 seconds in all: enough for a per-minute
+rate-limit window or a brief outage, after which the request fails with the
+last status as before. The session deadline also ends a wait, as a session
+timeout, without another request. A network error or a request timeout is not
+retried, because the service may have run the request and a timed-out request
+would likely time out again; nor is any 2xx response, whatever it holds (an
+`incomplete` response, invalid tool arguments). The manifest records this
+policy as `retry`. The same transport and policy serve the question stage's
+answer and judge requests and the [tool-use benchmark](../tool-use/README.md).
 
 Host budgets per session: 16 model rounds and 40 tool calls per utterance, a
 120,000-token request reservation (`--context-tokens N`), 4,000,000 reported
 total tokens (`--session-tokens N`), 8,192 output tokens per request, a
-three-minute request timeout and one hour (`--session-seconds N`). The
+three-minute timeout per request attempt and one hour (`--session-seconds N`). The
 manifest records the budgets used. The estimator is `cl100k_base` over the
 serialized request, not the model's tokenizer: it counts opaque reasoning
 items as text and can exceed the provider's reported input by a wide margin.
@@ -307,7 +318,11 @@ per-session values. A turn is one user utterance.
 
 - `userTurns`, `modelRequests`, `inputTokens`, `outputTokens`,
   `unknownUsageRequests`: utterances sent, model requests, reported tokens and
-  requests without valid usage;
+  requests without valid usage. A request and its retries are one request, and
+  only the attempt that returned a response reports usage;
+- `modelRequestRetries`: attempts the service rejected with HTTP 429 or 5xx
+  and the transport sent again. The conversation total is 0 for a run that
+  needed none;
 - `toolCalls`, `toolCallsByName`, `toolErrorsByCode`: every model tool call,
   including rejected ones, by name and by error code;
 - `toolCallsPerTurn`: mean and maximum number of tool calls per turn, over
@@ -402,18 +417,21 @@ partial view it could still see, a listing the model stopped following, is
 `list.stoppedBeforeEnd`, computed from the events alone.
 
 `manifest.json` freezes the source hashes, runner and SDK build hashes, source
-commit, backend, model, budgets, instruction text, guide setting, tool names
+commit, backend, model, budgets, retry policy, instruction text, guide setting, tool names
 and definitions, the checkpoint naming and planned sessions. Each session
 directory holds `transcript.jsonl` (every input item in order),
 `requests.jsonl` (a pending and an outcome receipt per request, with the
-number of transcript items it sent), `events.jsonl` (the model's tool calls
+number of transcript items it sent; the outcome's `retries` lists the HTTP
+status of each rejected attempt that was sent again, `[]` when none was, and
+never a response body or header), `events.jsonl` (the model's tool calls
 and results, with each write's checkpoint name), `observation.json` and
 `result.json`. Receipts can
 contain provider response IDs and opaque reasoning. Keep runs under ignored
 `artifacts/`.
 
 Durations are kept out of the metrics. Each outcome receipt and each tool
-event carries `elapsedMs`, and `result.json` and each session in
+event carries `elapsedMs`; a receipt's time includes its rejected attempts and
+the waits before their retries. `result.json` and each session in
 `summary.json` carry `timing`: the session's wall time (model requests, tool
 calls, token estimation and local recording), the
 total model request time, the total model tool-call time and that time by
@@ -421,9 +439,15 @@ tool name, and `perTurn`, the model request time and tool-call time of each
 turn, in milliseconds. Wall time per turn is not recorded. Fixture timings
 show only local overhead.
 
-This is protocol `memdrive-beam-session-replay-v5`: `search` offers a path
+This is protocol `memdrive-beam-session-replay-v6`: a model request the
+service rejected with HTTP 429 or 5xx is sent again, and receipts and metrics
+record the retries. Runs of `memdrive-beam-session-replay-v5` sent every request
+once, so a single rejection failed the session and ended the run; their receipts
+have no `retries` and their metrics no `modelRequestRetries`. They are otherwise
+the same, their stores have the same layout, and their failure counts are not
+comparable with v6. Since v5, `search` offers a path
 `prefix`. Runs of `memdrive-beam-session-replay-v4` had no search `prefix` and
-are otherwise the same; their stores have the same layout. Since v4, text-mode
+are otherwise the same as v5; their stores have the same layout. Since v4, text-mode
 `write` offers `append` and its results identify files without their content. Runs of
 `memdrive-beam-session-replay-v3` offered no `append` and returned each written
 file's content to the model, so their token and operation metrics are not
@@ -469,7 +493,7 @@ node benchmark/beam/replay.mjs --questions --run artifacts/beam-replay/live-1 \
   --output artifacts/beam-replay/live-1-questions --env-file /path/to/evaluation.env
 ```
 
-The run must use replay protocol `memdrive-beam-session-replay-v5`, `-v4` or `-v3`
+The run must use replay protocol `memdrive-beam-session-replay-v6`, `-v5`, `-v4` or `-v3`
 (whose stores have the same layout; the stage offers its own current read
 tools whatever the run offered) and `--backend lambdadb`, have
 finished (`summary.json` reports `cleanup: "retained"`) and still hold its
@@ -522,7 +546,7 @@ executed through `createFileTools` with the same allowlist, so any other call,
 `guide`, with the instruction text unchanged as in the replay. It defaults to
 `on` whatever the run used; the manifest records both settings and the summary
 notes when they differ. The answer model defaults to the run's model (`--model`
-overrides it). Requests, budgets and failure handling are those of a replay
+overrides it). Requests, retries, budgets and failure handling are those of a replay
 session with one utterance; a failed question keeps its failure code, is not
 judged, and the stage continues. The answer is the final response's assistant
 text. The harness only reads the store: before and after the questions it
@@ -538,8 +562,10 @@ QUESTION the prompt mentions, and neither does this stage. The prompt is
 stored in [original-judge-prompt.json](original-judge-prompt.json) with the
 upstream revision and the pinned `src/prompts.py` hash, and its text hash is
 pinned in the runner. The judge is `gpt-4.1-mini-2025-04-14` at temperature 0
-(`--judge-model` overrides it), without retries. Its returned model and usage
-are validated. Reasoning models reject temperature 0: `--judge-effort
+(`--judge-model` overrides it). Each rubric item is judged once: a judge request
+is sent again only after an HTTP 429 or 5xx rejection, as in the
+[replay](#session-replay-how-a-model-uses-the-file-tools), never after a
+response, whatever it holds. Its returned model and usage are validated. Reasoning models reject temperature 0: `--judge-effort
 low|medium|high` sends `reasoning_effort` instead of a temperature, which is
 no longer upstream's request. The reply is parsed as upstream's `parse_json_response` does
 (optional code fence, the whole text, then the first embedded JSON object),
@@ -553,14 +579,18 @@ score is reported. This is not a reproduction of the BEAM paper's scores.
 `NEW_DIR/manifest.json` records the run directory, manifest hash and replay
 protocol (`run.protocol`; a stage manifest without it read a v3 run, the only
 protocol accepted before), store
-name, source hashes, scope, limit, models, budgets, the instruction hash, the
+name, source hashes, scope, limit, models, budgets, the retry policy, the instruction hash, the
 guide setting, the read-only tool definitions and their hash, the judge prompt hash and upstream
 revision, and the classification. Each asked question has a directory with
-`transcript.jsonl`, `requests.jsonl`, `events.jsonl` (with `elapsedMs`),
+`transcript.jsonl`, `requests.jsonl` (receipts with `retries`, as in the replay),
+`events.jsonl` (with `elapsedMs`),
 `judge.jsonl` (one record per rubric item: score, reason, judge text, usage,
-`elapsedMs` or a failure code) and `result.json` (answer, tool calls by name,
+`elapsedMs` or a failure code, and `retries`, the HTTP status of each rejected
+attempt that was sent again) and `result.json` (answer, tool calls by name,
 whether `search`, `read` or `findText` was called, the question's `toolUse`,
-tokens and timing). `summary.json` is rewritten after every question. Its
+tokens, `modelRequestRetries`, the judge items with their `retries`, and
+timing). `summary.json` is rewritten after every question. Its `tokens.answer`
+and `tokens.judge` (and `tokens.amendedJudge`) each total their `retries`. Its
 `retrieval` holds the questions with such a call, the tool calls by name and
 `toolUse` totals over the asked questions, with the definitions of the
 [replay metrics](#metrics). It counts every question by
@@ -571,7 +601,10 @@ unjudged (failed or with a failed judge request). Compare classes separately.
 Injected test transports report `measured: false`. With `--amendments on`
 (default) the stage also judges amended rubric items and reports
 `amendedScores` beside `scores`; see [amendments](#amendments). The stage
-protocol is `memdrive-beam-replay-questions-v6`. `-v5` was the same stage
+protocol is `memdrive-beam-replay-questions-v7`. `-v6` was the same stage
+with every answer and judge request sent once, so a single rejection failed a
+question or a rubric item; its outputs record no retries, and their failed and
+unjudged counts are not comparable with v7. `-v5` was the v6 stage
 without the `search` `prefix` and the description sentences that say when to
 use it. `-v4` was the v5 stage
 with the earlier text-mode `search` description, which lacked the sentence that
@@ -592,13 +625,15 @@ judges the answers a question stage already
 stored, without asking anything and without a store. It needs only
 `LLM_API_KEY`. It reads only stored answers and original judgments, so it also
 accepts the output of the earlier question protocols
-(`memdrive-beam-replay-questions-v1` to `-v5`), whose files have the same
+(`memdrive-beam-replay-questions-v1` to `-v6`), whose files have the same
 format. Its manifest records the protocol of the stage output it read
 (`answers.protocol`; manifests written before that field have none), since
-rejudge outputs of v4, v5 and v6 stages are otherwise alike. Its own protocol is
-`memdrive-beam-replay-rejudge-v2`; `-v1` had no amendments. The field is
-additive and changes no judging, score or other output, so the rejudge
-protocol stays v2. Each rubric item of each answered question is judged
+rejudge outputs of v4 to v7 stages are otherwise alike. Its own protocol is
+`memdrive-beam-replay-rejudge-v3`: judge requests are retried as in the stage,
+and each outcome records its `retries` and `tokens` their total. `-v2` sent
+every judge request once and is otherwise the same; `-v1` had no amendments.
+The `answers.protocol` field is additive and changes no judging, score or other
+output, so it did not change the rejudge protocol. Each rubric item of each answered question is judged
 `--repeats` times (1 to 10, default 1) with the same upstream prompt and
 request as the stage, and any judge model. Use it to see whether the judge
 repeats its own scores and whether another judge model agrees.

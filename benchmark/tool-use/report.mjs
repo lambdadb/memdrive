@@ -26,6 +26,7 @@ const toolErrorCodes = [
 ];
 const known = (value, choices) => choices.includes(value) ? value : undefined;
 const count = value => Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+const httpStatus = value => Number.isInteger(value) && value >= 100 && value <= 599;
 const toolName = name => known(name, toolNames) ?? 'unknown';
 // Only the view kind is exported; view names are task data.
 const viewKind = args => args && typeof args === 'object' ? known(args.at?.kind, ['main', 'fork', 'checkpoint']) : undefined;
@@ -39,15 +40,16 @@ async function readJSON(file) {
     }
 }
 
-function requestDiagnostic({ round, status, response, error }, model) {
+function requestDiagnostic({ round, status, response, error, retries }, model) {
     return {
         round: count(round), status: known(status, ['pending', 'completed', 'failed_or_uncertain']),
+        // HTTP statuses of the rejected attempts that were sent again; receipts of earlier runs have none.
+        retries: Array.isArray(retries) && retries.every(httpStatus) ? retries : undefined,
         responseStatus: known(response?.status, ['completed', 'incomplete', 'failed', 'in_progress', 'queued', 'cancelled']),
         expectedModelMatched: typeof response?.model === 'string' ? response.model === model : undefined,
         inputTokens: count(response?.usage?.input_tokens), outputTokens: count(response?.usage?.output_tokens),
         errorCode: known(error?.code, ['MODEL_HTTP_ERROR', 'REQUEST_FAILED']),
-        httpStatus: error?.code === 'MODEL_HTTP_ERROR' && Number.isInteger(error.status)
-            && error.status >= 100 && error.status <= 599 ? error.status : undefined,
+        httpStatus: error?.code === 'MODEL_HTTP_ERROR' && httpStatus(error.status) ? error.status : undefined,
     };
 }
 
@@ -140,7 +142,8 @@ export function formatEvaluationSummary(report) {
         return [`| ${scenario} | ${guide} | ${counts.cases} | ${first} | ${counts.search} | ${counts.findText} | ${counts.findTextBeforeSearch} | ${counts.cases - counts.casesUsingSearch} | ${counts.findTextUnscoped} |`];
     }));
     return [heading, '', description, '',
-        `Attempted ${summary.attempted} of ${summary.planned} planned cases. Passed ${summary.passed}, failed ${summary.failed}, errors ${summary.errors} (including ${summary.interrupted} interrupted).`, '',
+        `Attempted ${summary.attempted} of ${summary.planned} planned cases. Passed ${summary.passed}, failed ${summary.failed}, errors ${summary.errors} (including ${summary.interrupted} interrupted).`,
+        `Retries of model requests the service rejected with HTTP 429 or 5xx: ${Object.values(summary.groups).reduce((sum, group) => sum + group.modelRequestRetries, 0)}.`, '',
         '| Guide | Planned | Attempted | Passed | Failed | Errors |', '| --- | ---: | ---: | ---: | ---: | ---: |', ...rows, '',
         ...(retrieval.length ? ['### Retrieval tool selection in read-only scenarios', '',
             'Totals over recorded conversations. First tool counts conversations by their first retrieval call. Fixture search returns the same candidates for every query, so these counts describe tool selection, not retrieval relevance.', '',
