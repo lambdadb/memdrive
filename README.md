@@ -779,15 +779,16 @@ a model, so the descriptions carry everything ordinary use needs, including when
 to use each tool: `write`, for example, says what to save and not to wait to be
 asked. In text mode, `write` offers `append`, says it adds content at the end
 of a file without reading it, says its results identify files without their
-content, and says to keep the user's wording and add nothing of the agent's
-own to it, such as a note about what is unspecified or unconfirmed or a result
-it worked out. It says to record each thing the user says, including what a
-question or request tells the agent about them or what they are working on, as
-an entry appended to `/journal/YYYY-MM-DD.md` for the day it was said, or to
-`/journal/undated.md` when the date is unknown, and to leave earlier entries
-as they are: a differing statement is added as a new entry that also says what
-the earlier entry said and when, without rewriting the earlier one or noting
-which is correct or current, unless the user asks to change the saved text.
+content, and says to record each user message that says, asks or requests
+something as an entry appended to `/journal/YYYY-MM-DD.md` for the day it was
+said, or to `/journal/undated.md` when the date is unknown. An entry is in the
+user's wording, with only what it takes to understand it alone, such as what a
+reply refers to, and no note about what is unspecified or unconfirmed and no
+result the agent worked out; long pasted material such as code, a log or a
+document is described instead of copied. Earlier entries stay as they are: a
+differing statement is added as a new entry that also says what the earlier
+entry said and when, without rewriting the earlier one or noting which is
+correct or current, unless the user asks to change the saved text.
 It also says to save a document the user asks the agent to write, keep or
 maintain instead of the journal: under `/people/` when
 it is about a person, `/companies/` when it is about a company,
@@ -884,14 +885,16 @@ layout (the daily journal, `/people/`, `/companies/`, `/projects/<name>/`,
 subject and confirming it before adding to them, keeping both
 statements when new information conflicts with what is saved (in text
 mode, the new one as a journal entry with append that also says what
-the earlier one said and when, without noting which is correct or current;
-the later one is current when it updates the earlier one, and when the
-two contradict each other about the same fact, the agent tells the user both and asks which is correct), preserving
-selected conversational wording, examples, qualifications and corrections
-instead of aggressively summarizing them, adding nothing of the agent's own to
-what the user said, what each write error means, moves and deletion caveats
-(`editing`). It does not require new metadata. Long
-originals can be delivered through ranged reads without reducing their stored
+the earlier one said and when, with its date when it has one, without
+noting which is correct or current; the later one is current when it
+updates the earlier one, and when the two contradict each other about the
+same fact, the agent tells the user both and asks which is correct), which
+messages to record and what a journal entry holds (the user's wording with
+its examples, qualifications and corrections, only what it takes to understand
+the entry alone, and a description instead of a copy of long pasted material,
+while documents the user asks for are the agent's own text), what each write
+error means, moves and deletion caveats (`editing`). It does not require new
+metadata. Long originals can be delivered through ranged reads without reducing their stored
 detail. The guide `version` changes only in release pull requests.
 
 For a read-only connection, select only the needed query tools, for example

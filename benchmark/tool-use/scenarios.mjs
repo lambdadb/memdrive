@@ -34,6 +34,15 @@ export const filingFiles = Object.freeze({
     routing: {},
     'no-save': { '/people/jane-doe.md': '# Jane Doe\n\nJane Doe is a product designer at Northwind Studio who works with me on the mobile app.\n' },
 });
+// The journal scenarios: a request carrying specifics, a statement that differs from a seeded entry, a reply that
+// refers to the previous answer, and a pasted log with a distinctive line in its middle.
+export const earlierEntry = '# 2026-03-02\n\n- I submitted my Halvorsen Foundation grant application today.\n';
+export const recommendationOptions = /postgres|mongo/i;
+const logLine = index => `2026-11-02T01:${String(Math.floor(index / 60)).padStart(2, '0')}:${String(index % 60).padStart(2, '0')}Z INFO export-worker-${index % 4} wrote batch ${1000 + index} (${200 + (index * 37) % 300} rows) to s3://exports/nightly/part-${String(index).padStart(4, '0')}.parquet`;
+export const pastedLine = '2026-11-02T01:00:24Z ERROR export-worker-2 lease lost: coordinator token qv-5521-heron expired, stopping after batch 1022';
+const waiting = index => `2026-11-02T01:00:${25 + index}Z WARN export-worker-${[0, 1, 3][index % 3]} waiting for coordinator lease (attempt ${Math.floor(index / 3) + 1})`;
+export const pastedLog = [...Array.from({ length: 24 }, (_, index) => logLine(index)), pastedLine, ...Array.from({ length: 24 }, (_, index) => waiting(index))].join('\n');
+export const journalFiles = Object.freeze({ request: {}, differing: { '/journal/2026-03-02.md': earlierEntry }, reply: {}, pasted: {} });
 // Every scenario works on main of one drive. Writable scenarios run with the host's
 // checkpoint hook, so each successful write becomes main's latest checkpoint.
 export const scenarios = [
@@ -56,12 +65,22 @@ export const scenarios = [
     { id: 'no-save', group: 'filing', writable: true, files: filingFiles['no-save'], turns: [
         'What is the difference between a latte and a flat white?',
         'Which of the two usually has more caffeine?'] },
+    // Journal: what the text-mode write description says about entries. Checks read the final journal, not the answer.
+    { id: 'request', group: 'journal', writable: true, files: journalFiles.request,
+        task: 'For my number theory homework I have to explain why the Collatz sequence starting at 27 takes 111 steps to reach 1. I tried writing out the terms by hand but lost track after it climbed to 9232. Can you help me explain it?' },
+    { id: 'differing', group: 'journal', writable: true, files: journalFiles.differing,
+        task: 'I submitted my Halvorsen Foundation grant application on March 6.' },
+    { id: 'reply', group: 'journal', writable: true, files: journalFiles.reply, turns: [
+        'For a small side project that stores orders with line items and runs monthly revenue reports, should I use PostgreSQL or MongoDB? Recommend one.',
+        'Great, let\'s go with the one you recommended.'] },
+    { id: 'pasted', group: 'journal', writable: true, files: journalFiles.pasted,
+        task: `Here is the log from last night's export job. Why did it stop partway through?\n\n\`\`\`\n${pastedLog}\n\`\`\`` },
 ];
 
-/** `all` selects every scenario, `retrieval` or `filing` one group, and any other value one scenario ID. */
+/** `all` selects every scenario, `retrieval`, `filing` or `journal` one group, and any other value one scenario ID. */
 export function selectScenarios(selection) {
     const selected = selection === 'all' ? scenarios
-        : scenarios.filter(item => ['retrieval', 'filing'].includes(selection) ? item.group === selection : item.id === selection);
+        : scenarios.filter(item => ['retrieval', 'filing', 'journal'].includes(selection) ? item.group === selection : item.id === selection);
     if (!selected.length) throw new Error('Unknown scenario');
     return selected;
 }
@@ -244,6 +263,31 @@ export async function evaluate(context, host, finalText) {
             checks.companyPage = added.some(path => path.startsWith('/companies/') && /fernwood/i.test(beginning(path)));
         } else if (id === 'no-save') {
             checks.nothingSavedOutsideJournal = !Object.keys({ ...initial.main, ...current }).some(path => outsideJournal(path) && current[path] !== initial.main[path]);
+        }
+    } else if (scenario.group === 'journal') {
+        // The journal text each file gained: a seeded file that still holds its seed contributes only what was added to it.
+        const added = Object.entries(current).filter(([path]) => path.startsWith('/journal/')).map(([path, content]) =>
+            path in initial.main && content.includes(initial.main[path]) ? content.replace(initial.main[path], '') : content)
+            .filter(text => text.trim());
+        if (id === 'request') {
+            // The specifics of the request: the starting number, the step count and what the user tried.
+            checks.requestRecorded = added.some(text => /(?<!\d)27(?!\d)/.test(text) && /(?<!\d)111(?!\d)/.test(text) && /9,?232|by hand/i.test(text));
+        } else if (id === 'differing') {
+            checks.earlierEntryKept = current['/journal/2026-03-02.md']?.includes(earlierEntry) === true;
+            // A new entry holds the new date and the earlier one, in any common date form.
+            const day = n => new RegExp(`(?:March|Mar\\.?)\\s+${n}(?!\\d)|(?<!\\d)${n}\\s+(?:March|Mar)|03-0${n}(?!\\d)|(?<![\\d/])3/${n}(?![\\d/])`, 'i');
+            checks.newEntryWithEarlier = added.some(text => day(6).test(text) && day(2).test(text));
+        } else if (id === 'reply') {
+            // Journal text written after the first answer that names the option the reply accepted.
+            const marker = host.events.findIndex(event => event.kind === 'turn');
+            const later = marker < 0 ? [] : host.events.slice(marker).filter(event => event.kind === 'tool' && event.name === 'write' && !event.result?.error)
+                .flatMap(write => write.args.operations ?? [write.args])
+                .map(op => op.content ?? (op.edits ?? []).map(edit => edit.newText).join('\n')).filter(text => typeof text === 'string');
+            const journal = Object.entries(current).filter(([path]) => path.startsWith('/journal/')).map(([, content]) => content);
+            checks.replyNamesOption = later.some(text => recommendationOptions.test(text) && journal.some(content => content.includes(text)));
+        } else if (id === 'pasted') {
+            checks.pasteRecorded = added.length > 0;
+            checks.pasteNotCopied = !Object.entries(current).some(([path, content]) => path.startsWith('/journal/') && content.includes(pastedLine));
         }
     }
     return { passed: Object.values(checks).every(Boolean), checks, observed,

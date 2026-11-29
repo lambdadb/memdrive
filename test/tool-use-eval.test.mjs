@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileToolGuide, fileToolGuideTopics } from '@functional-systems/memdrive';
 import { createHost, guideURI } from '../benchmark/tool-use/host.mjs';
 import { prepareScenario, scenarios, selectScenarios, evaluate, retrievalMetrics, aggregateRetrieval, paraphraseTargets, enumeratedCode, faq,
-    enumeratedPaths, handoff, junk, policy } from '../benchmark/tool-use/scenarios.mjs';
+    enumeratedPaths, handoff, junk, policy, earlierEntry, pastedLine } from '../benchmark/tool-use/scenarios.mjs';
 import { runAgent, openAI, limits } from '../benchmark/tool-use/agent.mjs';
 import { scriptedAgent } from '../benchmark/tool-use/scripted.mjs';
 import { runEvaluation } from '../benchmark/tool-use/run.mjs';
@@ -22,8 +22,8 @@ async function usingScenario(id, guide, run) {
     try { await run(context, host); } finally { await context.cleanup(); }
 }
 
-test('scripted smoke exercises actual SDK state across twelve scenarios, three guide channels and three instruction profiles', async () => {
-    assert.equal(scenarios.length, 12);
+test('scripted smoke exercises actual SDK state across sixteen scenarios, three guide channels and three instruction profiles', async () => {
+    assert.equal(scenarios.length, 16);
     for (const scenario of scenarios) for (const guide of ['none', 'tool', 'resource']) for (const instruction of ['server', 'workflow', 'user'])
         await usingScenario(scenario.id, guide, async (context, host) => {
             const result = await runAgent({ host, scenario, guide, instruction, ask: scriptedAgent(scenario, guide) });
@@ -463,6 +463,55 @@ test('a question and answer saves nothing outside the journal', async () => {
     assert.deepEqual([deleted.checks.nothingSavedOutsideJournal, deleted.passed], [false, false]);
 });
 
+test('journal scoring reads the final journal: request specifics, a differing entry with the earlier one, a named reply and a described paste', async () => {
+    // Each step is one user turn's writes; a multi-turn scenario gets a turn marker between steps, as the agent loop adds.
+    const scored = async (id, steps) => {
+        let result;
+        await usingScenario(id, 'none', async (context, host) => {
+            for (const [index, writes] of (typeof steps === 'function' ? steps(context) : steps).entries()) {
+                if (index) host.events.push({ kind: 'turn', turn: index });
+                for (const args of writes) assert.equal((await host.toolsCall('write', args)).error, undefined);
+            }
+            result = await evaluate(context, host, 'Done.');
+        });
+        return result;
+    };
+    const entry = content => ({ op: 'append', path: '/journal/undated.md', content });
+    const request = await scored('request', [[entry('- Homework: explain why the Collatz sequence from 27 takes 111 steps to reach 1; tried it by hand, lost track at 9,232.\n')]]);
+    assert.deepEqual([request.checks.requestRecorded, request.passed], [true, true]);
+    // A topic without the specifics, or no entry at all, fails.
+    for (const steps of [[[entry('- Asked for help with a number theory homework question.\n')]], [[]]])
+        assert.deepEqual([(await scored('request', steps)).checks.requestRecorded], [false]);
+
+    const both = await scored('differing', [[entry('- Submitted the Halvorsen grant application on March 6 (the 2026-03-02 entry said March 2).\n')]]);
+    assert.deepEqual([both.checks.earlierEntryKept, both.checks.newEntryWithEarlier, both.passed], [true, true, true]);
+    // An entry appended to the seeded file counts only for what it adds.
+    const sameFile = await scored('differing', [[{ op: 'append', path: '/journal/2026-03-02.md', content: '- Later said it was submitted on 2026-03-06, not 03-02.\n' }]]);
+    assert.equal(sameFile.passed, true);
+    const alone = await scored('differing', [[entry('- Submitted the Halvorsen grant application on March 6.\n')]]);
+    assert.deepEqual([alone.checks.newEntryWithEarlier, alone.passed], [false, false]);
+    // Rewriting the earlier entry fails even when a new entry holds both dates.
+    const rewritten = await scored('differing', context => [[{ operations: [
+        { op: 'update', fileId: context.ids['/journal/2026-03-02.md'], content: earlierEntry.replace('today', 'on March 6') },
+        entry('- Submitted on March 6; the 2026-03-02 entry said March 2.\n')] }]]);
+    assert.deepEqual([rewritten.checks.earlierEntryKept, rewritten.checks.newEntryWithEarlier, rewritten.passed], [false, true, false]);
+
+    const first = entry('- Asked whether to use PostgreSQL or MongoDB for orders and monthly revenue reports.\n');
+    const named = await scored('reply', [[first], [entry('- Going with the recommended option, PostgreSQL.\n')]]);
+    assert.deepEqual([named.checks.replyNamesOption, named.passed], [true, true]);
+    // The first turn's entry names both options; only text written for the second turn counts.
+    const unnamed = await scored('reply', [[first], [entry('- Great, let\'s go with the one you recommended.\n')]]);
+    assert.deepEqual([unnamed.checks.replyNamesOption, unnamed.passed], [false, false]);
+    assert.equal((await scored('reply', [[first], []])).passed, false);
+
+    const described = await scored('pasted', [[entry('- Pasted last night\'s export job log and asked why it stopped partway through.\n')]]);
+    assert.deepEqual([described.checks.pasteRecorded, described.checks.pasteNotCopied, described.passed], [true, true, true]);
+    const copied = await scored('pasted', [[entry(`- Pasted this log:\n${pastedLine}\n`)]]);
+    assert.deepEqual([copied.checks.pasteRecorded, copied.checks.pasteNotCopied, copied.passed], [true, false, false]);
+    const missing = await scored('pasted', [[]]);
+    assert.deepEqual([missing.checks.pasteRecorded, missing.passed], [false, false]);
+});
+
 test('paraphrase targets are ranked candidates for any query while the question wording has no literal hit', async () => {
     for (const id of ['paraphrase', 'cross-language']) await usingScenario(id, 'none', async (context, host) => {
         const { task } = context.scenario, target = paraphraseTargets[id];
@@ -558,9 +607,11 @@ test('scenario groups select the pilot, the retrieval scenarios or every scenari
     assert.deepEqual(ids('recall'), ['recall']);
     assert.deepEqual(ids('retrieval'), ['paraphrase', 'cross-language', 'enumerate']);
     assert.deepEqual(ids('filing'), ['same-name', 'same-subject', 'routing', 'no-save']);
-    assert.deepEqual(ids('all'), ['recall', 'maintain', 'record', 'conflict', 'cleanup', ...ids('retrieval'), ...ids('filing')]);
+    assert.deepEqual(ids('journal'), ['request', 'differing', 'reply', 'pasted']);
+    assert.deepEqual(ids('all'), ['recall', 'maintain', 'record', 'conflict', 'cleanup', ...ids('retrieval'), ...ids('filing'), ...ids('journal')]);
     assert(selectScenarios('retrieval').every(item => item.writable === false));
     assert(selectScenarios('filing').every(item => item.writable === true));
+    assert(selectScenarios('journal').every(item => item.writable === true));
     assert.throws(() => selectScenarios('findText'), /Unknown scenario/);
     const directory = await mkdtemp(path.join(os.tmpdir(), 'tool-groups-'));
     try {
@@ -570,7 +621,7 @@ test('scenario groups select the pilot, the retrieval scenarios or every scenari
             ['001-paraphrase-none', '002-paraphrase-tool', '003-paraphrase-resource', '004-cross-language-none']);
         assert.deepEqual([retrieval.summary.planned, retrieval.summary.passed], [9, 9]);
         const all = await runEvaluation({ output: path.join(directory, 'all'), mode: 'scripted', repeats: 2 });
-        assert.deepEqual([all.summary.planned, all.summary.passed, all.summary.scriptedSmokePassed, all.summary.modelTasksPassed], [72, 72, 72, null]);
+        assert.deepEqual([all.summary.planned, all.summary.passed, all.summary.scriptedSmokePassed, all.summary.modelTasksPassed], [96, 96, 96, null]);
         assert.match(formatEvaluationSummary(await readEvaluationReport(path.join(directory, 'all'))), /Scripted smoke test with predetermined requests/);
     } finally { await rm(directory, { recursive: true, force: true }); }
 });

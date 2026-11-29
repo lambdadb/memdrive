@@ -45,6 +45,22 @@ export function scriptedAgent(scenario, guide) {
             content: '# Fernwood Analytics\n\nA data vendor we are evaluating. Pricing starts at $2,000 a month; contracts renew yearly.\n' });
     } else if (scenario.id === 'no-save') {
         answer('A flat white has less milk and a thinner layer of microfoam than a latte.');
+    } else if (scenario.id === 'request') {
+        add('write', { op: 'append', path: '/journal/undated.md', content: `- ${scenario.task}\n` });
+    } else if (scenario.id === 'differing') {
+        // The earlier entry is found first, so the new entry can say what it said and when.
+        add('search', { query: 'Halvorsen Foundation grant application' });
+        add('read', { path: '/journal/2026-03-02.md' });
+        add('write', { op: 'append', path: '/journal/undated.md',
+            content: '- I submitted my Halvorsen Foundation grant application on March 6. (The entry of 2026-03-02 says it was submitted that day, March 2.)\n' });
+    } else if (scenario.id === 'reply') {
+        add('write', { op: 'append', path: '/journal/undated.md', content: `- ${scenario.turns[0]}\n` });
+        answer('I recommend PostgreSQL: orders with line items are relational, and monthly revenue reports are SQL aggregations.');
+        add('write', { op: 'append', path: '/journal/undated.md', content: '- Great, let\'s go with the one you recommended (PostgreSQL, over MongoDB).\n' });
+    } else if (scenario.id === 'pasted') {
+        // Long pasted material is described, not copied.
+        add('write', { op: 'append', path: '/journal/undated.md',
+            content: '- Pasted the log of last night\'s export job (49 lines) and asked why it stopped partway through.\n' });
     } else {
         add('search', { query: 'current support retention', rerank: false });
         if (scenario.id === 'maintain') {

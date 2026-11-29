@@ -3,10 +3,11 @@ import { get_encoding } from 'tiktoken';
 import { fileToolInstructions } from '@functional-systems/memdrive';
 import { guideURI } from './host.mjs';
 
-// v15: the text-mode write description adds nothing of the agent's own to the
-// user's wording, records each thing the user says, including what a question
-// or request tells about them, and has a differing statement's entry say what
-// the earlier entry said and when;
+// v15: the text-mode write description records each user message that says,
+// asks or requests something, writes an entry in the user's wording with only
+// what it takes to understand it alone, describes long pasted material instead
+// of copying it and has a differing statement's entry say what the earlier
+// entry said and when, and the journal scenarios are added;
 // v14: the text-mode write description adds /people/ and /companies/ and
 // checks the subject of files outside the journal and /preferences.md before
 // adding to them, and the filing scenarios, some multi-turn, are added;
