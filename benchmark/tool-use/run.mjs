@@ -10,6 +10,7 @@ import { fileToolGuide, fileToolGuideTopics } from '@functional-systems/memdrive
 import { createHost } from './host.mjs';
 import { prepareScenario, scenarios, selectScenarios, evaluate, retrievalMetrics, aggregateRetrieval } from './scenarios.mjs';
 import { runAgent, openAI, AgentFailure, agentFailureCodes, protocol, limits, serverInstructions, workflowInstructions, userReminder } from './agent.mjs';
+import { modelRetry } from '../openai.mjs';
 import { scriptedAgent } from './scripted.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -27,11 +28,14 @@ async function fingerprint(directory) {
 export function summarize(manifest, cases) {
     const groups = {};
     for (const result of cases) {
-        const group = groups[result.guide] ??= { attempted: 0, passed: 0, failed: 0, errors: 0, modelResponses: 0, unknownUsageRequests: 0, inputTokens: 0, outputTokens: 0 };
+        const group = groups[result.guide] ??= { attempted: 0, passed: 0, failed: 0, errors: 0, modelResponses: 0, modelRequestRetries: 0, unknownUsageRequests: 0,
+            inputTokens: 0, outputTokens: 0 };
         group.attempted++;
         group[result.status === 'passed' ? 'passed' : result.status === 'failed' ? 'failed' : 'errors']++;
         group.modelResponses += manifest.transport === 'openai-responses' ? result.receipts.filter(item => item.status === 'completed').length : 0;
         for (const receipt of result.receipts) {
+            // A rejected attempt has no usage; receipts of earlier runs record no retries.
+            group.modelRequestRetries += Array.isArray(receipt.retries) ? receipt.retries.length : 0;
             const usage = receipt.response?.usage;
             if (!Number.isSafeInteger(usage?.input_tokens) || usage.input_tokens < 0 || !Number.isSafeInteger(usage?.output_tokens) || usage.output_tokens < 0) group.unknownUsageRequests++;
             else { group.inputTokens += usage.input_tokens; group.outputTokens += usage.output_tokens; }
@@ -72,10 +76,12 @@ export async function runEvaluation({ output, mode = 'model', guide = 'all', ins
     const plan = [];
     for (let repetition = 0; repetition < repeats; repetition++) for (const item of selected) for (const delivery of guides)
         plan.push({ id: `${String(plan.length + 1).padStart(3, '0')}-${item.id}-${delivery}`, scenario: item.id, guide: delivery, repetition });
-    const sources = { ...await fingerprint(path.join(root, 'benchmark/tool-use')), ...await fingerprint(path.join(root, 'dist/esm')),
+    const sources = { ...await fingerprint(path.join(root, 'benchmark/tool-use')), 'benchmark/openai.mjs': hash(await readFile(path.join(root, 'benchmark/openai.mjs'))),
+        ...await fingerprint(path.join(root, 'dist/esm')),
         'test/helpers/file-client.mjs': hash(await readFile(path.join(root, 'test/helpers/file-client.mjs'))),
         'package-lock.json': hash(await readFile(path.join(root, 'package-lock.json'))) };
-    const manifest = { protocol, mode, transport: askFactory ? 'injected-test' : mode === 'model' ? 'openai-responses' : 'scripted', model, instruction, plan, limits, startedAt: new Date().toISOString(),
+    const manifest = { protocol, mode, transport: askFactory ? 'injected-test' : mode === 'model' ? 'openai-responses' : 'scripted', model, instruction, plan, limits,
+        retry: modelRetry, startedAt: new Date().toISOString(),
         node: process.version, backend: 'native-client-fixture', package: JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8')),
         sourceCommit: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(),
         sources, guide: fileToolGuide, guideTopics: fileToolGuideTopics, prompts: { serverInstructions, workflowInstructions, userReminder }, scenarios };
@@ -101,15 +107,20 @@ export async function runEvaluation({ output, mode = 'model', guide = 'all', ins
                 const file = path.join(directory, `request-${options.round}.json`);
                 result.receipts.push(receipt);
                 await writeJSON(file, receipt);
+                // The HTTP status of each attempt the service rejected and the transport sent again.
+                const retries = [];
                 try {
-                    receipt.response = await transport(request, options);
+                    receipt.response = await transport(request, { ...options, onRetry: status => retries.push(status) });
                     receipt.status = 'completed';
                 } catch (error) {
                     receipt.status = 'failed_or_uncertain';
                     receipt.error = error.code === 'MODEL_HTTP_ERROR' && Number.isInteger(error.status)
                         ? { code: 'MODEL_HTTP_ERROR', status: error.status } : { code: 'REQUEST_FAILED' };
                     throw new AgentFailure(signal.aborted ? 'MODEL_PHASE_TIMEOUT' : 'MODEL_REQUEST_FAILED');
-                } finally { await writeJSON(file, receipt); }
+                } finally {
+                    receipt.retries = retries;
+                    await writeJSON(file, receipt);
+                }
                 return receipt.response;
             };
             result.stage = 'agent';
@@ -122,7 +133,7 @@ export async function runEvaluation({ output, mode = 'model', guide = 'all', ins
             let code = 'EVALUATION_ERROR';
             if (error instanceof AgentFailure && agentFailureCodes.includes(error.code)) code = error.code;
             else if (signal?.aborted && error === signal.reason) code = 'MODEL_PHASE_TIMEOUT';
-            result.error = { code, message: 'Inspect the stage, request receipts and tool events; no automatic retry was attempted.' };
+            result.error = { code, message: 'Inspect the stage, request receipts and tool events; only model requests rejected with HTTP 429 or 5xx were retried.' };
         } finally {
             result.events = host?.events ?? [];
             result.retrieval = retrievalMetrics(result.events);

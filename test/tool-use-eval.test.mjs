@@ -196,20 +196,45 @@ test('an append records a statement without a read and keeps read-before-write c
     });
 });
 
-test('Responses adapter uses stateless requests and never retries HTTP failures or saves credential echoes', async () => {
+test('Responses adapter uses stateless requests, retries only HTTP 429 and 5xx rejections and never saves credential echoes', async () => {
     let requests = 0;
-    const key = 'synthetic-secret';
-    const ask = openAI({ key, fetcher: async (url, options) => {
+    const key = 'synthetic-secret', waits = [];
+    const failing = status => openAI({ key, wait: async ms => { waits.push(ms); }, fetcher: async (url, options) => {
         requests++;
         assert.equal(url, 'https://api.openai.com/v1/responses');
         assert.equal(options.redirect, 'error');
         assert.equal(options.headers.authorization, `Bearer ${key}`);
-        return new Response('sensitive error', { status: 500 });
+        return new Response('sensitive error', { status });
     } });
-    await assert.rejects(ask({ model: 'test' }, {}), /Model HTTP 500/);
+    await assert.rejects(failing(500)({ model: 'test' }, {}), error => /Model HTTP 500/.test(error.message) && !error.message.includes('sensitive'));
+    assert.deepEqual([requests, waits], [5, [5000, 15000, 45000, 135000]]);
+    requests = 0;
+    await assert.rejects(failing(401)({ model: 'test' }, {}), /Model HTTP 401/);
     assert.equal(requests, 1);
     const echo = openAI({ key, fetcher: async () => new Response(JSON.stringify({ value: key })) });
     await assert.rejects(echo({}, {}), /credential/);
+});
+
+test('a case records each request\'s retries in its receipt, the summary and the exported report, and counts usage once', async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'tool-retry-'));
+    try {
+        const output = path.join(directory, 'run');
+        let attempts = 0;
+        const ask = openAI({ key: 'synthetic-key', wait: async () => {}, fetcher: async (url, options) => {
+            attempts++;
+            return attempts === 1 ? new Response('', { status: 520 }) : new Response(JSON.stringify(final(JSON.parse(options.body).model)));
+        } });
+        const run = await runEvaluation({ output, mode: 'model', guide: 'none', scenario: 'recall', askFactory: () => ask });
+        const [receipt] = run.results[0].receipts;
+        assert.deepEqual([attempts, run.results[0].receipts.length, receipt.status, receipt.retries], [2, 1, 'completed', [520]]);
+        assert.deepEqual(JSON.parse(await readFile(path.join(output, run.manifest.plan[0].id, 'request-0.json'), 'utf8')).retries, [520]);
+        const { modelRequestRetries, inputTokens, outputTokens } = run.summary.groups.none;
+        assert.deepEqual([modelRequestRetries, inputTokens, outputTokens], [1, 10, 5]);
+        assert.deepEqual(run.manifest.retry, { httpStatuses: '429, 500-599', delaysMs: [5000, 15000, 45000, 135000] });
+        const report = await readEvaluationReport(output);
+        assert.deepEqual([report.cases[0].requests[0].retries, report.summary.groups.none.modelRequestRetries], [[520], 1]);
+        assert.match(formatEvaluationSummary(report), /rejected with HTTP 429 or 5xx: 1\./);
+    } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
 test('run reports preserve planned denominators, uncertain usage and cleanup, and distinguish injected transport', async () => {

@@ -63,15 +63,29 @@ Model mode uses OpenAI Responses with the explicit model ID, low reasoning,
 `store: false` and sequential tool calls. The default model follows the existing
 LongMemEval configuration. Availability and access still depend on the supplied
 key. The runner validates returned model identity and usage. It does not silently
-switch models, repair invalid model JSON or retry model requests. Invalid tool
+switch models or repair invalid model JSON. Invalid tool
 JSON is returned as a recorded tool error so the model can correct its next call.
 Missing credentials fail before creating a run. Never put keys in command
 arguments or checked-in files.
 
+Model requests use the transport and
+[retry policy](../beam/README.md#session-replay-how-a-model-uses-the-file-tools)
+of the BEAM session replay: a request the service rejected with HTTP 429 or 5xx, which returns no response
+and no usage, is sent again up to four times after 5, 15, 45 and 135 seconds,
+and then fails with the last status. Network errors, request timeouts and 2xx
+responses, including `incomplete` ones, are never sent again, and the 15-minute
+model phase also ends a wait. Each request receipt records `retries`, the HTTP
+status of each rejected attempt that was sent again; `summary.json` totals them
+per guide condition as `modelRequestRetries`, the manifest records the policy as
+`retry`, and the Actions summary prints the run's total. Usage is counted once
+per request. The retries change no model-visible text, catalog or scoring, so
+the protocol is unchanged; runs before them sent every request once and
+recorded no `retries`.
+
 Each conversation, with all turns of a multi-turn one together, is bounded by 16
 model rounds, 40 tool calls, a conservative 32,000-token request reservation,
 160,000 reported total tokens, 4,096 output tokens per request, 64,000 bytes per
-delivered tool result and a 15-minute model phase. Model requests have a three-minute timeout. The token estimator is
+delivered tool result and a 15-minute model phase. Each model request attempt has a three-minute timeout. The token estimator is
 `cl100k_base`; it is a host budget estimate, not a model tokenizer equivalence.
 Oversized results are not silently cut into misleading JSON; the model receives
 an explicit delivery-limit error explaining that the operation already ran.
@@ -114,7 +128,7 @@ Open the run summary for per-guide counts and download the `tool-evaluation-*`
 artifact for the JSON report, retained for seven days. The report includes
 configuration and source hashes, check results, ordered tool names and outcomes,
 [retrieval tool-selection counts](#retrieval-tool-selection), offered tool names,
-model-response validation, HTTP error statuses and token usage. The summary adds
+model-response validation, HTTP error statuses, retried statuses and token usage. The summary adds
 a retrieval table for the read-only scenarios in the run. It records the length of any final answer. Detailed investigation of
 wording, arguments and SDK results requires a separate local run. The raw trace
 on the hosted runner stays in temporary storage for the lifetime of the job.
@@ -359,7 +373,8 @@ unscoped count shows cost, not a mistake. The counts cannot show:
 source commit, runtime, model, budgets, guide index/topics/version, instruction profiles,
 scenario tasks and planned case denominator. Each case has:
 
-- pending/completed/failed-or-uncertain request receipts, without headers or keys;
+- pending/completed/failed-or-uncertain request receipts with their retried
+  HTTP statuses, without headers, error bodies or keys;
 - the model inputs/outputs, including opaque reasoning items and message phases;
 - offered tool definitions, tool call arguments/results and
   delivery limits;
