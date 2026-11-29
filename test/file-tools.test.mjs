@@ -175,6 +175,22 @@ test('in text mode search asks the user which of two contradicting entries is co
     assert.match(fileToolGuideTopics.editing.content, /the later one is current; in \/preferences\.md, replace the changed line instead\. When the two statements instead contradict each other about the same fact, such as whether something happened at all, the later one does not settle it: tell the user both, with when each was said, and ask which is correct\. When the user asks/);
 });
 
+test('search offers prefix in both embedding modes and its description says when to drop it', async () => {
+    const scope = 'Optional prefix limits the search to paths starting with it; the default is the whole drive. Use prefix only when you are certain where the information is, and search again without it before saying something is not recorded.';
+    for (const embeddingMode of ['managed', 'external']) {
+        const [search] = getFileToolDefinitions({ embeddingMode, tools: ['search'] });
+        assert.equal(search.inputSchema.properties.prefix.type, 'string', embeddingMode);
+        assert(search.description.includes(`Optional declared-metadata filters. ${scope} Default 10, maximum 1000 hits`), embeddingMode);
+    }
+    assert.match(fileToolGuideTopics.retrieval.content, /search also takes a prefix that limits it to paths starting with it/);
+    const { drive } = await setup();
+    await drive.write({ operations: [{ op: 'create', path: '/notes/a.md', content: 'Monday' }, { op: 'create', path: '/other/b.md', content: 'Monday' }] });
+    const tools = createFileTools({ drive, tools: ['search'] });
+    const scoped = await tools.execute('search', { query: 'Monday', prefix: '/notes/' });
+    assert.deepEqual(scoped, await drive.search({ query: 'Monday', prefix: '/notes/' }));
+    assert.deepEqual(scoped.hits.map(hit => hit.path), ['/notes/a.md']);
+});
+
 test('the text-mode write schema offers append by exactly one of path or fileId with nonempty content; the external schema has no append', () => {
     const [managed] = getFileToolDefinitions({ embeddingMode: 'managed', tools: ['write'] });
     const [external] = getFileToolDefinitions({ embeddingMode: 'external', tools: ['write'] });

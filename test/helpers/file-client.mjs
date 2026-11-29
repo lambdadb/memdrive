@@ -30,6 +30,18 @@ function matches(doc, { bool, queryString }) {
     throw new Error('Unexpected faceted or path-sorted query filter');
 }
 
+// The path prefix clauses of a search, like LambdaDB: a folder's exact ancestor term or an
+// anchored, escaped path regular expression, a case-sensitive path prefix. Hybrid search
+// fuses the candidates of both arms, so each arm applies its own clauses. Other search
+// filters are ignored.
+function inSearchPrefix(doc, { query }) {
+    return (query.bayesian ?? [query]).some(({ bool, knn }) => (bool ?? knn.filter.bool ?? []).every(({ queryString }) => {
+        if (queryString?.defaultField === 'ancestorPaths') return doc.ancestorPaths.includes(JSON.parse(queryString.query));
+        if (queryString?.defaultField === 'path') return doc.path.startsWith(/^\/(.*)\.\*\/$/su.exec(queryString.query)[1].replace(/\\(.)/gsu, '$1'));
+        return true;
+    }));
+}
+
 export function fileClient() {
     const collections = new Map();
     const calls = [];
@@ -238,7 +250,7 @@ export function fileClient() {
                     }
                     if (request.query.bayesian || request.query.knn?.queryText !== undefined
                         || request.query.bool?.some(clause => clause.queryString?.defaultField === 'content')) {
-                        const candidates = source.filter(doc => doc.kind === 'chunk');
+                        const candidates = source.filter(doc => doc.kind === 'chunk' && inSearchPrefix(doc, request));
                         const docs = (fixture.rank?.(candidates, request) ?? candidates).slice(0, request.size);
                         const native = response(docs, request.fields);
                         if (request.rerank) native.rerank = {
@@ -249,7 +261,7 @@ export function fileClient() {
                         return native;
                     }
                     if (request.query.knn) {
-                        const candidates = source.filter(doc => doc.kind === 'file');
+                        const candidates = source.filter(doc => doc.kind === 'file' && inSearchPrefix(doc, request));
                         const docs = fixture.rank?.(candidates, request) ?? candidates;
                         return response(docs.slice(0, request.size), request.fields);
                     }

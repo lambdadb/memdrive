@@ -1,6 +1,9 @@
 import { MemDriveError, requireInput } from './errors.js';
 import { keysOnly, vectorValues } from './config.js';
 import { compileFilter } from './filter.js';
+import { prefixAncestor, validPathPrefix } from './list.js';
+import { validPath } from './records.js';
+import { pathPrefixFilter } from './storage-reads.js';
 import type { ConnectionOptions, FileFilter, MetadataSchema, SearchExternalFilesRequest, SearchFilesRequest } from './types.js';
 
 type NativeQuery = ReturnType<ConnectionOptions['client']['collection']>['query'];
@@ -12,18 +15,26 @@ const reranker = { provider: 'typesafe', model: 'jev-1.13.0' } as const;
 const usableQuery = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0
     && !/\p{Surrogate}/u.test(value) && encoder.encode(value).length <= 8192;
 
-function recordFilters(kind: 'chunk' | 'file', filter: FileFilter | undefined, schema: MetadataSchema) {
+/** Validate a search prefix like a list prefix; an empty prefix or `/` adds no clause. */
+function prefixClauses(prefix: unknown = '') {
+    requireInput(validPathPrefix(prefix), 'Search prefix must be an absolute path prefix of at most 4096 UTF-8 bytes.');
+    const ancestor = prefixAncestor(prefix);
+    requireInput(ancestor.length <= 1 || validPath(ancestor.slice(0, -1)), 'Search prefix contains an invalid directory component.');
+    return pathPrefixFilter(prefix);
+}
+
+function recordFilters(kind: 'chunk' | 'file', filter: FileFilter | undefined, schema: MetadataSchema, prefix: unknown) {
     const recordKind = { queryString: { query: JSON.stringify(kind), defaultField: 'kind' } };
-    if (filter === undefined) return { knn: recordKind, clauses: [{ ...recordKind, occur: 'filter' }] };
     const clauses = [
         { ...recordKind, occur: 'filter' },
-        { ...compileFilter(filter, schema), occur: 'filter' },
+        ...(filter === undefined ? [] : [{ ...compileFilter(filter, schema), occur: 'filter' }]),
+        ...prefixClauses(prefix),
     ];
-    return { knn: { bool: clauses }, clauses };
+    return { knn: clauses.length === 1 ? recordKind : { bool: clauses }, clauses };
 }
 
 export function searchQuery(request: SearchFilesRequest | SearchExternalFilesRequest, schema: MetadataSchema): QueryCollectionInput {
-    requireInput(keysOnly(request, ['query', 'mode', 'embeddingQuery', 'limit', 'rerank', 'filter']) && usableQuery(request.query),
+    requireInput(keysOnly(request, ['query', 'mode', 'embeddingQuery', 'limit', 'rerank', 'filter', 'prefix']) && usableQuery(request.query),
         'Search requires a nonblank query of at most 8192 UTF-8 bytes.');
     const { query, mode = 'semantic', embeddingQuery = query, limit = 10, rerank = false, filter } = request;
     requireInput(mode === 'semantic' || mode === 'keyword' || mode === 'hybrid', 'Search mode must be semantic, keyword or hybrid.');
@@ -40,7 +51,7 @@ export function searchQuery(request: SearchFilesRequest | SearchExternalFilesReq
     'Reranking fields must be distinct content or declared string metadata paths.');
     requireInput(onFailure === 'error' || onFailure === 'returnOriginal', 'Invalid reranking failure policy.');
     const candidates = Math.max(200, limit);
-    const filters = recordFilters('chunk', filter, schema);
+    const filters = recordFilters('chunk', filter, schema, request.prefix);
     const semantic = { knn: { field: 'embedding', queryText: embeddingQuery, k: candidates, filter: filters.knn } };
     const keyword = { bool: [
         ...filters.clauses,
@@ -56,12 +67,12 @@ export function searchQuery(request: SearchFilesRequest | SearchExternalFilesReq
 
 export function vectorSearchQuery(request: SearchExternalFilesRequest | SearchFilesRequest, schema: MetadataSchema,
     dimensions: number): QueryCollectionInput {
-    requireInput(keysOnly(request, ['query', 'limit', 'filter']),
-        'External search accepts a vector query and optional limit or filter.');
+    requireInput(keysOnly(request, ['query', 'limit', 'filter', 'prefix']),
+        'External search accepts a vector query and optional limit, filter or prefix.');
     const { limit = 10, filter } = request;
     requireInput(Number.isSafeInteger(limit) && limit >= 1 && limit <= 1000, 'Search limit must be 1–1000.');
     const queryVector = vectorValues(request.query, dimensions);
-    const filters = recordFilters('file', filter, schema);
+    const filters = recordFilters('file', filter, schema, request.prefix);
     return { size: limit, query: { knn: { field: 'embedding', queryVector, k: limit, filter: filters.knn } } };
 }
 
