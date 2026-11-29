@@ -787,8 +787,9 @@ an entry appended to `/journal/YYYY-MM-DD.md` for the day it was said, or to
 `/journal/undated.md` when the date is unknown, and to leave earlier entries
 as they are: a differing statement is added as a new entry that also says what
 the earlier entry said and when, without rewriting the earlier one or noting
-which is correct or current, unless the user asks to change the saved text. It also says to save a document the user asks the
-agent to write, keep or maintain instead of the journal: under `/people/` when
+which is correct or current, unless the user asks to change the saved text.
+It also says to save a document the user asks the agent to write, keep or
+maintain instead of the journal: under `/people/` when
 it is about a person, `/companies/` when it is about a company,
 `/projects/<name>/` when it belongs to one piece of work, and otherwise under
 `/knowledge/`, one file per subject; and to use these default paths unless the
@@ -883,9 +884,9 @@ layout (the daily journal, `/people/`, `/companies/`, `/projects/<name>/`,
 subject and confirming it before adding to them, keeping both
 statements when new information conflicts with what is saved (in text
 mode, the new one as a journal entry with append that also says what
-the earlier one said and when, without noting which is correct or current; the later one is current when it updates
-the earlier one, and when the two contradict each other about the same
-fact, the agent tells the user both and asks which is correct), preserving
+the earlier one said and when, without noting which is correct or current;
+the later one is current when it updates the earlier one, and when the
+two contradict each other about the same fact, the agent tells the user both and asks which is correct), preserving
 selected conversational wording, examples, qualifications and corrections
 instead of aggressively summarizing them, adding nothing of the agent's own to
 what the user said, what each write error means, moves and deletion caveats
