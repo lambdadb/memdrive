@@ -8,6 +8,11 @@ const verifyCheckpoints = process.env.MEMDRIVE_RUN_LIVE_CHECKPOINT_TESTS === '1'
 const required = ['LAMBDADB_BASE_URL', 'LAMBDADB_PROJECT_NAME', 'LAMBDADB_PROJECT_API_KEY'];
 const options = () => ({ signal: AbortSignal.timeout(60_000) });
 const statusOf = error => error?.status ?? error?.statusCode;
+/** A write result identifies the file without content; this is the file a read of it returns. */
+const stored = (entry, content) => {
+    assert.equal(Object.hasOwn(entry, 'content'), false);
+    return { ...entry, content };
+};
 const safeFailure = (phase, error) => {
     // Assertions inspect only the synthetic fixtures, never native requests.
     const detail = error instanceof assert.AssertionError ? ` ${error.message}` : '';
@@ -68,18 +73,18 @@ test('live file store writes main and forks, searches, lists, checkpoints and ro
         assert.deepEqual(await main.listCheckpoints({}, options()), { checkpoints: [] });
 
         // Omitted at writes to main directly; the fork created before it stays isolated.
-        const mainFile = await main.write({ op: 'create', path: '/main.txt', content: 'Main synthetic text.' }, options());
+        const mainFile = stored(await main.write({ op: 'create', path: '/main.txt', content: 'Main synthetic text.' }, options()), 'Main synthetic text.');
         assert.deepEqual(await main.read({ path: '/main.txt' }, options()), mainFile);
         assert.deepEqual(await main.read({ at: { kind: 'main' }, fileId: mainFile.fileId }, options()), mainFile);
         assert.equal(await main.read({ at, fileId: mainFile.fileId }, options()), null);
 
         const path = '/notes/한글 "draft":*?.md';
         const content = '# Synthetic note\r\n Trailing space \n';
-        const [original, empty, nested] = await main.write({ at, operations: [
+        const [original, empty, nested] = (await main.write({ at, operations: [
             { op: 'create', path, content, metadata: { topic: 'synthetic' } },
             { op: 'create', path: '/empty.txt', content: '' },
             { op: 'create', path: '/notes/sub/also "draft":*?.txt', content: '' },
-        ] }, options());
+        ] }, options())).map((file, index) => stored(file, [content, '', ''][index]));
         // A separate drive object needs no prior state: every call resolves its at.
         const reopened = await MemDrive.open({ client: new LambdaDBClient(connection), name }, options());
         const firstRange = await reopened.read({ at, fileId: original.fileId, maxChars: 5 }, options());
@@ -140,11 +145,9 @@ test('live file store writes main and forks, searches, lists, checkpoints and ro
         assert.deepEqual((await main.list({ prefix: '/people/"q"/' }, options())).files.map(file => file.path), ['/people/"q"/d.md']);
 
         assert.deepEqual(await reopened.read({ at, path }, options()), original);
-        assert.equal(original.content, content);
         assert.deepEqual(original.metadata, { topic: 'synthetic' });
         assert.deepEqual(await reopened.read({ at, fileId: original.fileId }, options()), original);
         assert.deepEqual(await reopened.read({ at, path: '/empty.txt' }, options()), empty);
-        assert.equal(empty.content, '');
         await assert.rejects(reopened.write({ at, op: 'create', path, content: 'Duplicate' }, options()), { code: 'PATH_EXISTS' });
         assert.equal(await main.read({ fileId: original.fileId }, options()), null);
         const semantic = await reopened.search({ at, query: 'synthetic note', limit: 4 }, options());
@@ -177,25 +180,23 @@ test('live file store writes main and forks, searches, lists, checkpoints and ro
             query: { queryString: { query: '"chunk"', defaultField: 'kind' } } }, options())).docs.map(hit => hit.doc.id);
         const oldIds = await chunkIds();
         assert.equal(oldIds.length, 1);
-        const moved = await reopened.write({ at, op: 'update', fileId: original.fileId, newPath: '/archive/synthetic.md' }, options());
-        assert.equal(moved.content, original.content);
+        const moved = stored(await reopened.write({ at, op: 'update', fileId: original.fileId, newPath: '/archive/synthetic.md' }, options()), content);
         assert.deepEqual(moved.metadata, original.metadata);
         assert.equal(await reopened.read({ at, path }, options()), null);
         assert.deepEqual(await reopened.read({ at, path: moved.path }, options()), moved);
         assert.deepEqual(await chunkIds(), oldIds);
-        const renamedTopic = await reopened.write({ at,
+        const renamedTopic = stored(await reopened.write({ at,
             op: 'update', fileId: moved.fileId, metadata: { topic: 'updated' },
-        }, options());
-        assert.equal(renamedTopic.content, moved.content);
+        }, options()), content);
+        assert.deepEqual(await reopened.read({ at, fileId: moved.fileId }, options()), renamedTopic);
         assert.deepEqual((await reopened.search({ at,
             query: 'synthetic note', filter: topic('updated'), rerank: false,
         }, options())).hits.map(hit => hit.fileId), [moved.fileId]);
         assert.deepEqual((await reopened.search({ at,
             query: 'synthetic note', filter: topic('synthetic'), rerank: false,
         }, options())).hits, []);
-        const changed = await reopened.write({ at, op: 'update', fileId: moved.fileId, metadata: {},
-            edits: [{ oldText: 'Synthetic note', newText: 'Updated fixture' }] }, options());
-        assert.equal(changed.content, content.replace('Synthetic note', 'Updated fixture'));
+        const changed = stored(await reopened.write({ at, op: 'update', fileId: moved.fileId, metadata: {},
+            edits: [{ oldText: 'Synthetic note', newText: 'Updated fixture' }] }, options()), content.replace('Synthetic note', 'Updated fixture'));
         assert.equal(Object.hasOwn(changed, 'metadata'), false);
         assert.deepEqual(await reopened.read({ at, fileId: changed.fileId }, options()), changed);
         assert.equal((await native.docs.fetch({ ...branchRead, ids: oldIds }, options())).docs.length, 0);
@@ -220,9 +221,9 @@ test('live file store writes main and forks, searches, lists, checkpoints and ro
         assert.deepEqual(await reopened.write({ at, op: 'delete', fileId: changed.fileId }, options()), { fileId: changed.fileId });
 
         if (verifyCheckpoints) {
-            const sample = await reopened.write({ at,
+            const sample = stored(await reopened.write({ at,
                 op: 'create', path: '/checkpoint.txt', content: 'Synthetic reference retained in the checkpoint.',
-            }, options());
+            }, options()), 'Synthetic reference retained in the checkpoint.');
             await reopened.write({ at, op: 'delete', fileId: nested.fileId }, options());
 
             const listed = await listAll(reopened, { at });
@@ -250,7 +251,7 @@ test('live file store writes main and forks, searches, lists, checkpoints and ro
             const child = (await pinned.fork({ at: retained, name: 'from-checkpoint' }, options())).at;
             assert.deepEqual(child, { kind: 'fork', name: 'from-checkpoint' });
             assert.deepEqual(await pinned.read({ at: child, fileId: sample.fileId }, options()), sample);
-            assert.deepEqual(await pinned.write({ at: child, op: 'update', fileId: sample.fileId, newPath: '/child-only.txt' }, options()),
+            assert.deepEqual(stored(await pinned.write({ at: child, op: 'update', fileId: sample.fileId, newPath: '/child-only.txt' }, options()), sample.content),
                 await pinned.read({ at: child, path: '/child-only.txt' }, options()));
             assert.deepEqual(await pinned.read({ at: retained, fileId: sample.fileId }, options()), sample);
             assert.equal(await pinned.read({ at: retained, fileId: nested.fileId }, options()), null);
@@ -299,7 +300,8 @@ test('live file store writes main and forks, searches, lists, checkpoints and ro
 
         // An append by path creates the file, a second one adds a line, and search and findText see the appended text.
         const log = await main.write({ op: 'append', path: '/log/entries.md', content: 'First synthetic entry.' }, options());
-        assert.deepEqual([log.content, log.createdAt === log.modifiedAt], ['First synthetic entry.', true]);
+        assert.deepEqual(await reopened.read({ fileId: log.fileId }, options()), stored(log, 'First synthetic entry.'));
+        assert.equal(log.createdAt, log.modifiedAt);
         const appended = await main.write({ op: 'append', path: '/log/entries.md', content: 'Second entry about zephyrine lanterns.' }, options());
         assert.deepEqual([appended.fileId, appended.createdAt], [log.fileId, log.createdAt]);
         assert.equal((await reopened.read({ path: '/log/entries.md' }, options())).content, 'First synthetic entry.\nSecond entry about zephyrine lanterns.');
@@ -370,7 +372,8 @@ test('live checkpointed writes record the latest checkpoint and restore it after
         phase = 'first checkpointed write';
         const first = await drive.write({ op: 'create', path: '/turn.md', content: 'First turn wording.', checkpoint: { name: 'turn-1' } }, options());
         assert.deepEqual(first.checkpoint, { at: turn('turn-1') });
-        assert.deepEqual(await drive.read({ fileId: first.result.fileId }, options()), first.result);
+        const firstFile = stored(first.result, 'First turn wording.');
+        assert.deepEqual(await drive.read({ fileId: first.result.fileId }, options()), firstFile);
         assert.deepEqual((await drive.describe({}, options())).latestCheckpoint, { at: turn('turn-1') });
         assert.equal((await native.aliases.get('latest-main', options())).alias.targetName, 'checkpoint-turn-1');
 
@@ -391,7 +394,7 @@ test('live checkpointed writes record the latest checkpoint and restore it after
             ['alias', true, turn('turn-1'), true]);
         assert.deepEqual(rollbacks.map(({ status }) => status), [200]);
         t.diagnostic(`The restore sent one rollback. Its target was ${rollbacks[0].unpublished ? 'unpublished' : 'published'}.`);
-        assert.deepEqual(await drive.read({ fileId: first.result.fileId }, options()), first.result);
+        assert.deepEqual(await drive.read({ fileId: first.result.fileId }, options()), firstFile);
         assert.equal(await drive.read({ path: '/second.md' }, options()), null);
         await assert.rejects(native.tags.get('checkpoint-turn-2', options()), cause => statusOf(cause) === 404);
         assert.deepEqual((await drive.describe({}, options())).latestCheckpoint, { at: turn('turn-1') });

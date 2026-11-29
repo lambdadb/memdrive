@@ -196,7 +196,12 @@ export interface DeleteFileResult {
     fileId: string;
 }
 export type WriteFileRequest = CreateFileRequest | UpdateFileRequest | AppendFileRequest | DeleteFileRequest;
-export type WriteFileResult = DriveFile | DeleteFileResult;
+/**
+ * The result of one write operation in either embedding mode: a created, updated,
+ * moved or appended file as a `list` entry identifies it, without content, or a
+ * deletion's `{ fileId }`. Read the file for its stored text.
+ */
+export type WriteFileResult = FileListEntry | DeleteFileResult;
 
 export interface CreateExternalFileRequest {
     op: 'create';
@@ -329,16 +334,16 @@ export interface FileDrive<Mode extends EmbeddingMode = 'managed'> {
     listCheckpoints(request?: ListFileRefsRequest, options?: RequestOptions): Promise<CheckpointList>;
     deleteFork(request: { at: ForkAt }, options?: RequestOptions): Promise<FileRef<ForkAt>>;
     deleteCheckpoint(request: { at: CheckpointAt }, options?: RequestOptions): Promise<FileRef<CheckpointAt>>;
-    write(request: WriteTargetRequest & FileMutation<Mode> & CheckpointedWriteRequest, options?: RequestOptions): Promise<CheckpointedWriteResult<ViewFile<Mode>>>;
+    write(request: WriteTargetRequest & FileMutation<Mode> & CheckpointedWriteRequest, options?: RequestOptions): Promise<CheckpointedWriteResult<FileListEntry>>;
     write(request: WriteTargetRequest & DeleteFileRequest & CheckpointedWriteRequest, options?: RequestOptions): Promise<CheckpointedWriteResult<DeleteFileResult>>;
-    write(request: WriteTargetRequest & WriteFileOperation<Mode> & CheckpointedWriteRequest, options?: RequestOptions): Promise<CheckpointedWriteResult<ViewFile<Mode> | DeleteFileResult>>;
-    write(request: WriteFilesRequest<FileMutation<Mode>> & CheckpointedWriteRequest, options?: RequestOptions): Promise<CheckpointedWriteResult<ViewFile<Mode>[]>>;
-    write(request: WriteFilesRequest<WriteFileOperation<Mode>> & CheckpointedWriteRequest, options?: RequestOptions): Promise<CheckpointedWriteResult<(ViewFile<Mode> | DeleteFileResult)[]>>;
-    write(request: WriteTargetRequest & FileMutation<Mode> & PlainWriteRequest, options?: RequestOptions): Promise<ViewFile<Mode>>;
+    write(request: WriteTargetRequest & WriteFileOperation<Mode> & CheckpointedWriteRequest, options?: RequestOptions): Promise<CheckpointedWriteResult<WriteFileResult>>;
+    write(request: WriteFilesRequest<FileMutation<Mode>> & CheckpointedWriteRequest, options?: RequestOptions): Promise<CheckpointedWriteResult<FileListEntry[]>>;
+    write(request: WriteFilesRequest<WriteFileOperation<Mode>> & CheckpointedWriteRequest, options?: RequestOptions): Promise<CheckpointedWriteResult<WriteFileResult[]>>;
+    write(request: WriteTargetRequest & FileMutation<Mode> & PlainWriteRequest, options?: RequestOptions): Promise<FileListEntry>;
     write(request: WriteTargetRequest & DeleteFileRequest & PlainWriteRequest, options?: RequestOptions): Promise<DeleteFileResult>;
-    write(request: WriteTargetRequest & WriteFileOperation<Mode> & PlainWriteRequest, options?: RequestOptions): Promise<ViewFile<Mode> | DeleteFileResult>;
-    write(request: WriteFilesRequest<FileMutation<Mode>> & PlainWriteRequest, options?: RequestOptions): Promise<ViewFile<Mode>[]>;
-    write(request: WriteFilesRequest<WriteFileOperation<Mode>> & PlainWriteRequest, options?: RequestOptions): Promise<(ViewFile<Mode> | DeleteFileResult)[]>;
+    write(request: WriteTargetRequest & WriteFileOperation<Mode> & PlainWriteRequest, options?: RequestOptions): Promise<WriteFileResult>;
+    write(request: WriteFilesRequest<FileMutation<Mode>> & PlainWriteRequest, options?: RequestOptions): Promise<FileListEntry[]>;
+    write(request: WriteFilesRequest<WriteFileOperation<Mode>> & PlainWriteRequest, options?: RequestOptions): Promise<WriteFileResult[]>;
     rollback(request: RollbackRequest, options?: RequestOptions): Promise<RollbackResult>;
 }
 

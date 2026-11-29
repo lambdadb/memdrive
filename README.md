@@ -354,6 +354,11 @@ await drive.write({ at: work, op: 'delete', fileId: updated.fileId });
 checkpoint `at` fails with `INVALID_INPUT` before any storage request. A write to
 main changes main directly; use a fork when changes should stay separate.
 
+`write` returns each created, updated, moved or appended file as a
+`FileListEntry`, the fields of a `list` entry without `content`, and each
+deletion as `{ fileId }`, in both embedding modes. A caller that needs the
+stored text reads the file.
+
 A file keeps its ID across moves and replacements. Pass `content` to replace the entire original, including with an empty string. Exact edits each require a distinct nonempty `oldText` that occurs exactly once in the current original. Their spans must be disjoint and all are resolved before applying replacements; a mismatch fails with `EDIT_CONFLICT`. Passing `metadata` replaces the user metadata object, and `{}` clears it. Files without metadata omit the field. A move with only `newPath` preserves both content and metadata and updates the existing chunk metadata without submitting document text for re-embedding. A content or metadata replacement creates a new chunk generation and can re-embed unchanged text.
 
 In text mode, `{ op: 'append', path, content }` or `{ op: 'append', fileId, content }` adds `content` at the end of a file without reading it first, which suits a log of entries:
@@ -729,13 +734,11 @@ drive method and rejects with SDK errors. No schema has an `at`, and an input
 with `at` fails with `INVALID_INPUT` before any storage request. Results carry no
 view selector either: `read` range pages and their `next`, and the `next` of
 `list` and `findText`, omit `at`, so a model forwards `next` unchanged. Other
-results are the SDK's, except `write`: it accepts one SDK operation or
-`{ operations: [...] }` (text mode adds `append`) and returns one result or an
-array in operation order, in which each created, updated or appended file is a
-`FileListEntry` (`fileId`, `path`, `createdAt`, `createdBy` when present,
-`modifiedAt`, `modifiedBy` when present, `metadata` when present) without
-`content`, and each deletion is `{ fileId }`. A model reads a file to see its
-text; `drive.write()` itself still returns `DriveFile` with content.
+results are the SDK's. `write` accepts one SDK operation or
+`{ operations: [...] }` (text mode adds `append`) and returns the SDK's plain
+write result as is: one result or an array in operation order, in which each
+written file is a `FileListEntry` without `content` and each deletion is
+`{ fileId }`. A model reads a file to see its text.
 `findText` requires text mode; selecting it for an external-vector drive fails
 with `TOOL_UNAVAILABLE`. External-vector definitions advertise vector inputs for
 `search` and `write` and return the SDK's file references. No embeddings or local

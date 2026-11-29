@@ -53,7 +53,7 @@ test('structured chunks retain exact originals and distinguish preview bodies fr
     const { client, collections } = fileClient();
     const main = await create({ client, name: 'structured', ...options });
     await main.fork({ name: 'draft' });
-    const file = await main.write(createFile('# Heading\n\nHello world.'));
+    const file = { ...await main.write(createFile('# Heading\n\nHello world.')), content: '# Heading\n\nHello world.' };
     assert.deepEqual(await main.read({ at, fileId: file.fileId }), file);
     const docs = [...collections.get('structured').branches.get('fork-draft').docs.values()];
     const chunk = docs.find(doc => doc.kind === 'chunk');
@@ -77,12 +77,13 @@ test('moves reuse stored rendered chunks and a fresh client reads without invoki
     } };
     const main = await create({ client: fixture.client, name: 'table-store', chunking: { strategy: 'docling' }, chunker });
     await main.fork({ name: 'draft' });
-    const file = await main.write(createFile('# Data\n\n| Name | Age |\n| --- | --- |\n| Mira | 30 |'));
+    const content = '# Data\n\n| Name | Age |\n| --- | --- |\n| Mira | 30 |';
+    const file = await main.write(createFile(content));
     const reader = await open({ client: { ...fixture.client }, name: 'table-store' });
     const hit = (await reader.search({ at, query: 'Mira', rerank: false })).hits[0];
     assert.equal(hit.content, 'Mira, Age = 30');
     assert.equal(hit.range, undefined);
-    assert.equal((await reader.read({ at, fileId: file.fileId })).content, file.content);
+    assert.equal((await reader.read({ at, fileId: file.fileId })).content, content);
     await main.write({ at, op: 'update', fileId: file.fileId, newPath: '/moved.md' });
     const { at: saved } = await main.checkpoint({ at, name: 'saved' });
     await main.rollback({ at: { kind: 'main' }, to: saved });
@@ -143,7 +144,7 @@ test('the optional Node adapter runs real Docling Hybrid with a local synthetic 
     const { client } = fileClient();
     const main = await create({ client, name: 'native-docling', chunking: { strategy: 'docling' }, chunker });
     await main.fork({ name: 'draft' });
-    const file = await main.write(createFile('# Heading\n\nHello world.'));
+    const file = { ...await main.write(createFile('# Heading\n\nHello world.')), content: '# Heading\n\nHello world.' };
     assert.equal((await main.search({ at, query: 'world', rerank: false })).hits[0].content, 'Hello world.');
     const { at: saved } = await main.checkpoint({ at, name: 'native-saved' });
     assert.deepEqual(await main.read({ at: saved, fileId: file.fileId }), file);

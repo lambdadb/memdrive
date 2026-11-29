@@ -26,6 +26,8 @@ type Stage = 'write-chunks' | 'write-original' | 'delete-original' | 'cleanup-ch
 /** Filled by a tracked write: created and targeted file IDs, and whether a native mutation was sent. */
 export type WriteTrack = { created: string[]; changed: string[]; dispatched?: boolean };
 type Expected = { present: Pick<NativeRecord, 'id' | 'kind' | 'fileId' | 'revision'>[] } | { absent: string[] };
+/** A written file as its result identifies it: the fields of a listing entry, without the text. */
+const entry = ({ content: _content, ...file }: FileListEntry & { content?: string }): FileListEntry => file;
 
 export function writeBatches(records: { docs: WriteRecord[] }[], branch: string): WriteRecord[][] {
     const envelope = bytes({ docs: [], branch });
@@ -382,14 +384,14 @@ export function fileWriter(handle: Handle, name: string, schema: MetadataSchema,
                 for (const batch of step.batches) {
                     const docs = batch.map(record => record.doc);
                     await put(docs, false);
-                    for (const doc of docs) if (doc.kind === 'file') completed.push(files.get(doc.fileId)!);
+                    for (const doc of docs) if (doc.kind === 'file') completed.push(entry(files.get(doc.fileId)!));
                 }
                 continue;
             }
             const edit = step.edit;
             if (edit.op === 'update') {
                 for (const batch of step.batches) await put(batch.map(record => record.doc), step.patch);
-                completed.push(edit.file);
+                completed.push(entry(edit.file));
                 if (dimensions === undefined) await cleanup({ fileId: edit.file.fileId, path: edit.file.path });
             } else {
                 const { fileId, path, removeOriginal } = edit;

@@ -25,7 +25,6 @@ test('browser bundle writes and reads exact file originals without Node globals'
     runInContext('globalThis.structuredClone = value => value === undefined ? undefined : JSON.parse(JSON.stringify(value));', context);
     runInContext(result.outputFiles[0].text, context);
     const { created, saved, main } = JSON.parse(await context.smoke());
-    assert.deepEqual(saved, created);
-    assert.equal(saved.content, 'Exact\r\n');
+    assert.deepEqual(saved, { ...created, content: 'Exact\r\n' });
     assert.equal(main, null);
 });

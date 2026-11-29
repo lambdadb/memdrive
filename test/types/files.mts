@@ -1,5 +1,5 @@
 import type { AppendFileRequest, CheckpointedWriteResult, LambdaDBClient, RollbackResult, WritableAt } from '@functional-systems/memdrive';
-import { create, open, type DriveFile, type FileActor, type FileAt, type ForkAt, type CheckpointAt, type FileFilter, type FindTextResult, type DeleteFileResult,
+import { create, open, type DriveFile, type FileListEntry, type WriteFileResult, type FileActor, type FileAt, type ForkAt, type CheckpointAt, type FileFilter, type FindTextResult, type DeleteFileResult,
     type SearchFilesResult, type ListFilesResult, type TreeFolder, type TreeRequest, type TreeResult, type FileDrive, type EmbeddingMode, type OpenFileStoreOptions, type FileRef } from '@functional-systems/memdrive';
 
 export async function nativeRollbackConsumer(client: LambdaDBClient) {
@@ -13,23 +13,43 @@ export async function nativeRollbackConsumer(client: LambdaDBClient) {
 export async function fileConsumer(client: LambdaDBClient, options: OpenFileStoreOptions) {
     const drive: FileDrive = await create({ client, name: 'workspace', metadataSchema: { topic: { type: 'string' } } });
     const { at }: FileRef<ForkAt> = await drive.fork({ name: 'research' });
-    const created: DriveFile = await drive.write({ at, op: 'create', path: '/notes/context.md', content: '' });
+    const created = await drive.write({ at, op: 'create', path: '/notes/context.md', content: '' });
+    // @ts-expect-error Write results identify files without content; read the file for its text.
+    void created.content;
+    // @ts-expect-error A write result is not a whole file.
+    const whole: DriveFile = await drive.write({ at, op: 'create', path: '/notes/whole.md', content: '' });
+    void whole;
     const reopened: FileDrive = await open({ client, name: 'workspace' });
     const file: DriveFile | null = await reopened.read({ at, fileId: created.fileId });
+    const stored: string | undefined = file?.content;
+    void stored;
     const published: DriveFile | null = await reopened.read({ fileId: created.fileId });
-    const batch: DriveFile[] = await reopened.write({ at, operations: [{ op: 'create', path: '/batch.txt', content: 'Batch' }] });
+    const batch = await reopened.write({ at, operations: [{ op: 'create', path: '/batch.txt', content: 'Batch' }] });
+    // @ts-expect-error Batch results identify files without content.
+    void batch[0]?.content;
     await reopened.read({ at, paths: batch.map(item => item.path) });
-    const update: DriveFile = await reopened.write({ at, op: 'update', fileId: created.fileId, newPath: '/renamed.md',
+    const update: FileListEntry = await reopened.write({ at, op: 'update', fileId: created.fileId, newPath: '/renamed.md',
         edits: [{ oldText: 'before', newText: 'after' }] });
     const deleted: DeleteFileResult = await reopened.write({ at, op: 'delete', fileId: update.fileId });
-    await reopened.write({ at, operations: [{ op: 'update', fileId: deleted.fileId, content: '' }, { op: 'delete', fileId: deleted.fileId }] });
+    const mixed = await reopened.write({ at, operations: [{ op: 'update', fileId: deleted.fileId, content: '' }, { op: 'delete', fileId: deleted.fileId }] });
+    const mixedResults: WriteFileResult[] = mixed;
+    const written = mixed[0];
+    if (written && 'path' in written) {
+        // @ts-expect-error A written file in a batch with deletions has no content either.
+        void written.content;
+    }
+    void mixedResults;
     // @ts-expect-error Choose a full replacement or exact edits.
     await reopened.write({ at, op: 'update', fileId: update.fileId, content: '', edits: [] });
-    // Append adds text by path, creating a missing file, or by fileId; the result is the whole file.
-    const appended: DriveFile = await reopened.write({ at, op: 'append', path: '/log.md', content: 'Entry.' });
-    const appendedBatch: DriveFile[] = await reopened.write({ at, operations: [{ op: 'append', fileId: appended.fileId, content: 'Entry.' }] });
-    const appendSaved: CheckpointedWriteResult<DriveFile> = await reopened.write({ op: 'append', path: '/log.md', content: 'Entry.', checkpoint: { name: 'turn-0' } });
-    const appendRequest: AppendFileRequest = { op: 'append', fileId: appendSaved.result.fileId, content: appendedBatch[0]!.content };
+    // Append adds text by path, creating a missing file, or by fileId; the result identifies the file without content.
+    const appended: FileListEntry = await reopened.write({ at, op: 'append', path: '/log.md', content: 'Entry.' });
+    const appendedBatch: FileListEntry[] = await reopened.write({ at, operations: [{ op: 'append', fileId: appended.fileId, content: 'Entry.' }] });
+    const appendSaved = await reopened.write({ op: 'append', path: '/log.md', content: 'Entry.', checkpoint: { name: 'turn-0' } });
+    // @ts-expect-error A checkpointed write result identifies the file without content.
+    void appendSaved.result.content;
+    const appendRequest: AppendFileRequest = { op: 'append', fileId: appendSaved.result.fileId, content: 'Another entry.' };
+    const entries: FileListEntry[] = [created, ...batch, appendSaved.result, ...appendedBatch];
+    void entries;
     await reopened.write({ operations: [appendRequest, { op: 'delete', fileId: appended.fileId }] });
     // @ts-expect-error Append takes exactly one of path or fileId.
     await reopened.write({ op: 'append', path: '/log.md', fileId: appended.fileId, content: 'Entry.' });
@@ -38,27 +58,31 @@ export async function fileConsumer(client: LambdaDBClient, options: OpenFileStor
     // @ts-expect-error Append does not move files or change metadata.
     await reopened.write({ op: 'append', fileId: appended.fileId, content: 'Entry.', newPath: '/moved.md' });
     // Omitted at writes to main.
-    const onMain: DriveFile = await reopened.write({ op: 'create', path: '/main.md', content: '' });
+    const onMain: FileListEntry = await reopened.write({ op: 'create', path: '/main.md', content: '' });
     await reopened.write({ at: { kind: 'main' }, operations: [{ op: 'delete', fileId: onMain.fileId }] });
     // @ts-expect-error Checkpoints are read-only.
     await reopened.write({ at: { kind: 'checkpoint', name: 'saved' }, op: 'delete', fileId: created.fileId });
     // A checkpointed write returns the ordinary result and its checkpoint.
-    const saved: CheckpointedWriteResult<DriveFile> = await reopened.write({ op: 'create', path: '/turn.md', content: '', checkpoint: { name: 'turn-1' } });
+    const saved: CheckpointedWriteResult<FileListEntry> = await reopened.write({ op: 'create', path: '/turn.md', content: '', checkpoint: { name: 'turn-1' } });
     const savedAt: CheckpointAt = saved.checkpoint.at;
-    const savedBatch: CheckpointedWriteResult<(DriveFile | DeleteFileResult)[]> = await reopened.write({ at,
+    const savedBatch: CheckpointedWriteResult<(FileListEntry | DeleteFileResult)[]> = await reopened.write({ at,
         operations: [{ op: 'delete', fileId: saved.result.fileId }], checkpoint: { name: 'turn-2' } });
     void savedAt; void savedBatch;
     // @ts-expect-error A checkpoint is named by an object.
     await reopened.write({ op: 'create', path: '/turn.md', content: '', checkpoint: 'turn-3' });
     // Every request form names the call's actor and time; results carry the attribution.
     const by: FileActor = { user: 'user-1', agent: 'planner' };
-    const authored: DriveFile = await reopened.write({ op: 'create', path: '/authored.md', content: '', by, time: new Date() });
+    const authored: FileListEntry = await reopened.write({ op: 'create', path: '/authored.md', content: '', by, time: new Date() });
     const createdAt: string = authored.createdAt;
     const createdBy: FileActor | undefined = authored.createdBy;
     const modifiedBy: FileActor | undefined = authored.modifiedBy;
     void createdAt; void createdBy; void modifiedBy;
     await reopened.write({ at, by: { agent: 'reviewer' }, time: new Date(), operations: [{ op: 'delete', fileId: authored.fileId }] });
     await reopened.write({ by, time: new Date(), operations: [{ op: 'delete', fileId: authored.fileId }], checkpoint: { name: 'turn-4' } });
+    const savedFiles = await reopened.write({ operations: [{ op: 'create', path: '/turn-5.md', content: '' }, { op: 'update', fileId: authored.fileId, content: 'x' }],
+        checkpoint: { name: 'turn-5' } });
+    // @ts-expect-error A checkpointed batch of creates and updates returns files without content.
+    void savedFiles.result[0]?.content;
     // @ts-expect-error Operations of a batch take no actor; by applies to the whole call.
     await reopened.write({ operations: [{ op: 'delete', fileId: authored.fileId, by }] });
     // @ts-expect-error An actor names a user or an agent.
@@ -170,6 +194,9 @@ export async function externalFileConsumer(client: LambdaDBClient, options: Open
     const { at } = await drive.fork({ name: 'semantic' });
     const vector: readonly number[] = Array(64).fill(0.25);
     const [file] = await drive.write({ at, operations: [{ op: 'create', path: '/note', content: vector }] });
+    const entry: FileListEntry | undefined = file;
+    // @ts-expect-error External write results omit content.
+    void file?.content;
     const reopened: FileDrive<'external'> = await open({ client, name: 'workspace', mode: 'external' });
     const reference = await reopened.read({ at, fileId: file!.fileId });
     const referenceCreatedAt: string | undefined = reference?.createdAt;
@@ -177,7 +204,9 @@ export async function externalFileConsumer(client: LambdaDBClient, options: Open
     await reopened.write({ at, op: 'update', fileId: file!.fileId, newPath: '/moved', by: { agent: 'indexer' }, time: new Date() });
     const vectorTree: TreeResult = await reopened.tree({ at });
     void vectorTree;
-    await reopened.write({ at, op: 'update', fileId: file!.fileId, content: vector, newPath: '/updated' });
+    const replaced = await reopened.write({ at, op: 'update', fileId: file!.fileId, content: vector, newPath: '/updated' });
+    // @ts-expect-error External write results omit content and vectors.
+    void replaced.content;
     const hits = await drive.search({ query: vector, filter: topicFilter });
     const results: false = hits.reranked;
     const saved = await reopened.checkpoint({ at, name: 'saved' });
@@ -214,5 +243,5 @@ export async function externalFileConsumer(client: LambdaDBClient, options: Open
     await drive.write({ at: saved.at, op: 'delete', fileId: file!.fileId });
     // @ts-expect-error External stores do not configure text indexes.
     await create({ client, name: 'workspace', embedding, textSearch: { analyzers: ['standard'] } });
-    return { results, modelIdentity, reference };
+    return { results, modelIdentity, reference, entry };
 }

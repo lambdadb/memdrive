@@ -52,7 +52,8 @@ test('concurrent updates of one file through two drive objects keep chunks match
     assert.equal(calls.length, before);
     held.release();
     await first;
-    assert.equal((await second).content, 'second');
+    await second;
+    assert.equal((await drive.read({ fileId: file.fileId })).content, 'second');
     const docs = collections.get(name).branches.get('main').docs;
     const original = docs.get(`file:${file.fileId}`);
     const chunks = [...docs.values()].filter(doc => doc.kind === 'chunk' && doc.fileId === file.fileId);
@@ -75,7 +76,7 @@ test('concurrent creates at one path through two drive objects produce one file 
     assert.equal(results[0].status, 'fulfilled');
     assert.equal(results[1].status, 'rejected');
     assert.equal(results[1].reason.code, 'PATH_EXISTS');
-    assert.deepEqual(await other.read({ path: '/same.txt' }), results[0].value);
+    assert.deepEqual(await other.read({ path: '/same.txt' }), { ...results[0].value, content: 'one' });
 });
 
 test('a checkpoint requested while a write runs captures the finished write', async () => {
@@ -89,7 +90,7 @@ test('a checkpoint requested while a write runs captures the finished write', as
     held.release();
     const file = await writing;
     assert.deepEqual(await checkpointing, { at: { kind: 'checkpoint', name: 'saved' } });
-    assert.deepEqual(await drive.read({ at: { kind: 'checkpoint', name: 'saved' }, path: '/a.txt' }), file);
+    assert.deepEqual(await drive.read({ at: { kind: 'checkpoint', name: 'saved' }, path: '/a.txt' }), { ...file, content: 'kept' });
     // A checkpoint source is immutable and needs no queue.
     await drive.fork({ at: { kind: 'checkpoint', name: 'saved' }, name: 'copy' });
 });
@@ -116,7 +117,7 @@ test('writes on different branches run concurrently and reads never wait', async
     const writing = drive.write(fileCreate('/held.txt', 'held'));
     await held.arrived;
     assert.equal((await other.write({ at: fork, ...fileCreate('/fork.txt', 'fork') })).path, '/fork.txt');
-    assert.deepEqual(await other.read({ path: '/existing.txt' }), existing);
+    assert.deepEqual(await other.read({ path: '/existing.txt' }), { ...existing, content: 'existing words' });
     assert.equal((await other.list()).files.length, 1);
     assert.equal((await other.tree()).fileCount, 1);
     assert.equal((await other.search({ query: 'existing', rerank: false })).hits.length, 1);
