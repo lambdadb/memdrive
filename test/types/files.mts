@@ -31,8 +31,14 @@ export async function fileConsumer(client: LambdaDBClient, options: OpenFileStor
     const update: FileListEntry = await reopened.write({ at, op: 'update', fileId: created.fileId, newPath: '/renamed.md',
         edits: [{ oldText: 'before', newText: 'after' }] });
     const deleted: DeleteFileResult = await reopened.write({ at, op: 'delete', fileId: update.fileId });
-    const mixed: WriteFileResult[] = await reopened.write({ at, operations: [{ op: 'update', fileId: deleted.fileId, content: '' }, { op: 'delete', fileId: deleted.fileId }] });
-    void mixed;
+    const mixed = await reopened.write({ at, operations: [{ op: 'update', fileId: deleted.fileId, content: '' }, { op: 'delete', fileId: deleted.fileId }] });
+    const mixedResults: WriteFileResult[] = mixed;
+    const written = mixed[0];
+    if (written && 'path' in written) {
+        // @ts-expect-error A written file in a batch with deletions has no content either.
+        void written.content;
+    }
+    void mixedResults;
     // @ts-expect-error Choose a full replacement or exact edits.
     await reopened.write({ at, op: 'update', fileId: update.fileId, content: '', edits: [] });
     // Append adds text by path, creating a missing file, or by fileId; the result identifies the file without content.
@@ -73,6 +79,10 @@ export async function fileConsumer(client: LambdaDBClient, options: OpenFileStor
     void createdAt; void createdBy; void modifiedBy;
     await reopened.write({ at, by: { agent: 'reviewer' }, time: new Date(), operations: [{ op: 'delete', fileId: authored.fileId }] });
     await reopened.write({ by, time: new Date(), operations: [{ op: 'delete', fileId: authored.fileId }], checkpoint: { name: 'turn-4' } });
+    const savedFiles = await reopened.write({ operations: [{ op: 'create', path: '/turn-5.md', content: '' }, { op: 'update', fileId: authored.fileId, content: 'x' }],
+        checkpoint: { name: 'turn-5' } });
+    // @ts-expect-error A checkpointed batch of creates and updates returns files without content.
+    void savedFiles.result[0]?.content;
     // @ts-expect-error Operations of a batch take no actor; by applies to the whole call.
     await reopened.write({ operations: [{ op: 'delete', fileId: authored.fileId, by }] });
     // @ts-expect-error An actor names a user or an agent.

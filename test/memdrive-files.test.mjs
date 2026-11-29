@@ -230,12 +230,12 @@ test('write results are the list entries of the written files, without content, 
     const drive = await create({ client: fixture.client, name: 'workspace', metadataSchema: { topic: { type: 'string' } } });
     await drive.fork({ name: 'research' });
     const by = { user: 'user-1', agent: 'agent-1' };
-    /** Each written file equals its list entry on the written view; a deletion is { fileId }. */
-    const listed = async (result, at, target = drive) => {
+    /** Each written file equals its list entry on the written view; each of the `deleted` IDs is { fileId }. */
+    const listed = async (result, at, target = drive, deleted = []) => {
         const entries = new Map((await target.list({ at })).files.map(file => [file.fileId, file]));
         for (const file of [result].flat()) {
             assert.equal(Object.hasOwn(file, 'content'), false);
-            if (Object.keys(file).length > 1) assert.deepEqual(file, entries.get(file.fileId));
+            assert.deepEqual(file, deleted.includes(file.fileId) ? { fileId: file.fileId } : entries.get(file.fileId));
         }
         return result;
     };
@@ -250,7 +250,7 @@ test('write results are the list entries of the written files, without content, 
         await listed(await drive.write({ at, by, op: 'append', path: '/journal/day.md', content: 'New file.' }), at);
         const doomed = await listed(await drive.write({ at, ...request('/doomed.md') }), at);
         const batch = await listed(await drive.write({ at, operations: [request('/b.md', 'B.'), { op: 'append', path: '/journal/day.md', content: 'Again.' },
-            { op: 'update', fileId: created.fileId, newPath: '/c.md' }, { op: 'delete', fileId: doomed.fileId }] }), at);
+            { op: 'update', fileId: created.fileId, newPath: '/c.md' }, { op: 'delete', fileId: doomed.fileId }] }), at, drive, [doomed.fileId]);
         assert.deepEqual(batch.map(file => file.path), ['/b.md', '/journal/day.md', '/c.md', undefined]);
         assert.deepEqual(batch[3], { fileId: doomed.fileId });
         const saved = await drive.write({ at, op: 'append', path: '/journal/day.md', content: 'Saved.', checkpoint: { name: `one-${at.kind}` } });
