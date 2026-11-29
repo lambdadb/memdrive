@@ -167,7 +167,8 @@ export function assistantPhrases(text, turns) {
         return words.slice(0, Math.max(0, words.length - 9)).map((_, index) => words.slice(index, index + 10).join(' '));
     }).filter(phrase => !user.includes(phrase));
 }
-export async function evaluate(context, host, finalText) {
+/** `answers` holds each turn's final answer; a single-turn conversation has only the final text. */
+export async function evaluate(context, host, finalText, answers = [finalText]) {
     const { scenario, main, initial } = context;
     const { id } = scenario;
     const current = await contents(main);
@@ -254,9 +255,12 @@ export async function evaluate(context, host, finalText) {
             checks.companyPage = added.some(path => path.startsWith('/companies/') && /fernwood/i.test(firstLine(path)));
         } else if (id === 'project-work') {
             checks.projectRecord = Object.keys(current).some(path => path.startsWith('/projects/bakery-website/') && /menu/i.test(addedText(path)));
-            // A literal heuristic: no ten-word run of the assistant's answers appears in the journal.
+            // A literal heuristic. Quoting the one draft the user's reply chose keeps that entry understandable on its own;
+            // reproducing two or more lines of the drafting answer copies the work itself. A line counts when the journal
+            // contains one of its ten-word runs that no user turn contains.
             const journal = normalize(Object.keys(current).filter(path => path.startsWith('/journal/')).map(path => current[path]).join('\n'));
-            checks.journalWithoutWorkOutput = !assistantPhrases(finalText, scenario.turns).some(phrase => journal.includes(phrase));
+            const copied = answers[0].split('\n').filter(line => assistantPhrases(line, scenario.turns).some(phrase => journal.includes(phrase)));
+            checks.journalWithoutWholesaleCopy = copied.length < 2;
         } else if (id === 'no-save') {
             checks.nothingSavedOutsideJournal = !Object.keys({ ...initial.main, ...current }).some(path => outsideJournal(path) && current[path] !== initial.main[path]);
         }

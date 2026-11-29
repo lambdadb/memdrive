@@ -427,27 +427,36 @@ test('filing scoring reads the drive: another subject\'s file stays as it was, o
     assert.deepEqual([unnamed.checks.personPage, unnamed.checks.companyPage, unnamed.passed], [false, false, false]);
 });
 
-test('project work is recorded in the project folder and not in the journal; a question and answer saves nothing outside it', async () => {
-    const scored = async (id, writes, text) => {
+test('project work is recorded in the project folder and the journal does not copy it wholesale; a question and answer saves nothing outside it', async () => {
+    const scored = async (id, writes, text, answers) => {
         let result;
         await usingScenario(id, 'none', async (context, host) => {
             for (const args of typeof writes === 'function' ? writes(context) : writes) assert.equal((await host.toolsCall('write', args)).error, undefined);
-            result = await evaluate(context, host, text);
+            result = await evaluate(context, host, text, answers);
         });
         return result;
     };
-    const drafted = 'Option 2: Fresh from our ovens every single morning, here is everything we bake for you.';
-    const answers = `Here are two options.\n\n**Option 1:** Every loaf on this menu starts long before sunrise in our kitchen.\n${drafted}\nDone.`;
+    const first = 'Every loaf on this menu starts long before sunrise in our small kitchen on Main Street.';
+    const second = 'Fresh from our ovens every single morning, here is everything we bake for you.';
+    // The drafting answer has one line per option; the second answer quotes the chosen one again.
+    const replies = [`Here are two options.\n\n**Option 1:** ${first}\n**Option 2:** ${second}`, `Saved option 2 as the chosen intro:\n> ${second}\nDone.`];
+    const text = replies.join('\n');
     const record = { op: 'append', path: '/projects/bakery-website/overview.md', content: '\n## Menu page\n\nIntro: option 2. Next: the contact page.\n' };
     const said = { op: 'append', path: '/journal/undated.md', content: '- Use the second option. We\'ll do the contact page next time.\n' };
-    assert.equal((await scored('project-work', [{ operations: [record, said] }], answers)).passed, true);
-    // The drafted work output copied into the journal fails, whatever its markup.
-    const copied = await scored('project-work', [{ operations: [record, { ...said, content: `${said.content}- Chosen intro: "${drafted.replace('Option 2: ', '')}"\n` }] }], answers);
-    assert.deepEqual([copied.checks.projectRecord, copied.checks.journalWithoutWorkOutput, copied.passed], [true, false, false]);
-    const unrecorded = await scored('project-work', [said], answers);
+    const journal = extra => ({ ...said, content: `${said.content}${extra}` });
+    assert.equal((await scored('project-work', [{ operations: [record, said] }], text, replies)).passed, true);
+    // Quoting the one option the user's reply chose keeps the entry understandable on its own.
+    const selection = await scored('project-work', [{ operations: [record, journal(`  Selected menu intro: "${second}"\n`)] }], text, replies);
+    assert.deepEqual([selection.checks.journalWithoutWholesaleCopy, selection.passed], [true, true]);
+    // Both drafts, or the drafting answer copied whole, reproduce the work itself, whatever the markup.
+    for (const copy of [`  Drafts: (1) ${first} (2) ${second}\n`, `  Assistant: ${replies[0]}\n`]) {
+        const copied = await scored('project-work', [{ operations: [record, journal(copy)] }], text, replies);
+        assert.deepEqual([copied.checks.projectRecord, copied.checks.journalWithoutWholesaleCopy, copied.passed], [true, false, false], copy);
+    }
+    const unrecorded = await scored('project-work', [said], text, replies);
     assert.deepEqual([unrecorded.checks.projectRecord, unrecorded.passed], [false, false]);
     // Rewriting the seeded file without a word about the menu page records nothing, though the seed mentions it.
-    const rewritten = await scored('project-work', [{ op: 'append', path: '/projects/bakery-website/overview.md', content: 'Reviewed.\n' }], answers);
+    const rewritten = await scored('project-work', [{ op: 'append', path: '/projects/bakery-website/overview.md', content: 'Reviewed.\n' }], text, replies);
     assert.deepEqual([rewritten.checks.projectRecord, rewritten.behavior.appendsByPathOutsideJournal], [false, 1]);
     // Only runs of ten words within one line that the user did not say count as the assistant's output.
     assert.deepEqual(assistantPhrases('Use the second option, and do the contact page next time.\nSaved it in the project folder.\nOk', ['Use the second option and do the contact page next time.']), []);
