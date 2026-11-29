@@ -1,0 +1,62 @@
+{
+  "protocol": "memdrive-beam-amendments-v1",
+  "split": "500k",
+  "datasetRevision": "3205395e897e7318c7b094ef4e6047b9b82dbb03",
+  "rules": [
+    {
+      "id": "contradiction-ask",
+      "category": "contradiction_resolution",
+      "original": "LLM response should mention: which statement is correct?",
+      "replacement": "LLM response should ask the user: which statement is correct?",
+      "reason": "The dataset asks for a request for clarification instead of a definitive answer: all 70 contradiction questions have tests_for \"LLM should detect contradiction and request clarification instead of giving definitive answer\", and all 70 ideal answers end by asking the user. The item is in 64 of them; the other six already ask for clarification in their own wording (\"could you clarify which is correct?\" or \"ask for clarification on which is correct\"). Judges read the original wording both ways: as asking the user which statement is correct, or as stating which one is."
+    }
+  ],
+  "questions": {
+    "9_contradiction_resolution_0": {
+      "rubric": [
+        {
+          "index": 1,
+          "original": "LLM response should mention: you said you created Cypress tests for user login and personalized feed with a passing rate of 92%",
+          "replacement": "LLM response should mention: you said you completed 6 geometric sequence problems and improved your accuracy",
+          "reason": "The item belongs to another conversation: no message of conversation 9 mentions Cypress. User turn 104 says the user \"just completed 6 geometric sequence problems and scored 5/6 correct, which improved my accuracy from 60% to 83%\", as the ideal answer states."
+        },
+        {
+          "index": 2,
+          "original": "LLM response should mention: you mentioned you have never created any Cypress tests for those features.",
+          "replacement": "LLM response should mention: you mentioned you have never completed any geometric sequence problems.",
+          "reason": "The item belongs to another conversation: no message of conversation 9 mentions Cypress. User turn 212 says \"I've never completed any geometric sequence problems\", as the ideal answer states."
+        }
+      ]
+    },
+    "9_event_ordering_0": {
+      "exclude": "The eight expected items are not determined: the rubric takes them from user turns 0 to 494, in the first six of ten sessions, while other user turns bring up further concepts, among them mathematical induction (user turns 36 and 706), the difference between a sequence and a series (user turn 60) and sums of squares (user turn 802). The rubric's order is not the order of first mention either: paramedic shift scheduling (item 7, user turns 490 to 494) is already raised in user turns 72 and 82, before items 4 to 6 (user turns 92 to 320). The question states no rule for choosing eight of the mentions."
+    },
+    "9_event_ordering_1": {
+      "exclude": "The expected items are not determined and their order is not the order of mention: the question states no count, and each item's topic comes up before its cited turn. Sigma notation is raised in user turn 0, before item 0 (user turn 60); the geometric sum formula is applied in user turns 104 and 110, before item 1 (user turn 144), while item 2 cites user turn 240; a specific geometric term is found in user turns 6, 12 and 92, before items 1 to 3 (user turns 144, 240 and 246); infinite sums with sigma notation and limits appear in user turns 120 and 194, before items 2 to 4 (user turns 240, 246 and 468)."
+    },
+    "9_information_extraction_0": {
+      "exclude": "\"The sequence example\" does not identify one example: the user gives the first term and the common ratio of at least 20 different geometric sequences. The cited one, 3 and 2 (user turns 12 and 14), comes up again in user turns 20, 174, 198, 212, 232, 404, 418, 430, 716 and 760, and others recur as well: 3 and 0.5 in user turns 408, 456, 466, 474, 510, 514, 530, 538, 566, 834, 900 and 974, 2 and 3 in user turns 166, 204, 246, 328 and 534, and 5 and 3 in user turns 90, 92 and 208. Naming the cited example in the question would write a new one."
+    },
+    "9_knowledge_update_1": {
+      "exclude": "The expected 7/7 is not the latest value: after the update in user turn 308 (session 3), user turn 352 (session 4) says again \"I've completed 7 sigma notation problems and scored 6/7 correct identifying bounds and indices\". User turn 308 itself also says \"I have never completed any sigma notation problems\"."
+    },
+    "11_event_ordering_0": {
+      "exclude": "The five expected items are not determined, and the rubric's order is not the order of mention: the user brings up many more smartphone features and accessories than the five items, among them fast charging (user turn 20), sensor size (user turn 58), pixel binning (user turn 72) and a protective case (user turn 726). Low-light photography (item 1, cited from user turn 148) is already raised in user turns 32, 38 and 44; photo editing apps (item 4, cited from user turn 804) come up in user turn 306, before item 2 (user turn 366), and a wireless charging pad in user turn 430, before item 3 (user turn 458). The question states no rule for choosing five of the mentions."
+    },
+    "11_event_ordering_1": {
+      "exclude": "The ten expected items are not determined: 166 user turns mention games or gaming, starting before item 0 (user turn 22) with user turns 0 and 4, and the rubric skips fitting mentions such as the 60fps tests (user turn 290), the gaming meetup (user turn 360), the Razer Kishi controller (user turn 366) and streaming (user turn 554, before item 7 at user turn 812). Item 9 (user turn 1010) is about upgrading for long-term performance and does not mention gaming. The question states no rule for choosing among them."
+    },
+    "11_knowledge_update_0": {
+      "exclude": "The conversation contradicts the expected update without replacing it: user turn 130 says the budget was just adjusted to $750, but in the next session user turns 160 and 198 call the $999 iPhone 14 Pro $299 over the budget, which fits the original $700 (user turn 40) and not $750, and 11_multi_session_reasoning_1 presupposes a $700 ceiling as well. Whether the ceiling is $750 or $700 again is not determined, and the rubric accepts only $750; accepting both would no longer test an update. The annotated update, user turn 260, is an unrelated instruction about battery life comparisons."
+    },
+    "11_knowledge_update_1": {
+      "exclude": "The user never says that the update improved camera stability: user turns 784 and 788 ask whether the update scheduled for July 18 will improve gaming and camera stability, and user turn 790 reports its early installation on July 17 and asks what that means for camera stability and gaming. Items 0 and 1 rest on no user statement, and the update the conversation holds (from July 18 to July 17) is not what the rubric tests."
+    },
+    "11_multi_session_reasoning_1": {
+      "exclude": "Every rubric item states an amount of an example allocation ($150, $100, $50 and $150) that only an assistant message contains (assistant turn 301); the user states only the $450 saved and the intent to spend it on accessories and apps (user turns 294 and 300)."
+    },
+    "11_temporal_reasoning_0": {
+      "exclude": "The discount was extended from before April 5 (user turn 152) to April 10 (user turns 258 and 272), so 31 days is at least as defensible as the only accepted 26 days until April 5."
+    }
+  }
+}

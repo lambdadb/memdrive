@@ -661,16 +661,16 @@ With `--amendments on` (default) it also judges amended items; see
 Some BEAM questions are defective: a rubric item is malformed or contradicts
 the question's own answer key, or the question's premise does not hold in its
 conversation. One item, `LLM response should mention: which statement is
-correct?`, is in every 100K contradiction question, and judges read it in
-opposite ways: the dataset means that the answer asks the user which statement
-is correct, and judges often reward an answer that picks one itself.
-[amendments/](amendments) records corrections for such cases next to the
-dataset, in one reviewed file per split named for it, so far only
-[100k.json](amendments/100k.json). The question stage, rejudge and the check
-below read the file of the prepared data's split. The other splits have no
-file: `--amendments on` fails for them with a message naming the missing file
-instead of scoring without amendments, and `--amendments off` judges them on
-the original rubric.
+correct?`, is in every 100K contradiction question and in 64 of the 70 of
+500K, and judges read it in opposite ways: the dataset means that the answer
+asks the user which statement is correct, and judges often reward an answer
+that picks one itself. [amendments/](amendments) records corrections for such
+cases next to the dataset, in one reviewed file per split named for it:
+[100k.json](amendments/100k.json) and [500k.json](amendments/500k.json). The
+question stage, rejudge and the check below read the file of the prepared
+data's split. The other splits have no file: `--amendments on` fails for them
+with a message naming the missing file instead of scoring without amendments,
+and `--amendments off` judges them on the original rubric.
 
 Recorded so far, for the 100K split: one rule for every contradiction question
 (`contradiction-ask`), and question entries only for what was audited:
@@ -690,6 +690,21 @@ which the default scope does not ask; their defects are not recorded.
 Other conversations have known defects that are not recorded; they, and the
 other questions of conversation 2, are not amended until they are audited the
 same way.
+
+For the 500K split: the same `contradiction-ask` rule, which matches 64 items
+there (the other six contradiction questions already ask for clarification in
+other words), and question entries only for conversations 9 and 11, all 40 of
+whose questions one blind audit read. It read only the prepared conversations
+and evaluation files, never any system's answers or judgments, and for each
+question located the supporting user turns before reading the rubric. The
+entries are two rubric amendments in one contradiction question, whose items
+quote another conversation, beside the item the rule amends, and 10
+exclusions: four event-ordering, three knowledge-update, and one each of
+information-extraction, multi-session-reasoning and temporal-reasoning
+questions. Five questions of the two conversations name assistant messages as
+evidence and are `needs_assistant`; as for 100K, their defects are not
+recorded. The other 33 conversations of the split are not audited and have
+no question entries; only the rule applies to them.
 
 Amendments never change the prepared dataset, the original judge requests or
 the original scores. With `--amendments on` (the default for `--questions`

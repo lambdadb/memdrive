@@ -73,7 +73,7 @@ test('amendments are refused with a reason when their structure or their quotes 
 
 test('each committed amendments file names its own split and validates against the committed configuration', async t => {
     const names = (await readdir(amendmentsDirectory)).sort();
-    assert.deepEqual(names, ['100k.json']);
+    assert.deepEqual(names, ['100k.json', '500k.json']);
     for (const name of names) {
         const split = path.basename(name, '.json');
         const { sha256, amendments } = await loadSplitAmendments(split);
