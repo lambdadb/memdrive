@@ -133,8 +133,8 @@ repair paths in [Edit files](#edit-files) cover what racing writers leave behind
 MemDrive exposes what LambdaDB supports, as files. It does not add features
 LambdaDB lacks; callers build them when they need them.
 
-- **No merge, diff or history.** There is no publication step, journal or
-  version log. A fork's changes reach main only when you write them to main, or
+- **No merge, diff or history.** There is no publication step, change journal
+  or version log. A fork's changes reach main only when you write them to main, or
   when you roll main back to a checkpoint of the fork. Keep versions you need as
   checkpoints, and build diffs, merges or change logs in the application.
 - **No coordination across processes or locks.** Only state-changing calls
@@ -783,6 +783,25 @@ the drive already keeps such files elsewhere. The SDK reserves and validates
 none of these paths; they are ordinary files. External-vector descriptions
 instead say to keep the earlier statement and add the new one with when it
 was said.
+
+The default layout has consequences for hosts:
+
+- The day in a journal path is the day the agent believes it is. The SDK does
+  not give the model the current date: `now` dates writes, and the times in
+  tool results describe files, not the user's day. Give the model the current
+  date in the user's time zone, for example in the host's instructions. Without
+  a date the agent uses `/journal/undated.md`, which then receives every entry
+  and grows without a daily bound.
+- Every agent on the drive appends to one file per day, so writers in separate
+  processes meet on the same path. As described in
+  [What the SDK does not do](#what-the-sdk-does-not-do), concurrent appends can
+  lose each other's entries, and two processes that both create the day's file
+  leave two files at one path, after which appends and reads by that path fail
+  with `PATH_AMBIGUOUS`. A host with more than one writing process must
+  serialize writes per drive.
+- The layout assumes one user per drive: journal entries do not say who spoke,
+  and `/preferences.md` is shared by everyone who writes to the drive.
+
 In text mode, `search` says that when two entries contradict each other
 about the same fact, the agent tells the user both, with when each was
 said, and asks which is correct.

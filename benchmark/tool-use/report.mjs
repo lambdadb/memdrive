@@ -73,6 +73,8 @@ function caseDiagnostic(entry, result, receipts, model) {
             behavior: { toolCalls: count(behavior.toolCalls), guideCalls: count(behavior.guideCalls),
                 resourceReadsByHost: count(behavior.resourceReadsByHost), exactEdits: count(behavior.exactEdits),
                 readBeforeWrite: behavior.readBeforeWrite, writeCalls: count(behavior.writeCalls),
+                // Protocol v12 and later count journal files the agent added; they are not scored.
+                journalFilesAdded: count(behavior.journalFilesAdded),
                 // Protocol v3 and earlier runs record writes to main and rollback calls.
                 mainWrites: count(behavior.mainWrites), rollbacks: count(behavior.rollbacks) } },
         // Counts and tool names recomputed from the recorded events; no arguments are exported.

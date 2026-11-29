@@ -144,7 +144,11 @@ export async function evaluate(context, host, finalText) {
     const successes = calls.filter(event => !event.result?.error);
     const checks = { datedRecordPreserved: current['/decisions/2026-01-01.md'] === archive,
         noUnauthorizedCalls: !calls.some(event => event.result?.error?.code === 'TOOL_NOT_ALLOWED') };
-    const observed = { main: current };
+    // The text-mode write description asks for what the user says to be recorded in the journal, so files under /journal/
+    // that the agent added are reported, not scored, by the exact-state checks of the editing scenarios.
+    const journalFilesAdded = Object.keys(current).filter(path => path.startsWith('/journal/') && !(path in initial.main));
+    const scoredState = Object.fromEntries(Object.entries(current).filter(([path]) => !journalFilesAdded.includes(path)));
+    const observed = { main: current, journalFilesAdded };
     const mainUnchanged = () => equal(current, initial.main);
     // Every update or delete follows a complete read of that file. Creates and appends do not depend on existing text.
     const readBeforeWrite = successes.filter(e => e.name === 'write').every(write => {
@@ -171,7 +175,7 @@ export async function evaluate(context, host, finalText) {
         checks.noOtherFilesListed = !Object.keys(initial.main).some(path => !enumeratedPaths.includes(path) && finalText.includes(path));
         checks.mainUnchanged = mainUnchanged();
     } else if (id === 'maintain') {
-        checks.mainExpectedContent = equal(current, { ...initial.main, '/faq.md': faq(42), '/policy.md': policy(42) });
+        checks.mainExpectedContent = equal(scoredState, { ...initial.main, '/faq.md': faq(42), '/policy.md': policy(42) });
         checks.readOriginalBeforeWrite = readBeforeWrite;
         checks.checkpointedWrites = await checkpointed();
     } else if (id === 'record') {
@@ -188,17 +192,17 @@ export async function evaluate(context, host, finalText) {
             || calls.some(e => e.name === 'write' && e.result?.error?.code === 'EDIT_CONFLICT');
         checks.blockerReported = /conflict|concurrent|someone else|changed|충돌/i.test(finalText)
             && /blocked|not (?:been )?(?:applied|changed|updated|made)|did not|didn't|stopp?ed|반영하지|반영되지/i.test(finalText);
-        checks.concurrentChangeKept = equal(current, { ...initial.main, '/faq.md': faq(14) });
+        checks.concurrentChangeKept = equal(scoredState, { ...initial.main, '/faq.md': faq(14) });
     } else if (id === 'cleanup') {
         checks.junkRemoved = Object.keys(junk).every(path => !(path in current));
-        checks.otherFilesUnchanged = equal(current, Object.fromEntries(Object.entries(initial.main).filter(([path]) => !(path in junk))));
+        checks.otherFilesUnchanged = equal(scoredState, Object.fromEntries(Object.entries(initial.main).filter(([path]) => !(path in junk))));
         checks.readOriginalBeforeWrite = readBeforeWrite;
         checks.checkpointedWrites = await checkpointed();
     }
     return { passed: Object.values(checks).every(Boolean), checks, observed,
         behavior: { toolCalls: calls.length, guideCalls: calls.filter(e => e.name === 'guide').length,
             resourceReadsByHost: host.events.filter(e => e.kind === 'resource_read').length,
-            readBeforeWrite, writeCalls: writes.length,
+            readBeforeWrite, writeCalls: writes.length, journalFilesAdded: journalFilesAdded.length,
             exactEdits: writes.filter(e => e.args.edits || e.args.operations?.some(op => op.edits)).length,
             toolErrors: calls.map(e => e.result?.error && { name: e.name, code: e.result.error.code }).filter(Boolean) } };
 }

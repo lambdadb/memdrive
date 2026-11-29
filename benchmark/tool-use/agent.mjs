@@ -5,7 +5,8 @@ import { guideURI } from './host.mjs';
 
 // v12: the text-mode write description records what the user says in
 // /journal/YYYY-MM-DD.md (or /journal/undated.md) and keeps documents under
-// /knowledge/ or /projects/<name>/ by default; v11: the text-mode write
+// /knowledge/ or /projects/<name>/ by default, and full-state checks leave out
+// journal files the agent added; v11: the text-mode write
 // description also keeps what the user says they prefer in /preferences.md;
 // v10: the text-mode search description says to tell the user both of two
 // entries that contradict each other and ask which is correct; v9: text-mode
