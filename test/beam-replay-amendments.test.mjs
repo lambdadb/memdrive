@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { amendmentsFor, amendmentsProtocol, checkAmendments, loadAmendments, parseAmendments } from '../benchmark/beam/replay-amendments.mjs';
+import { amendmentsDirectory, amendmentsFor, amendmentsProtocol, checkAmendments, loadAmendments, loadSplitAmendments, parseAmendments }
+    from '../benchmark/beam/replay-amendments.mjs';
 import { hash } from '../benchmark/beam/replay-sessions.mjs';
 
 const config = JSON.parse(await readFile(new URL('../benchmark/beam/original-config.json', import.meta.url), 'utf8'));
@@ -70,14 +71,22 @@ test('amendments are refused with a reason when their structure or their quotes 
         /Rubric item 0 of 3_contradiction_0 is amended twice/);
 });
 
-test('the committed amendments file validates against the committed configuration', async t => {
-    const { sha256, amendments } = await loadAmendments();
-    assert.equal(sha256, hash(await readFile(new URL('../benchmark/beam/amendments.json', import.meta.url))));
-    assert.equal(config.cohorts[amendments.split]?.datasetRevision, amendments.datasetRevision);
-    // Every rule applies to a synthetic question of its category that quotes it.
-    const synthetic = amendments.rules.map((entry, index) => ({ id: `synthetic_${index}`, category: entry.category, rubric: ['Other item', entry.original] }));
-    const applied = amendmentsFor(amendments, { split: amendments.split, datasetRevision: amendments.datasetRevision }, 'synthetic', synthetic);
-    assert.deepEqual([...applied.values()], amendments.rules.map(entry => ({ items: [{ index: 1, replacement: entry.replacement, rule: entry.id }] })));
+test('each committed amendments file names its own split and validates against the committed configuration', async t => {
+    const names = (await readdir(amendmentsDirectory)).sort();
+    assert.deepEqual(names, ['100k.json', '500k.json']);
+    for (const name of names) {
+        const split = path.basename(name, '.json');
+        const { sha256, amendments } = await loadSplitAmendments(split);
+        assert.equal(sha256, hash(await readFile(path.join(amendmentsDirectory, name))));
+        assert.equal(amendments.split, split, name);
+        assert.equal(config.cohorts[split]?.datasetRevision, amendments.datasetRevision, name);
+        // Every rule applies to a synthetic question of its category that quotes it.
+        const synthetic = amendments.rules.map((entry, index) => ({ id: `synthetic_${index}`, category: entry.category, rubric: ['Other item', entry.original] }));
+        const applied = amendmentsFor(amendments, { split, datasetRevision: amendments.datasetRevision }, 'synthetic', synthetic);
+        assert.deepEqual([...applied.values()], amendments.rules.map(entry => ({ items: [{ index: 1, replacement: entry.replacement, rule: entry.id }] })));
+    }
+    await assert.rejects(loadSplitAmendments('1m'), /Split 1m has no reviewed amendments .*1m\.json does not exist\); use --amendments off/);
+    await assert.rejects(loadSplitAmendments('../100k'), /Unexpected split name/);
     // Unreadable JSON is refused as such.
     const directory = await mkdtemp(path.join(tmpdir(), 'beam-amendments-'));
     t.after(() => rm(directory, { recursive: true, force: true }));
@@ -85,7 +94,7 @@ test('the committed amendments file validates against the committed configuratio
     await assert.rejects(loadAmendments(path.join(directory, 'amendments.json')), /not valid JSON/);
 });
 
-test('the whole-file check applies the amendments to every conversation and reports counts only', async t => {
+test('the whole-file check applies the amendments of the manifest\'s split to every conversation and reports counts only', async t => {
     const directory = await mkdtemp(path.join(tmpdir(), 'beam-amendments-check-'));
     t.after(() => rm(directory, { recursive: true, force: true }));
     await mkdir(path.join(directory, 'evaluation'));
@@ -97,11 +106,12 @@ test('the whole-file check applies the amendments to every conversation and repo
         await writeFile(path.join(directory, `evaluation/${id}.json`), bytes);
         entries.push({ id, evaluation: `evaluation/${id}.json`, evaluationSha256: hash(bytes) });
     }
-    const manifest = path.join(directory, 'manifest.json'), amendments = path.join(directory, 'amendments.json');
+    const manifest = path.join(directory, 'manifest.json'), amendments = path.join(directory, 'amendments');
+    await mkdir(amendments);
     await writeFile(manifest, JSON.stringify({ ...prepared, conversations: entries }));
     const check = async value => {
-        await writeFile(amendments, JSON.stringify(value));
-        return checkAmendments({ manifest, amendmentsSource: amendments });
+        await writeFile(path.join(amendments, '100k.json'), JSON.stringify(value));
+        return checkAmendments({ manifest, amendmentsDirectory: amendments });
     };
     const value = file({ rules: [rule()], questions: { '3_contradiction_1': { exclude: 'x' }, '3_extraction_0': { rubric: [change()] } } });
     const { sha256, ...counts } = await check(value);
@@ -111,6 +121,19 @@ test('the whole-file check applies the amendments to every conversation and repo
     await assert.rejects(check(file({ questions: { '5_extraction_0': { exclude: 'x' } } })), /questions that no conversation has: 5_extraction_0/);
     await assert.rejects(check(file({ rules: [rule({ category: 'summary', original: 'Never written' })] })), /rules match no rubric item: ask/);
     await assert.rejects(check(file({ questions: { '3_extraction_0': { rubric: [change({ original: 'b' })] } } })), /not the quoted original text/);
+
+    // The manifest's split picks the file: another split's file is never read, and a split without one is refused.
+    const other = file({ split: '500k', rules: [rule()] });
+    await writeFile(path.join(amendments, '500k.json'), JSON.stringify(other));
+    await writeFile(manifest, JSON.stringify({ ...prepared, split: '500k', conversations: entries }));
+    assert.deepEqual(await checkAmendments({ manifest, amendmentsDirectory: amendments }), { sha256: hash(JSON.stringify(other)), ...prepared, split: '500k',
+        conversations: 2, rules: 1, matchedItems: 3, amendedQuestions: 3, amendedItems: 3, excludedQuestions: 0 });
+    await writeFile(path.join(amendments, '500k.json'), JSON.stringify(file()));
+    await assert.rejects(checkAmendments({ manifest, amendmentsDirectory: amendments }), /for split 100k at revision .*, not 500k at/);
+    await writeFile(manifest, JSON.stringify({ ...prepared, split: '1m', conversations: entries }));
+    await assert.rejects(checkAmendments({ manifest, amendmentsDirectory: amendments }), /Split 1m has no reviewed amendments/);
+    await writeFile(manifest, JSON.stringify({ ...prepared, conversations: entries }));
+
     await writeFile(path.join(directory, 'evaluation/4.json'), '[]');
     await assert.rejects(check(value), /evaluation of conversation 4 differs from the prepared manifest/);
 });

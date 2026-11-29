@@ -4,11 +4,12 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { hash } from './replay-sessions.mjs';
 
 export const amendmentsProtocol = 'memdrive-beam-amendments-v1';
-/** The committed amendments; the CLI always uses this file. */
-export const amendmentsFile = new URL('./amendments.json', import.meta.url);
+/** The committed amendments, one reviewed file per split: `<split>.json`. The CLI always uses this directory. */
+export const amendmentsDirectory = fileURLToPath(new URL('./amendments', import.meta.url));
 export const amendmentSettings = Object.freeze(['on', 'off']);
 
 const nonempty = value => typeof value === 'string' && value.trim() !== '';
@@ -68,12 +69,25 @@ export function parseAmendments(value) {
     return value;
 }
 
-/** Read and check the amendments file; `sha256` is of its bytes. */
-export async function loadAmendments(file = amendmentsFile) {
+/** Read and check an amendments file; `sha256` is of its bytes. */
+export async function loadAmendments(file) {
     const bytes = await readFile(file);
     let value;
     try { value = JSON.parse(bytes); } catch { assert.fail('The amendments file is not valid JSON'); }
     return { sha256: hash(bytes), amendments: parseAmendments(value) };
+}
+
+/**
+ * Read and check the amendments of one split, `<split>.json` in `directory`. A split without a
+ * file has no reviewed amendments, and amendments on cannot score it.
+ */
+export async function loadSplitAmendments(split, directory = amendmentsDirectory) {
+    assert(typeof split === 'string' && /^[0-9a-z]+$/.test(split), 'Unexpected split name');
+    const file = path.join(directory, `${split}.json`);
+    try { return await loadAmendments(file); } catch (error) {
+        if (error?.code !== 'ENOENT') throw error;
+        assert.fail(`Split ${split} has no reviewed amendments (${file} does not exist); use --amendments off to judge the original rubric only`);
+    }
 }
 
 /**
@@ -119,14 +133,15 @@ export function amendmentsFor(amendments, prepared, conversationId, evaluation) 
 export const withAmended = (outcomes, amended) => outcomes.map(outcome => amended.find(item => item.index === outcome.index) ?? outcome);
 
 /**
- * Check amendments against a whole prepared dataset, which no stage does: every conversation's
- * evaluation must accept them, every question entry must name a question of some conversation,
- * and every rule must match at least one rubric item. Returns counts only.
+ * Check the amendments of a prepared dataset's split against the whole dataset, which no stage
+ * does: every conversation's evaluation must accept them, every question entry must name a
+ * question of some conversation, and every rule must match at least one rubric item. Returns
+ * counts only.
  */
-export async function checkAmendments({ manifest: manifestFile, amendmentsSource = amendmentsFile }) {
+export async function checkAmendments({ manifest: manifestFile, amendmentsDirectory: directory = amendmentsDirectory }) {
     assert(typeof manifestFile === 'string' && manifestFile, 'Provide --manifest FILE');
-    const { sha256, amendments } = await loadAmendments(amendmentsSource);
     const prepared = JSON.parse(await readFile(manifestFile, 'utf8'));
+    const { sha256, amendments } = await loadSplitAmendments(prepared.split, directory);
     const questionIds = new Set(), matches = new Map(amendments.rules.map(rule => [rule.id, 0]));
     const counts = { amendedQuestions: 0, amendedItems: 0, excludedQuestions: 0 };
     for (const entry of prepared.conversations) {

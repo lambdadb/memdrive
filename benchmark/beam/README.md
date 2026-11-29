@@ -601,11 +601,17 @@ unjudged (failed or with a failed judge request). Compare classes separately.
 Injected test transports report `measured: false`. With `--amendments on`
 (default) the stage also judges amended rubric items and reports
 `amendedScores` beside `scores`; see [amendments](#amendments). The stage
-protocol is `memdrive-beam-replay-questions-v7`. `-v6` was the same stage
-with every answer and judge request sent once, so a single rejection failed a
-question or a rubric item; its outputs record no retries, and their failed and
-unjudged counts are not comparable with v7. `-v5` was the v6 stage
-without the `search` `prefix` and the description sentences that say when to
+protocol is `memdrive-beam-replay-questions-v8`: with `--amendments on` it
+reads the reviewed amendments file of the run's split and refuses a split that
+has none. `-v7` was the same stage with one amendments file,
+`benchmark/beam/amendments.json`, which was for 100K and refused for any other
+split; that file is now `amendments/100k.json` with the same bytes, so the
+SHA-256 that v7 manifests record still names it; a 100K run is judged alike
+under both, and only the file path in the summary's `limitations` differs.
+`-v6` was the v7 stage with every answer and judge request sent once, so a
+single rejection failed a question or a rubric item; its outputs record no
+retries, and their failed and unjudged counts are not comparable with v7.
+`-v5` was the v6 stage without the `search` `prefix` and the description sentences that say when to
 use it. `-v4` was the v5 stage
 with the earlier text-mode `search` description, which lacked the sentence that
 asks the user which of two contradicting entries is correct, and `-v3` was the
@@ -625,13 +631,15 @@ judges the answers a question stage already
 stored, without asking anything and without a store. It needs only
 `LLM_API_KEY`. It reads only stored answers and original judgments, so it also
 accepts the output of the earlier question protocols
-(`memdrive-beam-replay-questions-v1` to `-v6`), whose files have the same
+(`memdrive-beam-replay-questions-v1` to `-v7`), whose files have the same
 format. Its manifest records the protocol of the stage output it read
 (`answers.protocol`; manifests written before that field have none), since
-rejudge outputs of v4 to v7 stages are otherwise alike. Its own protocol is
-`memdrive-beam-replay-rejudge-v3`: judge requests are retried as in the stage,
-and each outcome records its `retries` and `tokens` their total. `-v2` sent
-every judge request once and is otherwise the same; `-v1` had no amendments.
+rejudge outputs of v4 to v8 stages are otherwise alike. Its own protocol is
+`memdrive-beam-replay-rejudge-v4`: with `--amendments on` it applies the
+amendments file of the prepared manifest's split, as stage v8 does, and it
+retries judge requests as in the stage, each outcome recording its `retries`
+and `tokens` their total. `-v3` read the single 100K file and is otherwise the
+same; `-v2` also sent every judge request once; `-v1` had no amendments.
 The `answers.protocol` field is additive and changes no judging, score or other
 output, so it did not change the rejudge protocol. Each rubric item of each answered question is judged
 `--repeats` times (1 to 10, default 1) with the same upstream prompt and
@@ -653,11 +661,16 @@ With `--amendments on` (default) it also judges amended items; see
 Some BEAM questions are defective: a rubric item is malformed or contradicts
 the question's own answer key, or the question's premise does not hold in its
 conversation. One item, `LLM response should mention: which statement is
-correct?`, is in every contradiction question and judges read it in opposite
-ways: the dataset means that the answer asks the user which statement is
-correct, and judges often reward an answer that picks one itself.
-[amendments.json](amendments.json) records corrections for such cases next to
-the dataset.
+correct?`, is in every 100K contradiction question and in 64 of the 70 of
+500K, and judges read it in opposite ways: the dataset means that the answer
+asks the user which statement is correct, and judges often reward an answer
+that picks one itself. [amendments/](amendments) records corrections for such
+cases next to the dataset, in one reviewed file per split named for it:
+[100k.json](amendments/100k.json) and [500k.json](amendments/500k.json). The
+question stage, rejudge and the check below read the file of the prepared
+data's split. The other splits have no file: `--amendments on` fails for them
+with a message naming the missing file instead of scoring without amendments,
+and `--amendments off` judges them on the original rubric.
 
 Recorded so far, for the 100K split: one rule for every contradiction question
 (`contradiction-ask`), and question entries only for what was audited:
@@ -678,6 +691,21 @@ Other conversations have known defects that are not recorded; they, and the
 other questions of conversation 2, are not amended until they are audited the
 same way.
 
+For the 500K split: the same `contradiction-ask` rule, which matches 64 items
+there (the other six contradiction questions already ask for clarification in
+other words), and question entries only for conversations 9 and 11, all 40 of
+whose questions one blind audit read. It read only the prepared conversations
+and evaluation files, never any system's answers or judgments, and for each
+question located the supporting user turns before reading the rubric. The
+entries are two rubric amendments in one contradiction question, whose items
+quote another conversation, beside the item the rule amends, and 10
+exclusions: four event-ordering, three knowledge-update, and one each of
+information-extraction, multi-session-reasoning and temporal-reasoning
+questions. Five questions of the two conversations name assistant messages as
+evidence and are `needs_assistant`; as for 100K, their defects are not
+recorded. The other 33 conversations of the split are not audited and have
+no question entries; only the rule applies to them.
+
 Amendments never change the prepared dataset, the original judge requests or
 the original scores. With `--amendments on` (the default for `--questions`
 and `--rejudge`) a stage judges every rubric item as before and reports
@@ -694,7 +722,7 @@ and its other annotations, and never adds a requirement. A question that
 cannot be repaired without writing a new one is excluded instead. Each entry
 states its reason.
 
-The file has five keys, all required, and no others:
+Each file has five keys, all required, and no others:
 
 ```json
 {
@@ -716,8 +744,9 @@ The file has five keys, all required, and no others:
 }
 ```
 
-Question IDs are the dataset's, such as `7_contradiction_resolution_0`. `split` and
-`datasetRevision` must equal the prepared manifest's. A rule replaces the text
+Question IDs are the dataset's, such as `7_contradiction_resolution_0`. `split`
+must be the split the file is named for, and with `datasetRevision` it must
+equal the prepared manifest's. A rule replaces the text
 of every rubric item, in questions of its `category`, whose text equals
 `original` exactly. A question entry either excludes the question or amends
 items by zero-based `index`, quoting each item's dataset text exactly in
@@ -736,26 +765,26 @@ not apply and are not checked. Whether a rule matches anything in the whole
 dataset is not checked by a stage, because a stage loads one conversation, in
 which a rule can legitimately match nothing; the manifest lists what applied.
 
-Check the committed file against a whole prepared dataset after every change
-to it:
+Check a split's file against its whole prepared dataset after every change to
+it:
 
 ```sh
 node benchmark/beam/replay.mjs --check-amendments \
   --manifest artifacts/beam-original-100k/manifest.json
 ```
 
-It makes no request. It verifies each evaluation file's SHA-256 against the
-manifest, applies the file to every conversation with the checks above, and
-fails when a question entry names a question that no conversation has or a
+It makes no request and reads the file of the manifest's split. It verifies
+each evaluation file's SHA-256 against the manifest, applies the file to every
+conversation with the checks above, and fails when a question entry names a question that no conversation has or a
 rule matches no rubric item. It prints only the file's SHA-256, the split,
 revision and conversation count, and the counts of `rules`, `matchedItems`
 (items the rules match, excluded questions included), `amendedQuestions`,
 `amendedItems` and `excludedQuestions`. The dataset is not in the repository,
 so `npm test` does not run it.
 
-The stage manifest records the setting, the file's SHA-256 and, for each
-question of the conversation with an amendment, its exclusion or its amended
-items with their replacement text and rule ID or reason. A question with
+The stage manifest records the setting, the SHA-256 of the split's file and,
+for each question of the conversation with an amendment, its exclusion or its
+amended items with their replacement text and rule ID or reason. A question with
 amended items gets `amended-judge.jsonl`, one record per amended item like
 `judge.jsonl` plus `amendment` (`{ "rule": ID }` or `{ "reason": TEXT }`),
 and in `result.json` `amendedJudge` (`status`, and per item `index`,
@@ -775,8 +804,9 @@ without amendments.
 
 #### Re-scoring stored answers under amendments
 
-`--rejudge` applies the current file to any stored answers, including stage
-directories written before amendments existed, without answering again:
+`--rejudge` applies the current file of the stored answers' split to any
+stored answers, including stage directories written before amendments existed
+or before their split had a file, without answering again:
 
 ```sh
 node benchmark/beam/replay.mjs --rejudge --answers artifacts/beam-replay/live-1-questions \

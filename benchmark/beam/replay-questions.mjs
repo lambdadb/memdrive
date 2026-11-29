@@ -9,25 +9,29 @@ import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 import { MemDrive, fileToolInstructions, getFileToolDefinitions } from '@functional-systems/memdrive';
-import { amendmentSettings, amendmentsFile, amendmentsFor, loadAmendments, withAmended } from './replay-amendments.mjs';
+import { amendmentSettings, amendmentsDirectory, amendmentsFor, loadSplitAmendments, withAmended } from './replay-amendments.mjs';
 import { createToolHost, failureCodes, limits, openAI, readableProtocols, ReplayFailure, runSession, withGuide } from './replay-agent.mjs';
 import { toolUse, toolUseTotals } from './replay-metrics.mjs';
 import { fingerprint, groupSessions, hash } from './replay-sessions.mjs';
 import { assertOwner, lambdadbConnection, ledgerFile, observeStore, readLedger } from './replay-store.mjs';
 import { modelRetry } from '../openai.mjs';
 
+// v8: amendments on reads the reviewed file of the run's split, benchmark/beam/amendments/<split>.json,
+// and refuses a split without one, where v7 read benchmark/beam/amendments.json, which was for 100K only;
 // v7: an answer or judge request the service rejected with HTTP 429 or 5xx is retried, and the
 // retries are recorded; v6: `search` offers a path `prefix` and its description says when to use it; v5: the text-mode
 // search description says to tell the user both of two entries that contradict
 // each other and ask which is correct; v4 also judges amended rubric items (`--amendments`); v3
 // asked with the SDK's read-only main tools including `tree`; v2 had no `tree` and an unordered,
 // eventual `list`; v1 offered 9 tools with an `at` view selector.
-export const questionsProtocol = 'memdrive-beam-replay-questions-v7';
+export const questionsProtocol = 'memdrive-beam-replay-questions-v8';
 // Rejudging reads only stored answers and original judgments, whose format every version shares.
 const judgeableProtocols = ['memdrive-beam-replay-questions-v1', 'memdrive-beam-replay-questions-v2', 'memdrive-beam-replay-questions-v3',
-    'memdrive-beam-replay-questions-v4', 'memdrive-beam-replay-questions-v5', 'memdrive-beam-replay-questions-v6', questionsProtocol];
-// v3 retries judge requests the service rejected with HTTP 429 or 5xx and records the retries; v2 adds amended judgments.
-export const rejudgeProtocol = 'memdrive-beam-replay-rejudge-v3';
+    'memdrive-beam-replay-questions-v4', 'memdrive-beam-replay-questions-v5', 'memdrive-beam-replay-questions-v6', 'memdrive-beam-replay-questions-v7',
+    questionsProtocol];
+// v4 applies the amendments of the prepared manifest's split, as stage v8 does; v3 retries judge requests
+// the service rejected with HTTP 429 or 5xx and records the retries; v2 adds amended judgments.
+export const rejudgeProtocol = 'memdrive-beam-replay-rejudge-v4';
 /** The read-only catalog; `--guide off` leaves out `guide`. */
 export const readToolNames = Object.freeze(['guide', 'read', 'tree', 'list', 'search', 'findText']);
 export const defaultJudgeModel = 'gpt-4.1-mini-2025-04-14';
@@ -258,7 +262,7 @@ export function summarizeQuestions(manifest, results, store = null) {
             ...(Object.hasOwn(result, 'amendedScore') ? { amendedScore: result.amendedScore, amendedJudge: result.amendedJudge?.status ?? null } : {}),
             retrievalCall: result.metrics.retrievalCall, toolCallsByName: result.metrics.toolCallsByName })),
         limitations: ['Rubric judge only: one judgment per rubric item with upstream BEAM\'s unified judge prompt and one run; only a request the service rejected with HTTP 429 or 5xx was sent again. Not a reproduction of the BEAM paper\'s scores.',
-            ...(amended ? ['amendedScores judge amended rubric items with their replacement text and leave out excluded questions (benchmark/beam/amendments.json); scores are the original dataset\'s.'] : []),
+            ...(amended ? [`amendedScores judge amended rubric items with their replacement text and leave out excluded questions (benchmark/beam/amendments/${manifest.source.split}.json); scores are the original dataset's.`] : []),
             'event_ordering reports only the rubric judge score; upstream\'s headline event-ordering metric (Kendall tau-b times F1 after an LLM alignment) is not computed.',
             'The answering model has the run\'s instructions, read-only file tools and its own general knowledge; nothing restricts its answer to the drive.',
             ...(manifest.instructions.sameAsRun ? [] : ['The answers used a policy text that differs from the one the run saved with; a deployment has one text for both.']),
@@ -268,12 +272,12 @@ export function summarizeQuestions(manifest, results, store = null) {
 }
 
 /**
- * What a stage records about amendments: the setting, the file's SHA-256 and, when on, what
- * applies to this conversation by question ID. Loading checks the file against the evaluation.
+ * What a stage records about amendments: the setting, the SHA-256 of the split's file and, when
+ * on, what applies to this conversation by question ID. Loading checks the file against the evaluation.
  */
-async function amendmentRecord(setting, file, prepared, conversationId, evaluation) {
+async function amendmentRecord(setting, directory, prepared, conversationId, evaluation) {
     if (setting === 'off') return { setting, sha256: null };
-    const { sha256, amendments } = await loadAmendments(file);
+    const { sha256, amendments } = await loadSplitAmendments(prepared.split, directory);
     return { setting, sha256, questions: Object.fromEntries(amendmentsFor(amendments, prepared, conversationId, evaluation)) };
 }
 
@@ -283,7 +287,7 @@ async function amendmentRecord(setting, file, prepared, conversationId, evaluati
  * rubric item of each answered question. Everything is validated before `output` exists.
  */
 export async function runQuestions({ run, manifest: manifestFile, output, scope = 'replayed', model, judgeModel = defaultJudgeModel, judgeEffort, limit, answerPolicyFile,
-    guide = 'on', amendments = 'on', amendmentsSource = amendmentsFile, key, env = {}, connect = lambdadbConnection, ask, judge, budget = limits,
+    guide = 'on', amendments = 'on', amendmentsDirectory: amendmentsFrom = amendmentsDirectory, key, env = {}, connect = lambdadbConnection, ask, judge, budget = limits,
     clock = () => performance.now() }) {
     assert(typeof run === 'string' && run && typeof manifestFile === 'string' && manifestFile, 'Provide --run RUN_DIR and --manifest FILE');
     assert(typeof output === 'string' && output, 'Provide a new output directory');
@@ -337,7 +341,7 @@ export async function runQuestions({ run, manifest: manifestFile, output, scope 
         item.id === runtime.questions[index].id && item.question === runtime.questions[index].text && typeof item.category === 'string'
         && Array.isArray(item.rubric) && item.rubric.length > 0 && item.rubric.every(rubric => typeof rubric === 'string')),
     'Evaluation questions differ from the runtime questions');
-    const applied = await amendmentRecord(amendments, amendmentsSource, prepared, id, evaluation);
+    const applied = await amendmentRecord(amendments, amendmentsFrom, prepared, id, evaluation);
     const classification = classifyQuestions(runtime.messages, evaluation, sentTurnIds(sessions, runManifest.plan, runSummary.sessions));
     // A run that told each session its date asks every question on the date of its last completed session.
     const completed = runManifest.plan.filter(planned => runSummary.sessions.find(session => session.id === planned.id)?.status === 'completed');
@@ -479,7 +483,7 @@ const meanOf = values => { const known = values.filter(value => value !== null);
  * `repeats` times with its replacement text, whatever the stage's own setting was.
  */
 export async function runRejudge({ answers, manifest: manifestFile, output, judgeModel = defaultJudgeModel, judgeEffort, repeats = 1, amendments = 'on',
-    amendmentsSource = amendmentsFile, key, judge, clock = () => performance.now() }) {
+    amendmentsDirectory: amendmentsFrom = amendmentsDirectory, key, judge, clock = () => performance.now() }) {
     assert(typeof answers === 'string' && answers && typeof manifestFile === 'string' && manifestFile, 'Provide --answers QUESTIONS_DIR and --manifest FILE');
     assert(typeof output === 'string' && output, 'Provide a new output directory');
     assert(typeof judgeModel === 'string' && judgeModel.length > 0 && judgeModel.length <= 100, 'Invalid model');
@@ -501,7 +505,7 @@ export async function runRejudge({ answers, manifest: manifestFile, output, judg
     assert.equal(hash(evaluationBytes), source.evaluationSha256, 'Prepared evaluation differs from the question stage');
     const evaluation = JSON.parse(evaluationBytes);
     const rubrics = new Map(evaluation.map(item => [item.id, item.rubric]));
-    const applied = await amendmentRecord(amendments, amendmentsSource, prepared, id, evaluation);
+    const applied = await amendmentRecord(amendments, amendmentsFrom, prepared, id, evaluation);
 
     // Only answered questions have an answer to judge; a question that was never reached has no directory.
     const names = new Set(await readdir(directory)), stored = [];
