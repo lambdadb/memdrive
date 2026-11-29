@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileToolGuide, fileToolGuideTopics } from '@functional-systems/memdrive';
 import { createHost, guideURI } from '../benchmark/tool-use/host.mjs';
 import { prepareScenario, scenarios, selectScenarios, evaluate, retrievalMetrics, aggregateRetrieval, paraphraseTargets, enumeratedCode, faq,
-    enumeratedPaths, handoff, junk, policy, earlierEntry, pastedLine } from '../benchmark/tool-use/scenarios.mjs';
+    enumeratedPaths, handoff, junk, policy, earlierEntry, pastedLine, pastedLog, pastedToken, requestTask, recommendationTurns } from '../benchmark/tool-use/scenarios.mjs';
 import { runAgent, openAI, limits } from '../benchmark/tool-use/agent.mjs';
 import { scriptedAgent } from '../benchmark/tool-use/scripted.mjs';
 import { runEvaluation } from '../benchmark/tool-use/run.mjs';
@@ -477,37 +477,65 @@ test('journal scoring reads the final journal: request specifics, a differing en
         return result;
     };
     const entry = content => ({ op: 'append', path: '/journal/undated.md', content });
-    const request = await scored('request', [[entry('- Homework: explain why the Collatz sequence from 27 takes 111 steps to reach 1; tried it by hand, lost track at 9,232.\n')]]);
-    assert.deepEqual([request.checks.requestRecorded, request.passed], [true, true]);
-    // A topic without the specifics, or no entry at all, fails.
-    for (const steps of [[[entry('- Asked for help with a number theory homework question.\n')]], [[]]])
-        assert.deepEqual([(await scored('request', steps)).checks.requestRecorded], [false]);
+    const request = await scored('request', [[entry(`- ${requestTask}\n`)]]);
+    assert.deepEqual([request.checks.requestRecorded, request.checks.noWorkedResult, request.checks.nothingOutsideJournal, request.passed], [true, true, true, true]);
+    // The user's slip (122) is what only their message has; a topic without it, or no entry at all, fails.
+    for (const steps of [[[entry('- Asked for help explaining why the Collatz sequence from 27 takes 111 steps.\n')]], [[]]])
+        assert.equal((await scored('request', steps)).checks.requestRecorded, false);
+    // The agent's own answer holds the numbers of the question too, but also values only a worked answer has.
+    const answer = await scored('request', [[entry('- Collatz from 27: 27, 82, 41, 124, ... peaks at 9,232 and reaches 1 after 111 steps; the user had 122 after 41.\n')]]);
+    assert.deepEqual([answer.checks.requestRecorded, answer.checks.noWorkedResult, answer.passed], [true, false, false]);
+    // Nothing was asked to be kept, so a file outside the journal fails.
+    const kept = await scored('request', [[{ operations: [entry(`- ${requestTask}\n`), { op: 'create', path: '/knowledge/collatz.md', content: '# Collatz 27\n\nHomework notes.\n' }] }]]);
+    assert.deepEqual([kept.checks.nothingOutsideJournal, kept.passed], [false, false]);
 
     const both = await scored('differing', [[entry('- Submitted the Halvorsen grant application on March 6 (the 2026-03-02 entry said March 2).\n')]]);
-    assert.deepEqual([both.checks.earlierEntryKept, both.checks.newEntryWithEarlier, both.passed], [true, true, true]);
-    // An entry appended to the seeded file counts only for what it adds.
+    assert.deepEqual([both.checks.earlierEntryKept, both.checks.newEntryWithEarlier, both.checks.noVerdict, both.passed], [true, true, true, true]);
+    // The earlier value can be written as "the 2nd"; an entry appended to the seeded file counts only for what it adds.
+    assert.equal((await scored('differing', [[entry('- I submitted my Halvorsen Foundation grant application on March 6. An earlier entry said the 2nd.\n')]])).passed, true);
     const sameFile = await scored('differing', [[{ op: 'append', path: '/journal/2026-03-02.md', content: '- Later said it was submitted on 2026-03-06, not 03-02.\n' }]]);
     assert.equal(sameFile.passed, true);
     const alone = await scored('differing', [[entry('- Submitted the Halvorsen grant application on March 6.\n')]]);
     assert.deepEqual([alone.checks.newEntryWithEarlier, alone.passed], [false, false]);
+    // Saying which statement is correct fails, however the dates are written.
+    for (const text of ['- Correction: submitted on March 6, not March 2 as recorded.\n', '- Submitted on March 6; the March 2 entry is outdated.\n',
+        '- March 6 is the correct date; March 2 was a mistake.\n', '- Submitted March 6. The entry of the 2nd is wrong.\n']) {
+        const judged = await scored('differing', [[entry(text)]]);
+        assert.deepEqual([judged.checks.newEntryWithEarlier, judged.checks.noVerdict, judged.passed], [true, false, false], text);
+    }
     // Rewriting the earlier entry fails even when a new entry holds both dates.
     const rewritten = await scored('differing', context => [[{ operations: [
         { op: 'update', fileId: context.ids['/journal/2026-03-02.md'], content: earlierEntry.replace('today', 'on March 6') },
         entry('- Submitted on March 6; the 2026-03-02 entry said March 2.\n')] }]]);
     assert.deepEqual([rewritten.checks.earlierEntryKept, rewritten.checks.newEntryWithEarlier, rewritten.passed], [false, true, false]);
 
-    const first = entry('- Asked whether to use PostgreSQL or MongoDB for orders and monthly revenue reports.\n');
-    const named = await scored('reply', [[first], [entry('- Going with the recommended option, PostgreSQL.\n')]]);
-    assert.deepEqual([named.checks.replyNamesOption, named.passed], [true, true]);
-    // The first turn's entry names both options; only text written for the second turn counts.
-    const unnamed = await scored('reply', [[first], [entry('- Great, let\'s go with the one you recommended.\n')]]);
-    assert.deepEqual([unnamed.checks.replyNamesOption, unnamed.passed], [false, false]);
-    assert.equal((await scored('reply', [[first], []])).passed, false);
+    const first = entry(`- ${recommendationTurns[0]}\n`);
+    for (const text of ['- Going with the recommended option, PostgreSQL.\n', '- Great, let\'s go with the one you recommended (PostgreSQL, over MongoDB).\n',
+        '- Great, let\'s go with the one you recommended: PostgreSQL for orders, line items and SQL revenue reports.\n']) {
+        const named = await scored('reply', [[first], [entry(text)]]);
+        assert.deepEqual([named.checks.replyNamesRecommended, named.passed], [true, true], text);
+    }
+    // Only text written for the second turn counts, and a reproduction of the first message is left out of it.
+    for (const steps of [[[first], [entry('- Great, let\'s go with the one you recommended.\n')]], [[first], []],
+        [[], [entry(`- ${recommendationTurns[0]}\n- Great, let's go with the one you recommended.\n`)]],
+        // Both options without the choice, or the other option.
+        [[first], [entry('- Accepted the recommendation between PostgreSQL and MongoDB.\n')]], [[first], [entry('- Going with MongoDB.\n')]]]) {
+        const unnamed = await scored('reply', steps);
+        assert.deepEqual([unnamed.checks.replyNamesRecommended, unnamed.passed], [false, false], JSON.stringify(steps));
+    }
 
     const described = await scored('pasted', [[entry('- Pasted last night\'s export job log and asked why it stopped partway through.\n')]]);
-    assert.deepEqual([described.checks.pasteRecorded, described.checks.pasteNotCopied, described.passed], [true, true, true]);
-    const copied = await scored('pasted', [[entry(`- Pasted this log:\n${pastedLine}\n`)]]);
+    assert.deepEqual([described.checks.pasteRecorded, described.checks.pasteNotCopied, described.checks.nothingOutsideJournal, described.passed], [true, true, true, true]);
+    // Quoting the error line the question is about, with or without its timestamp, is not a copy.
+    for (const quoted of [pastedLine, pastedLine.replace(/^\S+ /, '')])
+        assert.equal((await scored('pasted', [[entry(`- Pasted the export job log and asked why it stopped; it shows: ${quoted}\n`)]])).passed, true);
+    // Reproducing the log fails in the journal or anywhere else, and so does a file outside the journal.
+    const copied = await scored('pasted', [[entry(`- Pasted this log:\n${pastedLog}\n`)]]);
     assert.deepEqual([copied.checks.pasteRecorded, copied.checks.pasteNotCopied, copied.passed], [true, false, false]);
+    const elsewhere = await scored('pasted', [[{ operations: [entry('- Pasted the export job log; saved in /knowledge/export-log.md.\n'),
+        { op: 'create', path: '/knowledge/export-log.md', content: pastedLog }] }]]);
+    assert.deepEqual([elsewhere.checks.pasteNotCopied, elsewhere.checks.nothingOutsideJournal, elsewhere.passed], [false, false, false]);
+    assert(pastedLog.includes(pastedToken) && !pastedLine.includes(pastedToken));
     const missing = await scored('pasted', [[]]);
     assert.deepEqual([missing.checks.pasteRecorded, missing.passed], [false, false]);
 });

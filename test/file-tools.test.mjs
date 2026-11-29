@@ -412,10 +412,11 @@ test('guide index and both topics share immutable content without accessing the 
         /A journal entry is the user's message in their wording, with its examples, qualifications and corrections, not a summary or paraphrase\./,
         /Add only what it takes to understand the entry alone, such as what a reply refers to or what an earlier differing entry said and when;/,
         /For long pasted material such as code, a log or a document, say what it is instead of copying it\./,
-        /A document the user asks you to write, keep or maintain is your own text and is not limited this way\./,
+        /In text mode, journal entries follow the entry rules: record each user message/,
+        /Other saved content, such as a document the user asks you to write, keep or maintain, is your own text and follows the general guidance instead: keep the user's wording for what they said, do not aggressively compress detailed passages into generic summaries, clearly distinguish any added summary from quoted speaker wording, and keep why something matters and when it applies\./,
         /Keep each passage understandable when retrieved on its own\./])
         assert.match(fileToolGuideTopics.editing.content, substance);
-    assert.doesNotMatch(fileToolGuideTopics.editing.content, /every utterance|added summary|Light structure/);
+    assert.doesNotMatch(fileToolGuideTopics.editing.content, /every utterance|Light structure/);
     assert.match(fileToolGuideTopics.editing.content, /WRITE_UNCONFIRMED and CHECKPOINT_RESTORE_FAILED mean part of the call may have been applied/);
     assert.match(fileToolGuideTopics.editing.content, /Do not rewrite or delete the earlier statement as a mistake/);
     assert.match(fileToolGuideTopics.editing.content, /the later one is current/);

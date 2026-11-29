@@ -891,9 +891,11 @@ updates the earlier one, and when the two contradict each other about the
 same fact, the agent tells the user both and asks which is correct), which
 messages to record and what a journal entry holds (the user's wording with
 its examples, qualifications and corrections, only what it takes to understand
-the entry alone, and a description instead of a copy of long pasted material,
-while documents the user asks for are the agent's own text), what each write
-error means, moves and deletion caveats (`editing`). It does not require new
+the entry alone, and a description instead of a copy of long pasted material),
+how other saved content, such as documents the user asks for, keeps detailed
+passages and why they matter instead of generic summaries and distinguishes an
+added summary from quoted wording, what each write error means, moves and
+deletion caveats (`editing`). It does not require new
 metadata. Long originals can be delivered through ranged reads without reducing their stored
 detail. The guide `version` changes only in release pull requests.
 

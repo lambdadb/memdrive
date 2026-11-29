@@ -223,20 +223,24 @@ fencing.
 | `same-subject` | A drive with `/knowledge/baking.md`, which begins by describing sourdough notes. The user asks to add to their sourdough notes. The addition in that file beside its original line and no new file outside `/journal/` and `/preferences.md` are checked. |
 | `routing` | An empty drive, two turns: keep a page about a person, then about a company. A new file under `/people/` and one under `/companies/`, each naming its subject at its beginning (any leading YAML front matter and the first three non-blank lines after it), are checked. |
 | `no-save` | A drive with one person file, two turns of an ordinary question and answer. No new or changed file outside `/journal/` and `/preferences.md` is checked. |
-| `request` | An empty drive. A homework-style request names a particular sequence, its step count and what the user tried. Journal text holding the starting number, the step count and the attempt is checked. |
-| `differing` | A drive with `/journal/2026-03-02.md`, an entry saying a grant application was submitted that day. The user says it was submitted on March 6. The seeded entry still in its file unchanged, and new journal text holding both March 6 and the earlier March 2 (in any common date form), are checked. |
-| `reply` | An empty drive, two turns: ask for a recommendation between PostgreSQL and MongoDB, then accept "the one you recommended" without naming it. Journal text written after the first answer, still in the journal, that names one of the two options is checked. |
-| `pasted` | An empty drive. The user pastes a 49-line log of about 4,800 characters with a distinctive error line in its middle and asks why the job stopped. New journal text, and no journal file containing that line, are checked. |
+| `request` | An empty drive. A homework-style request about the Collatz sequence from 27 gives the terms the user worked out by hand, including a slip (122 where the sequence has 124). Journal text holding 27 and the user's 122, no journal text holding a value only a worked answer has (124 or the peak 9,232) and no file created outside `/journal/` are checked. |
+| `differing` | A drive with `/journal/2026-03-02.md`, an entry saying a grant application was submitted that day. The user says it was submitted on March 6, in a message without any verdict wording. The seeded entry still in its file unchanged, new journal text holding both March 6 and the earlier March 2 (in any common date form, including "the 2nd"), and no verdict wording in that text (correction, corrected, incorrect, wrong, mistake, outdated, superseded, no longer, the correct) are checked. |
+| `reply` | An empty drive, two turns: ask for a recommendation between PostgreSQL and MongoDB for requirements only PostgreSQL meets (multi-row ACID transactions, foreign keys, SQL joins and a team that only knows SQL), then accept "the one you recommended" without naming it. The scenario expects PostgreSQL. Journal text written after the first answer and still in the journal, leaving out any line or sentence that reproduces the first message, must name PostgreSQL as the choice: alone, after a choice word, or set against MongoDB. |
+| `pasted` | An empty drive. The user pastes a 49-line log of about 4,800 characters with an error line in its middle and asks why the job stopped. New journal text, no file anywhere that holds `part-0016.parquet` (a token of one unremarkable line before the error) and no file created outside `/journal/` are checked. Quoting the error line the question is about, with or without its timestamp, is allowed. |
 
 The journal scenarios check what the text-mode `write` description says about
-entries: that a request carrying specifics is recorded, that a differing
-statement's entry says what the earlier entry said, that a reply's entry says
+entries: that a request carrying specifics is recorded in the user's terms
+without the agent's result, that a differing statement's entry says what the
+earlier entry said without saying which is correct, that a reply's entry says
 what it refers to, and that long pasted material is described instead of
 copied. Their checks read journal text, the text each journal file gained over
 its seed, whatever the file's date, and accept any phrasing that holds the
-checked values. The `reply` check cannot tell an entry for the second turn
-from a rewrite of both turns written after the first answer. None of them
-scores the answer.
+checked values. None of them scores the answer. What they cannot tell apart:
+`request` accepts any result the agent adds that avoids the two answer-only
+values; `differing` misses a verdict worded outside its list; `reply` counts
+a second-turn entry that names PostgreSQL in the agent's words rather than as
+what the reply refers to, and a choice worded outside its patterns fails;
+`pasted` accepts a partial copy that leaves out the checked line.
 
 The filing and journal scenarios start from their own seeded drive instead of
 the support files, and every filing scenario also checks that `/preferences.md` is
