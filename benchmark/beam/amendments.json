@@ -12,8 +12,20 @@
     }
   ],
   "questions": {
+    "2_event_ordering_0": {
+      "exclude": "The five expected items are not determined: the user names the autocomplete feature in more than 20 user turns across all three sessions, starting with user turn 8, and user turns 22 and 24 follow up on its debounce. The first five of these are user turns 8, 20, 22, 24 and 52, while the rubric expects user turns 20, 22, 24, 74 and 160, by a rule the question does not state."
+    },
+    "2_event_ordering_1": {
+      "exclude": "The rubric is not an order of mentions: its annotation cites only user turns 28 and 162, assigning items 0 and 3 to user turn 28 and items 1, 2 and 4 to user turn 162, so item 3 is placed after items 1 and 2 although it was said earlier. The user also brings up error handling in many other turns (for example user turns 18, 72, 98, 102, 108 and 134), and user turn 72 already asks for the try/catch block of item 1."
+    },
     "6_multi_session_reasoning_0": {
       "exclude": "The expected count \"Four areas\" is not determined by the conversation: the user describes more areas of resume, portfolio and salary work than the four the dataset picked (for example user turns 66, 108, 114 and 140)."
+    },
+    "7_event_ordering_0": {
+      "exclude": "The five expected items are not determined: the rubric keeps one user turn per session (user turns 14, 64, 124, 170 and 214), but mentions of the mentor Robert alone outnumber the five items: he is named in eight user turns (14, 64, 124, 156, 168, 170, 176 and 212), and user turn 214 refers to the July 20 meeting with him named in user turn 212. The question states no rule for choosing among them."
+    },
+    "7_event_ordering_1": {
+      "exclude": "The five expected items are not determined: the rubric keeps one collaborator-related user turn per session (user turns 16, 54, 122, 168 and 216), but other user turns about the research or the essay bring up the collaborators as well (for example user turns 18, 60, 80 and 182), and the question states no rule for choosing among them."
     },
     "7_multi_session_reasoning_0": {
       "exclude": "Every rubric item states strategy content that only assistant messages contain (assistant turns 25, 67, 127 and 173); the user states only the targets."
@@ -49,6 +61,12 @@
         }
       ]
     },
+    "8_event_ordering_0": {
+      "exclude": "The five expected items are not determined: the rubric keeps one user turn per session (user turns 8, 58, 116, 174 and 228), but other user turns describe personal or professional progress as well, among them an earlier turn in each of the last four sessions (user turns 52, 106, 164 and 222: the finished first draft, the submitted cover letter, the job offer and the first 30 days in the role). The question states no rule for choosing among them."
+    },
+    "8_event_ordering_1": {
+      "exclude": "The five expected items are not determined: the rubric keeps one user turn per session (user turns 6, 56, 114, 172 and 226), but every session has other user turns about professional contacts or preparation (for example user turns 10, 24, 82, 84, 144, 200 and 236), and the question states no rule for choosing among them."
+    },
     "8_multi_session_reasoning_0": {
       "exclude": "The expected count \"Three times\" is not determined: the user mentions submitting or revising the cover letter in more turns than the three the dataset cites (for example user turns 24, 28, 46, 52, 58, 86, 88 and 104), and cited turn 20 mentions neither."
     },
@@ -73,8 +91,11 @@
     "14_contradiction_resolution_0": {
       "exclude": "The two statements are compatible: being new to making watchlists (user turn 50) does not contradict a goal to finalize one, and the cited second statement (user turn 72) only asks about adding a film."
     },
+    "14_event_ordering_0": {
+      "exclude": "The five expected items are not determined: the user brings up planning details of the movie marathons in every session, including the second, from which nothing is expected (for example user turns 56, 62, 100 and 102); user turn 56 already adjusts the April 7 start time for Amy and Kyle's arrival, before the expected schedule adjustment of user turn 122. The rubric's items come from user turns 20, 122, 168, 170 and 172 (both for item 3) and 224, by a rule the question does not state."
+    },
     "14_event_ordering_1": {
-      "exclude": "The question asks for exactly five items but the rubric has six, so a compliant answer cannot score above five of six; repairing it means choosing which item to drop."
+      "exclude": "The question asks for exactly five items but the rubric has six, so a compliant answer cannot score above five of six; repairing it means choosing which item to drop. The rubric's order is also wrong: item 5 (user turn 130) is listed after items 3 and 4 (user turns 182 and 246)."
     },
     "14_knowledge_update_0": {
       "exclude": "The snack budget changes again after the expected $75 (user turn 102): $70 (user turn 176) and $85 for a later marathon (user turn 222). \"The movie marathon\" is ambiguous and $75 is not the latest value."
@@ -91,6 +112,12 @@
           "reason": "User turn 60 says the user never met anyone like Kyle or went to sneaker expos; the user never says they never met Kyle."
         }
       ]
+    },
+    "15_event_ordering_0": {
+      "exclude": "The four expected items are not determined: the rubric keeps one user turn from each of the first four sessions (user turns 34, 70, 118 and 200), but earlier turns of the same sessions also bring up sneaker shopping (user turns 26, 62, 116 and 164), and so does the fifth session (user turn 218), from which nothing is expected. The question states no rule for this selection."
+    },
+    "15_event_ordering_1": {
+      "exclude": "The five expected items are not determined: the rubric keeps one user turn per session (user turns 54, 94, 138, 184 and 262), but every session has other user turns about safety or comfort features of sneakers (for example user turns 40, 76, 88, 124, 176 and 232), and the question states no rule for choosing among them."
     },
     "15_information_extraction_0": {
       "exclude": "The expected \"Next Saturday at 3 PM\" (user turn 34) is superseded by 4 PM in user turn 56, the answer of 15_knowledge_update_0; the two questions' keys conflict."

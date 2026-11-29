@@ -625,17 +625,23 @@ correct, and judges often reward an answer that picks one itself.
 the dataset.
 
 Recorded so far, for the 100K split: one rule for every contradiction question
-(`contradiction-ask`), and question entries only for conversations 6, 7, 8, 9,
-14 and 15, the only ones audited. They are three rubric amendments in two
-contradiction questions, beside the item the rule amends, and 20 exclusions.
-The exclusions include questions whose rubric depends on content that only
+(`contradiction-ask`), and question entries only for what was audited:
+conversations 6, 7, 8, 9, 14 and 15, and the event-ordering questions of
+conversation 2. They are three rubric amendments in two contradiction
+questions, beside the item the rule amends, and 29 exclusions. Nine of them
+are event-ordering questions that ask for a fixed number of items in order
+without stating which mentions count, while the conversation holds many more
+fitting mentions than the rubric rewards; rewording rubric items cannot fix
+the question's wording, so they are excluded rather than amended.
+The exclusions also include questions whose rubric depends on content that only
 assistant messages contain, although the dataset names user turns as their
 evidence: the [question classification](#questions-is-what-was-saved-enough-to-answer)
 looks only at the named evidence turns, so such questions are still asked.
 Questions whose named evidence is in assistant messages are `needs_assistant`,
 which the default scope does not ask; their defects are not recorded.
-Other conversations have known defects that are not recorded; they are not
-amended until they are audited the same way.
+Other conversations have known defects that are not recorded; they, and the
+other questions of conversation 2, are not amended until they are audited the
+same way.
 
 Amendments never change the prepared dataset, the original judge requests or
 the original scores. With `--amendments on` (the default for `--questions`
