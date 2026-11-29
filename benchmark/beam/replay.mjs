@@ -214,9 +214,10 @@ Judge the stored answers of a question stage again:
   --rejudge --answers QUESTIONS_DIR --manifest FILE --output NEW_DIR
   [--judge-model ID] [--judge-effort low|medium|high] [--repeats N] [--amendments on|off] [--env-file FILE]
 Rejudge needs only LLM_API_KEY and makes paid judge requests.
---amendments on (default) also judges the items benchmark/beam/amendments.json amends
-and reports amended scores beside the original ones, which it never changes.
-Check that file against a whole prepared dataset, without any request:
+--amendments on (default) also judges the items that the reviewed file of the split,
+benchmark/beam/amendments/<split>.json, amends and reports amended scores beside the
+original ones, which it never changes; a split without that file needs --amendments off.
+Check the file of a prepared dataset's split against the whole dataset, without any request:
   --check-amendments --manifest FILE
 `;
 

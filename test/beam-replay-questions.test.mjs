@@ -49,7 +49,7 @@ const expectedClasses = ['user_replayed', 'user_replayed', 'not_replayed', 'not_
     'no_sources', 'unresolved', 'no_sources'];
 const ids = annotations.map(([category]) => `7_${category}_0`);
 
-async function prepared(t) {
+async function prepared(t, split = '100k') {
     const root = await mkdtemp(path.join(tmpdir(), 'beam-questions-'));
     t.after(() => rm(root, { recursive: true, force: true }));
     await mkdir(path.join(root, 'conversations'));
@@ -62,19 +62,20 @@ async function prepared(t) {
     const evaluationBytes = JSON.stringify(evaluation);
     await writeFile(path.join(root, 'conversations/7.json'), runtime);
     await writeFile(path.join(root, 'evaluation/7.json'), evaluationBytes);
-    const cohort = config.cohorts['100k'], manifest = path.join(root, 'manifest.json');
-    await writeFile(manifest, JSON.stringify({ protocol: 'beam-original-v1', split: '100k', questionPosition: 'after_complete_conversation',
+    const cohort = config.cohorts[split], manifest = path.join(root, 'manifest.json');
+    await writeFile(manifest, JSON.stringify({ protocol: 'beam-original-v1', split, questionPosition: 'after_complete_conversation',
         datasetRevision: cohort.datasetRevision, sourceFiles: Object.fromEntries(cohort.files.map(file => [file.name, file.sha256])),
         conversations: [{ id: '7', runtime: 'conversations/7.json', runtimeSha256: hash(runtime), questions: questions.length,
             evaluation: 'evaluation/7.json', evaluationSha256: hash(evaluationBytes) }] }));
-    // Synthetic amendments, so that the committed file's entries never meet the fixture's question IDs.
-    const amendments = path.join(root, 'amendments.json');
-    await writeFile(amendments, JSON.stringify(amendmentData({})));
+    // Synthetic amendments of the split, so that the committed files' entries never meet the fixture's question IDs.
+    const amendments = path.join(root, 'amendments');
+    await mkdir(amendments);
+    await writeFile(path.join(amendments, `${split}.json`), JSON.stringify(amendmentData({ split })));
     return { root, manifest, questions, evaluation, amendments };
 }
 
-const amendmentData = ({ rules = [], questions = {} }) => ({ protocol: 'memdrive-beam-amendments-v1', split: '100k',
-    datasetRevision: config.cohorts['100k'].datasetRevision, rules, questions });
+const amendmentData = ({ split = '100k', rules = [], questions = {} }) => ({ protocol: 'memdrive-beam-amendments-v1', split,
+    datasetRevision: config.cohorts[split].datasetRevision, rules, questions });
 
 const endpoint = 'https://lambdadb.example', project = 'replay-test';
 const message = (request, text) => ({ model: request.model, status: 'completed', usage: { input_tokens: 3, output_tokens: 2 },
@@ -86,8 +87,8 @@ const verdict = (request, content, overrides = {}) => ({ model: request.model, u
 const scored = score => request => verdict(request, JSON.stringify({ score, reason: `scored ${score}` }));
 
 /** A finished LambdaDB replay on the in-memory fixture: session 0 saves a note, session 1 fails. */
-async function replayed(t) {
-    const files = await prepared(t);
+async function replayed(t, split) {
+    const files = await prepared(t, split);
     const fixture = fileClient();
     const run = path.join(files.root, 'run');
     const script = [['search', { query: 'note' }], ['write', { op: 'create', path: '/notes.md', content: 'Synthetic note.\n' }]];
@@ -101,7 +102,7 @@ async function replayed(t) {
     // A new client object, as in a separate process: the stage opens the store cold.
     const connect = () => ({ client: { ...fixture.client }, endpoint, project });
     const counts = { ask: 0, judge: 0 };
-    const stage = (name, options = {}) => runQuestions({ run, manifest: files.manifest, output: path.join(files.root, name), connect, amendmentsSource: files.amendments,
+    const stage = (name, options = {}) => runQuestions({ run, manifest: files.manifest, output: path.join(files.root, name), connect, amendmentsDirectory: files.amendments,
         ask: async request => { counts.ask++; return message(request, 'answer'); },
         judge: async request => { counts.judge++; return scored(1)(request); }, ...options });
     return { ...files, fixture, run, replay, connect, stage, counts };
@@ -146,7 +147,7 @@ test('each question is a fresh read-only conversation with the run instructions 
         return context.session === 0 && context.round === 0 ? toolCall(request, 'search-1', 'search', { query: 'note' }) : message(request, `Answer ${context.session}`);
     } });
     const definitions = getFileToolDefinitions({ embeddingMode: 'managed', tools: readToolNames });
-    assert.deepEqual([[...readToolNames], manifest.protocol], [['guide', 'read', 'tree', 'list', 'search', 'findText'], 'memdrive-beam-replay-questions-v7']);
+    assert.deepEqual([[...readToolNames], manifest.protocol], [['guide', 'read', 'tree', 'list', 'search', 'findText'], 'memdrive-beam-replay-questions-v8']);
     assert.deepEqual([manifest.tools, manifest.toolDefinitions, manifest.model, manifest.judgeModel], [readToolNames, definitions, 'gpt-6.1-sol', defaultJudgeModel]);
     assert.deepEqual([manifest.guide, manifest.run.guide, summary.guide], ['on', 'on', 'on']);
     assert.equal(manifest.instructions.sha256, hash(fileToolInstructions));
@@ -397,7 +398,7 @@ test('stored answers are judged again without asking, and agreement is counted p
     // Repeat 0 agrees with the original; repeat 1 changes item 0.1 and fails on item 1.0.
     const calls = new Map(), requests = [];
     const again = await runRejudge({ answers: path.join(files.root, 'first'), manifest: files.manifest, output: path.join(files.root, 'again'),
-        amendmentsSource: files.amendments, judgeModel: 'stronger-judge', repeats: 2, judge: async request => {
+        amendmentsDirectory: files.amendments, judgeModel: 'stronger-judge', repeats: 2, judge: async request => {
             requests.push(request);
             const [question, item] = marker(request), key = `${question}.${item}`, repeat = calls.get(key) ?? 0;
             calls.set(key, repeat + 1);
@@ -413,7 +414,7 @@ test('stored answers are judged again without asking, and agreement is counted p
     assert.deepEqual(summary, JSON.parse(JSON.stringify(again.summary)));
     // The manifest names the protocol of the stage output it read.
     assert.deepEqual([again.manifest.answers.protocol, (await json(path.join(files.root, 'again', 'manifest.json'))).answers.protocol],
-        ['memdrive-beam-replay-questions-v7', 'memdrive-beam-replay-questions-v7']);
+        ['memdrive-beam-replay-questions-v8', 'memdrive-beam-replay-questions-v8']);
     // Seven rubric items: one failed in a repeat, one changed between repeats, five stable and equal to the original.
     assert.deepEqual(summary.agreement, { items: 7, scored: 6, stable: 5, unstable: 1, comparable: 5, sameAsOriginal: 5 });
     assert.deepEqual([summary.measured, summary.originalJudgeModel, summary.judgeModel, summary.repeats, summary.questions],
@@ -428,26 +429,26 @@ test('stored answers are judged again without asking, and agreement is counted p
     assert.deepEqual(judgeAgreement([{ original: null, scores: [1, 1] }, { original: 0, scores: [1, 1] }, { original: 1, scores: [null] }]),
         { items: 3, scored: 2, stable: 2, unstable: 0, comparable: 1, sameAsOriginal: 0 });
     const reject = (options, message) => assert.rejects(runRejudge({ answers: path.join(files.root, 'first'), manifest: files.manifest,
-        output: path.join(files.root, 'rejected'), judge: scored(1), amendmentsSource: files.amendments, ...options }), message);
+        output: path.join(files.root, 'rejected'), judge: scored(1), amendmentsDirectory: files.amendments, ...options }), message);
     await reject({ answers: files.run }, /question-stage output/);
     await reject({ repeats: 0 }, /repeats/);
     await reject({ judgeEffort: 'extreme' }, /judge-effort/);
     // A reasoning judge rejects temperature 0: the effort replaces it and is recorded.
     const efforts = [];
     const reasoned = await runRejudge({ answers: path.join(files.root, 'first'), manifest: files.manifest, output: path.join(files.root, 'reasoned'),
-        amendmentsSource: files.amendments, judgeModel: 'reasoning-judge', judgeEffort: 'high', judge: async request => { efforts.push(request); return scored(1)(request); } });
+        amendmentsDirectory: files.amendments, judgeModel: 'reasoning-judge', judgeEffort: 'high', judge: async request => { efforts.push(request); return scored(1)(request); } });
     assert(efforts.length === 7 && efforts.every(request => request.reasoning_effort === 'high' && !('temperature' in request)));
     assert.deepEqual([reasoned.manifest.judgeRequest, reasoned.summary.judgeRequest],
         [{ reasoning_effort: 'high', perRubricItem: true, retries: 4 }, { reasoning_effort: 'high', perRubricItem: true, retries: 4 }]);
     await reject({ output: path.join(files.root, 'again') }, { code: 'EEXIST' });
     // Stored answers of the earlier question protocols share this format and are judged the same way.
     const stage = await json(path.join(files.root, 'first', 'manifest.json'));
-    assert.equal(stage.protocol, 'memdrive-beam-replay-questions-v7');
+    assert.equal(stage.protocol, 'memdrive-beam-replay-questions-v8');
     for (const protocol of ['memdrive-beam-replay-questions-v1', 'memdrive-beam-replay-questions-v2', 'memdrive-beam-replay-questions-v3',
-        'memdrive-beam-replay-questions-v4', 'memdrive-beam-replay-questions-v5', 'memdrive-beam-replay-questions-v6']) {
+        'memdrive-beam-replay-questions-v4', 'memdrive-beam-replay-questions-v5', 'memdrive-beam-replay-questions-v6', 'memdrive-beam-replay-questions-v7']) {
         await writeFile(path.join(files.root, 'first', 'manifest.json'), JSON.stringify({ ...stage, protocol }));
         const earlier = await runRejudge({ answers: path.join(files.root, 'first'), manifest: files.manifest, output: path.join(files.root, protocol), judge: scored(1),
-            amendmentsSource: files.amendments });
+            amendmentsDirectory: files.amendments });
         assert.deepEqual([earlier.summary.questions, earlier.manifest.answers.protocol], [{ stored: 4, judged: 4, complete: true }, protocol]);
     }
     await writeFile(path.join(files.root, 'first', 'manifest.json'), JSON.stringify({ ...stage, protocol: 'memdrive-beam-replay-questions-v0' }));
@@ -462,7 +463,8 @@ test('stored answers are judged again without asking, and agreement is counted p
 // excluded, and an entry for another conversation does not apply.
 async function amended(t) {
     const files = await replayed(t);
-    const file = path.join(files.root, 'amended.json');
+    const directory = path.join(files.root, 'amended'), file = path.join(directory, '100k.json');
+    await mkdir(directory);
     await writeFile(file, JSON.stringify(amendmentData({
         rules: [{ id: 'r1', category: 'contradiction_resolution', original: 'RUBRIC-MARKER 1.1', replacement: 'AMENDED-RUBRIC 1.1', reason: 'Read both ways' }],
         questions: { [ids[0]]: { rubric: [{ index: 2, original: 'RUBRIC-MARKER 0.2', replacement: 'AMENDED-RUBRIC 0.2', reason: 'Contradicts the answer' }] },
@@ -475,14 +477,14 @@ async function amended(t) {
         seen.push(marker);
         return kind === 'AMENDED-RUBRIC' ? amendedScore(marker)(request) : scored(original[question]?.[index] ?? 1)(request);
     };
-    return { ...files, file, sha256: hash(await readFile(file)), judge };
+    return { ...files, directory, file, sha256: hash(await readFile(file)), judge };
 }
 
 test('amended items are judged apart from the original rubric, which keeps its requests and scores', async t => {
     const files = await amended(t);
     const onRequests = [], offRequests = [];
-    const on = await files.stage('on', { amendmentsSource: files.file, judge: files.judge(onRequests) });
-    const off = await files.stage('off', { amendmentsSource: files.file, amendments: 'off', judge: files.judge(offRequests) });
+    const on = await files.stage('on', { amendmentsDirectory: files.directory, judge: files.judge(onRequests) });
+    const off = await files.stage('off', { amendmentsDirectory: files.directory, amendments: 'off', judge: files.judge(offRequests) });
     // One more request per amended item, after the question's original items; the original requests are unchanged.
     assert.deepEqual(onRequests, ['RUBRIC-MARKER 0.0', 'RUBRIC-MARKER 0.1', 'RUBRIC-MARKER 0.2', 'AMENDED-RUBRIC 0.2', 'RUBRIC-MARKER 1.0', 'RUBRIC-MARKER 1.1',
         'AMENDED-RUBRIC 1.1', 'RUBRIC-MARKER 6.0', 'RUBRIC-MARKER 7.0', 'RUBRIC-MARKER 9.0']);
@@ -529,14 +531,14 @@ test('amended items are judged apart from the original rubric, which keeps its r
     assert.equal(off.summary.limitations.length, on.summary.limitations.length - 1);
 
     // Amended judgments must be complete for a successful stage; an unanswered question has no amended score.
-    const failing = await files.stage('failing', { amendmentsSource: files.file, limit: 2,
+    const failing = await files.stage('failing', { amendmentsDirectory: files.directory, limit: 2,
         ask: async (request, { session }) => { if (session === 0) throw new Error('offline'); return message(request, 'answer'); },
         judge: files.judge([], () => request => verdict(request, 'not json')) });
     assert.deepEqual(failing.results.map(result => [result.status, result.score, result.amendedScore, result.amendedJudge?.status ?? null]),
         [['failed', null, null, null], ['answered', 0.5, null, 'failed']]);
     assert.deepEqual(failing.results[1].amendedJudge.items.map(item => [item.status, item.code]), [['failed', 'JUDGE_OUTPUT_INVALID']]);
     assert.deepEqual([failing.summary.amendedScores.overall.unjudged, failing.summary.tokens.amendedJudge.failedRequests], [2, 1]);
-    const answeredOnly = await files.stage('answered-only', { amendmentsSource: files.file, limit: 2, judge: files.judge([], () => request => verdict(request, 'not json')) });
+    const answeredOnly = await files.stage('answered-only', { amendmentsDirectory: files.directory, limit: 2, judge: files.judge([], () => request => verdict(request, 'not json')) });
     assert.deepEqual([answeredOnly.summary.scores.overall.unjudged, answeredOnly.summary.amendedScores.overall.unjudged, questionsSucceeded(answeredOnly.summary)], [0, 2, false]);
 });
 
@@ -544,7 +546,7 @@ test('amendments that do not fit the conversation are refused before any model r
     const files = await amended(t);
     const rejected = async (name, data, pattern) => {
         await writeFile(files.file, JSON.stringify(amendmentData(data)));
-        await assert.rejects(files.stage(name, { amendmentsSource: files.file }), pattern);
+        await assert.rejects(files.stage(name, { amendmentsDirectory: files.directory }), pattern);
         assert.equal(await exists(path.join(files.root, name)), false, name);
     };
     await rejected('missing-question', { questions: { '7_abstention_9': { exclude: 'x' } } }, /7_abstention_9: conversation 7 has no such question/);
@@ -553,27 +555,51 @@ test('amendments that do not fit the conversation are refused before any model r
     await rejected('out-of-range', { questions: { [ids[0]]: { rubric: [{ index: 3, original: 'RUBRIC-MARKER 0.2', replacement: 'r', reason: 'r' }] } } },
         /rubric item 3 does not exist/);
     await writeFile(files.file, JSON.stringify({ ...amendmentData({}), split: '1m' }));
-    await assert.rejects(files.stage('other-split', { amendmentsSource: files.file }), /for split 1m/);
+    await assert.rejects(files.stage('other-split', { amendmentsDirectory: files.directory }), /for split 1m/);
     await assert.rejects(runRejudge({ answers: files.run, manifest: files.manifest, output: path.join(files.root, 'rejudge-split'), judge: scored(1),
-        amendmentsSource: files.file }), /question-stage output/);
+        amendmentsDirectory: files.directory }), /question-stage output/);
     assert.deepEqual(files.counts, { ask: 0, judge: 0 });
     // With amendments off the file is not read.
-    const off = await files.stage('off', { amendmentsSource: files.file, amendments: 'off', limit: 1 });
+    const off = await files.stage('off', { amendmentsDirectory: files.directory, amendments: 'off', limit: 1 });
     assert.equal(off.manifest.amendments.setting, 'off');
     await assert.rejects(files.stage('bad-setting', { amendments: 'maybe' }), /--amendments on or off/);
 });
 
+test('the stage and rejudge read the amendments of the run\'s split and refuse a split without them', async t => {
+    const files = await replayed(t, '500k');
+    // Each split's file excludes another question; only the 500k one applies to this 500k run.
+    const own = amendmentData({ split: '500k', questions: { [ids[0]]: { exclude: 'Recorded for 500k' } } });
+    await writeFile(path.join(files.amendments, '500k.json'), JSON.stringify(own));
+    await writeFile(path.join(files.amendments, '100k.json'), JSON.stringify(amendmentData({ questions: { [ids[1]]: { exclude: 'Recorded for 100k' } } })));
+    const on = await files.stage('on');
+    assert.deepEqual([on.manifest.source.split, on.manifest.amendments],
+        ['500k', { setting: 'on', sha256: hash(JSON.stringify(own)), questions: { [ids[0]]: { excluded: 'Recorded for 500k' } } }]);
+    assert(on.summary.limitations.some(text => text.includes('(benchmark/beam/amendments/500k.json)')));
+    const rejudge = name => runRejudge({ answers: path.join(files.root, 'on'), manifest: files.manifest, output: path.join(files.root, name),
+        judge: scored(1), amendmentsDirectory: files.amendments });
+    assert.deepEqual((await rejudge('rejudged')).manifest.amendments, on.manifest.amendments);
+
+    // Without the split's file, amendments on is refused before any request or output, and off does not read it.
+    await rm(path.join(files.amendments, '500k.json'));
+    const asked = { ...files.counts }, missing = /Split 500k has no reviewed amendments \(.*500k\.json does not exist\); use --amendments off/;
+    await assert.rejects(files.stage('missing'), missing);
+    await assert.rejects(rejudge('missing-rejudge'), missing);
+    assert.deepEqual(files.counts, asked);
+    assert.deepEqual([await exists(path.join(files.root, 'missing')), await exists(path.join(files.root, 'missing-rejudge'))], [false, false]);
+    assert.deepEqual((await files.stage('off', { amendments: 'off', limit: 1 })).manifest.amendments, { setting: 'off', sha256: null });
+});
+
 test('stored answers from before amendments are judged again under them, with agreement and means kept apart', async t => {
     const files = await amended(t);
-    await files.stage('off', { amendmentsSource: files.file, amendments: 'off', judge: files.judge([]) });
-    await files.stage('on', { amendmentsSource: files.file, judge: files.judge([]) });
+    await files.stage('off', { amendmentsDirectory: files.directory, amendments: 'off', judge: files.judge([]) });
+    await files.stage('on', { amendmentsDirectory: files.directory, judge: files.judge([]) });
     // A stage directory as the earlier protocol wrote it: no amendments in the manifest or the results.
     const stageFile = path.join(files.root, 'off', 'manifest.json');
     const { amendments, ...earlier } = await json(stageFile);
     assert.deepEqual(amendments, { setting: 'off', sha256: null });
     await writeFile(stageFile, JSON.stringify({ ...earlier, protocol: 'memdrive-beam-replay-questions-v3' }));
     const rejudge = (name, answers, options) => runRejudge({ answers: path.join(files.root, answers), manifest: files.manifest, output: path.join(files.root, name),
-        amendmentsSource: files.file, ...options });
+        amendmentsDirectory: files.directory, ...options });
 
     // Amended item 0.2 scores 1 and then 0.5; amended item 1.1 scores 1 twice.
     const calls = new Map(), seen = [];
@@ -582,7 +608,7 @@ test('stored answers from before amendments are judged again under them, with ag
         calls.set(marker, repeat + 1);
         return scored(marker === 'AMENDED-RUBRIC 0.2' && repeat === 1 ? 0.5 : 1);
     }) });
-    assert.equal(again.manifest.protocol, 'memdrive-beam-replay-rejudge-v3');
+    assert.equal(again.manifest.protocol, 'memdrive-beam-replay-rejudge-v4');
     assert.deepEqual(seen.filter(marker => marker.startsWith('AMENDED')), ['AMENDED-RUBRIC 0.2', 'AMENDED-RUBRIC 0.2', 'AMENDED-RUBRIC 1.1', 'AMENDED-RUBRIC 1.1']);
     assert.deepEqual(again.results.map(result => [result.id, result.excluded, result.scores, result.amendedScores]), [
         [ids[0], undefined, [0.5, 0.5], [2.5 / 3, 2 / 3]], [ids[1], undefined, [0.5, 0.5], [1, 1]], [ids[6], undefined, [1, 1], undefined],
