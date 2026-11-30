@@ -13,6 +13,8 @@ const stored = (entry, content) => {
     assert.equal(Object.hasOwn(entry, 'content'), false);
     return { ...entry, content };
 };
+/** A search hit of a stored file: its fields without the version, which only reads and writes carry. */
+const hit = ({ version: _version, ...file }, range) => ({ ...file, range });
 const safeFailure = (phase, error) => {
     // Assertions inspect only the synthetic fixtures, never native requests.
     const detail = error instanceof assert.AssertionError ? ` ${error.message}` : '';
@@ -152,7 +154,7 @@ test('live file store writes main and forks, searches, lists, checkpoints and ro
         assert.equal(await main.read({ fileId: original.fileId }, options()), null);
         const semantic = await reopened.search({ at, query: 'synthetic note', limit: 4 }, options());
         assert.equal(semantic.reranked, false);
-        assert.deepEqual(semantic.hits, [{ ...original, range: { start: 0, end: content.length } }]);
+        assert.deepEqual(semantic.hits, [hit(original, { start: 0, end: content.length })]);
         for (const mode of ['semantic', 'keyword', 'hybrid']) {
             for (const rerank of [false, true]) {
                 const result = await reopened.search({ at, query: 'synthetic note', mode, rerank, limit: 4 }, options());
@@ -204,7 +206,7 @@ test('live file store writes main and forks, searches, lists, checkpoints and ro
         assert.equal(newIds.length, 1);
         assert.notDeepEqual(newIds, oldIds);
         const changedResults = await reopened.search({ at, query: 'Updated fixture', rerank: false }, options());
-        assert.deepEqual(changedResults.hits, [{ ...changed, range: { start: 0, end: changed.content.length } }]);
+        assert.deepEqual(changedResults.hits, [hit(changed, { start: 0, end: changed.content.length })]);
         const absentTopic = { field: 'metadata.topic', op: 'exists', value: false };
         assert.deepEqual((await reopened.search({ at,
             query: 'Updated fixture', filter: absentTopic, rerank: false,
@@ -257,7 +259,7 @@ test('live file store writes main and forks, searches, lists, checkpoints and ro
             assert.equal(await pinned.read({ at: retained, fileId: nested.fileId }, options()), null);
             assert.equal(await pinned.read({ at: child, fileId: nested.fileId }, options()), null);
             const rankedPin = await pinned.search({ at: retained, query: 'Synthetic reference', rerank: false }, options());
-            assert.deepEqual(rankedPin.hits, [{ ...sample, range: { start: 0, end: sample.content.length } }]);
+            assert.deepEqual(rankedPin.hits, [hit(sample, { start: 0, end: sample.content.length })]);
             // Roll the child fork back to the checkpoint: its move is undone.
             assert.deepEqual(await pinned.rollback({ at: child, to: retained }, options()), { at: child });
             assert.deepEqual(await pinned.read({ at: child, fileId: sample.fileId }, options()), sample);
