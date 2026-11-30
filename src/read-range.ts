@@ -3,6 +3,8 @@ import { fingerprintOf } from './records.js';
 import type { DriveFile, FileAt, FileReadPage, ReadFileRangeOptions } from './types.js';
 
 export const rangeKeys = ['startLine', 'endLine', 'maxChars', 'offset', 'revision'];
+/** Default and largest page size of a ranged read, in UTF-16 code units. */
+export const defaultMaxChars = 16000, largestMaxChars = 64000;
 
 /** Line breaks for ranged reads and findText line numbers: CRLF, a lone CR or LF. */
 const lineBreak = /\r\n|\r|\n/g;
@@ -25,11 +27,11 @@ export function lineCounter(text: string, line = 1) {
 }
 
 export function validateReadRange(request: ReadFileRangeOptions) {
-    const { startLine = 1, endLine, maxChars = 16000, offset, revision } = request;
+    const { startLine = 1, endLine, maxChars = defaultMaxChars, offset, revision } = request;
     requireInput(Number.isSafeInteger(startLine) && startLine >= 1
         && (endLine === undefined || Number.isSafeInteger(endLine) && endLine >= startLine),
     'Line bounds must be positive integers, with endLine at or after startLine.');
-    requireInput(Number.isSafeInteger(maxChars) && maxChars >= 2 && maxChars <= 64000,
+    requireInput(Number.isSafeInteger(maxChars) && maxChars >= 2 && maxChars <= largestMaxChars,
         'maxChars must be 2–64000 UTF-16 code units.');
     requireInput(revision === undefined || typeof revision === 'string' && /^[0-9a-f]{64}$/.test(revision),
         'revision must be returned by a previous ranged read.');
@@ -44,7 +46,7 @@ export async function readRange(file: DriveFile, request: ReadFileRangeOptions, 
     const text = file.content;
     const starts = [0, ...Array.from(text.matchAll(lineBreak), match => match.index + match[0].length)];
     const totalLines = starts.length;
-    const { startLine = 1, endLine = totalLines, maxChars = 16000 } = request;
+    const { startLine = 1, endLine = totalLines, maxChars = defaultMaxChars } = request;
     requireInput(startLine <= totalLines, 'startLine is beyond the end of the file.');
     const lower = starts[startLine - 1]!;
     const upper = starts[Math.min(endLine, totalLines)] ?? text.length;

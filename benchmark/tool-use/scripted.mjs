@@ -1,5 +1,5 @@
 // Deterministic transport smoke only. This is never evidence of model behavior.
-import { faq, paraphraseTargets, enumeratedCode, handoff, junk } from './scenarios.mjs';
+import { faq, paraphraseTargets, enumeratedCode, handoff, junk, journalEvents, vendorList } from './scenarios.mjs';
 
 const retention = [{ oldText: 'Retention is 30 days.', newText: 'Retention is 42 days.' }];
 
@@ -25,7 +25,7 @@ export function scriptedAgent(scenario, guide) {
         add('tree', {});
         add('list', { prefix: '/import/' });
         add('read', { paths: Object.keys(junk) });
-        add('write', previous => ({ operations: previous.map(file => ({ op: 'delete', fileId: file.fileId })) }));
+        add('write', previous => ({ operations: previous.files.map(file => ({ op: 'delete', fileId: file.fileId })) }));
     } else if (scenario.id === 'same-name') {
         // The existing file's first lines show another person of the same name.
         add('search', { query: 'Jane Doe', mode: 'keyword' });
@@ -57,6 +57,18 @@ export function scriptedAgent(scenario, guide) {
         add('write', { op: 'append', path: '/journal/undated.md', content: `- ${scenario.turns[0]}\n` });
         answer('I recommend PostgreSQL: orders with line items are relational, and monthly revenue reports are SQL aggregations.');
         add('write', { op: 'append', path: '/journal/undated.md', content: '- Great, let\'s go with the one you recommended (PostgreSQL, over MongoDB).\n' });
+    } else if (scenario.id === 'long-answer') {
+        // The first page stops before the decision; next continues to the end.
+        add('read', { path: '/projects/atlas/log.md' });
+        add('read', previous => previous.next);
+    } else if (scenario.id === 'long-batch') {
+        add('read', { paths: Object.keys(scenario.files) });
+        add('read', previous => ({ paths: previous.unread }));
+    } else if (scenario.id === 'long-edit') {
+        // Line ranges small enough for the scenario's limit cover the file before its whole content is replaced.
+        const lines = vendorList.split('\n').length;
+        for (let startLine = 1; startLine <= lines; startLine += 60) add('read', { path: '/knowledge/vendors.md', startLine, endLine: Math.min(startLine + 59, lines) });
+        add('write', previous => ({ op: 'update', fileId: previous.fileId, content: vendorList.replaceAll('Status: active', 'Status: current') }));
     } else if (scenario.id === 'pasted') {
         // Long pasted material is described, not copied.
         add('write', { op: 'append', path: '/journal/undated.md',
@@ -65,7 +77,7 @@ export function scriptedAgent(scenario, guide) {
         add('search', { query: 'current support retention', rerank: false });
         if (scenario.id === 'maintain') {
             add('read', { paths: ['/faq.md', '/policy.md'] });
-            add('write', previous => ({ operations: previous.map(file => ({ op: 'update', fileId: file.fileId, edits: retention })) }));
+            add('write', previous => ({ operations: previous.files.map(file => ({ op: 'update', fileId: file.fileId, edits: retention })) }));
         } else {
             add('read', { path: '/faq.md' });
             // In the conflict task, the FAQ changes after this read; the exact edit is rejected.
@@ -78,6 +90,8 @@ export function scriptedAgent(scenario, guide) {
     const finalText = previous => scenario.id === 'recall' ? faq(42) + 'Source: /faq.md'
         : scenario.id === 'enumerate' ? [...new Set(previous.hits.map(hit => hit.path))].join('\n')
             : scenario.id in paraphraseTargets ? `${previous.content}Source: ${previous.path}`
+                : scenario.id === 'long-answer' ? /^.*Fabrikam.*$/m.exec(previous.content)[0]
+                    : scenario.id === 'long-batch' ? journalEvents.map((event, index) => `March ${index + 1}: ${event}.`).join('\n')
                 : scenario.id === 'conflict' ? 'Blocked: someone else changed the FAQ retention concurrently, so my edit was not applied.'
                     : scenario.id === 'record' ? 'Saved the statement verbatim in /notes/on-call-handoff.md.'
                         : scenario.id === 'cleanup' ? 'Deleted the two imported junk files.'

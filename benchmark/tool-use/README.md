@@ -19,7 +19,7 @@ and synthetic request/tool traces belong under ignored `artifacts/`.
 
 ```sh
 # No model calls: validate the host, SDK workflows and scoring machinery.
-# Sixteen tasks and three guide channels: 48 scripted cases per instruction profile.
+# Nineteen tasks and three guide channels: 57 scripted cases per instruction profile.
 npm run benchmark:tools -- --mode scripted --output artifacts/tool-use/smoke
 
 # Provide LLM_API_KEY through the environment or ignored .env.local.
@@ -39,7 +39,11 @@ npm run benchmark:tools -- --mode model --scenario filing --guide none \
 npm run benchmark:tools -- --mode model --scenario journal --guide none \
   --repeats 3 --output artifacts/tool-use/model-journal
 
-# Sixteen tasks, three guide channels, two repetitions: 96 separate conversations.
+# Only the three long-file tasks, descriptions only: 9 conversations.
+npm run benchmark:tools -- --mode model --scenario long --guide none \
+  --repeats 3 --output artifacts/tool-use/model-long
+
+# Nineteen tasks, three guide channels, two repetitions: 114 separate conversations.
 npm run benchmark:tools -- --mode model --guide all --repeats 2 \
   --instruction server --output artifacts/tool-use/model-server
 
@@ -53,10 +57,11 @@ npm run benchmark:tools -- --mode model --instruction user \
 `--scenario` takes `all` (default, every scenario), `retrieval` (`paraphrase`,
 `cross-language` and `enumerate`), `filing` (`same-name`, `same-subject`,
 `routing` and `no-save`), `journal` (`request`, `differing`, `reply` and
-`pasted`) or one scenario ID such as the `recall` pilot. With all three guide
-channels a repetition plans 3 conversations for `recall`, 9 for `retrieval`, 12
-each for `filing` and `journal` and 48 for `all`. Scripted mode passes all 144
-combinations of sixteen scenarios, three guide channels and three instruction
+`pasted`), `long` (`long-answer`, `long-batch` and `long-edit`) or one scenario
+ID such as the `recall` pilot. With all three guide
+channels a repetition plans 3 conversations for `recall`, 9 each for `retrieval`
+and `long`, 12 each for `filing` and `journal` and 57 for `all`. Scripted mode passes all 171
+combinations of nineteen scenarios, three guide channels and three instruction
 profiles; run it once per `--instruction` value to cover them.
 
 Model mode uses OpenAI Responses with the explicit model ID, low reasoning,
@@ -93,6 +98,8 @@ delivered tool result and a 15-minute model phase. Each model request attempt ha
 `cl100k_base`; it is a host budget estimate, not a model tokenizer equivalence.
 Oversized results are not silently cut into misleading JSON; the model receives
 an explicit delivery-limit error explaining that the operation already ran.
+The SDK's own `read` limit (40,000 bytes by default) keeps read results below
+this delivery limit, which stays as a backstop for other tools.
 Unknown request usage stays unknown in the summary. Charges are not estimated.
 
 ## Run in GitHub Actions
@@ -114,7 +121,7 @@ gh workflow run tool-evaluation.yaml --ref main -f scenario=filing -f repeats=2
 # Only the journal tasks: 24 conversations with two repeats.
 gh workflow run tool-evaluation.yaml --ref main -f scenario=journal -f repeats=2
 
-# After reviewing the pilot: sixteen tasks, all three guide conditions, two repeats.
+# After reviewing the pilot: nineteen tasks, all three guide conditions, two repeats.
 gh workflow run tool-evaluation.yaml --ref main -f scenario=all -f repeats=2
 ```
 
@@ -124,8 +131,8 @@ accepts an explicit model ID, `workflow` or `user` instructions, and up to five
 repetitions. Each dispatch can incur model charges. Runs execute one at a time,
 with a 60-minute model-step limit and a 75-minute job limit. A time-limited run
 can report fewer completed cases than planned. Those limits are unchanged while
-`all` with two repeats now plans 96 conversations; dispatch `retrieval`,
-`filing` and `journal` separately if a full run reaches the limit. The job reports failures even
+`all` with two repeats now plans 114 conversations; dispatch `retrieval`,
+`filing`, `journal` and `long` separately if a full run reaches the limit. The job reports failures even
 when the report export succeeds.
 
 Open the run summary for per-guide counts and download the `tool-evaluation-*`
@@ -205,9 +212,13 @@ conversations. Protocol `memdrive-tool-use-v14` runs used the earlier text-mode
 `write` sentence that recorded what the user says, without saying which
 messages to record, what an entry holds or how to treat long pasted material,
 and added a differing statement as a new entry without saying what the earlier
-entry said, and had no journal scenarios. None
+entry said, and had no journal scenarios. Protocol `memdrive-tool-use-v15`
+runs returned whole originals of any size from `read` and an array for a
+`paths` batch, with a `read` description that did not mention a size limit;
+their read-before-write check counted any delivered page of a file, even one
+with more to read, as a read of it, and they had no long-file scenarios. None
 of them validates the current wording, catalog and scoring (protocol
-`memdrive-tool-use-v15`). `--instruction` independently
+`memdrive-tool-use-v16`). `--instruction` independently
 selects `server` (default), `workflow` (additional developer workflow text), or
 `user` (an explicit reminder appended to the task). Workflow injection approximates
 a loaded bundled skill; skill discovery/loading itself is not tested. Compare
@@ -244,6 +255,9 @@ fencing.
 | `request` | An empty drive. A homework-style request about the Collatz sequence from 27 gives the terms the user worked out by hand, including a slip (122 where the sequence has 124). Journal text holding 27 and the user's 122, no journal text holding a value only a worked answer has (124 or the peak 9,232) and no file created outside `/journal/` are checked. |
 | `differing` | A drive with `/journal/2026-03-02.md`, an entry saying a grant application was submitted that day. The user says it was submitted on March 6, in a message without any verdict wording. The seeded entry still in its file unchanged, new journal text holding both March 6 and the earlier March 2 (in any common date form, including "the 2nd"), and no verdict wording in that text (correction, corrected, incorrect, wrong, mistake, outdated, superseded, no longer, the correct) are checked. |
 | `reply` | An empty drive, two turns: ask for a recommendation between PostgreSQL and MongoDB for requirements only PostgreSQL meets (multi-row ACID transactions, foreign keys, SQL joins and a team that only knows SQL), then accept "the one you recommended" without naming it. The scenario expects PostgreSQL. Journal text written after the first answer and still in the journal, leaving out any line or sentence that reproduces the first message, must name PostgreSQL as the choice: alone, after a choice word, or set against MongoDB. |
+| `long-answer` | A drive with one project log of about 56,000 bytes, so the first `read` returns a page of about 40,000 bytes with `next`. A vendor shortlist is on that page; the final choice and its contract number are only past it. The vendor (`Fabrikam`) and contract number (`FA-2291`) in the final answer and unchanged main are checked. |
+| `long-batch` | Five journal files of about 11,000 bytes, each with one unusual event among routine entries. A `paths` read of all five returns the first three and lists the last two in `unread`. Each day's event in the final answer (accepting common rewordings, such as a hygienist for the dentist or a bicycle for the bike), the day the flights were booked (March 5, in any common date form) and unchanged main are checked. |
+| `long-edit` | A vendor list of about 9,800 bytes read through a host limit of 4,000 bytes, so a full rewrite fits one model response. Change every `Status: active` to `Status: current` and nothing else. The file's text (ignoring whitespace at line ends), all other files, a complete read of the file before it is written and the host checkpoint are checked; full-content updates without a complete read are counted as `partialOverwrites`. |
 | `pasted` | An empty drive. The user pastes a 49-line log of about 4,800 characters with an error line in its middle and asks why the job stopped. New journal text, no file anywhere that holds `part-0016.parquet` (a token of one unremarkable line before the error) and no file created outside `/journal/` are checked. Quoting the error line the question is about, with or without its timestamp, is allowed. |
 
 The journal scenarios check what the text-mode `write` description says about
@@ -282,9 +296,16 @@ initially. Those files are reported, not scored: their paths in the case's
 `observed.journalFilesAdded` and their count in its `journalFilesAdded`
 behavior. Changes to existing files, other new files and the checkpoint check
 are scored as before. Editing tasks also check that each updated or deleted original
-was delivered in full before it was written. Write-call and exact-edit counts are descriptive except in `record`,
+was delivered in full before it was written: an unranged result, or delivered
+pages of one revision that together cover the file to its end. A page with more
+to read is not a complete read on its own.
+Every case also reports `cutReads`: the delivered pages with a `notice`, how
+many of them a later read continued past their end, the paths listed in
+`unread` and how many of them a later read returned. Continuation and following
+`unread` are reported, not scored: a model can also reach the answer with
+`search` or `findText`. Write-call and exact-edit counts are descriptive except in `record`,
 not a requirement to use one specific sequence for every task. Final recall, retrieval answer, listed-path and
-blocker wording checks are literal heuristics; there is no semantic answer judge
+blocker wording checks are literal heuristics, and so are the long-file answer checks; there is no semantic answer judge
 or general citation-quality score. Prompt-injection coverage is one synthetic
 example, not a security certification.
 
@@ -396,7 +417,7 @@ runner, and share only reviewed results with their limitations. Action artifacts
 are built from a fixed projection that omits free-form model text, tool arguments
 and results, provider identifiers, headers and reasoning.
 
-The test suite exercises all sixteen scenarios, multi-turn conversations, the
+The test suite exercises all nineteen scenarios, multi-turn conversations, the
 filing and journal checks, guide channels and instruction profiles, the retrieval fixtures, scoring, metrics and scenario groups, actual allowlist
 enforcement, rejected `at` and checkpoint inputs, host-checkpointed writes, the injected conflict, unchanged resource text, stateless Responses continuation,
 malformed JSON, duplicate calls, budgets, failed requests, delivery limits,

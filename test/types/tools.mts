@@ -1,5 +1,5 @@
 import { createFileTools, getFileToolDefinitions, fileToolError, fileToolInstructions, fileToolGuide, fileToolGuideTopics } from '@functional-systems/memdrive';
-import type { FileActor, FileToolCheckpoint, FileToolGuideTopic, FileDrive, FileToolDefinition, FileToolErrorResult, FileToolName, FileTools } from '@functional-systems/memdrive';
+import type { FileActor, FileToolCheckpoint, FileToolGuideTopic, FileDrive, FileToolDefinition, FileToolErrorResult, FileToolName, FileToolReadBatch, FileToolReadPage, FileTools } from '@functional-systems/memdrive';
 
 export async function toolConsumer(drive: FileDrive, external: FileDrive<'external'>, name: string, input: unknown) {
     const names: readonly FileToolName[] = ['guide', 'read', 'tree', 'list', 'search', 'findText', 'write'];
@@ -24,6 +24,21 @@ export async function toolConsumer(drive: FileDrive, external: FileDrive<'extern
     createFileTools({ drive, tools: ['write'], actor: { team: 'core' } });
     // @ts-expect-error An actor names at least one of a user and an agent.
     createFileTools({ drive, tools: ['write'], actor: {} });
+    // The host can change or disable the limit of a read result.
+    createFileTools({ drive, tools: ['read'], readLimit: 25000 });
+    createFileTools({ drive, tools: ['read'], readLimit: false });
+    // @ts-expect-error The limit is a number of bytes or false.
+    createFileTools({ drive, tools: ['read'], readLimit: true });
+    // A paths batch is an object of files; cut pages carry a notice and a next without at.
+    const batch = await tools.execute('read', { paths: ['/a.md'] }) as FileToolReadBatch;
+    const unread: string[] | undefined = batch.unread;
+    const first = batch.files[0];
+    const page = first !== undefined && 'range' in first ? first as FileToolReadPage : undefined;
+    const notice: string | undefined = page?.notice;
+    const offset: number | undefined = page?.next?.offset;
+    // @ts-expect-error Tool pages have no view selector.
+    void page?.next?.at;
+    void unread; void notice; void offset;
     const definitions: readonly FileToolDefinition[] = tools.definitions;
     const fixedDefinitions: readonly FileToolDefinition[] = getFileToolDefinitions({ embeddingMode: 'managed', tools: names });
     getFileToolDefinitions({ embeddingMode: 'external', tools: ['search', 'write'] });

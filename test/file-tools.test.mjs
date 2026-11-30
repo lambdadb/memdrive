@@ -249,6 +249,16 @@ test('each tool forwards its input object unchanged to the SDK method of the sam
     }
 });
 
+test('text-mode read says that long results are cut and how to search a long file, without the limit itself', () => {
+    const [read] = getFileToolDefinitions({ embeddingMode: 'managed', tools: ['read'] });
+    for (const sentence of ['Long results are cut to a size limit: a file then returns its first part with next, and a paths batch lists in unread the files that did not fit.',
+        'To find something in a long file, search with its path as prefix.'])
+        assert.equal(read.description.split(sentence).length, 2, sentence);
+    assert.doesNotMatch(read.description, /40[,.]?000|bytes/);
+    const [external] = getFileToolDefinitions({ embeddingMode: 'external', tools: ['read'] });
+    assert.doesNotMatch(external.description, /size limit|unread/);
+});
+
 test('tools work on main only: inputs with at are rejected before storage and results continue without at', async () => {
     const { fixture, drive } = await setup({ metadataSchema: { topic: { type: 'string' } } });
     await drive.fork({ name: 'draft' });
@@ -261,7 +271,7 @@ test('tools work on main only: inputs with at are rejected before storage and re
     const file = await tools.execute('write', { op: 'create', path: '/notes/plan.txt', content: 'Meet on Monday.', metadata: { topic: 'plan' } });
     assert.deepEqual(await drive.read({ fileId: file.fileId }), { ...file, content: 'Meet on Monday.' });
     assert.equal(await drive.read({ at: draft, fileId: file.fileId }), null);
-    assert.deepEqual(await tools.execute('read', { paths: [file.path, '/missing.txt'] }), [await drive.read({ fileId: file.fileId })]);
+    assert.deepEqual(await tools.execute('read', { paths: [file.path, '/missing.txt'] }), { files: [await drive.read({ fileId: file.fileId })] });
     assert.deepEqual(await tools.execute('search', { query: 'Monday', rerank: false }), await drive.search({ query: 'Monday', rerank: false }));
     assert.equal((await tools.execute('findText', { query: 'monday' })).hits[0].fileId, file.fileId);
     await tools.execute('write', { op: 'update', fileId: file.fileId, edits: [{ oldText: 'Monday', newText: 'Tuesday' }] });
@@ -386,6 +396,7 @@ test('external-vector tools use vector schemas and preserve reference results wi
     const file = await tools.execute('write', { op: 'create', path: '/vector', content: vector });
     assert.equal(file.content, undefined);
     assert.deepEqual(await tools.execute('read', { fileId: file.fileId }), file);
+    assert.deepEqual(await tools.execute('read', { paths: ['/vector', '/missing'] }), { files: [file] });
     assert.deepEqual(await tools.execute('search', { query: vector }), await drive.search({ query: vector }));
     assert.deepEqual((await drive.describe()).latestCheckpoint, { at: { kind: 'checkpoint', name: 'vector-turn' } });
     await assert.rejects(tools.execute('search', { query: 'text' }), { code: 'INVALID_INPUT' });

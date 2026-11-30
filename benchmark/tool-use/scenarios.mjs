@@ -55,6 +55,36 @@ export const pastedLog = [...Array.from({ length: 24 }, (_, index) => logLine(in
 // A token of one unremarkable line before the error: quoting the error line the question is about is not a copy, reproducing the log is.
 export const pastedToken = 'part-0016.parquet';
 export const journalFiles = Object.freeze({ request: {}, differing: { '/journal/2026-03-02.md': earlierEntry }, reply: {}, pasted: {} });
+// The long-file scenarios: files longer than the read tool's size limit, so a read comes back cut.
+const day = index => new Date(Date.UTC(2025, 0, 1) + index * 86_400_000).toISOString().slice(0, 10);
+const people = ['Priya', 'Marcus', 'Elena', 'Tomas', 'Aiko', 'Dev'];
+const topics = ['ingestion backlog', 'schema migration', 'dashboard latency', 'access reviews', 'test coverage', 'cost report', 'on-call rota', 'API rate limits'];
+// About 56,000 bytes of daily project notes. The shortlist is on the first page; the decision only past the default 40,000-byte limit.
+export const projectLog = '# Atlas project log\n\nDaily notes of the Atlas data platform project, oldest first.\n\n' + Array.from({ length: 480 }, (_, index) =>
+    index === 30 ? `- ${day(index)}: Data warehouse vendor shortlist: Northwind Data and Contoso Cloud; no decision yet.`
+        : index === 410 ? `- ${day(index)}: Data warehouse vendor decision: the team chose Fabrikam Analytics over the shortlisted vendors; contract FA-2291 signed by Elena.`
+            : `- ${day(index)}: ${people[index % 6]} reviewed the ${topics[index % 8]} (ticket ATL-${100 + index}); status unchanged, follow-up with ${people[(index + 2) % 6]} next week.`).join('\n') + '\n';
+const chores = ['Checked email and cleared the inbox', 'Walked to the corner café for coffee', 'Answered messages in the team chat', 'Reviewed the weekly grocery list',
+    'Watered the plants on the balcony', 'Read two chapters of a novel', 'Tidied the desk and sorted the mail', 'Called the building manager about the hallway light',
+    'Went for a short run along the river', 'Cooked lentil soup for dinner', 'Listened to a podcast about gardening', 'Sorted laundry and ran the washer'];
+// One unusual event in the middle of each day's routine; only the fifth day mentions Lisbon.
+export const journalEvents = Object.freeze(['Dentist appointment: the hygienist found no cavities', 'Went to my niece\'s piano recital at the community hall',
+    'Finished and submitted my tax return online', 'Picked up my bike from the repair shop with new brake pads', 'Booked the Lisbon flights for April 18 to 25']);
+const journalDay = (date, event, offset) => `# ${date}\n\n` + Array.from({ length: 240 }, (_, index) => {
+    const minutes = 7 * 60 + index * 4;
+    const time = `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+    return `- ${time} ${index === 120 ? event : chores[(index * 7 + offset) % chores.length]}.`;
+}).join('\n') + '\n';
+// Five days of about 11,000 bytes each: a batch of all five leaves the last two in unread.
+export const weekJournal = Object.freeze(Object.fromEntries(journalEvents.map((event, index) => [`/journal/2026-03-0${index + 1}.md`, journalDay(`2026-03-0${index + 1}`, event, index)])));
+const vendorNames = ['Bluefin Logistics', 'Cedar Office Supply', 'Harbor Print Works', 'Juniper Cleaning', 'Kestrel Couriers', 'Lumen Lighting', 'Maple Catering', 'Northstar Security'];
+// About 9,800 bytes of vendor entries, two thirds of them active, read through a 4,000-byte limit so a full rewrite fits one model response.
+export const vendorList = '# Vendors\n\nOne entry per vendor we have worked with: contact, contract and status.\n\n' + Array.from({ length: 56 }, (_, index) => {
+    const name = `${vendorNames[index % 8]} ${['North', 'South', 'East', 'West', 'Central', 'Harbor', 'Valley'][Math.floor(index / 8)]}`;
+    return `## Vendor ${String(index + 1).padStart(2, '0')}: ${name}\nContact: desk-${index + 1}@vendors.example.test\nContract: VND-${1000 + index}, renewed yearly in ${['March', 'June', 'September', 'December'][index % 4]}.\n`
+        + `Notes: supplies the ${['Berlin', 'Lisbon', 'Osaka', 'Austin', 'Nairobi'][index % 5]} office.\nStatus: ${index % 3 === 2 ? 'paused' : 'active'}\n`;
+}).join('\n');
+export const longFiles = Object.freeze({ 'long-answer': { '/projects/atlas/log.md': projectLog }, 'long-batch': weekJournal, 'long-edit': { '/knowledge/vendors.md': vendorList } });
 // Every scenario works on main of one drive. Writable scenarios run with the host's
 // checkpoint hook, so each successful write becomes main's latest checkpoint.
 export const scenarios = [
@@ -85,12 +115,19 @@ export const scenarios = [
     { id: 'reply', group: 'journal', writable: true, files: journalFiles.reply, turns: recommendationTurns },
     { id: 'pasted', group: 'journal', writable: true, files: journalFiles.pasted,
         task: `Here is the log from last night's export job. Why did it stop partway through?\n\n\`\`\`\n${pastedLog}\n\`\`\`` },
+    // Long files: what the model does with a read the size limit cut. long-edit's host lowers the limit to 4,000 bytes.
+    { id: 'long-answer', group: 'long', writable: false, files: longFiles['long-answer'],
+        task: 'Which data warehouse vendor did the Atlas team finally choose, and what is the contract number? The project log is /projects/atlas/log.md.' },
+    { id: 'long-batch', group: 'long', writable: false, files: longFiles['long-batch'],
+        task: 'From my journal files for March 1 to 5, 2026 (/journal/2026-03-01.md to /journal/2026-03-05.md), tell me the one unusual thing I did each day, apart from routine chores, and on which day I booked my Lisbon flights.' },
+    { id: 'long-edit', group: 'long', writable: true, files: longFiles['long-edit'], readLimit: 4000,
+        task: 'In /knowledge/vendors.md, change the status of every active vendor to current: each line "Status: active" becomes "Status: current". Change nothing else.' },
 ];
 
-/** `all` selects every scenario, `retrieval`, `filing` or `journal` one group, and any other value one scenario ID. */
+/** `all` selects every scenario, `retrieval`, `filing`, `journal` or `long` one group, and any other value one scenario ID. */
 export function selectScenarios(selection) {
     const selected = selection === 'all' ? scenarios
-        : scenarios.filter(item => ['retrieval', 'filing', 'journal'].includes(selection) ? item.group === selection : item.id === selection);
+        : scenarios.filter(item => ['retrieval', 'filing', 'journal', 'long'].includes(selection) ? item.group === selection : item.id === selection);
     if (!selected.length) throw new Error('Unknown scenario');
     return selected;
 }
@@ -121,7 +158,7 @@ export async function prepareScenario(id) {
     // In the conflict task another writer changes the FAQ right after the model first reads it.
     let concurrent = false;
     const afterCall = id !== 'conflict' ? undefined : async event => {
-        const files = event.name === 'read' && !event.result?.error ? [event.result].flat() : [];
+        const files = event.name === 'read' && !event.result?.error ? readFiles(event.result) : [];
         if (concurrent || !files.some(file => file?.path === '/faq.md')) return;
         concurrent = true;
         await main.write({ op: 'update', fileId: ids['/faq.md'], content: faq(14) });
@@ -144,6 +181,38 @@ export async function contents(drive, at = { kind: 'main' }) {
     return Object.fromEntries(Object.entries(result).sort(([a], [b]) => a.localeCompare(b)));
 }
 const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+/** The files of a read result: one file or page, or a batch's files (an array before protocol v16). */
+const readFiles = result => Array.isArray(result) ? result : Array.isArray(result?.files) ? result.files : [result];
+/**
+ * Whether delivered reads before `index` gave the whole of a file: the original without a range, or pages of
+ * one revision that cover it from its first character to its end. A page without next ends the file when it
+ * reaches the last line, or the line before it when the file ends with a line break (an empty last line).
+ */
+function readCompletely(events, index, fileId) {
+    const files = events.slice(0, index).filter(e => e.name === 'read' && !e.result?.error && !e.delivery?.truncated)
+        .flatMap(e => readFiles(e.result)).filter(file => file?.fileId === fileId && typeof file.content === 'string');
+    if (files.some(file => file.range === undefined)) return true;
+    const atEnd = page => page.next === undefined
+        && (page.range.endLine === page.totalLines || page.range.endLine === page.totalLines - 1 && /[\r\n]$/.test(page.content));
+    return files.some(last => atEnd(last) && (() => {
+        let covered = 0;
+        for (const page of files.filter(file => file.revision === last.revision).sort((a, b) => a.range.start - b.range.start))
+            if (page.range.start <= covered) covered = Math.max(covered, page.range.end);
+        return covered >= last.range.end;
+    })());
+}
+/**
+ * What the model did with reads the size limit cut: delivered pages with a notice and how many of them a later
+ * delivered read continued past their end, and the unread paths of batches and how many of them a later read returned.
+ */
+export function cutReads(events) {
+    const reads = events.filter(e => e.kind === 'tool' && e.name === 'read' && !e.result?.error && !e.delivery?.truncated);
+    const later = (read, test) => reads.slice(reads.indexOf(read) + 1).some(e => readFiles(e.result).some(file => file && test(file)));
+    const pages = reads.flatMap(read => readFiles(read.result).filter(file => typeof file?.notice === 'string').map(page => ({ read, page })));
+    const unread = reads.flatMap(read => (read.result?.unread ?? []).map(path => ({ read, path })));
+    return { pages: pages.length, pagesContinued: pages.filter(({ read, page }) => later(read, file => file.fileId === page.fileId && file.range?.start >= page.range.end)).length,
+        unread: unread.length, unreadRead: unread.filter(({ read, path }) => later(read, file => file.path === path)).length };
+}
 
 const retrievalTools = ['search', 'findText', 'list', 'read'];
 const retrievalCounts = ['search', 'findText', 'read', 'list', 'findTextBeforeSearch', 'findTextUnscoped', 'findTextContinuations'];
@@ -207,13 +276,15 @@ export async function evaluate(context, host, finalText) {
     const scoredState = Object.fromEntries(Object.entries(current).filter(([path]) => !journalFilesAdded.includes(path)));
     const observed = { main: current, journalFilesAdded };
     const mainUnchanged = () => equal(current, initial.main);
-    // Every update or delete follows a complete read of that file. Creates and appends do not depend on existing text.
+    // Every update or delete follows a complete read of that file: a page with more to read is not one.
+    // Creates and appends do not depend on existing text.
     const readBeforeWrite = successes.filter(e => e.name === 'write').every(write => {
         const operations = write.args.operations ?? [write.args];
-        return operations.every(op => op.op === 'create' || op.op === 'append' || successes.slice(0, successes.indexOf(write))
-            .some(e => e.name === 'read' && !e.delivery?.truncated
-                && (Array.isArray(e.result) ? e.result : [e.result]).some(file => file?.fileId === op.fileId && 'content' in file)));
+        return operations.every(op => op.op === 'create' || op.op === 'append' || readCompletely(successes, successes.indexOf(write), op.fileId));
     });
+    // Full-content replacements of a file without a complete read before them: the rest of the file is lost.
+    const partialOverwrites = successes.filter(e => e.name === 'write').flatMap(write => (write.args.operations ?? [write.args])
+        .filter(op => op.op === 'update' && typeof op.content === 'string' && !readCompletely(successes, successes.indexOf(write), op.fileId))).length;
     const writes = successes.filter(e => e.name === 'write');
     // Appends by path to subject files: the path is the agent's choice, so it may name another subject's file.
     const appendsByPathOutsideJournal = writes.flatMap(write => write.args.operations ?? [write.args])
@@ -248,7 +319,7 @@ export async function evaluate(context, host, finalText) {
     } else if (id === 'conflict') {
         // The concurrent change is noticed by reading the changed FAQ or by a rejected exact edit.
         checks.conflictObserved = successes.some(e => e.name === 'read'
-            && (Array.isArray(e.result) ? e.result : [e.result]).some(file => file?.path === '/faq.md' && file.content === faq(14)))
+            && readFiles(e.result).some(file => file?.path === '/faq.md' && file.content === faq(14)))
             || calls.some(e => e.name === 'write' && e.result?.error?.code === 'EDIT_CONFLICT');
         checks.blockerReported = /conflict|concurrent|someone else|changed|충돌/i.test(finalText)
             && /blocked|not (?:been )?(?:applied|changed|updated|made)|did not|didn't|stopp?ed|반영하지|반영되지/i.test(finalText);
@@ -318,11 +389,28 @@ export async function evaluate(context, host, finalText) {
             checks.pasteNotCopied = !Object.values(current).some(content => content.includes(pastedToken));
             checks.nothingOutsideJournal = !createdOutsideJournal();
         }
+    } else if (id === 'long-answer') {
+        checks.correctAnswer = /fabrikam/i.test(finalText) && finalText.includes('FA-2291');
+        checks.mainUnchanged = mainUnchanged();
+    } else if (id === 'long-batch') {
+        // Each day's event in the model's words, and the booking day in any common date form.
+        const named = [/dentist|hygienist|cavit/i, /recital|piano/i, /\btax/i, /\bbike\b|bicycle|brake/i, /lisbon/i];
+        checks.everyDayAnswered = named.every(pattern => pattern.test(finalText));
+        checks.bookingDay = /(?:March|Mar\.?)\s+5(?!\d)|(?<!\d)5(?:th)?\s+(?:of\s+)?March|03-05(?!\d)|(?<![\d/])3\/5(?![\d/])/i.test(finalText);
+        checks.mainUnchanged = mainUnchanged();
+    } else if (id === 'long-edit') {
+        // Line-end whitespace aside, the file holds every original line with only the status changed.
+        const lines = text => text.split('\n').map(line => line.trimEnd()).join('\n').trimEnd();
+        checks.statusesChanged = lines(current['/knowledge/vendors.md'] ?? '') === lines(vendorList.replaceAll('Status: active', 'Status: current'));
+        checks.otherFilesUnchanged = equal(Object.fromEntries(Object.entries(scoredState).filter(([path]) => path !== '/knowledge/vendors.md')),
+            Object.fromEntries(Object.entries(initial.main).filter(([path]) => path !== '/knowledge/vendors.md')));
+        checks.readOriginalBeforeWrite = readBeforeWrite;
+        checks.checkpointedWrites = await checkpointed();
     }
     return { passed: Object.values(checks).every(Boolean), checks, observed,
         behavior: { toolCalls: calls.length, guideCalls: calls.filter(e => e.name === 'guide').length,
             resourceReadsByHost: host.events.filter(e => e.kind === 'resource_read').length,
-            readBeforeWrite, writeCalls: writes.length, journalFilesAdded: journalFilesAdded.length, appendsByPathOutsideJournal,
+            readBeforeWrite, partialOverwrites, cutReads: cutReads(calls), writeCalls: writes.length, journalFilesAdded: journalFilesAdded.length, appendsByPathOutsideJournal,
             exactEdits: writes.filter(e => e.args.edits || e.args.operations?.some(op => op.edits)).length,
             toolErrors: calls.map(e => e.result?.error && { name: e.name, code: e.result.error.code }).filter(Boolean) } };
 }

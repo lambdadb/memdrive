@@ -25,7 +25,7 @@ export { MemDriveError } from './errors.js';
 export { createFileTools, getFileToolDefinitions, fileToolError, fileToolGuide, fileToolGuideTopics } from './tools.js';
 export { fileToolInstructions } from './tool-guide.js';
 export type { FileToolGuideTopic } from './tool-guide.js';
-export type { FileToolCheckpoint, FileToolDefinition, FileToolErrorResult, FileToolName, FileTools } from './tools.js';
+export type { FileToolCheckpoint, FileToolDefinition, FileToolErrorResult, FileToolName, FileToolReadBatch, FileToolReadPage, FileTools } from './tools.js';
 
 type RefAt = ForkAt | CheckpointAt;
 type WriteOperation = WriteFileRequest | CreateExternalFileRequest | UpdateExternalFileRequest;

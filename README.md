@@ -334,7 +334,8 @@ metadata. A changed original returns `READ_VERSION_CHANGED`; restart without
 offset/revision. This detects changes rather than retaining a working snapshot.
 Missing files return `null`. External-vector files and `paths` batches do not
 support ranges. Requests without range fields still return full originals with
-the existing shape. Range reads fetch the full original from LambdaDB, so they
+the existing shape; only the `read` file tool limits the size of its results (see
+[Shared file tools](#shared-file-tools)). Range reads fetch the full original from LambdaDB, so they
 bound application/model output rather than database transfer size.
 
 ## Find literal text in originals
@@ -809,7 +810,7 @@ drive method and rejects with SDK errors. No schema has an `at`, and an input
 with `at` fails with `INVALID_INPUT` before any storage request. Results carry no
 view selector either: `read` range pages and their `next`, and the `next` of
 `list` and `findText`, omit `at`, so a model forwards `next` unchanged. Other
-results are the SDK's. `write` accepts one SDK operation or
+results are the SDK's, except that `read` limits their size, as described next. `write` accepts one SDK operation or
 `{ operations: [...] }` (text mode adds `append`) and returns the SDK's plain
 write result as is: one result or an array in operation order, in which each
 written file is a `FileListEntry` without `content` and each deletion is
@@ -818,6 +819,31 @@ written file is a `FileListEntry` without `content` and each deletion is
 with `TOOL_UNAVAILABLE`. External-vector definitions advertise vector inputs for
 `search` and `write` and return the SDK's file references. No embeddings or local
 content hydration are supplied by the tool layer.
+
+`read` keeps each result within a size limit: the UTF-8 bytes of the result
+serialized with `JSON.stringify`, 40,000 by default.
+`createFileTools({ drive, tools, readLimit? })` takes a positive integer to
+change it and `false` to disable it. A single file over the limit comes back in
+the range-page shape (`revision`, `totalLines`, `range` and `next`) with a
+`notice` saying which lines it holds, to call `read` with `next` for the rest
+and to read the whole file before replacing its full content. The page ends
+after the last whole line that fits, or inside a line only when that line alone
+does not fit, so `startLine: range.endLine + 1` also continues after a whole
+line. The `next` of an unranged read asks for pages of up to 64,000 UTF-16
+units, each cut to the limit again; a ranged page over the limit is cut the same
+way, and its `next` keeps the requested bounds and `maxChars`. A `paths` batch
+always returns `{ files }`, where it returned an array before: whole files in
+request order, without missing ones, while they fit, and the paths of the rest
+in `unread` with a `notice`. When not even the first file fits, it comes back as
+a page and the others go to `unread`, so every call returns content. Only a page
+of one character, or a metadata-only entry, that is larger than the limit on its
+own exceeds it, since it cannot be shortened. Results within the limit are
+unchanged. The limit and its value appear in no description or schema, so the
+definitions are the same whatever a host sets. `drive.read()` has no limit and
+still returns whole originals, and arrays for `paths`. Set the limit for what
+the client delivers: a host that sends a result twice, such as MCP
+`structuredContent` with the same JSON as text, sends about twice the counted
+bytes. `FileToolReadBatch` and `FileToolReadPage` type these results.
 
 `createFileTools({ drive, tools, checkpoint? })` takes an optional host hook,
 `checkpoint: () => ({ name })`, synchronous or asynchronous. With it, every
@@ -892,6 +918,13 @@ The default layout has consequences for hosts:
 - The layout assumes one user per drive: journal entries do not say who spoke,
   and `/preferences.md` is shared by everyone who writes to the drive.
 
+In text mode, `read` says that long results are cut to a size limit, a file
+then returning its first part with `next` and a `paths` batch listing in
+`unread` the files that did not fit, and suggests searching a long file with
+its path as `prefix`. A cut result's `notice` carries the rest: what was cut,
+how to continue and that a file must be read completely before its whole
+content is replaced; the `write` description does not repeat it.
+
 In both modes, `search` offers `prefix` and says that it limits the search to
 paths starting with it, that the default is the whole drive, to use it only
 when the agent is certain where the information is, and to search again
@@ -948,7 +981,7 @@ use the guide tool.
 The guide describes one drive and main only. Its topics hold procedures and
 explanations the tool descriptions leave out: choosing a search mode, what to do
 when results are missing or too many (including when to drop a search prefix), tree limits, listing pagination, ranged-read
-pages and cursors (`retrieval`); what counts as a duplicate, the default text-mode
+pages, results cut at the size limit and cursors (`retrieval`); what counts as a duplicate, the default text-mode
 layout (the daily journal, `/people/`, `/companies/`, `/projects/<name>/`,
 `/knowledge/`), what belongs in `/preferences.md`, naming other files for their
 subject and confirming it before adding to them, keeping both
