@@ -10,7 +10,7 @@ import { fileToolGuide, fileToolGuideTopics } from '@functional-systems/memdrive
 import { createHost } from './host.mjs';
 import { prepareScenario, scenarios, selectScenarios, evaluate, retrievalMetrics, aggregateRetrieval } from './scenarios.mjs';
 import { runAgent, openAI, AgentFailure, agentFailureCodes, protocol, limits, serverInstructions, workflowInstructions, userReminder } from './agent.mjs';
-import { modelRetry } from '../openai.mjs';
+import { modelRetry, requestFailure } from '../openai.mjs';
 import { scriptedAgent } from './scripted.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -107,15 +107,14 @@ export async function runEvaluation({ output, mode = 'model', guide = 'all', ins
                 const file = path.join(directory, `request-${options.round}.json`);
                 result.receipts.push(receipt);
                 await writeJSON(file, receipt);
-                // The HTTP status of each attempt the service rejected and the transport sent again.
+                // Each attempt the transport sent again: its HTTP status, or its connection error's code.
                 const retries = [];
                 try {
                     receipt.response = await transport(request, { ...options, onRetry: status => retries.push(status) });
                     receipt.status = 'completed';
                 } catch (error) {
                     receipt.status = 'failed_or_uncertain';
-                    receipt.error = error.code === 'MODEL_HTTP_ERROR' && Number.isInteger(error.status)
-                        ? { code: 'MODEL_HTTP_ERROR', status: error.status } : { code: 'REQUEST_FAILED' };
+                    receipt.error = requestFailure(error);
                     throw new AgentFailure(signal.aborted ? 'MODEL_PHASE_TIMEOUT' : 'MODEL_REQUEST_FAILED');
                 } finally {
                     receipt.retries = retries;
@@ -133,7 +132,7 @@ export async function runEvaluation({ output, mode = 'model', guide = 'all', ins
             let code = 'EVALUATION_ERROR';
             if (error instanceof AgentFailure && agentFailureCodes.includes(error.code)) code = error.code;
             else if (signal?.aborted && error === signal.reason) code = 'MODEL_PHASE_TIMEOUT';
-            result.error = { code, message: 'Inspect the stage, request receipts and tool events; only model requests rejected with HTTP 429 or 5xx were retried.' };
+            result.error = { code, message: 'Inspect the stage, request receipts and tool events; only model requests that got no response (HTTP 429 or 5xx, or a failed connection) were retried.' };
         } finally {
             result.events = host?.events ?? [];
             result.retrieval = retrievalMetrics(result.events);

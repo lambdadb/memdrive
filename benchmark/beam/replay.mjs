@@ -157,7 +157,7 @@ export async function runReplay({ manifest: manifestFile, conversation, output, 
                 result.status = 'completed';
             } catch (error) {
                 result.error = { code: error instanceof ReplayFailure && failureCodes.includes(error.code) ? error.code : 'REPLAY_ERROR',
-                    message: 'Inspect the request receipts and tool events; only model requests rejected with HTTP 429 or 5xx were retried.' };
+                    message: 'Inspect the request receipts and tool events; only model requests that got no response (HTTP 429 or 5xx, or a failed connection) were retried.' };
             }
             const wallMs = clock() - started;
             const observation = await observe(drive, { latestCheckpointBefore });

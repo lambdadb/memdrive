@@ -7,18 +7,19 @@ import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { get_encoding } from 'tiktoken';
 import { createFileTools, fileToolError, getFileToolDefinitions } from '@functional-systems/memdrive';
-import { openAI as openAITransport } from '../openai.mjs';
+import { openAI as openAITransport, requestFailure } from '../openai.mjs';
 
-// v6: a model request the service rejected with HTTP 429 or 5xx is retried, and receipts
-// record the retries. v5: `search` offers a path `prefix`. v4: text-mode `write` offers `append` and
+// v7: a model request whose connection failed before a response is also retried, retries record the
+// connection error's code and a failed request's receipt its cause. v6: a model request the service
+// rejected with HTTP 429 or 5xx is retried, and receipts record the retries. v5: `search` offers a path `prefix`. v4: text-mode `write` offers `append` and
 // its results carry no file content. v3 offered the seven main-only tools, with `tree` and a path-ordered, consistent
 // `list`, and returned each written file's content; v2 offered six tools without
 // `tree` and an unordered, eventual `list`; v1 used 16 tools with an `at` view
 // selector and published forks with merge. Their runs are not comparable.
-export const protocol = 'memdrive-beam-session-replay-v6';
+export const protocol = 'memdrive-beam-session-replay-v7';
 /** Replay protocols whose retained stores the question stage reads: from v3 on, stores have the same layout. */
 export const readableProtocols = Object.freeze(['memdrive-beam-session-replay-v3', 'memdrive-beam-session-replay-v4', 'memdrive-beam-session-replay-v5',
-    protocol]);
+    'memdrive-beam-session-replay-v6', protocol]);
 /** The SDK's whole agent catalog, in its documented order. `--guide off` leaves out `guide`. */
 export const toolNames = Object.freeze(['guide', 'read', 'tree', 'list', 'search', 'findText', 'write']);
 export const guideSettings = Object.freeze(['on', 'off']);
@@ -105,7 +106,8 @@ export function createToolHost({ drive, resultBytes = limits.resultBytes, tools:
  * input items, request receipts, tool events and the number of utterances sent.
  * Each settled receipt and each tool event carries `elapsedMs` measured with `clock`; a
  * receipt's time includes rejected attempts and the waits before their retries, and its
- * `retries` lists the HTTP status of each attempt the transport sent again.
+ * `retries` lists each attempt the transport sent again: its HTTP status, or its connection
+ * error's code.
  */
 export async function runSession({ session, turns = session.turns.length, call, ask, model, instructions = null, definitions,
     budget = limits, signal, state = { input: [], requests: [], events: [], userTurns: 0 }, hooks = {}, clock = () => performance.now(), date = null }) {
@@ -143,9 +145,8 @@ export async function runSession({ session, turns = session.turns.length, call, 
                     receipt.elapsedMs = clock() - started;
                     receipt.status = 'failed_or_uncertain';
                     receipt.retries = retries;
-                    // Never record service error bodies, headers, credentials or stacks.
-                    receipt.error = error?.code === 'MODEL_HTTP_ERROR' && Number.isInteger(error.status)
-                        ? { code: 'MODEL_HTTP_ERROR', status: error.status } : { code: 'REQUEST_FAILED' };
+                    // Never record service error bodies, headers, credentials, messages or stacks.
+                    receipt.error = requestFailure(error);
                     await hooks.receipt?.(receipt);
                     throw new ReplayFailure(signal?.aborted ? 'SESSION_TIMEOUT' : 'MODEL_REQUEST_FAILED');
                 }
@@ -198,7 +199,8 @@ export async function runSession({ session, turns = session.turns.length, call, 
 
 /**
  * OpenAI `responses` or `chat/completions` requests with the replay's request timeout. Only a
- * request the service rejected with HTTP 429 or 5xx is sent again; see `benchmark/openai.mjs`.
+ * request that produced no response, rejected with HTTP 429 or 5xx or failed at the
+ * connection, is sent again; see `benchmark/openai.mjs`.
  */
 export const openAI = options => openAITransport({ ...options, requestSeconds: limits.requestSeconds });
 

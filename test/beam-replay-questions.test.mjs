@@ -147,7 +147,7 @@ test('each question is a fresh read-only conversation with the run instructions 
         return context.session === 0 && context.round === 0 ? toolCall(request, 'search-1', 'search', { query: 'note' }) : message(request, `Answer ${context.session}`);
     } });
     const definitions = getFileToolDefinitions({ embeddingMode: 'managed', tools: readToolNames });
-    assert.deepEqual([[...readToolNames], manifest.protocol], [['guide', 'read', 'tree', 'list', 'search', 'findText'], 'memdrive-beam-replay-questions-v8']);
+    assert.deepEqual([[...readToolNames], manifest.protocol], [['guide', 'read', 'tree', 'list', 'search', 'findText'], 'memdrive-beam-replay-questions-v9']);
     assert.deepEqual([manifest.tools, manifest.toolDefinitions, manifest.model, manifest.judgeModel], [readToolNames, definitions, 'gpt-6.1-sol', defaultJudgeModel]);
     assert.deepEqual([manifest.guide, manifest.run.guide, summary.guide], ['on', 'on', 'on']);
     assert.equal(manifest.instructions.sha256, hash(fileToolInstructions));
@@ -367,6 +367,8 @@ test('the judge parser follows upstream without repairing JSON, and scores need 
         const transport = openAI({ key: 'synthetic-key', endpoint: 'chat/completions', wait: async () => {}, fetcher: async (url, options) => {
             seen.push(url);
             const status = statuses[seen.length - 1];
+            // A string is a failed connection with that code, as Node's fetch reports it.
+            if (typeof status === 'string') throw new TypeError('fetch failed', { cause: Object.assign(new Error('read ECONNRESET'), { code: status }) });
             return status === 200 ? new Response(JSON.stringify(verdict(JSON.parse(options.body), content))) : new Response('detail', { status });
         } });
         return { seen, outcome: () => judgeItem({ judge: transport, model: defaultJudgeModel, item: 'i', answer: 'a', clock: () => 0 }) };
@@ -380,6 +382,10 @@ test('the judge parser follows upstream without repairing JSON, and scores need 
     const exhausted = http([500, 500, 500, 500, 500, 200], '{"score": 1}');
     assert.deepEqual(await exhausted.outcome(), { status: 'failed', code: 'JUDGE_REQUEST_FAILED', elapsedMs: 0, retries: [500, 500, 500, 500], httpStatus: 500 });
     assert.equal(exhausted.seen.length, 5);
+    // A failed connection is sent again; when the connection keeps failing, the item records the last code as its cause.
+    assert.deepEqual((await http([503, 'ECONNRESET', 200], '{"score": 0}').outcome()).retries, [503, 'ECONNRESET']);
+    assert.deepEqual(await http(Array(5).fill('ECONNRESET'), '').outcome(), { status: 'failed', code: 'JUDGE_REQUEST_FAILED', elapsedMs: 0,
+        retries: Array(4).fill('ECONNRESET'), cause: 'ECONNRESET' });
 });
 
 test('stored answers are judged again without asking, and agreement is counted per rubric item', async t => {
@@ -414,7 +420,7 @@ test('stored answers are judged again without asking, and agreement is counted p
     assert.deepEqual(summary, JSON.parse(JSON.stringify(again.summary)));
     // The manifest names the protocol of the stage output it read.
     assert.deepEqual([again.manifest.answers.protocol, (await json(path.join(files.root, 'again', 'manifest.json'))).answers.protocol],
-        ['memdrive-beam-replay-questions-v8', 'memdrive-beam-replay-questions-v8']);
+        ['memdrive-beam-replay-questions-v9', 'memdrive-beam-replay-questions-v9']);
     // Seven rubric items: one failed in a repeat, one changed between repeats, five stable and equal to the original.
     assert.deepEqual(summary.agreement, { items: 7, scored: 6, stable: 5, unstable: 1, comparable: 5, sameAsOriginal: 5 });
     assert.deepEqual([summary.measured, summary.originalJudgeModel, summary.judgeModel, summary.repeats, summary.questions],
@@ -443,9 +449,10 @@ test('stored answers are judged again without asking, and agreement is counted p
     await reject({ output: path.join(files.root, 'again') }, { code: 'EEXIST' });
     // Stored answers of the earlier question protocols share this format and are judged the same way.
     const stage = await json(path.join(files.root, 'first', 'manifest.json'));
-    assert.equal(stage.protocol, 'memdrive-beam-replay-questions-v8');
+    assert.equal(stage.protocol, 'memdrive-beam-replay-questions-v9');
     for (const protocol of ['memdrive-beam-replay-questions-v1', 'memdrive-beam-replay-questions-v2', 'memdrive-beam-replay-questions-v3',
-        'memdrive-beam-replay-questions-v4', 'memdrive-beam-replay-questions-v5', 'memdrive-beam-replay-questions-v6', 'memdrive-beam-replay-questions-v7']) {
+        'memdrive-beam-replay-questions-v4', 'memdrive-beam-replay-questions-v5', 'memdrive-beam-replay-questions-v6', 'memdrive-beam-replay-questions-v7',
+        'memdrive-beam-replay-questions-v8']) {
         await writeFile(path.join(files.root, 'first', 'manifest.json'), JSON.stringify({ ...stage, protocol }));
         const earlier = await runRejudge({ answers: path.join(files.root, 'first'), manifest: files.manifest, output: path.join(files.root, protocol), judge: scored(1),
             amendmentsDirectory: files.amendments });
@@ -608,7 +615,7 @@ test('stored answers from before amendments are judged again under them, with ag
         calls.set(marker, repeat + 1);
         return scored(marker === 'AMENDED-RUBRIC 0.2' && repeat === 1 ? 0.5 : 1);
     }) });
-    assert.equal(again.manifest.protocol, 'memdrive-beam-replay-rejudge-v4');
+    assert.equal(again.manifest.protocol, 'memdrive-beam-replay-rejudge-v5');
     assert.deepEqual(seen.filter(marker => marker.startsWith('AMENDED')), ['AMENDED-RUBRIC 0.2', 'AMENDED-RUBRIC 0.2', 'AMENDED-RUBRIC 1.1', 'AMENDED-RUBRIC 1.1']);
     assert.deepEqual(again.results.map(result => [result.id, result.excluded, result.scores, result.amendedScores]), [
         [ids[0], undefined, [0.5, 0.5], [2.5 / 3, 2 / 3]], [ids[1], undefined, [0.5, 0.5], [1, 1]], [ids[6], undefined, [1, 1], undefined],
@@ -684,7 +691,7 @@ test('runs without a retained store, ledgers from elsewhere and existing outputs
     const runManifest = await json(path.join(files.run, 'manifest.json'));
     for (const earlier of ['memdrive-beam-session-replay-v1', 'memdrive-beam-session-replay-v2']) {
         await writeFile(path.join(files.run, 'manifest.json'), JSON.stringify({ ...runManifest, protocol: earlier }));
-        await rejected('old-run', {}, new RegExp(`used ${earlier}; the question stage reads only memdrive-beam-session-replay-v3, memdrive-beam-session-replay-v4, memdrive-beam-session-replay-v5 and memdrive-beam-session-replay-v6 runs`));
+        await rejected('old-run', {}, new RegExp(`used ${earlier}; the question stage reads only memdrive-beam-session-replay-v3, memdrive-beam-session-replay-v4, memdrive-beam-session-replay-v5, memdrive-beam-session-replay-v6 and memdrive-beam-session-replay-v7 runs`));
     }
     await writeFile(path.join(files.run, 'manifest.json'), JSON.stringify({ ...runManifest, protocol: 'memdrive-tool-use-v4' }));
     await rejected('other-run', {}, /Use a BEAM session replay run/);
@@ -699,9 +706,9 @@ test('runs without a retained store, ledgers from elsewhere and existing outputs
     const earlier = await files.stage('v3-run');
     assert.deepEqual([runManifest.protocol, earlier.manifest.run.manifestSha256 === hash(JSON.stringify({ ...runManifest, protocol: 'memdrive-beam-session-replay-v3' })),
         earlier.manifest.run.protocol, earlier.summary.questions.complete, earlier.summary.store.unchanged],
-    ['memdrive-beam-session-replay-v6', true, 'memdrive-beam-session-replay-v3', true, true]);
+    ['memdrive-beam-session-replay-v7', true, 'memdrive-beam-session-replay-v3', true, true]);
     // The stage manifest records the replay protocol of the run it read.
     await writeFile(path.join(files.run, 'manifest.json'), JSON.stringify(runManifest));
     await writeFile(path.join(files.run, 'summary.json'), JSON.stringify(runSummary));
-    assert.equal((await files.stage('v6-run')).manifest.run.protocol, 'memdrive-beam-session-replay-v6');
+    assert.equal((await files.stage('v7-run')).manifest.run.protocol, 'memdrive-beam-session-replay-v7');
 });

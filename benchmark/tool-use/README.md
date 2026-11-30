@@ -70,17 +70,21 @@ arguments or checked-in files.
 
 Model requests use the transport and
 [retry policy](../beam/README.md#session-replay-how-a-model-uses-the-file-tools)
-of the BEAM session replay: a request the service rejected with HTTP 429 or 5xx, which returns no response
-and no usage, is sent again up to four times after 5, 15, 45 and 135 seconds,
-and then fails with the last status. Network errors, request timeouts and 2xx
-responses, including `incomplete` ones, are never sent again, and the 15-minute
-model phase also ends a wait. Each request receipt records `retries`, the HTTP
-status of each rejected attempt that was sent again; `summary.json` totals them
-per guide condition as `modelRequestRetries`, the manifest records the policy as
-`retry`, and the Actions summary prints the run's total. Usage is counted once
-per request. The retries change no model-visible text, catalog or scoring, so
-the protocol is unchanged; runs before them sent every request once and
-recorded no `retries`.
+of the BEAM session replay: a request that got no response and no usage, because
+the service rejected it with HTTP 429 or 5xx or its connection failed, is sent
+again up to four times after 5, 15, 45 and 135 seconds, and then fails as
+before. Request timeouts, the 15-minute model phase, which also ends a wait,
+and 2xx responses, including `incomplete` ones, are never sent again. Each
+request receipt records `retries`, the HTTP status or connection error code
+(such as `ECONNRESET`) of each attempt that got no response and was followed
+by a wait for a retry, and a failed receipt's `error` names the last connection
+error code or `REQUEST_TIMEOUT` as `cause` when the connection failed or the
+request timed out; `summary.json` totals the retries per guide condition as
+`modelRequestRetries`, the manifest records the policy as `retry`, and the
+Actions summary prints the run's total. Usage is counted once per request. The
+retries change no model-visible text, catalog or scoring, so the protocol is
+unchanged; runs before them sent every request once and recorded no
+`retries`, and runs before connection retries recorded only HTTP statuses.
 
 Each conversation, with all turns of a multi-turn one together, is bounded by 16
 model rounds, 40 tool calls, a conservative 32,000-token request reservation,
@@ -128,7 +132,7 @@ Open the run summary for per-guide counts and download the `tool-evaluation-*`
 artifact for the JSON report, retained for seven days. The report includes
 configuration and source hashes, check results, ordered tool names and outcomes,
 [retrieval tool-selection counts](#retrieval-tool-selection), offered tool names,
-model-response validation, HTTP error statuses, retried statuses and token usage. The summary adds
+model-response validation, HTTP error statuses, connection failure causes, retried statuses and codes, and token usage. The summary adds
 a retrieval table for the read-only scenarios in the run. It records the length of any final answer. Detailed investigation of
 wording, arguments and SDK results requires a separate local run. The raw trace
 on the hosted runner stays in temporary storage for the lifetime of the job.
@@ -374,7 +378,8 @@ source commit, runtime, model, budgets, guide index/topics/version, instruction 
 scenario tasks and planned case denominator. Each case has:
 
 - pending/completed/failed-or-uncertain request receipts with their retried
-  HTTP statuses, without headers, error bodies or keys;
+  HTTP statuses and connection error codes, without headers, error bodies,
+  error messages or keys;
 - the model inputs/outputs, including opaque reasoning items and message phases;
 - offered tool definitions, tool call arguments/results and
   delivery limits;

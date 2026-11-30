@@ -230,10 +230,26 @@ test('a case records each request\'s retries in its receipt, the summary and the
         assert.deepEqual(JSON.parse(await readFile(path.join(output, run.manifest.plan[0].id, 'request-0.json'), 'utf8')).retries, [520]);
         const { modelRequestRetries, inputTokens, outputTokens } = run.summary.groups.none;
         assert.deepEqual([modelRequestRetries, inputTokens, outputTokens], [1, 10, 5]);
-        assert.deepEqual(run.manifest.retry, { httpStatuses: '429, 500-599', delaysMs: [5000, 15000, 45000, 135000] });
+        assert.deepEqual(run.manifest.retry, { httpStatuses: '429, 500-599',
+        fetchFailures: 'any fetch failure with a cause before a response; not an abort or the request timeout', delaysMs: [5000, 15000, 45000, 135000] });
         const report = await readEvaluationReport(output);
         assert.deepEqual([report.cases[0].requests[0].retries, report.summary.groups.none.modelRequestRetries], [[520], 1]);
-        assert.match(formatEvaluationSummary(report), /rejected with HTTP 429 or 5xx: 1\./);
+        assert.match(formatEvaluationSummary(report), /HTTP 429 or 5xx, or a failed connection\): 1\./);
+
+        // A connection that keeps failing: the codes reach the receipt, the summary and the report, and the last is the cause.
+        const dropped = path.join(directory, 'dropped');
+        let failures = 0;
+        const unreachable = openAI({ key: 'synthetic-key', wait: async () => {}, fetcher: async () => {
+            failures++;
+            throw new TypeError('fetch failed', { cause: Object.assign(new Error('connect 192.0.2.7:443'), { code: failures === 1 ? 'ECONNRESET' : 'UND_ERR_SOCKET' }) });
+        } });
+        const lost = await runEvaluation({ output: dropped, mode: 'model', guide: 'none', scenario: 'recall', askFactory: () => unreachable });
+        assert.deepEqual([failures, lost.results[0].error.code, lost.results[0].receipts[0].retries, lost.results[0].receipts[0].error, lost.summary.groups.none.modelRequestRetries],
+            [5, 'MODEL_REQUEST_FAILED', ['ECONNRESET', 'UND_ERR_SOCKET', 'UND_ERR_SOCKET', 'UND_ERR_SOCKET'], { code: 'REQUEST_FAILED', cause: 'UND_ERR_SOCKET' }, 4]);
+        const lostReport = await readEvaluationReport(dropped);
+        assert.deepEqual([lostReport.cases[0].requests[0].retries, lostReport.cases[0].requests[0].errorCode, lostReport.cases[0].requests[0].cause],
+            [['ECONNRESET', 'UND_ERR_SOCKET', 'UND_ERR_SOCKET', 'UND_ERR_SOCKET'], 'REQUEST_FAILED', 'UND_ERR_SOCKET']);
+        assert.doesNotMatch(JSON.stringify(lostReport), /192\.0\.2\.7/);
     } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
