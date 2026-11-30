@@ -70,7 +70,7 @@ export function textChunker(configuration: ChunkingOptions, backend?: DoclingChu
         const chunks = (strategy === 'none' ? [{ text: content, start: 0, end: content.length }] : chunkSpans(content))
             .filter(chunk => chunk.text.trim()).map(chunk => ({ ...chunk, contextualized: chunk.text }));
         // Boundary version 2 prefers line ends to sentence ends. Originals keep the
-        // version of their stored chunks until their content or metadata is written again.
+        // version of their stored chunks until the file is chunked again.
         return { chunks, resolved: strategy === 'none' ? { strategy: 'none', version: '1' } : { strategy: 'boundary', version: '2' } };
     };
 }

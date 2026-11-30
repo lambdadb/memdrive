@@ -32,15 +32,18 @@ test('a paragraph break is still preferred over a later line end', () => {
     assert.deepEqual(spansOf(paragraph + rest), [paragraph, rest]);
 });
 
-test('journal lines up to half the cap are never split and spans hold 400 to 800 code points', () => {
-    // Entries of 13 to 400 code points with sentence ends inside them; total well above the cap.
+// Entries of 13 to 400 code points with sentence ends inside them; total well above the cap.
+const journalLines = () => {
     const lengths = [57, 343, 120, 400, 13, 250, 399, 180, 343, 77, 301, 222];
-    const lines = Array.from({ length: 60 }, (_, index) => {
+    return Array.from({ length: 60 }, (_, index) => {
         const length = lengths[index % lengths.length];
         return ('One. Two words. ' + 'e'.repeat(length)).slice(0, length - 1) + '\n';
     });
-    const text = lines.join('');
-    const spans = spansOf(text);
+};
+
+/** Every span ends at a line end and every span but the last has at least half the cap. */
+function assertWholeLines(lines) {
+    const spans = spansOf(lines.join(''));
     assert(spans.length > 1);
     const ends = new Set(lines.map((_, index) => lines.slice(0, index + 1).join('').length));
     let offset = 0;
@@ -49,6 +52,38 @@ test('journal lines up to half the cap are never split and spans hold 400 to 800
         assert(ends.has(offset), `span ${index} ends at a line end`);
         if (index < spans.length - 1) assert(span.length >= 400, `span ${index} has at least half the cap`);
     }
+}
+
+test('journal lines up to half the cap are never split and spans hold 400 to 800 code points', () => {
+    assertWholeLines(journalLines());
+});
+
+test('a line of up to 401 code points with its line break is never split; one of 402 can be', () => {
+    // Boundaries are allowed from 400 to 800 code points into a span, so only a line that
+    // starts before 400 and ends after 800, 402 code points or more, can contain no boundary.
+    for (const end of ['\n', '\r\n']) {
+        const splits = length => Array.from({ length: 799 }, (_, index) => index + 2).filter(prefix => {
+            const first = 'a'.repeat(prefix - end.length) + end, line = 'Word. '.repeat(80).slice(0, length - end.length) + end;
+            return chunkSpans(first + line + 'z'.repeat(900)).some(span => span.end > first.length && span.end < first.length + line.length);
+        });
+        assert.deepEqual(splits(400), [], JSON.stringify(end));
+        assert.deepEqual(splits(401), [], JSON.stringify(end));
+        assert.deepEqual(splits(402), [399], JSON.stringify(end));
+    }
+});
+
+test('without Intl.Segmenter, line ends are still preferred to sentence ends', () => {
+    const descriptor = Object.getOwnPropertyDescriptor(Intl, 'Segmenter');
+    Object.defineProperty(Intl, 'Segmenter', { ...descriptor, value: undefined });
+    try {
+        assert.equal(typeof Intl.Segmenter, 'undefined');
+        const first = 'x'.repeat(499) + '\n', second = 'Word. '.repeat(100);
+        assert.deepEqual(spansOf(first + second), [first, second]);
+        assertWholeLines(journalLines());
+    } finally {
+        Object.defineProperty(Intl, 'Segmenter', descriptor);
+    }
+    assert.equal(typeof Intl.Segmenter, 'function');
 });
 
 test('a line longer than the cap splits at sentence ends, whitespace or the cap as before', () => {
@@ -64,12 +99,15 @@ test('a line longer than the cap splits at sentence ends, whitespace or the cap 
     assert.deepEqual(spansOf(short + long), [(short + long).slice(0, 13 + 6 * 131), (short + long).slice(13 + 6 * 131)]);
 });
 
-test('CRLF lines end after \\n and a span never ends inside \\r\\n', () => {
+test('CRLF lines end after \\n and a line-end boundary never falls inside \\r\\n; the cap fallback can', () => {
     const line = 'x'.repeat(298) + '\r\n';
     assert.deepEqual(spansOf(line.repeat(4)), [line.repeat(2), line.repeat(2)]);
     // The \r of the second line end is the 800th code point; its \n is the 801st.
     const first = 'a'.repeat(450) + '\r\n', second = 'b'.repeat(347) + '\r\n', third = 'c'.repeat(100);
     assert.deepEqual(spansOf(first + second + third), [first, second + third]);
+    // Without any boundary in the window, the cap cuts after the 800th code point, here a \r.
+    const long = 'x'.repeat(799) + '\r\n' + 'y'.repeat(100);
+    assert.deepEqual(spansOf(long), [long.slice(0, 800), long.slice(800)]);
 });
 
 test('the cap counts code points and offsets are UTF-16 with non-BMP characters', () => {
@@ -101,4 +139,24 @@ test('boundary originals record version 2; version 1 originals stay readable and
     const none = await create({ client: fixture.client, name: 'whole', chunking: { strategy: 'none' } });
     const whole = await none.write({ op: 'create', path: '/a.md', content: 'Text.' });
     assert.deepEqual(fixture.collections.get('whole').branches.get('main').docs.get(`file:${whole.fileId}`).chunking, { strategy: 'none', version: '1' });
+});
+
+test('an update resending the stored content keeps version 1; a move that finds the chunks missing chunks again under version 2', async () => {
+    const fixture = fileClient();
+    const drive = await create({ client: fixture.client, name: 'rechunk', chunking: { strategy: 'boundary' } });
+    const docs = () => fixture.collections.get('rechunk').branches.get('main').docs;
+    const file = await drive.write({ op: 'create', path: '/journal/a.md', content: 'First entry.' });
+    const original = () => docs().get(`file:${file.fileId}`);
+    const chunkIds = () => [...docs().values()].filter(doc => doc.kind === 'chunk' && doc.fileId === file.fileId).map(doc => doc.id);
+    original().chunking = { strategy: 'boundary', version: '1' };
+    const stored = chunkIds();
+    await drive.write({ op: 'update', fileId: file.fileId, content: 'First entry.' });
+    assert.deepEqual(original().chunking, { strategy: 'boundary', version: '1' });
+    assert.deepEqual(chunkIds(), stored);
+    // Chunks lost, for example to racing writers in separate processes, are written again by a move.
+    for (const id of stored) docs().delete(id);
+    await drive.write({ op: 'update', fileId: file.fileId, newPath: '/journal/b.md' });
+    assert.deepEqual(original().chunking, { strategy: 'boundary', version: '2' });
+    assert.equal(chunkIds().length, 1);
+    assert.deepEqual((await drive.search({ query: 'entry', mode: 'keyword' })).hits.map(hit => hit.path), ['/journal/b.md']);
 });

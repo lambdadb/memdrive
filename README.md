@@ -188,15 +188,25 @@ points. When the text continues past the cap, a span ends at the last paragraph
 break (a blank line) in the second half of its 800-code-point window, otherwise
 at the last line end there (`\n`, `\r\n` or a lone `\r`), otherwise at the
 last sentence end there, otherwise after the last whitespace there, and
-otherwise at the cap. Every span but
-the last therefore has at least 400 code points, and a file of lines of at most
-400 code points, such as a journal with one entry per line, yields chunks of
-whole lines; a longer line can still be split. Originals record boundary chunks
-as `{ strategy: 'boundary', version: '2' }`. Version `1` chunks, made before
-line ends were preferred, stay readable and searchable; a file is chunked again
-only when its content or metadata is next written, and a move keeps its chunks
-and their version. Docling's front matter and heading-only fallbacks use the
-same splitter under the adapter's identity.
+otherwise at the cap, which can fall inside a word or between `\r` and `\n`.
+Every span but the last therefore has at least 400 code points, and a line of
+at most 401 code points including its line break (`\r\n` counts two), such as
+a journal entry, is never split; a longer line can be. A heading or list
+introduction followed directly by text, without a blank line, can end a chunk
+while its body starts the next one, as a heading followed by a blank line
+already could.
+
+Originals record these chunks as `{ strategy: 'boundary', version: '2' }`.
+Version `1` did not prefer line ends. Where `Intl.Segmenter` is available it
+already ended sentences at line breaks, so it differed only when a later
+sentence end in the window lay inside a line and it cut there; without
+`Intl.Segmenter` a line break counted only as whitespace, after sentence ends.
+Version `1` chunks stay readable and searchable. A file is chunked again,
+under version `2`, when a write changes its content or metadata or when an
+update finds its chunks missing, including a move; a move with its chunks
+present, or an update that resends the stored content and metadata, keeps the
+chunks and their version. Docling's front matter and heading-only fallbacks use
+the same splitter under the adapter's identity.
 
 For structured text in Node.js, install the optional pinned adapter dependency
 and provide a local Hugging Face `tokenizer.json` suitable for your embedding
