@@ -1,5 +1,5 @@
 import { keysOnly } from './config.js';
-import { chunkSpans } from './chunking.js';
+import { chunkSpans, headingContext, markdownFrontMatter } from './chunking.js';
 import { checkAbort, MemDriveError, requireInput } from './errors.js';
 import type { ChunkingOptions, DoclingChunker, RequestOptions } from './types.js';
 
@@ -58,7 +58,7 @@ export function textChunker(configuration: ChunkingOptions, backend?: DoclingChu
             });
             // The parser omits YAML front matter. Keep it searchable as exact
             // source text; semantic front-matter policy remains with the host.
-            const front = format === 'md' ? /^(?:\uFEFF)?---\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)(?:\r?\n|$)/.exec(content)?.[0] : undefined;
+            const front = format === 'md' ? markdownFrontMatter.exec(content)?.[0] : undefined;
             if (front && results.length) chunks.unshift(...chunkSpans(front).filter(chunk => chunk.text.trim())
                 .map(chunk => ({ ...chunk, contextualized: chunk.text })));
             // Heading-only documents can produce no body chunks. Preserve an
@@ -67,10 +67,13 @@ export function textChunker(configuration: ChunkingOptions, backend?: DoclingChu
                 .map(chunk => ({ ...chunk, contextualized: chunk.text })));
             return { chunks, resolved: { strategy: 'docling', version: backend!.id } };
         }
-        const chunks = (strategy === 'none' ? [{ text: content, start: 0, end: content.length }] : chunkSpans(content))
-            .filter(chunk => chunk.text.trim()).map(chunk => ({ ...chunk, contextualized: chunk.text }));
-        // Boundary version 2 prefers line ends to sentence ends. Originals keep the
-        // version of their stored chunks until the file is chunked again.
-        return { chunks, resolved: strategy === 'none' ? { strategy: 'none', version: '1' } : { strategy: 'boundary', version: '2' } };
+        const spans = (strategy === 'none' ? [{ text: content, start: 0, end: content.length }] : chunkSpans(content))
+            .filter(chunk => chunk.text.trim());
+        // Boundary version 2 prefers line ends to sentence ends; version 3 keeps its spans
+        // and embeds Markdown chunks with their heading path. Originals keep the version
+        // of their stored chunks until the file is chunked again.
+        const embedded = strategy !== 'none' && format === 'md' ? headingContext(content, spans) : spans.map(chunk => chunk.text);
+        const chunks = spans.map((chunk, index) => ({ ...chunk, contextualized: embedded[index]! }));
+        return { chunks, resolved: strategy === 'none' ? { strategy: 'none', version: '1' } : { strategy: 'boundary', version: '3' } };
     };
 }

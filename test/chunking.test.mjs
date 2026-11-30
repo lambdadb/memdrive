@@ -119,13 +119,13 @@ test('the cap counts code points and offsets are UTF-16 with non-BMP characters'
     assert.deepEqual(spansOf('😀'.repeat(900)), ['😀'.repeat(800), '😀'.repeat(100)]);
 });
 
-test('boundary originals record version 2; version 1 originals stay readable and keep their version until rewritten', async () => {
+test('boundary originals record version 3; version 1 originals stay readable and keep their version until rewritten', async () => {
     const fixture = fileClient();
     const drive = await create({ client: fixture.client, name: 'versions', chunking: { strategy: 'boundary' } });
     const docs = () => fixture.collections.get('versions').branches.get('main').docs;
     const file = await drive.write({ op: 'create', path: '/journal/a.md', content: 'First entry.' });
     const original = () => docs().get(`file:${file.fileId}`);
-    assert.deepEqual(original().chunking, { strategy: 'boundary', version: '2' });
+    assert.deepEqual(original().chunking, { strategy: 'boundary', version: '3' });
     // An original written before this version, with its chunks.
     original().chunking = { strategy: 'boundary', version: '1' };
     assert.equal((await drive.read({ fileId: file.fileId })).content, 'First entry.');
@@ -134,14 +134,14 @@ test('boundary originals record version 2; version 1 originals stay readable and
     await drive.write({ op: 'update', fileId: file.fileId, newPath: '/journal/b.md' });
     assert.deepEqual(original().chunking, { strategy: 'boundary', version: '1' });
     await drive.write({ op: 'append', fileId: file.fileId, content: 'Second entry.' });
-    assert.deepEqual(original().chunking, { strategy: 'boundary', version: '2' });
+    assert.deepEqual(original().chunking, { strategy: 'boundary', version: '3' });
     assert.deepEqual((await drive.search({ query: 'entry', mode: 'keyword' })).hits.map(hit => hit.content), ['First entry.\nSecond entry.']);
     const none = await create({ client: fixture.client, name: 'whole', chunking: { strategy: 'none' } });
     const whole = await none.write({ op: 'create', path: '/a.md', content: 'Text.' });
     assert.deepEqual(fixture.collections.get('whole').branches.get('main').docs.get(`file:${whole.fileId}`).chunking, { strategy: 'none', version: '1' });
 });
 
-test('an update resending the stored content keeps version 1; a move that finds the chunks missing chunks again under version 2', async () => {
+test('an update resending the stored content keeps version 1; a move that finds the chunks missing chunks again under version 3', async () => {
     const fixture = fileClient();
     const drive = await create({ client: fixture.client, name: 'rechunk', chunking: { strategy: 'boundary' } });
     const docs = () => fixture.collections.get('rechunk').branches.get('main').docs;
@@ -156,7 +156,73 @@ test('an update resending the stored content keeps version 1; a move that finds 
     // Chunks lost, for example to racing writers in separate processes, are written again by a move.
     for (const id of stored) docs().delete(id);
     await drive.write({ op: 'update', fileId: file.fileId, newPath: '/journal/b.md' });
-    assert.deepEqual(original().chunking, { strategy: 'boundary', version: '2' });
+    assert.deepEqual(original().chunking, { strategy: 'boundary', version: '3' });
     assert.equal(chunkIds().length, 1);
     assert.deepEqual((await drive.search({ query: 'entry', mode: 'keyword' })).hits.map(hit => hit.path), ['/journal/b.md']);
+});
+
+/** The stored chunks of one file in source order: text, offsets and embedding text. */
+async function storedChunks(path, content, strategy = 'boundary') {
+    const fixture = fileClient();
+    const drive = await create({ client: fixture.client, name: 'headings', chunking: { strategy } });
+    const file = await drive.write({ op: 'create', path, content });
+    const docs = [...fixture.collections.get('headings').branches.get('main').docs.values()];
+    assert.deepEqual(docs.find(doc => doc.kind === 'file').chunking, { strategy: 'boundary', version: '3' });
+    return docs.filter(doc => doc.kind === 'chunk' && doc.fileId === file.fileId).sort((a, b) => a.start - b.start)
+        .map(({ content: text, start, end, embeddingText }) => ({ text, start, end, embeddingText }));
+}
+
+// Paragraphs without spaces leave the splitter only the paragraph breaks below, so the
+// spans are the parts listed here: each later part's text starts where the previous ends.
+const parts = [
+    '# Guide\n\n## Setup\n\n' + 'a'.repeat(500) + '\n\n',
+    '### Linux\n' + 'b'.repeat(600) + '\n\n',
+    'c'.repeat(600) + '\n\n',
+    '## Usage #\n' + 'd'.repeat(600) + '\n\n',
+    'e'.repeat(600) + '\n\n',
+    '```sh\n# not a heading\n' + 'f'.repeat(560) + '\n```\n\n',
+    'g'.repeat(600) + '\n',
+];
+const guide = parts.join('');
+const offsets = parts.map((_, index) => parts.slice(0, index).join('').length);
+
+test('Markdown chunks embed the headings in force at their start; text and offsets stay the version 2 spans', async () => {
+    const chunks = await storedChunks('/notes/guide.md', guide);
+    assert.deepEqual(chunks.map(({ text, start, end }) => ({ text, start, end })),
+        parts.map((text, index) => ({ text, start: offsets[index], end: offsets[index] + text.length })));
+    assert.deepEqual(chunks.map(({ text, start, end }) => ({ text, start, end })), chunkSpans(guide));
+    assert.deepEqual(chunks.map(chunk => chunk.embeddingText), [
+        parts[0], // Begins with its own top-level heading.
+        `Guide\nSetup\n\n${parts[1]}`, // Begins with its own heading: its parents only.
+        `Guide\nSetup\nLinux\n\n${parts[2]}`, // Mid-section in a nested heading.
+        `Guide\n\n${parts[3]}`, // A shallower heading closes Setup and Linux.
+        `Guide\nUsage\n\n${parts[4]}`, // The closing `#` is not part of the title.
+        `Guide\nUsage\n\n${parts[5]}`,
+        `Guide\nUsage\n\n${parts[6]}`, // `# not a heading` was inside a code fence.
+    ]);
+});
+
+test('files without headings, other formats, front matter comments and the none strategy embed their text unchanged', async () => {
+    for (const chunk of await storedChunks('/notes/guide.txt', guide)) assert.equal(chunk.embeddingText, chunk.text);
+    const plain = 'a'.repeat(500) + '\n\n' + 'b'.repeat(600) + '\n';
+    for (const chunk of await storedChunks('/notes/plain.md', plain)) assert.equal(chunk.embeddingText, chunk.text);
+    const front = '---\ntitle: Guide\n# a YAML comment\n---\n' + plain;
+    const chunks = await storedChunks('/notes/front.md', front);
+    assert.equal(chunks.length, 2);
+    for (const chunk of chunks) assert.equal(chunk.embeddingText, chunk.text);
+    const fixture = fileClient();
+    const whole = await create({ client: fixture.client, name: 'whole', chunking: { strategy: 'none' } });
+    const file = await whole.write({ op: 'create', path: '/notes/guide.md', content: guide });
+    const docs = [...fixture.collections.get('whole').branches.get('main').docs.values()].filter(doc => doc.fileId === file.fileId);
+    assert.equal(docs.find(doc => doc.kind === 'chunk').embeddingText, guide);
+    assert.deepEqual(docs.find(doc => doc.kind === 'file').chunking, { strategy: 'none', version: '1' });
+});
+
+test('each heading title in the embedding text is cut to its first 100 code points', async () => {
+    const long = '😀' + 'h'.repeat(149);
+    const content = `#   ${long}   \n\n## Short\n\n` + 'a'.repeat(500) + '\n\n' + 'b'.repeat(600) + '\n';
+    const chunks = await storedChunks('/notes/long.md', content, 'auto');
+    assert.equal(chunks.length, 2);
+    assert.equal(chunks[0].embeddingText, chunks[0].text);
+    assert.equal(chunks[1].embeddingText, `😀${'h'.repeat(99)}\nShort\n\n${chunks[1].text}`);
 });
