@@ -925,7 +925,8 @@ The default layout has consequences for hosts:
 
 In text mode, `read` says that results have a size limit that no option
 raises: a file or range over it returns its first part with `next`, and a
-`paths` batch returns the files that fit and lists the rest in `unread`. It
+`paths` batch, which takes no range options, returns the files that fit and
+lists the rest in `unread`. It
 suggests searching a long file with its path as `prefix`. In external mode it
 says only that a batch lists in `unread` the files that did not fit. A cut
 result's `notice` carries the rest: what was cut, how to continue and that a
