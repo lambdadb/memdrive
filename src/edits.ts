@@ -20,16 +20,19 @@ export function editRequest(request: unknown, schema: MetadataSchema, dimensions
         return request.fileId === undefined ? { op: 'append', path: request.path as string, content: request.content }
             : { op: 'append', fileId: request.fileId, content: request.content };
     }
-    const fields = dimensions === undefined ? ['op', 'fileId', 'newPath', 'metadata', 'content', 'edits']
-        : ['op', 'fileId', 'newPath', 'metadata', 'content'];
+    const fields = dimensions === undefined ? ['op', 'fileId', 'version', 'newPath', 'metadata', 'content', 'edits']
+        : ['op', 'fileId', 'version', 'newPath', 'metadata', 'content'];
     requireInput(keysOnly(request, fields) && validFileId(request.fileId),
         'Update and delete require a fileId returned by MemDrive.');
+    // A version is a stored revision: a random UUID like a fileId.
+    requireInput(request.version === undefined || validFileId(request.version), 'Provide a version returned by a read or write.');
+    const version = request.version === undefined ? {} : { version: request.version };
     if (request.op === 'delete') {
-        requireInput(Object.keys(request).length === 2, 'Delete accepts only a fileId.');
-        return { op: 'delete', fileId: request.fileId };
+        requireInput(keysOnly(request, ['op', 'fileId', 'version']), 'Delete accepts only a fileId and a version.');
+        return { op: 'delete', fileId: request.fileId, ...version };
     }
     requireInput(request.op === 'update' && (request.newPath === undefined || validPath(request.newPath)), 'Update requires a valid file path.');
-    const base = { op: 'update' as const, fileId: request.fileId,
+    const base = { op: 'update' as const, fileId: request.fileId, ...version,
         ...(request.newPath === undefined ? {} : { newPath: request.newPath }) };
     if (dimensions !== undefined) {
         requireInput([request.newPath, request.content, request.metadata].some(value => value !== undefined),
@@ -83,6 +86,10 @@ export async function planEdit(edit: EditRequest | AppendById, doc: Record<strin
     schema: MetadataSchema, dimensions?: number, chunker?: TextChunker, options?: { signal?: AbortSignal | undefined }) {
     const { fileId } = edit;
     const current = doc?.kind === 'file' ? decodeStoredFile(doc, schema, dimensions) : undefined;
+    // An absent file has no version to compare: deleting it succeeds and updating it fails as without one.
+    if (current && edit.op !== 'append' && edit.version !== undefined && edit.version !== doc?.revision)
+        throw new MemDriveError('FILE_CHANGED', 'The file changed after the version you read. Read it again and apply your change to its current content.',
+            { details: { fileId, path: current.path } });
     // Deleting an absent file still removes any chunks left by an interrupted write or delete.
     if (edit.op === 'delete') return { op: 'delete' as const, fileId, path: current?.path, removeOriginal: !!current };
     if (!current) throw new MemDriveError('FILE_NOT_FOUND', 'No current file with this ID exists in this view.', { details: { fileId } });

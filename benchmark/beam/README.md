@@ -459,7 +459,14 @@ tool name, and `perTurn`, the model request time and tool-call time of each
 turn, in milliseconds. Wall time per turn is not recorded. Fixture timings
 show only local overhead.
 
-This is protocol `memdrive-beam-session-replay-v8`: the `read` tool keeps each
+This is protocol `memdrive-beam-session-replay-v9`: a `read` result that holds
+a whole file carries its `version`, and so does a `write` result of a create or
+full-content update; a full-content update requires that version and fails
+with `VERSION_REQUIRED` without it or `FILE_CHANGED` when the file changed
+since; and the text-mode `write` description, the `write` schema and the
+cut-page notice say so. Runs of `memdrive-beam-session-replay-v8` had no
+versions and are otherwise the same; their stores have the same layout. Since
+v8, the `read` tool keeps each
 result within the SDK's default limit of 40,000 bytes of JSON, so a long file
 comes back as a page with `next` and a notice, and a `paths` batch returns
 `{ files, unread? }` instead of an array. Runs of
@@ -527,7 +534,7 @@ node benchmark/beam/replay.mjs --questions --run artifacts/beam-replay/live-1 \
   --output artifacts/beam-replay/live-1-questions --env-file /path/to/evaluation.env
 ```
 
-The run must use replay protocol `memdrive-beam-session-replay-v8`, `-v7`, `-v6`, `-v5`, `-v4` or `-v3`
+The run must use replay protocol `memdrive-beam-session-replay-v9`, `-v8`, `-v7`, `-v6`, `-v5`, `-v4` or `-v3`
 (whose stores have the same layout; the stage offers its own current read
 tools whatever the run offered) and `--backend lambdadb`, have
 finished (`summary.json` reports `cleanup: "retained"`) and still hold its
@@ -637,7 +644,9 @@ unjudged (failed or with a failed judge request). Compare classes separately.
 Injected test transports report `measured: false`. With `--amendments on`
 (default) the stage also judges amended rubric items and reports
 `amendedScores` beside `scores`; see [amendments](#amendments). The stage
-protocol is `memdrive-beam-replay-questions-v10`: the `read` tool keeps each
+protocol is `memdrive-beam-replay-questions-v11`: a `read` result that holds a
+whole file carries its `version`. `-v10` was the same stage without versions.
+Since v10, the `read` tool keeps each
 result within 40,000 bytes of JSON, returning a long file as a page with `next`
 and listing the files of a `paths` batch that did not fit in `unread`, and its
 description says so and suggests searching a long file with its path as
@@ -678,11 +687,11 @@ judges the answers a question stage already
 stored, without asking anything and without a store. It needs only
 `LLM_API_KEY`. It reads only stored answers and original judgments, so it also
 accepts the output of the earlier question protocols
-(`memdrive-beam-replay-questions-v1` to `-v9`) and of the
+(`memdrive-beam-replay-questions-v1` to `-v10`) and of the
 [reference](#reference-the-same-questions-without-memory)
 (`memdrive-beam-replay-reference-v1`), whose files have the same format. Its manifest records the protocol of the stage output it read
 (`answers.protocol`; manifests written before that field have none), since
-rejudge outputs of v4 to v10 stages are otherwise alike. Its own protocol is
+rejudge outputs of v4 to v11 stages are otherwise alike. Its own protocol is
 `memdrive-beam-replay-rejudge-v5`: with `--amendments on` it applies the
 amendments file of the prepared manifest's split, as stage v8 and later do,
 and it retries judge requests as in the stage, each outcome recording its

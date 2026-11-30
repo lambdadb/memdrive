@@ -147,7 +147,7 @@ test('each question is a fresh read-only conversation with the run instructions 
         return context.session === 0 && context.round === 0 ? toolCall(request, 'search-1', 'search', { query: 'note' }) : message(request, `Answer ${context.session}`);
     } });
     const definitions = getFileToolDefinitions({ embeddingMode: 'managed', tools: readToolNames });
-    assert.deepEqual([[...readToolNames], manifest.protocol], [['guide', 'read', 'tree', 'list', 'search', 'findText'], 'memdrive-beam-replay-questions-v10']);
+    assert.deepEqual([[...readToolNames], manifest.protocol], [['guide', 'read', 'tree', 'list', 'search', 'findText'], 'memdrive-beam-replay-questions-v11']);
     assert.deepEqual([manifest.tools, manifest.toolDefinitions, manifest.model, manifest.judgeModel], [readToolNames, definitions, 'gpt-6.1-sol', defaultJudgeModel]);
     assert.deepEqual([manifest.guide, manifest.run.guide, summary.guide], ['on', 'on', 'on']);
     assert.equal(manifest.instructions.sha256, hash(fileToolInstructions));
@@ -420,7 +420,7 @@ test('stored answers are judged again without asking, and agreement is counted p
     assert.deepEqual(summary, JSON.parse(JSON.stringify(again.summary)));
     // The manifest names the protocol of the stage output it read.
     assert.deepEqual([again.manifest.answers.protocol, (await json(path.join(files.root, 'again', 'manifest.json'))).answers.protocol],
-        ['memdrive-beam-replay-questions-v10', 'memdrive-beam-replay-questions-v10']);
+        ['memdrive-beam-replay-questions-v11', 'memdrive-beam-replay-questions-v11']);
     // Seven rubric items: one failed in a repeat, one changed between repeats, five stable and equal to the original.
     assert.deepEqual(summary.agreement, { items: 7, scored: 6, stable: 5, unstable: 1, comparable: 5, sameAsOriginal: 5 });
     assert.deepEqual([summary.measured, summary.originalJudgeModel, summary.judgeModel, summary.repeats, summary.questions],
@@ -449,10 +449,10 @@ test('stored answers are judged again without asking, and agreement is counted p
     await reject({ output: path.join(files.root, 'again') }, { code: 'EEXIST' });
     // Stored answers of the earlier question protocols share this format and are judged the same way.
     const stage = await json(path.join(files.root, 'first', 'manifest.json'));
-    assert.equal(stage.protocol, 'memdrive-beam-replay-questions-v10');
+    assert.equal(stage.protocol, 'memdrive-beam-replay-questions-v11');
     for (const protocol of ['memdrive-beam-replay-questions-v1', 'memdrive-beam-replay-questions-v2', 'memdrive-beam-replay-questions-v3',
         'memdrive-beam-replay-questions-v4', 'memdrive-beam-replay-questions-v5', 'memdrive-beam-replay-questions-v6', 'memdrive-beam-replay-questions-v7',
-        'memdrive-beam-replay-questions-v8', 'memdrive-beam-replay-questions-v9']) {
+        'memdrive-beam-replay-questions-v8', 'memdrive-beam-replay-questions-v9', 'memdrive-beam-replay-questions-v10']) {
         await writeFile(path.join(files.root, 'first', 'manifest.json'), JSON.stringify({ ...stage, protocol }));
         const earlier = await runRejudge({ answers: path.join(files.root, 'first'), manifest: files.manifest, output: path.join(files.root, protocol), judge: scored(1),
             amendmentsDirectory: files.amendments });
@@ -691,7 +691,7 @@ test('runs without a retained store, ledgers from elsewhere and existing outputs
     const runManifest = await json(path.join(files.run, 'manifest.json'));
     for (const earlier of ['memdrive-beam-session-replay-v1', 'memdrive-beam-session-replay-v2']) {
         await writeFile(path.join(files.run, 'manifest.json'), JSON.stringify({ ...runManifest, protocol: earlier }));
-        await rejected('old-run', {}, new RegExp(`used ${earlier}; the question stage reads only memdrive-beam-session-replay-v3, memdrive-beam-session-replay-v4, memdrive-beam-session-replay-v5, memdrive-beam-session-replay-v6, memdrive-beam-session-replay-v7 and memdrive-beam-session-replay-v8 runs`));
+        await rejected('old-run', {}, new RegExp(`used ${earlier}; the question stage reads only memdrive-beam-session-replay-v3, memdrive-beam-session-replay-v4, memdrive-beam-session-replay-v5, memdrive-beam-session-replay-v6, memdrive-beam-session-replay-v7, memdrive-beam-session-replay-v8 and memdrive-beam-session-replay-v9 runs`));
     }
     await writeFile(path.join(files.run, 'manifest.json'), JSON.stringify({ ...runManifest, protocol: 'memdrive-tool-use-v4' }));
     await rejected('other-run', {}, /Use a BEAM session replay run/);
@@ -706,9 +706,9 @@ test('runs without a retained store, ledgers from elsewhere and existing outputs
     const earlier = await files.stage('v3-run');
     assert.deepEqual([runManifest.protocol, earlier.manifest.run.manifestSha256 === hash(JSON.stringify({ ...runManifest, protocol: 'memdrive-beam-session-replay-v3' })),
         earlier.manifest.run.protocol, earlier.summary.questions.complete, earlier.summary.store.unchanged],
-    ['memdrive-beam-session-replay-v8', true, 'memdrive-beam-session-replay-v3', true, true]);
+    ['memdrive-beam-session-replay-v9', true, 'memdrive-beam-session-replay-v3', true, true]);
     // The stage manifest records the replay protocol of the run it read.
     await writeFile(path.join(files.run, 'manifest.json'), JSON.stringify(runManifest));
     await writeFile(path.join(files.run, 'summary.json'), JSON.stringify(runSummary));
-    assert.equal((await files.stage('v8-run')).manifest.run.protocol, 'memdrive-beam-session-replay-v8');
+    assert.equal((await files.stage('v9-run')).manifest.run.protocol, 'memdrive-beam-session-replay-v9');
 });

@@ -38,6 +38,10 @@ export async function toolConsumer(drive: FileDrive, external: FileDrive<'extern
     const offset: number | undefined = page?.next?.offset;
     // @ts-expect-error Tool pages have no view selector.
     void page?.next?.at;
+    // @ts-expect-error A tool page never carries a version.
+    void page?.version;
+    const versions = batch.files.map(file => 'range' in file ? undefined : file.version);
+    void versions;
     void unread; void notice; void offset;
     const definitions: readonly FileToolDefinition[] = tools.definitions;
     const fixedDefinitions: readonly FileToolDefinition[] = getFileToolDefinitions({ embeddingMode: 'managed', tools: names });

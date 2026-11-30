@@ -26,7 +26,7 @@ test('file stores round-trip exact text and empty originals by path and stable I
     const empty = await drive.write({ at: research, ...request('/empty.txt') });
     assert.notEqual(empty.fileId, file.fileId);
     assert.notEqual(file.fileId, path);
-    assert.deepEqual(file, { fileId: file.fileId, createdAt: file.createdAt, modifiedAt: file.modifiedAt, path });
+    assert.deepEqual(file, { fileId: file.fileId, createdAt: file.createdAt, modifiedAt: file.modifiedAt, path, version: file.version });
 
     const otherClient = { ...client };
     const reopened = await open({ client: otherClient, name: 'workspace' });
@@ -44,7 +44,8 @@ test('file stores round-trip exact text and empty originals by path and stable I
     assert.deepEqual(writes.map(call => call.request.branch), ['fork-research', 'fork-research', 'fork-alternate']);
     const [chunk, original] = writes[0].request.docs;
     const { revision, chunking, ...storedOriginal } = original;
-    assert.equal(typeof revision, 'string');
+    // The version a write returns and a read by path or fileId carries is the original's stored revision.
+    assert.equal(revision, file.version);
     assert.deepEqual(chunking, { strategy: 'boundary', version: '3' });
     assert.deepEqual(storedOriginal, {
         id: `file:${file.fileId}`, kind: 'file', fileId: file.fileId, path, body: content, createdAt: file.createdAt, modifiedAt: file.modifiedAt,
@@ -225,17 +226,21 @@ test('batched writes and reads share requests, propagate metadata, and validate 
     assert.equal(calls.filter(call => call.kind === 'upsert').length, 1);
 });
 
-test('write results are the list entries of the written files, without content, in every request form and both modes', async () => {
+test('write results are the list entries of the written files with their stored version, without content, in every request form and both modes', async () => {
     const fixture = fileClient();
     const drive = await create({ client: fixture.client, name: 'workspace', metadataSchema: { topic: { type: 'string' } } });
     await drive.fork({ name: 'research' });
     const by = { user: 'user-1', agent: 'agent-1' };
-    /** Each written file equals its list entry on the written view; each of the `deleted` IDs is { fileId }. */
+    /**
+     * Each written file equals its list entry on the written view with the version a read of it returns; each of the
+     * `deleted` IDs is { fileId }.
+     */
     const listed = async (result, at, target = drive, deleted = []) => {
         const entries = new Map((await target.list({ at })).files.map(file => [file.fileId, file]));
         for (const file of [result].flat()) {
             assert.equal(Object.hasOwn(file, 'content'), false);
-            assert.deepEqual(file, deleted.includes(file.fileId) ? { fileId: file.fileId } : entries.get(file.fileId));
+            assert.deepEqual(file, deleted.includes(file.fileId) ? { fileId: file.fileId }
+                : { ...entries.get(file.fileId), version: (await target.read({ at, fileId: file.fileId })).version });
         }
         return result;
     };
@@ -308,7 +313,9 @@ test('ranked hybrid search verifies UTF-16 ranges and omits orphan chunks', asyn
         rerank: { fields: ['content', 'metadata.topic'], onFailure: 'returnOriginal' } });
     assert.equal(result.reranked, true);
     assert.equal(result.hits.length, 2);
-    assert.deepEqual(result.hits[0], { ...file, content: 'A short final fragment.', range: { start: 1600, end: text.length } });
+    // Search hits carry no version: only whole reads and writes do.
+    const { version: _version, ...entry } = file;
+    assert.deepEqual(result.hits[0], { ...entry, content: 'A short final fragment.', range: { start: 1600, end: text.length } });
     assert.deepEqual(result.hits[1].range, { start: 0, end: 1600 });
     const lookup = fixture.calls.find(call => call.kind === 'query' && call.request.query.bayesian).request;
     assert.deepEqual(lookup.query.bayesian[0], { knn: { field: 'embedding', queryText: 'Semantic context', k: 200,
@@ -368,7 +375,7 @@ test('text search defaults to semantic retrieval and keeps mode, reranking and f
     const at = fork('draft');
     await drive.fork({ name: 'draft' });
     const content = 'Preserve the draft before editing.';
-    const file = await drive.write({ at, ...request('/note', content), metadata: { topic: 'checkpoint' } });
+    const { version: _version, ...file } = await drive.write({ at, ...request('/note', content), metadata: { topic: 'checkpoint' } });
     const defaultResult = await drive.search({ at, query: 'preserve work' });
     assert.equal(defaultResult.reranked, false);
     assert.deepEqual(defaultResult.hits, [{ ...file, content, range: { start: 0, end: content.length } }]);
@@ -931,7 +938,8 @@ test('working edits preserve identity, resolve substitutions against the origina
     assert.deepEqual(await drive.read({ at: research, fileId: first.fileId }), { ...changed, content: edited });
     assert(originalChunkIds.every(id => !docs.has(id)));
     const ranked = await drive.search({ at: research, query: 'navy', rerank: false });
-    assert.deepEqual(ranked.hits, [{ ...changed, content: edited, range: { start: 0, end: edited.length } }]);
+    const { version: _version, ...entry } = changed;
+    assert.deepEqual(ranked.hits, [{ ...entry, content: edited, range: { start: 0, end: edited.length } }]);
 
     const empty = await drive.write({ at: research, op: 'update', fileId: first.fileId, content: '' });
     assert.deepEqual(await drive.read({ at: research, fileId: first.fileId }), { ...empty, content: '' });
@@ -1175,9 +1183,12 @@ test('edit preflight rejects an ambiguous identity and cancellation after dispat
     await assert.rejects(drive.write({ at: research, ...update }, { signal: controller.signal }), error =>
         error.code === 'WRITE_UNCONFIRMED' && error.details.stage === 'write-original');
     fixture.afterUpsert = undefined;
-    const recovered = await drive.read({ at: research, fileId: file.fileId });
-    assert.deepEqual(recovered, { ...await drive.write({ at: research, ...update }), content: 'after' });
-    assert.deepEqual(await drive.read({ at: research, fileId: file.fileId }), recovered);
+    const { version: before, ...recovered } = await drive.read({ at: research, fileId: file.fileId });
+    // A retry writes the same file again under a new version.
+    const { version: after, ...retried } = await drive.write({ at: research, ...update });
+    assert.notEqual(after, before);
+    assert.deepEqual(recovered, { ...retried, content: 'after' });
+    assert.deepEqual(await drive.read({ at: research, fileId: file.fileId }), { ...recovered, version: after });
 });
 
 test('moves patch persisted chunks across fallback and segmented runtimes in both directions', async () => {
@@ -1261,8 +1272,9 @@ test('checkpoints are read-only tag views and forks copy independent state from 
     assert.deepEqual(await reopened.read({ at: saved, path: file.path }), file);
     assert.deepEqual(await reopened.read({ at: saved, paths: [file.path, '/after.txt'] }), [file]);
     assert.deepEqual((await reopened.list({ at: saved })).files.map(entry => entry.fileId), [file.fileId]);
+    const { version: _version, ...hit } = file;
     assert.deepEqual((await reopened.search({ at: saved, query: 'before', rerank: false })).hits,
-        [{ ...file, range: { start: 0, end: file.content.length } }]);
+        [{ ...hit, range: { start: 0, end: file.content.length } }]);
     const tagReads = calls.filter(call => call.request?.ref?.kind === 'tag');
     assert(tagReads.some(call => call.kind === 'fetch' && call.request.consistentRead === false));
     assert(tagReads.some(call => call.kind === 'query' && call.request.consistentRead === false));

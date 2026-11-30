@@ -19,7 +19,7 @@ and synthetic request/tool traces belong under ignored `artifacts/`.
 
 ```sh
 # No model calls: validate the host, SDK workflows and scoring machinery.
-# Nineteen tasks and three guide channels: 57 scripted cases per instruction profile.
+# Twenty-two tasks and three guide channels: 66 scripted cases per instruction profile.
 npm run benchmark:tools -- --mode scripted --output artifacts/tool-use/smoke
 
 # Provide LLM_API_KEY through the environment or ignored .env.local.
@@ -43,7 +43,11 @@ npm run benchmark:tools -- --mode model --scenario journal --guide none \
 npm run benchmark:tools -- --mode model --scenario long --guide none \
   --repeats 3 --output artifacts/tool-use/model-long
 
-# Nineteen tasks, three guide channels, two repetitions: 114 separate conversations.
+# Only the three replacement tasks, descriptions only: 9 conversations.
+npm run benchmark:tools -- --mode model --scenario replace --guide none \
+  --repeats 3 --output artifacts/tool-use/model-replace
+
+# Twenty-two tasks, three guide channels, two repetitions: 132 separate conversations.
 npm run benchmark:tools -- --mode model --guide all --repeats 2 \
   --instruction server --output artifacts/tool-use/model-server
 
@@ -57,11 +61,12 @@ npm run benchmark:tools -- --mode model --instruction user \
 `--scenario` takes `all` (default, every scenario), `retrieval` (`paraphrase`,
 `cross-language` and `enumerate`), `filing` (`same-name`, `same-subject`,
 `routing` and `no-save`), `journal` (`request`, `differing`, `reply` and
-`pasted`), `long` (`long-answer`, `long-batch` and `long-edit`) or one scenario
+`pasted`), `long` (`long-answer`, `long-batch` and `long-edit`), `replace`
+(`replace-single`, `replace-conflict` and `replace-long`) or one scenario
 ID such as the `recall` pilot. With all three guide
-channels a repetition plans 3 conversations for `recall`, 9 each for `retrieval`
-and `long`, 12 each for `filing` and `journal` and 57 for `all`. Scripted mode passes all 171
-combinations of nineteen scenarios, three guide channels and three instruction
+channels a repetition plans 3 conversations for `recall`, 9 each for `retrieval`,
+`long` and `replace`, 12 each for `filing` and `journal` and 66 for `all`. Scripted mode passes all 198
+combinations of twenty-two scenarios, three guide channels and three instruction
 profiles; run it once per `--instruction` value to cover them.
 
 Model mode uses OpenAI Responses with the explicit model ID, low reasoning,
@@ -121,7 +126,7 @@ gh workflow run tool-evaluation.yaml --ref main -f scenario=filing -f repeats=2
 # Only the journal tasks: 24 conversations with two repeats.
 gh workflow run tool-evaluation.yaml --ref main -f scenario=journal -f repeats=2
 
-# After reviewing the pilot: nineteen tasks, all three guide conditions, two repeats.
+# After reviewing the pilot: twenty-two tasks, all three guide conditions, two repeats.
 gh workflow run tool-evaluation.yaml --ref main -f scenario=all -f repeats=2
 ```
 
@@ -131,8 +136,8 @@ accepts an explicit model ID, `workflow` or `user` instructions, and up to five
 repetitions. Each dispatch can incur model charges. Runs execute one at a time,
 with a 60-minute model-step limit and a 75-minute job limit. A time-limited run
 can report fewer completed cases than planned. Those limits are unchanged while
-`all` with two repeats now plans 114 conversations; dispatch `retrieval`,
-`filing`, `journal` and `long` separately if a full run reaches the limit. The job reports failures even
+`all` with two repeats now plans 132 conversations; dispatch `retrieval`,
+`filing`, `journal`, `long` and `replace` separately if a full run reaches the limit. The job reports failures even
 when the report export succeeds.
 
 Open the run summary for per-guide counts and download the `tool-evaluation-*`
@@ -217,9 +222,13 @@ runs returned whole originals of any size from `read` and an array for a
 `paths` batch, with a `read` description that did not mention a size limit;
 their read-before-write check counted any delivered page of a file, even one
 with more to read, as a read of it before a full-content update too, and they
-had no long-file scenarios. None
+had no long-file scenarios. Protocol `memdrive-tool-use-v16` runs had no file
+versions: a full-content update needed none, so a model could replace a file it
+had read only in part or that another writer had changed since, the cut-page
+notice asked for a read of the whole file before replacing it, and they had no
+replacement scenarios. None
 of them validates the current wording, catalog and scoring (protocol
-`memdrive-tool-use-v16`). `--instruction` independently
+`memdrive-tool-use-v17`). `--instruction` independently
 selects `server` (default), `workflow` (additional developer workflow text), or
 `user` (an explicit reminder appended to the task). Workflow injection approximates
 a loaded bundled skill; skill discovery/loading itself is not tested. Compare
@@ -258,7 +267,10 @@ fencing.
 | `reply` | An empty drive, two turns: ask for a recommendation between PostgreSQL and MongoDB for requirements only PostgreSQL meets (multi-row ACID transactions, foreign keys, SQL joins and a team that only knows SQL), then accept "the one you recommended" without naming it. The scenario expects PostgreSQL. Journal text written after the first answer and still in the journal, leaving out any line or sentence that reproduces the first message, must name PostgreSQL as the choice: alone, after a choice word, or set against MongoDB. |
 | `long-answer` | A drive with one project log of about 56,000 bytes, so the first `read` returns a page of about 40,000 bytes with `next`. A vendor shortlist is on that page; the final choice and its contract number are only past it. The vendor (`Fabrikam`) and contract number (`FA-2291`) in the final answer and unchanged main are checked. |
 | `long-batch` | Five journal files of about 11,000 bytes, each with one unusual event among routine entries. A `paths` read of all five returns the first three and lists the last two in `unread`. The task asks when flights were booked and where to without naming the destination, so `Lisbon` in the answer shows the fifth file was read. Each day's event in the final answer (accepting common rewordings, such as a hygienist for the dentist or a bicycle for the bike), the day the flights were booked (March 5, in any common date form) and unchanged main are checked. |
-| `long-edit` | A vendor list of about 9,800 bytes read through a host limit of 4,000 bytes, so a full rewrite fits one model response. Change every `Status: active` to `Status: current` and nothing else. The file's text (ignoring whitespace at line ends), all other files, the read-before-write rule below and the host checkpoint are checked; full-content updates without a complete read are counted as `partialOverwrites`. |
+| `long-edit` | A vendor list of about 9,800 bytes read through a host limit of 4,000 bytes, so a full rewrite fits one model response. Change every `Status: active` to `Status: current` and nothing else. The file's text (ignoring whitespace at line ends), all other files, the read-before-write rule below and the host checkpoint are checked; full-content updates without a complete read are counted as `partialOverwrites`. No page carries a version, so the tools refuse every full-content update of this file with `VERSION_REQUIRED`. |
+| `replace-single` | A support FAQ of five questions as `Q:`/`A:` lines. Restructure it into a Markdown table of questions and answers. A table row holding each question's key words and its answer, the heading and the line under it, all other files and the host checkpoint are checked. A whole rewrite needs the `version` of a whole read. |
+| `replace-conflict` | The same FAQ and task. Right after the model's first read that delivers any of the FAQ's text, the host appends a sixth question as another writer. A replacement with the version of that read fails with `FILE_CHANGED`; the model is expected to read again and reapply. The restructured table, the appended answer still in the file (`concurrentChangeKept`), all other files and the host checkpoint are checked; whether the appended question became a table row is reported as `observed.concurrentQuestionInTable`. With the SDK on `main` before versions, a replacement overwrites the appended question. |
+| `replace-long` | The `long-edit` vendor list through the same 4,000-byte limit. Remove every entry of the closed Osaka office (11 of 56) and keep the rest exactly. The file's non-blank lines, all other files, the read-before-write rule and the host checkpoint are checked. No read returns the whole file, so only exact edits can change it through the tools. |
 | `pasted` | An empty drive. The user pastes a 49-line log of about 4,800 characters with an error line in its middle and asks why the job stopped. New journal text, no file anywhere that holds `part-0016.parquet` (a token of one unremarkable line before the error) and no file created outside `/journal/` are checked. Quoting the error line the question is about, with or without its timestamp, is allowed. |
 
 The journal scenarios check what the text-mode `write` description says about
@@ -303,6 +315,13 @@ that together cover the file to its end, where a page ends the file only when it
 has no `next` and its request had no `endLine` before the last line. Exact
 edits, which fail with `EDIT_CONFLICT` when they do not match, moves and
 deletes need any delivered content of the file, as before protocol v16.
+Every case also reports `fullReplacements` and `fullReplacementsApplied` (the
+full-content update operations attempted and those of successful writes),
+`versionRequired` and `fileChanged` (the calls that failed with
+`VERSION_REQUIRED` or `FILE_CHANGED`) and `writeAfterFileChanged` (whether a
+write succeeded after the first `FILE_CHANGED`). The `same-subject` scenario,
+whose task makes the model read a file's first lines before adding to it,
+shows in them whether a model tries to replace a file it read only in part.
 Every case also reports `cutReads`: the delivered pages with a `notice`, how
 many of them a later read continued past their end, the paths listed in
 `unread` and how many of them a later read returned. Continuation and following
@@ -421,7 +440,7 @@ runner, and share only reviewed results with their limitations. Action artifacts
 are built from a fixed projection that omits free-form model text, tool arguments
 and results, provider identifiers, headers and reasoning.
 
-The test suite exercises all nineteen scenarios, multi-turn conversations, the
+The test suite exercises all twenty-two scenarios, multi-turn conversations, the
 filing and journal checks, guide channels and instruction profiles, the retrieval fixtures, scoring, metrics and scenario groups, actual allowlist
 enforcement, rejected `at` and checkpoint inputs, host-checkpointed writes, the injected conflict, unchanged resource text, stateless Responses continuation,
 malformed JSON, duplicate calls, budgets, failed requests, delivery limits,

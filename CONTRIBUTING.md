@@ -33,7 +33,9 @@ LambdaDB supports and keep the SDK free of state between calls: no caches,
 locks, registries or internal collections. The one exception is the in-process
 per-branch queue that runs state-changing calls one at a time, because a file is
 several documents and LambdaDB has no multi-document transaction or conditional
-write; its entries exist only while calls are pending. Ordering across processes
+write; its entries exist only while calls are pending. Checks made in a queue
+turn, such as `PATH_EXISTS` and the `version` comparison behind `FILE_CHANGED`,
+hold only within the process. Ordering across processes
 and multi-process ownership belong to the caller; document such limits plainly
 instead of adding coordination. Features LambdaDB lacks, such as merge, history
 or conditional writes, are not emulated in the SDK.

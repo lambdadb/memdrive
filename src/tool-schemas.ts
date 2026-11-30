@@ -35,13 +35,15 @@ export function fileToolSchemas(external: boolean) {
     const content = external
         ? described(array({ type: 'number' }), 'Finite vector with the dimensions and embedding identity configured for this drive.')
         : described(string, 'Original text to store. On update, replaces the full content; prefer exact edits for partial changes. On append, the text to add at the end, after a line break when the file does not end with one.');
+    const version = described(string, external ? 'Version from a read of the file, or from the result of the write that created or replaced it.'
+        : 'Version from a read that returned the whole file, or from the result of the write that created or replaced it. Required with content.');
     const create = object({ op: { type: 'string', const: 'create', description: 'Create a new file by path.' }, path, content, metadata }, ['op', 'path', 'content']);
-    const updateProperties = { op: { type: 'string', const: 'update', description: 'Update, move or edit an existing file by stable fileId.' }, fileId, newPath: described(path, 'New absolute path for an existing file; its fileId remains stable.'), content, metadata,
+    const updateProperties = { op: { type: 'string', const: 'update', description: 'Update, move or edit an existing file by stable fileId.' }, fileId, version, newPath: described(path, 'New absolute path for an existing file; its fileId remains stable.'), content, metadata,
         ...(external ? {} : { edits: described(array(object({ oldText: { type: 'string', minLength: 1, description: 'Exact nonempty text that must occur once in the current original.' }, newText: described(string, 'Replacement text; use an empty string to remove the match.') }, ['oldText', 'newText'])), 'Exact nonoverlapping text replacements. Cannot accompany content; reread on EDIT_CONFLICT.') }) };
     const update = { ...object(updateProperties, ['op', 'fileId']),
         anyOf: ['newPath', 'content', 'metadata', ...(external ? [] : ['edits'])].map(key => ({ required: [key] })),
         ...(external ? {} : { not: { required: ['content', 'edits'] } }) };
-    const remove = object({ op: { type: 'string', const: 'delete', description: 'Delete a file and its chunks by stable fileId.' }, fileId }, ['op', 'fileId']);
+    const remove = object({ op: { type: 'string', const: 'delete', description: 'Delete a file and its chunks by stable fileId.' }, fileId, version }, ['op', 'fileId']);
     // Text mode only: external-vector files have no text to append to.
     const append = external ? [] : [{ ...object({ op: { type: 'string', const: 'append', description: 'Add content at the end of a file by exactly one of path or stable fileId, without reading it. By path, creates the file when the path has none.' },
         fileId, path, content: { ...content, minLength: 1 } }, ['op', 'content']), oneOf: [{ required: ['fileId'] }, { required: ['path'] }] }];

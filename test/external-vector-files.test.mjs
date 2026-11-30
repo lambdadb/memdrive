@@ -23,24 +23,28 @@ test('external file reads and vector searches return references from the selecte
     const { at: work } = await main.fork({ name: 'vector-draft' });
     const metadata = { topic: 'owner "one" *', ordinal: 4 };
     const file = await main.write({ at: work, op: 'create', path: '/local/note', content: vector(), metadata });
-    assert.deepEqual(file, { fileId: file.fileId, path: '/local/note', createdAt: file.createdAt, modifiedAt: file.modifiedAt, metadata });
+    assert.deepEqual(file, { fileId: file.fileId, path: '/local/note', createdAt: file.createdAt, modifiedAt: file.modifiedAt, metadata, version: file.version });
     const writes = calls.filter(({ kind }) => kind === 'upsert');
     assert.equal(writes.length, 1);
     const [doc] = writes[0].request.docs;
     assert.equal(writes[0].request.docs.length, 1);
     assert.equal(doc.kind, 'file');
     assert.deepEqual(doc.embedding, vector().map(Math.fround));
+    assert.equal(doc.revision, file.version);
     assert.equal(Object.hasOwn(doc, 'body'), false);
     assert.equal(Object.hasOwn(doc, 'content'), false);
 
     const { at: saved } = await main.checkpoint({ at: work, name: 'before-move' });
     const moved = await main.write({ at: work, op: 'update', fileId: file.fileId, newPath: '/local/updated', metadata: {} });
-    assert.deepEqual(moved, { fileId: file.fileId, path: '/local/updated', createdAt: file.createdAt, modifiedAt: moved.modifiedAt });
+    assert.deepEqual(moved, { fileId: file.fileId, path: '/local/updated', createdAt: file.createdAt, modifiedAt: moved.modifiedAt, version: moved.version });
+    assert.notEqual(moved.version, file.version);
     const persisted = collections.get(name).branches.get('fork-vector-draft').docs.get(doc.id);
     assert.deepEqual(persisted.embedding, doc.embedding);
     assert.deepEqual(await main.read({ at: work, paths: [file.path, moved.path] }), [moved]);
     assert.deepEqual(await main.read({ at: work, fileId: file.fileId }), moved);
-    assert.deepEqual((await main.list({ at: work })).files, [moved]);
+    // Listings and search hits carry no version; reads and writes do.
+    const { version: _movedVersion, ...movedEntry } = moved, { version: _version, ...entry } = file;
+    assert.deepEqual((await main.list({ at: work })).files, [movedEntry]);
     assert.deepEqual(await main.read({ at: saved, path: file.path }), file);
 
     const pinned = await open();
@@ -49,7 +53,7 @@ test('external file reads and vector searches return references from the selecte
         { field: 'metadata.topic', op: 'eq', value: metadata.topic },
         { field: 'metadata.ordinal', op: 'gte', value: 2 },
         { field: 'metadata.ordinal', op: 'lt', value: 5 },
-    ] }, limit: 1 }), { hits: [file], reranked: false });
+    ] }, limit: 1 }), { hits: [entry], reranked: false });
     const request = calls.at(-1).request;
     assert.deepEqual(request.ref, { kind: 'tag', name: 'checkpoint-before-move' });
     assert.equal(request.includeVectors, false);

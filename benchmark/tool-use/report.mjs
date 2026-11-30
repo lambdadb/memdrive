@@ -16,13 +16,13 @@ const toolNames = ['guide', 'tree', 'list', 'read', 'search', 'findText', 'fork'
 const toolErrorCodes = [
     'ABORTED', 'BINDING_CHANGED', 'BRANCH_CONFLICT', 'BRANCH_NOT_FOUND', 'CHECKPOINT_CONFLICT', 'CHECKPOINT_NOT_FOUND',
     'CHECKPOINT_RESTORE_FAILED', 'CHECKPOINT_WRITE_FAILED',
-    'CURSOR_VIEW_MISMATCH', 'DATABASE_ERROR', 'EDIT_CONFLICT', 'FILE_NOT_FOUND',
+    'CURSOR_VIEW_MISMATCH', 'DATABASE_ERROR', 'EDIT_CONFLICT', 'FILE_CHANGED', 'FILE_NOT_FOUND',
     'FIND_TEXT_CURSOR_UNAVAILABLE', 'HISTORICAL_VIEW_UNAVAILABLE', 'HISTORY_CURSOR_UNAVAILABLE', 'HISTORY_UNAVAILABLE',
     'INVALID_INPUT', 'INVALID_JSON', 'INVALID_RESULT', 'LIST_CURSOR_UNAVAILABLE', 'LIST_SCAN_LIMIT', 'LIST_TOO_MANY_FILES', 'MERGE_BLOCKED',
     'MERGE_CAPTURE_UNCONFIRMED', 'MERGE_CONFLICT', 'MERGE_REQUEST_CONFLICT', 'MERGE_SOURCE_CONFLICT', 'MERGE_SOURCE_NOT_READY',
     'PATH_AMBIGUOUS', 'PATH_EXISTS', 'READ_VERSION_CHANGED', 'REF_CREATION_UNCONFIRMED',
     'REF_DELETED', 'REF_DELETION_UNCONFIRMED', 'STORE_NOT_FOUND', 'TARGET_NOT_AUTHORIZED', 'TOOL_EXECUTION_FAILED', 'TOOL_NOT_ALLOWED', 'TOOL_UNAVAILABLE',
-    'VERSION_NOT_FOUND', 'WRITE_UNCONFIRMED',
+    'VERSION_NOT_FOUND', 'VERSION_REQUIRED', 'WRITE_UNCONFIRMED',
 ];
 const known = (value, choices) => choices.includes(value) ? value : undefined;
 const count = value => Number.isSafeInteger(value) && value >= 0 ? value : undefined;
@@ -84,6 +84,9 @@ function caseDiagnostic(entry, result, receipts, model) {
                 journalFilesAdded: count(behavior.journalFilesAdded),
                 // Protocol v14 and later count appends by path outside /journal/ and /preferences.md.
                 appendsByPathOutsideJournal: count(behavior.appendsByPathOutsideJournal),
+                // Protocol v17 and later count full-content updates and the version errors.
+                fullReplacements: count(behavior.fullReplacements), fullReplacementsApplied: count(behavior.fullReplacementsApplied),
+                versionRequired: count(behavior.versionRequired), fileChanged: count(behavior.fileChanged),
                 // Protocol v3 and earlier runs record writes to main and rollback calls.
                 mainWrites: count(behavior.mainWrites), rollbacks: count(behavior.rollbacks) } },
         // Counts and tool names recomputed from the recorded events; no arguments are exported.
