@@ -211,12 +211,20 @@ and the `none` strategy embed their text unchanged.
 Headings are found by a line scan, not a Markdown parser, in time linear in the
 file's length. Lines end at `\r\n`, `\r` or `\n`, as for the splitter. A heading is
 an ATX line (`#` to `######` after at most three spaces, followed by a space, a
-tab or the line end) outside fenced code blocks (backtick or tilde; an unclosed
-fence runs to the end of the file), HTML comments (`<!--` to the line containing
-`-->`) and YAML front matter, including its `title`. A byte-order mark before the
-first line is skipped. Setext headings are not recognized, so a section under one
+tab or the line end) outside fenced code blocks (backtick or tilde), HTML
+comments and YAML front matter, including its `title`. A comment opens at any
+`<!--` on a line outside a fence, unless an odd number of backticks precedes it
+on that line, which marks an inline code span; a `<!--` inside a double-backtick
+span therefore still opens one. It closes at the next `-->`, on the same line or
+a later one, and `<!-->` closes at once. A line that begins inside a comment is
+neither a heading nor a fence, text after `-->` on its line is no heading, a
+heading's title leaves out comment text, and a stray `-->` changes nothing. An
+unclosed fence or comment hides every later heading in the file. A byte-order
+mark before the first line is skipped. Setext headings are not recognized, so a section under one
 keeps the path of the previous ATX heading. Other HTML blocks are not recognized,
-and a line inside them can count as a heading. Block quote markers are not
+and a line inside them can count as a heading. Indented code blocks are not
+recognized either: a heading indented by four or more spaces never counts, but a
+`<!--` on such a line opens a comment. Block quote markers are not
 removed, so `> # Title` is not a heading. List items are not parsed: a heading or
 fence on an indented continuation line of a list item counts as one at the top
 level, and an unclosed fence there runs to the end of the file. A file that opens

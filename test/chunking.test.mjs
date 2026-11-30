@@ -255,6 +255,26 @@ test('fences, comments, front matter and indentation hide or reveal headings as 
     assert.deepEqual(paths(text, after(text, 'body')), [[], ['A B', 'C \\#']]); // U+2028 stays inside a line; an escaped `#` stays.
 });
 
+test('HTML comments hide headings and fences wherever they open outside code, until the next -->', () => {
+    const at = (text, marker = 'body') => paths(text, text.indexOf(marker))[1];
+    assert.deepEqual(at('# A\n<!--\n# hidden\n-->\nbody'), ['A']); // At line start.
+    assert.deepEqual(at('# Real section\n\nParagraph <!--\n# Hidden draft heading\n-->\n\nbody'), ['Real section']); // Mid-line.
+    assert.deepEqual(at('# A\n```\n<!--\n```\n## B\nbody'), ['A', 'B']); // Inside a fence: ignored.
+    assert.deepEqual(at('# A\nUse `<!--` to open one.\n## B\nbody'), ['A', 'B']); // After an odd number of backticks: inline code.
+    assert.deepEqual(at('# A\nx ``<!--`` y\n## hidden\n-->\nbody'), ['A']); // An even number opens one, even inside a double-backtick span.
+    assert.deepEqual(at('---\nnote: <!--\n---\n# A\nbody'), ['A']); // Inside front matter: ignored.
+    assert.deepEqual(at('# A\nx <!-- a --> y <!-- b --> z\n## B\nbody'), ['A', 'B']); // Several on one line, all closed.
+    assert.deepEqual(at('# A\nx <!-- a --> y <!--\n## hidden\n-->\nbody'), ['A']); // The last one stays open.
+    assert.deepEqual(at('# A\n<!-- never closed\n## hidden\nbody'), ['A']); // Runs to the end of the file.
+    assert.deepEqual(at('# A\n-->\n## B\nbody'), ['A', 'B']); // A stray --> changes nothing.
+    assert.deepEqual(at('# A\n<!--\n```\n-->\n## B\nbody'), ['A', 'B']); // A fence marker inside a comment is ignored.
+    assert.deepEqual(at('# A\n<!--\n--> ## not a heading\n## B\nbody'), ['A', 'B']); // Text after --> on its line is no heading.
+    assert.deepEqual(at('# A\n<!--\n--> x <!--\n## hidden\n-->\nbody'), ['A']); // A comment can reopen after -->.
+    assert.deepEqual(at('# A\n<!-->\n## B\n<!--->\n### C\nbody'), ['A', 'B', 'C']); // <!--> and <!---> close at once.
+    assert.deepEqual(at('# A <!-- draft\n## hidden\n-->\nbody'), ['A']); // The heading counts; the comment opens after it.
+    assert.deepEqual(at('# A\n## B <!-- x --> C\nbody'), ['A', 'B C']); // A title leaves out comment text.
+});
+
 test('heading paths follow levels, empty headings, line endings and where a span begins', () => {
     let text = '# A\n### C\nx\n## B\ny';
     assert.deepEqual(paths(text, after(text, 'x'), after(text, 'y')), [[], ['A', 'C'], ['A', 'B']]);

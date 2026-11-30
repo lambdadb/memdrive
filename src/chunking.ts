@@ -62,13 +62,40 @@ function atxHeading(line: string): { level: number; title: string } | undefined 
     return { level, title: title.trimEnd() };
 }
 
+/**
+ * HTML comments on one line: whether a comment is still open at its end, given whether
+ * one was open at its start, and the line without comment text. A comment opens at any
+ * `<!--` preceded by an even number of backticks on the line outside comments (an odd
+ * number means it lies in an inline code span) and closes at the next `-->` after its
+ * `<!` (so `<!-->` and `<!--->` close at once), on this line or a later one. Linear.
+ */
+function commentScan(line: string, open: boolean): { open: boolean; visible: string } {
+    let visible = '', pos = 0, ticks = 0;
+    for (;;) {
+        if (open) {
+            const close = line.indexOf('-->', pos);
+            if (close < 0) return { open: true, visible };
+            pos = close + 3;
+        }
+        const start = line.indexOf('<!--', pos), end = start < 0 ? line.length : start;
+        for (let i = pos; i < end; i++) if (line[i] === '`') ticks++;
+        visible += line.slice(pos, end);
+        if (start < 0) return { open: false, visible };
+        open = ticks % 2 === 0;
+        if (!open) visible += '<!--';
+        pos = start + (open ? 2 : 4);
+    }
+}
+
 // ATX headings (`#` to `######` after at most three spaces) outside fenced code blocks,
 // HTML comments and YAML front matter; `start` is the UTF-16 offset of the first `#`.
 // Lines end at `\r\n`, `\r` or `\n`, as for the splitter. This is a line scan, not a
-// Markdown parser: Setext headings and HTML blocks other than comments are not
-// recognized, block quote markers are not removed, and an indented heading or fence
-// inside a list item counts as at the top level (an unclosed fence runs to the end).
-// Titles are cut here once to their first 100 code points.
+// Markdown parser: Setext headings, indented code blocks and HTML blocks other than
+// comments are not recognized, block quote markers are not removed, and an indented
+// heading or fence inside a list item counts as at the top level. An unclosed fence or
+// comment runs to the end. A line that begins inside a comment is neither a heading nor
+// a fence; a heading's title leaves out comment text. Titles are cut here once to their
+// first 100 code points.
 function markdownHeadings(text: string): Heading[] {
     const headings: Heading[] = [];
     const front = markdownFrontMatter.exec(text)?.[0].length ?? (text.startsWith('\uFEFF') ? 1 : 0);
@@ -82,15 +109,14 @@ function markdownHeadings(text: string): Heading[] {
         if (fence) {
             if (marker === fence.marker && length >= fence.length && !line.slice(at + length).trim()) fence = undefined;
         } else if (comment) {
-            if (line.includes('-->')) comment = false;
+            comment = commentScan(line, true).open;
         } else if (length >= 3 && !(marker === '`' && line.includes('`', at + length))) {
             // A backtick fence's info string cannot contain a backtick; an unclosed fence runs to the end.
             fence = { marker, length };
-        } else if (line.startsWith('<!--', at)) {
-            comment = !line.includes('-->', at + 4);
         } else {
-            const heading = atxHeading(line);
-            if (heading) headings.push({ start: start + at, ...heading });
+            const scan = commentScan(line, false), heading = atxHeading(line);
+            comment = scan.open;
+            if (heading) headings.push({ start: start + at, level: heading.level, title: atxHeading(scan.visible)!.title });
         }
         if (!found) return headings;
         start = breaks.lastIndex;
