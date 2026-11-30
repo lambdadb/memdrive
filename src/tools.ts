@@ -252,19 +252,23 @@ async function filePage(file: DriveFile, limit: number) {
  */
 async function limitRead(result: unknown, request: ReadFileRangeOptions, limit: number | false): Promise<unknown> {
     if (Array.isArray(result)) {
-        const files = result as (DriveFile | FileListEntry)[], whole = { files };
-        if (limit === false || !files.length || resultBytes(whole) <= limit) return whole;
+        const files = result as (DriveFile | FileListEntry)[];
+        if (limit === false) return { files };
+        // Serialize each file once, and only while the files still fit: a batch can hold 100 originals of 5 MiB.
+        const sizes: number[] = [];
+        const prefix = (count: number) => {
+            let total = Math.max(0, count - 1);
+            for (let index = 0; index < count && total <= limit; index++) total += sizes[index] ??= resultBytes(files[index]);
+            return total;
+        };
         const rest = (count: number) => {
             const paths = files.slice(count).map(file => file.path);
             return paths.length ? { notice: batchNotice(paths.length), unread: paths } : {};
         };
-        let count = 0, used = 0;
-        for (const file of files) {
-            const total = used + resultBytes(file) + (count ? 1 : 0);
-            if (resultBytes({ ...rest(count + 1), files: [] }) + total > limit) break;
-            used = total;
-            count++;
-        }
+        const fits = (count: number) => resultBytes({ ...rest(count), files: [] }) + prefix(count) <= limit;
+        if (!files.length || fits(files.length)) return { files };
+        let count = 0;
+        while (fits(count + 1)) count++;
         if (count) return { ...rest(count), files: files.slice(0, count) };
         const first = files[0]!, room = limit - resultBytes({ ...rest(1), files: [] });
         return { ...rest(1), files: ['content' in first ? await filePage(first, room) : first] };

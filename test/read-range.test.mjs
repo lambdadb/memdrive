@@ -145,6 +145,11 @@ test('a batch over the limit returns whole files in request order and lists the 
     assert(bytes(result) <= 8000);
     assert(bytes({ ...result, files: [...result.files, await drive.read({ path: '/2.md' })], unread: ['/4.md'] }) > 8000, 'the next file would not fit');
     assert.deepEqual(await tools.execute('read', { paths: result.unread }), { files: await Promise.all(result.unread.map(path => drive.read({ path }))) });
+    // A batch exactly at the limit is whole.
+    const all = { files: await Promise.all(['/1.md', '/2.md'].map(path => drive.read({ path }))) };
+    const exact = createFileTools({ drive, tools: ['read'], readLimit: bytes(all) });
+    assert.deepEqual(await exact.execute('read', { paths: ['/1.md', '/2.md'] }), all);
+    assert.deepEqual((await exact.execute('read', { paths: ['/1.md', '/2.md', '/3.md'] })).unread, ['/2.md', '/3.md']);
 });
 
 test('a first file that does not fit alone comes back as a page whose continuation reaches its end without gap or overlap', async () => {
