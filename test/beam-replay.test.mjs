@@ -5,7 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileToolInstructions, getFileToolDefinitions } from '@functional-systems/memdrive';
 import { limits, openAI, runSession, toolDefinitions, toolNames } from '../benchmark/beam/replay-agent.mjs';
-import { delay } from '../benchmark/openai.mjs';
+import { delay, openAI as openAIWith, requestFailure } from '../benchmark/openai.mjs';
 import { conversationMetrics, sessionMetrics, toolUse, toolUseTotals } from '../benchmark/beam/replay-metrics.mjs';
 import { describeFailure, runReplay } from '../benchmark/beam/replay.mjs';
 import { dateOf, groupSessions, hash, loadSessions, stripMarker } from '../benchmark/beam/replay-sessions.mjs';
@@ -233,7 +233,7 @@ test('the model request holds only utterances, SDK tool definitions and the sele
     const both = await run('both', { instructions: 'sdk', policyFile });
     const expected = fileToolInstructions + '\n\n' + policy;
     assert.deepEqual(both.manifest.instructions, { source: 'sdk', policySha256: hash(policy), text: expected, sha256: hash(expected) });
-    assert.deepEqual([both.manifest.tools, both.manifest.protocol], [['guide', 'read', 'tree', 'list', 'search', 'findText', 'write'], 'memdrive-beam-session-replay-v6']);
+    assert.deepEqual([both.manifest.tools, both.manifest.protocol], [['guide', 'read', 'tree', 'list', 'search', 'findText', 'write'], 'memdrive-beam-session-replay-v7']);
     assert.deepEqual(both.manifest.toolDefinitions, definitions);
     assert.equal(both.manifest.transport, 'injected-test');
     assert.equal(both.summary.modelBehavior, null, 'An injected transport is never a model measurement');
@@ -463,13 +463,18 @@ test('a CLI failure names the error code and status without its message, cause o
     assert.deepEqual(describeFailure(undefined).error, 'Error');
 });
 
-// A fetcher that answers each attempt with the next status (200 replies to the request), and
-// a transport that records its waits instead of sleeping.
+// Node's fetch rejects a failed connection like this on 20.12 and 24: the network error, whose
+// message names the address, is the cause. `null` stands for a cause without a code.
+const connectionFailure = code => new TypeError('fetch failed', { cause: Object.assign(new Error('connect 192.0.2.7:443 detail'), code ? { code } : {}) });
+
+// A fetcher that answers each attempt with the next entry: an HTTP status (200 replies to the
+// request) or a connection error code. The transport records its waits instead of sleeping.
 function scriptedHTTP(statuses, body = request => reply(request)) {
     const seen = [], waits = [], retried = [];
     const fetcher = async (url, options) => {
         seen.push({ url, options });
         const status = statuses[Math.min(seen.length, statuses.length) - 1];
+        if (typeof status !== 'number') throw connectionFailure(status);
         return status === 200 ? new Response(JSON.stringify(body(JSON.parse(options.body)))) : new Response('provider detail', { status });
     };
     const ask = openAI({ key: 'synthetic-key', fetcher, wait: async ms => { waits.push(ms); } });
@@ -479,7 +484,7 @@ function scriptedHTTP(statuses, body = request => reply(request)) {
     } }) };
 }
 
-test('the Responses transport sends a bounded request again only after an HTTP 429 or 5xx rejection, with growing waits', async () => {
+test('the Responses transport sends a bounded request again only after an HTTP 429 or 5xx rejection or a failed connection, with growing waits', async () => {
     assert.throws(() => openAI({ key: ' ' }), /Missing LLM_API_KEY/);
     const once = scriptedHTTP([200], () => ({ status: 'completed' }));
     assert.deepEqual(await once.ask({ model: 'm', input: [] }), { status: 'completed' });
@@ -504,7 +509,22 @@ test('the Responses transport sends a bounded request again only after an HTTP 4
         error => error.code === 'MODEL_HTTP_ERROR' && error.status === 502 && !error.message.includes('provider detail'));
     assert.deepEqual([outage.seen.length, outage.retried, outage.waits], [5, [503, 503, 503, 503], [5000, 15000, 45000, 135000]]);
 
-    // Other statuses, network errors and any 2xx response are never sent again.
+    // A failed connection is sent again and recorded by its code, alone or mixed with rejections, in order.
+    const reset = scriptedHTTP(['ECONNRESET', 200]);
+    assert.equal((await reset.ask({ model: 'm', input: [] })).status, 'completed');
+    assert.deepEqual([reset.seen.length, reset.retried, reset.waits], [2, ['ECONNRESET'], [5000]]);
+    const unstable = scriptedHTTP([503, 'ECONNRESET', null, 'UND_ERR_SOCKET', 200]);
+    await unstable.ask({ model: 'm', input: [] });
+    assert.deepEqual([unstable.seen.length, unstable.retried], [5, [503, 'ECONNRESET', 'FETCH_FAILED', 'UND_ERR_SOCKET']]);
+    // Failed connections that outlast the retries fail with the last code, never the network error's message.
+    const offline = scriptedHTTP(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ETIMEDOUT', 'UND_ERR_CONNECT_TIMEOUT']);
+    const unreachable = await offline.ask({ model: 'm', input: [] }).catch(error => error);
+    assert.deepEqual([unreachable.code, unreachable.reason, unreachable.message.includes('192.0.2.7'), unreachable.cause, requestFailure(unreachable)],
+        ['MODEL_REQUEST_ERROR', 'UND_ERR_CONNECT_TIMEOUT', false, undefined, { code: 'REQUEST_FAILED', cause: 'UND_ERR_CONNECT_TIMEOUT' }]);
+    assert.deepEqual([offline.seen.length, offline.retried, offline.waits],
+        [5, ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ETIMEDOUT'], [5000, 15000, 45000, 135000]]);
+
+    // Other statuses, other rejections and any 2xx response are never sent again.
     for (const status of [400, 401, 404]) {
         const rejected = scriptedHTTP([status, 200]);
         await assert.rejects(rejected.ask({ model: 'm', input: [] }), error => error.status === status);
@@ -513,10 +533,50 @@ test('the Responses transport sends a bounded request again only after an HTTP 4
     const incomplete = scriptedHTTP([200], request => ({ ...reply(request), status: 'incomplete' }));
     assert.equal((await incomplete.ask({ model: 'm', input: [] })).status, 'incomplete');
     assert.equal(incomplete.seen.length, 1);
+    // A 2xx response whose body is cut off is not sent again; its failure records the connection's code.
+    let reads = 0;
+    const cutOff = openAI({ key: 'synthetic-key', wait: assert.fail, fetcher: async () => {
+        reads++;
+        return new Response(new ReadableStream({ start: controller => controller.error(new TypeError('terminated',
+            { cause: Object.assign(new Error('other side closed 192.0.2.7'), { code: 'UND_ERR_SOCKET' }) })) }));
+    } });
+    const truncated = await cutOff({ model: 'm', input: [] }, {}).catch(error => error);
+    assert.deepEqual([reads, requestFailure(truncated), truncated.message.includes('192.0.2.7')], [1, { code: 'REQUEST_FAILED', cause: 'UND_ERR_SOCKET' }, false]);
+
+    // fetch's own argument checks reject without a network cause, and an injected fetcher's other errors stay as they are.
+    for (const thrown of [new TypeError('Headers.append: invalid header value'), new Error('offline')]) {
+        let attempts = 0;
+        const local = openAI({ key: 'synthetic-key', fetcher: async () => { attempts++; throw thrown; }, wait: assert.fail });
+        await assert.rejects(local({ model: 'm', input: [] }, {}), error => error === thrown);
+        assert.deepEqual([attempts, requestFailure(thrown)], [1, { code: 'REQUEST_FAILED' }]);
+    }
+});
+
+test('neither the session\'s abort nor the per-attempt timeout is sent again', async () => {
+    // The session's signal aborts while the request is in flight; fetch rejects with its reason.
+    // `untilAborted` keeps the event loop alive as an open request would, which Node 20's timeout signal does not.
+    const session = new AbortController();
     let attempts = 0;
-    const offline = openAI({ key: 'synthetic-key', fetcher: async () => { attempts++; throw new TypeError('fetch failed'); }, wait: assert.fail });
-    await assert.rejects(offline({ model: 'm', input: [] }, {}), TypeError);
+    const inFlight = (url, options) => { attempts++; return untilAborted(url, options); };
+    const aborted = openAI({ key: 'synthetic-key', fetcher: inFlight, wait: assert.fail });
+    setTimeout(() => session.abort(new Error('session deadline')), 20);
+    await assert.rejects(aborted({ model: 'm', input: [] }, { signal: session.signal }), /session deadline/);
     assert.equal(attempts, 1);
+    // A connection failure that arrives once the session has aborted is the session's, not a retry.
+    const ended = new AbortController(), noted = [];
+    const late = openAI({ key: 'synthetic-key', wait: assert.fail, fetcher: async () => {
+        attempts++;
+        ended.abort(new Error('session deadline'));
+        throw connectionFailure('ECONNRESET');
+    } });
+    await assert.rejects(late({ model: 'm', input: [] }, { signal: ended.signal, onRetry: entry => noted.push(entry) }), TypeError);
+    assert.deepEqual([attempts, noted], [2, []]);
+    // The per-attempt timeout, here one second, fails the request with REQUEST_TIMEOUT as its cause.
+    attempts = 0;
+    const slow = openAIWith({ key: 'synthetic-key', requestSeconds: 1, fetcher: inFlight, wait: assert.fail });
+    const retried = [];
+    const error = await slow({ model: 'm', input: [] }, { signal: new AbortController().signal, onRetry: entry => retried.push(entry) }).catch(failure => failure);
+    assert.deepEqual([attempts, retried, error.code, requestFailure(error)], [1, [], 'MODEL_REQUEST_ERROR', { code: 'REQUEST_FAILED', cause: 'REQUEST_TIMEOUT' }]);
 });
 
 test('an aborted signal ends the wait before a retry at once, and no further request is sent', async () => {
@@ -550,7 +610,8 @@ test('a replay records each request\'s retries in its receipt, metrics and summa
     // One request with one retry; the rejected attempt has no usage.
     const { modelRequests, modelRequestRetries, inputTokens, outputTokens } = recovered.results[0].metrics;
     assert.deepEqual([modelRequests, modelRequestRetries, inputTokens, outputTokens, recovered.summary.smoke.modelRequestRetries], [1, 1, 3, 2, 1]);
-    assert.deepEqual(recovered.manifest.retry, { httpStatuses: '429, 500-599', delaysMs: [5000, 15000, 45000, 135000] });
+    assert.deepEqual(recovered.manifest.retry, { httpStatuses: '429, 500-599',
+        fetchFailures: 'any fetch failure with a cause before a response; not an abort or the request timeout', delaysMs: [5000, 15000, 45000, 135000] });
 
     const outage = scriptedHTTP([503]);
     const failed = await run('outage', outage);
@@ -560,6 +621,17 @@ test('a replay records each request\'s retries in its receipt, metrics and summa
     assert(elapsedMs >= 0);
     assert.deepEqual(last, { turn: 0, round: 0, inputItems: 2, status: 'failed_or_uncertain', retries: [503, 503, 503, 503],
         error: { code: 'MODEL_HTTP_ERROR', status: 503 } });
+
+    // A dropped connection then a response: one retry recorded by its code, usage counted once.
+    const dropped = await run('dropped', scriptedHTTP(['ECONNRESET', 200]));
+    assert.deepEqual([dropped.summary.complete, (await outcome('dropped')).retries, dropped.results[0].metrics.modelRequestRetries,
+        dropped.results[0].metrics.inputTokens, dropped.summary.smoke.modelRequestRetries], [true, ['ECONNRESET'], 1, 3, 1]);
+    // Rejections and failed connections are recorded in order; the receipt names the last cause.
+    const unreachable = await run('unreachable', scriptedHTTP([503, 'ECONNRESET', 'ECONNRESET', 'ECONNRESET', 'ECONNRESET']));
+    const lost = await outcome('unreachable');
+    assert.deepEqual([unreachable.results[0].error.code, unreachable.summary.smoke.modelRequestRetries, lost.retries, lost.error],
+        ['MODEL_REQUEST_FAILED', 4, [503, 'ECONNRESET', 'ECONNRESET', 'ECONNRESET'], { code: 'REQUEST_FAILED', cause: 'ECONNRESET' }]);
+    assert(!JSON.stringify(lost).includes('192.0.2.7'));
 
     const incomplete = scriptedHTTP([200], request => ({ ...reply(request), status: 'incomplete' }));
     const cut = await run('incomplete', incomplete);

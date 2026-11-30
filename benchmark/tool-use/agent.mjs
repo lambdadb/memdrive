@@ -150,7 +150,8 @@ export async function runAgent({ host, scenario, ask, model = 'gpt-6.1-sol', gui
 }
 
 /**
- * OpenAI Responses requests with this benchmark's request timeout. Only a request the service
- * rejected with HTTP 429 or 5xx is sent again; see `benchmark/openai.mjs`.
+ * OpenAI Responses requests with this benchmark's request timeout. Only a request that produced
+ * no response, rejected with HTTP 429 or 5xx or failed at the connection, is sent again; see
+ * `benchmark/openai.mjs`.
  */
 export const openAI = options => openAITransport({ ...options, endpoint: 'responses', requestSeconds: limits.requestSeconds });

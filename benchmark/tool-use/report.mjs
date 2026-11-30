@@ -27,6 +27,8 @@ const toolErrorCodes = [
 const known = (value, choices) => choices.includes(value) ? value : undefined;
 const count = value => Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 const httpStatus = value => Number.isInteger(value) && value >= 100 && value <= 599;
+// A connection error's code as the transport records it: a short fixed uppercase string, never a message.
+const failureCode = value => typeof value === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(value);
 const toolName = name => known(name, toolNames) ?? 'unknown';
 // Only the view kind is exported; view names are task data.
 const viewKind = args => args && typeof args === 'object' ? known(args.at?.kind, ['main', 'fork', 'checkpoint']) : undefined;
@@ -43,13 +45,15 @@ async function readJSON(file) {
 function requestDiagnostic({ round, status, response, error, retries }, model) {
     return {
         round: count(round), status: known(status, ['pending', 'completed', 'failed_or_uncertain']),
-        // HTTP statuses of the rejected attempts that were sent again; receipts of earlier runs have none.
-        retries: Array.isArray(retries) && retries.every(httpStatus) ? retries : undefined,
+        // Each attempt that was sent again: an HTTP status or a connection error's code; receipts of earlier runs have none.
+        retries: Array.isArray(retries) && retries.every(entry => httpStatus(entry) || failureCode(entry)) ? retries : undefined,
         responseStatus: known(response?.status, ['completed', 'incomplete', 'failed', 'in_progress', 'queued', 'cancelled']),
         expectedModelMatched: typeof response?.model === 'string' ? response.model === model : undefined,
         inputTokens: count(response?.usage?.input_tokens), outputTokens: count(response?.usage?.output_tokens),
         errorCode: known(error?.code, ['MODEL_HTTP_ERROR', 'REQUEST_FAILED']),
         httpStatus: error?.code === 'MODEL_HTTP_ERROR' && httpStatus(error.status) ? error.status : undefined,
+        // Why a request without an HTTP status failed: a connection error's code or REQUEST_TIMEOUT.
+        cause: error?.code === 'REQUEST_FAILED' && failureCode(error.cause) ? error.cause : undefined,
     };
 }
 
@@ -143,7 +147,7 @@ export function formatEvaluationSummary(report) {
     }));
     return [heading, '', description, '',
         `Attempted ${summary.attempted} of ${summary.planned} planned cases. Passed ${summary.passed}, failed ${summary.failed}, errors ${summary.errors} (including ${summary.interrupted} interrupted).`,
-        `Retries of model requests the service rejected with HTTP 429 or 5xx: ${Object.values(summary.groups).reduce((sum, group) => sum + group.modelRequestRetries, 0)}.`, '',
+        `Retries of model requests that got no response (HTTP 429 or 5xx, or a failed connection): ${Object.values(summary.groups).reduce((sum, group) => sum + group.modelRequestRetries, 0)}.`, '',
         '| Guide | Planned | Attempted | Passed | Failed | Errors |', '| --- | ---: | ---: | ---: | ---: | ---: |', ...rows, '',
         ...(retrieval.length ? ['### Retrieval tool selection in read-only scenarios', '',
             'Totals over recorded conversations. First tool counts conversations by their first retrieval call. Fixture search returns the same candidates for every query, so these counts describe tool selection, not retrieval relevance.', '',

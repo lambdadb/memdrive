@@ -143,7 +143,7 @@ export function sessionMetrics({ userTurns, requests, events, observation = null
     return {
         userTurns,
         modelRequests: requests.length,
-        // Attempts the service rejected and the transport sent again; one receipt holds a request and its retries.
+        // Attempts that got no response (HTTP 429 or 5xx, or a failed connection) and were sent again; one receipt holds a request and its retries.
         modelRequestRetries: requests.reduce((sum, request) => sum + (request.retries?.length ?? 0), 0),
         inputTokens: requests.reduce((sum, request) => sum + (validUsage(request.usage) ? request.usage.input_tokens : 0), 0),
         outputTokens: requests.reduce((sum, request) => sum + (validUsage(request.usage) ? request.usage.output_tokens : 0), 0),

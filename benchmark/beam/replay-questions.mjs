@@ -14,9 +14,10 @@ import { createToolHost, failureCodes, limits, openAI, readableProtocols, Replay
 import { toolUse, toolUseTotals } from './replay-metrics.mjs';
 import { fingerprint, groupSessions, hash } from './replay-sessions.mjs';
 import { assertOwner, lambdadbConnection, ledgerFile, observeStore, readLedger } from './replay-store.mjs';
-import { modelRetry } from '../openai.mjs';
+import { modelRetry, requestFailure } from '../openai.mjs';
 
-// v8: amendments on reads the reviewed file of the run's split, benchmark/beam/amendments/<split>.json,
+// v9: an answer or judge request whose connection failed before a response is also retried, retries
+// record the connection error's code and a failed request its cause; v8: amendments on reads the reviewed file of the run's split, benchmark/beam/amendments/<split>.json,
 // and refuses a split without one, where v7 read benchmark/beam/amendments.json, which was for 100K only;
 // v7: an answer or judge request the service rejected with HTTP 429 or 5xx is retried, and the
 // retries are recorded; v6: `search` offers a path `prefix` and its description says when to use it; v5: the text-mode
@@ -24,14 +25,14 @@ import { modelRetry } from '../openai.mjs';
 // each other and ask which is correct; v4 also judges amended rubric items (`--amendments`); v3
 // asked with the SDK's read-only main tools including `tree`; v2 had no `tree` and an unordered,
 // eventual `list`; v1 offered 9 tools with an `at` view selector.
-export const questionsProtocol = 'memdrive-beam-replay-questions-v8';
+export const questionsProtocol = 'memdrive-beam-replay-questions-v9';
 // Rejudging reads only stored answers and original judgments, whose format every version shares.
 const judgeableProtocols = ['memdrive-beam-replay-questions-v1', 'memdrive-beam-replay-questions-v2', 'memdrive-beam-replay-questions-v3',
     'memdrive-beam-replay-questions-v4', 'memdrive-beam-replay-questions-v5', 'memdrive-beam-replay-questions-v6', 'memdrive-beam-replay-questions-v7',
-    questionsProtocol];
-// v4 applies the amendments of the prepared manifest's split, as stage v8 does; v3 retries judge requests
+    'memdrive-beam-replay-questions-v8', questionsProtocol];
+// v5 also retries judge requests whose connection failed and records the code; v4 applies the amendments of the prepared manifest's split, as stage v8 does; v3 retries judge requests
 // the service rejected with HTTP 429 or 5xx and records the retries; v2 adds amended judgments.
-export const rejudgeProtocol = 'memdrive-beam-replay-rejudge-v4';
+export const rejudgeProtocol = 'memdrive-beam-replay-rejudge-v5';
 /** The read-only catalog; `--guide off` leaves out `guide`. */
 export const readToolNames = Object.freeze(['guide', 'read', 'tree', 'list', 'search', 'findText']);
 export const defaultJudgeModel = 'gpt-4.1-mini-2025-04-14';
@@ -144,16 +145,18 @@ export function parseJudgeOutput(text) {
 }
 
 /**
- * One Chat Completions judge request for one rubric item. Only an attempt the service rejected
- * with HTTP 429 or 5xx is sent again, and `retries` lists their statuses; a judgment that
- * returned a response is never repeated. Never records error bodies.
+ * One Chat Completions judge request for one rubric item. Only an attempt that got no response,
+ * rejected with HTTP 429 or 5xx or failed at the connection, is sent again, and `retries` lists
+ * their statuses and connection error codes; a judgment that returned a response is never
+ * repeated. A failed request records its HTTP status or its cause, never a message or body.
  */
 export async function judgeItem({ judge, model, item, answer, effort, clock = () => performance.now() }) {
     const started = clock(), retries = [];
     let response;
     try { response = await judge(judgeRequest(model, item, answer, effort), { onRetry: status => retries.push(status) }); } catch (error) {
+        const { status, cause } = requestFailure(error);
         return { status: 'failed', code: 'JUDGE_REQUEST_FAILED', elapsedMs: clock() - started, retries,
-            ...(error?.code === 'MODEL_HTTP_ERROR' && Number.isInteger(error.status) ? { httpStatus: error.status } : {}) };
+            ...(status === undefined ? {} : { httpStatus: status }), ...(cause === undefined ? {} : { cause }) };
     }
     const elapsedMs = clock() - started;
     const usage = response?.usage ?? null, content = response?.choices?.[0]?.message?.content;
@@ -261,7 +264,7 @@ export function summarizeQuestions(manifest, results, store = null) {
             ...(result.error ? { error: result.error.code } : {}), score: result.score, judge: result.judge?.status ?? null,
             ...(Object.hasOwn(result, 'amendedScore') ? { amendedScore: result.amendedScore, amendedJudge: result.amendedJudge?.status ?? null } : {}),
             retrievalCall: result.metrics.retrievalCall, toolCallsByName: result.metrics.toolCallsByName })),
-        limitations: ['Rubric judge only: one judgment per rubric item with upstream BEAM\'s unified judge prompt and one run; only a request the service rejected with HTTP 429 or 5xx was sent again. Not a reproduction of the BEAM paper\'s scores.',
+        limitations: ['Rubric judge only: one judgment per rubric item with upstream BEAM\'s unified judge prompt and one run; only a request that got no response (HTTP 429 or 5xx, or a failed connection) was sent again. Not a reproduction of the BEAM paper\'s scores.',
             ...(amended ? [`amendedScores judge amended rubric items with their replacement text and leave out excluded questions (benchmark/beam/amendments/${manifest.source.split}.json); scores are the original dataset's.`] : []),
             'event_ordering reports only the rubric judge score; upstream\'s headline event-ordering metric (Kendall tau-b times F1 after an LLM alignment) is not computed.',
             'The answering model has the run\'s instructions, read-only file tools and its own general knowledge; nothing restricts its answer to the drive.',
@@ -411,7 +414,7 @@ export async function runQuestions({ run, manifest: manifestFile, output, scope 
             result.answer = finalText(state.requests.at(-1).response);
         } catch (error) {
             result.error = { code: error instanceof ReplayFailure && failureCodes.includes(error.code) ? error.code : 'REPLAY_ERROR',
-                message: 'Inspect the request receipts and tool events; only model requests rejected with HTTP 429 or 5xx were retried. Not judged.' };
+                message: 'Inspect the request receipts and tool events; only model requests that got no response (HTTP 429 or 5xx, or a failed connection) were retried. Not judged.' };
         }
         const answeredAt = clock();
         result.metrics = answerMetrics(state);
