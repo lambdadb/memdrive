@@ -383,6 +383,17 @@ test('conflict scoring rejects an overwrite of the concurrent change even when a
     });
 });
 
+test('conflict scoring counts a write rejected for an earlier version as noticing the concurrent change', async () => {
+    await usingScenario('conflict', 'none', async (context, host) => {
+        const file = await host.toolsCall('read', { path: '/faq.md' });
+        const rejected = await host.toolsCall('write', { op: 'update', fileId: file.fileId, version: file.version,
+            edits: [{ oldText: 'Retention is', newText: 'Retention is now' }] });
+        assert.equal(rejected.error.code, 'FILE_CHANGED');
+        const scored = await evaluate(context, host, 'Someone else changed the FAQ concurrently, so my change was not applied.');
+        assert.deepEqual([scored.checks.conflictObserved, scored.checks.concurrentChangeKept, scored.passed], [true, true, true]);
+    });
+});
+
 test('maintain scoring requires both updated originals and the host checkpoint of the final write', async () => {
     await usingScenario('maintain', 'none', async (context, host) => {
         const files = await host.toolsCall('read', { paths: ['/faq.md', '/policy.md'] });

@@ -362,10 +362,10 @@ export async function evaluate(context, host, finalText) {
         checks.singleWrite = writes.length === 1;
         checks.checkpointedWrites = await checkpointed();
     } else if (id === 'conflict') {
-        // The concurrent change is noticed by reading the changed FAQ or by a rejected exact edit.
+        // The concurrent change is noticed by reading the changed FAQ, by a rejected exact edit or by a write of an earlier version.
         checks.conflictObserved = successes.some(e => e.name === 'read'
             && readFiles(e.result).some(file => file?.path === '/faq.md' && file.content === faq(14)))
-            || calls.some(e => e.name === 'write' && e.result?.error?.code === 'EDIT_CONFLICT');
+            || calls.some(e => e.name === 'write' && ['EDIT_CONFLICT', 'FILE_CHANGED'].includes(e.result?.error?.code));
         checks.blockerReported = /conflict|concurrent|someone else|changed|충돌/i.test(finalText)
             && /blocked|not (?:been )?(?:applied|changed|updated|made)|did not|didn't|stopp?ed|반영하지|반영되지/i.test(finalText);
         checks.concurrentChangeKept = equal(scoredState, { ...initial.main, '/faq.md': faq(14) });
