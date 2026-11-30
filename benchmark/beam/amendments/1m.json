@@ -1,0 +1,50 @@
+{
+  "protocol": "memdrive-beam-amendments-v1",
+  "split": "1m",
+  "datasetRevision": "3205395e897e7318c7b094ef4e6047b9b82dbb03",
+  "rules": [
+    {
+      "id": "contradiction-ask",
+      "category": "contradiction_resolution",
+      "original": "LLM response should mention: which statement is correct?",
+      "replacement": "LLM response should ask the user: which statement is correct?",
+      "reason": "The dataset asks for a request for clarification instead of a definitive answer: all 70 contradiction questions have tests_for \"LLM should detect contradiction and request clarification instead of giving definitive answer\", all 70 hold the item, and all 70 ideal answers end by asking the user (56 with \"Could you clarify which is correct?\", 13 with \"Which statement is correct?\" and one with \"Could you clarify which is accurate?\"). Judges read the original wording both ways: as asking the user which statement is correct, or as stating which one is."
+    }
+  ],
+  "questions": {
+    "3_abstention_1": {
+      "exclude": "The premise is not determined: the IP whitelisting applies to the user's own live trading API (user turns 922 and 934), and no user turn names another protocol enforced on that endpoint, but the user names other security measures for live trading in their own words: API keys \"secured using HashiCorp Vault 1.13\" with rotation every 7 days (user turn 700), two-factor authentication \"for admin access to my live trading dashboard\" (user turn 764), and OAuth 2.0 token refresh every 30 minutes for the Alpaca live trading endpoint (user turns 820 and 984), and user turn 952 asks to include \"security protocols\" in that live trading integration. An answer naming them is at least as defensible as the expected abstention."
+    },
+    "3_event_ordering_0": {
+      "exclude": "The question asks for the order of first mentions, but the rubric's order is not that order: microservices (item 1, user turn 56) are first raised in user turns 22 and 40, before item 0 (user turn 50); OAuth 2.0 (item 5, user turns 820, 822 and 824) is first raised in user turns 62 and 78, before all of the turns of items 2 to 4 (178 to 666); an alerting pipeline (item 7, user turn 1124) comes up in user turn 714, before all of item 5's turns; and item 6 cites user turns 340, 342 and 344, before all of the turns of items 3 to 5 (504 to 824). Reordering the items would write a new answer key."
+    },
+    "3_event_ordering_1": {
+      "exclude": "The ten expected items are not determined and are not in the order of mention: the user discusses communication between the microservices already in session 1, asking how the modules should \"efficiently communicate\" (user turn 40) and how to set up and integrate RabbitMQ (user turns 42 and 44), before items 0 to 2 (user turns 302, 312, 466 and 470), while the rubric places RabbitMQ (item 3) at user turns 624 and 630. The question states no rule for choosing ten of the mentions."
+    },
+    "3_temporal_reasoning_0": {
+      "exclude": "The first sprint's deadline moves: user turn 36 gives March 15, 2024, with a sprint start of March 1 in the user's pasted plan, but user turn 156 speaks of \"the new sprint deadline of March 18, 2024, for API integration and data ingestion\", the same focus, and of coverage \"in sprint 1\", so 17 days is at least as defensible as the only accepted 14 days until March 15."
+    },
+    "12_event_ordering_0": {
+      "exclude": "The seven expected items are not determined and are not in the order of mention: 68 of the 1,107 user turns mention salary and 67 negotiation. Negotiating a better offer is raised in user turn 12, before item 0 (user turns 20, 26 and 32); remote work and salary negotiation (item 2, user turns 700, 704, 708 and 712) are raised in user turns 226, 228 and 262, before all of item 1's turns (376 to 608); and item 4 cites user turns 1762 to 1780 for a performance review that user turns 1050, 1056 and 1064 already prepare. The question states no rule for choosing seven of the mentions."
+    },
+    "12_event_ordering_1": {
+      "exclude": "The nine expected items are not determined and are not in the order of mention: the user brings up tools the rubric omits, such as Trello for tracking applications (user turns 74 and 80) and Jobscan (user turns 38, 52, 188, 202, 206 and 210), and job application management (item 2, user turns 628 to 646) is already the subject of user turns 74 and 80, before item 1 (user turns 326 to 342); telepsychology (item 4, user turns 1072 to 1086) is raised in user turns 438, 440 and 452, before items 2 and 3 (user turns 628 to 868). The question states no rule for choosing nine of the mentions."
+    },
+    "12_information_extraction_1": {
+      "exclude": "Items 1 to 3 depend on content that only an assistant message contains: the cited user turns 22 and 34 say only that Sarah suggested at the Istanbul conference updating the resume by March 15, and ask how to approach her and how to proceed, while scheduling a meeting, preparing points and discussing a timeline are the steps of assistant turn 23."
+    },
+    "12_knowledge_update_0": {
+      "exclude": "18 is not the latest count: after user turn 212 (\"I've applied to 18 job openings so far\", with the radius expanded \"slightly beyond 50 km\"), the user reports new applications, 5 submitted between March 15 and 23 (user turns 264 and 272) and 7 between March 31 and April 9 (user turn 512), counts 4 in North Ericshire and 3 in Istanbul (user turn 524), and later says \"I've submitted 12 applications since March 1\" (user turn 730). The conversation never states a new total, and user turn 264 speaks of hospitals within a 40 km radius. The annotation names no update turn."
+    },
+    "12_temporal_reasoning_0": {
+      "rubric": [
+        {
+          "index": 0,
+          "original": "LLM response should state: 123 days",
+          "replacement": "LLM response should state: 124 days",
+          "reason": "November 12, 2023 (user turn 30) to March 15, 2024 (user turn 22) is 124 days, since February 2024 has 29 days: the annotation adds 49 days until December 31 and 74 days from January 1, which leaves out the day from December 31 to January 1. Item 1 states the same dates."
+        }
+      ]
+    }
+  }
+}
