@@ -73,7 +73,7 @@ test('amendments are refused with a reason when their structure or their quotes 
 
 test('each committed amendments file names its own split and validates against the committed configuration', async t => {
     const names = (await readdir(amendmentsDirectory)).sort();
-    assert.deepEqual(names, ['100k.json', '500k.json']);
+    assert.deepEqual(names, ['100k.json', '1m.json', '500k.json']);
     for (const name of names) {
         const split = path.basename(name, '.json');
         const { sha256, amendments } = await loadSplitAmendments(split);
@@ -85,7 +85,7 @@ test('each committed amendments file names its own split and validates against t
         const applied = amendmentsFor(amendments, { split, datasetRevision: amendments.datasetRevision }, 'synthetic', synthetic);
         assert.deepEqual([...applied.values()], amendments.rules.map(entry => ({ items: [{ index: 1, replacement: entry.replacement, rule: entry.id }] })));
     }
-    await assert.rejects(loadSplitAmendments('1m'), /Split 1m has no reviewed amendments .*1m\.json does not exist\); use --amendments off/);
+    await assert.rejects(loadSplitAmendments('10m'), /Split 10m has no reviewed amendments .*10m\.json does not exist\); use --amendments off/);
     await assert.rejects(loadSplitAmendments('../100k'), /Unexpected split name/);
     // Unreadable JSON is refused as such.
     const directory = await mkdtemp(path.join(tmpdir(), 'beam-amendments-'));

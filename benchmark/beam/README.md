@@ -661,13 +661,13 @@ With `--amendments on` (default) it also judges amended items; see
 Some BEAM questions are defective: a rubric item is malformed or contradicts
 the question's own answer key, or the question's premise does not hold in its
 conversation. One item, `LLM response should mention: which statement is
-correct?`, is in every 100K contradiction question and in 64 of the 70 of
-500K, and judges read it in opposite ways: the dataset means that the answer
-asks the user which statement is correct, and judges often reward an answer
-that picks one itself. [amendments/](amendments) records corrections for such
-cases next to the dataset, in one reviewed file per split named for it:
-[100k.json](amendments/100k.json) and [500k.json](amendments/500k.json). The
-question stage, rejudge and the check below read the file of the prepared
+correct?`, is in every 100K and 1M contradiction question and in 64 of the 70
+of 500K, and judges read it in opposite ways: the dataset means that the
+answer asks the user which statement is correct, and judges often reward an
+answer that picks one itself. [amendments/](amendments) records corrections
+for such cases next to the dataset, in one reviewed file per split named for
+it: [100k.json](amendments/100k.json), [500k.json](amendments/500k.json) and
+[1m.json](amendments/1m.json). The question stage, rejudge and the check below read the file of the prepared
 data's split. The other splits have no file: `--amendments on` fails for them
 with a message naming the missing file instead of scoring without amendments,
 and `--amendments off` judges them on the original rubric.
@@ -708,6 +708,17 @@ questions of the four conversations name assistant messages as evidence and
 are `needs_assistant`; as for 100K, their defects are not recorded. The other
 31 conversations of the split are not audited and have no question entries;
 only the rule applies to them.
+
+For the 1M split: the same `contradiction-ask` rule, which matches the item in
+all 70 contradiction questions there, and question entries only for
+conversations 3 and 12, all 40 of whose questions a third blind audit read
+with the same method. The entries are one rubric amendment, a day count across
+February 2024 in a temporal-reasoning question, and eight exclusions: four
+event-ordering questions and one each of abstention, information-extraction,
+knowledge-update and temporal-reasoning questions. Five questions of the two
+conversations are `needs_assistant` and have no entries. The other 33
+conversations of the split are not audited and have no question entries; only
+the rule applies to them. The 10M split has no file.
 
 Amendments never change the prepared dataset, the original judge requests or
 the original scores. With `--amendments on` (the default for `--questions`
