@@ -312,10 +312,8 @@ test('the tool texts state the version rule; external texts and other descriptio
         for (const tool of Object.values(tools).filter(tool => tool.name !== 'write'))
             assert.doesNotMatch(tool.description, /version|FILE_CHANGED/, `${mode} ${tool.name}`);
     }
-    assert.equal(managed.write.inputSchema.properties.version.description,
-        'Version from a read that returned the whole file, or from the result of the write that created or replaced it. Required with content.');
-    assert.equal(external.write.inputSchema.properties.version.description,
-        'Version from a read of the file, or from the result of the write that created or replaced it.');
+    assert.equal(managed.write.inputSchema.properties.version.description, 'From a whole read or the result of your create or replacement. Required with content.');
+    assert.equal(external.write.inputSchema.properties.version.description, 'From a read or the result of your create or replacement.');
     assert.doesNotMatch(external.write.description, /version|FILE_CHANGED/);
     assert.equal(managed.write.inputSchema.oneOf.find(schema => schema.properties?.op?.const === 'append').properties.version, undefined);
     assert.match(fileToolGuideTopics.editing.content, /Replacing a file's whole content in text mode requires the version/);
