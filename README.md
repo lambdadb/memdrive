@@ -334,8 +334,9 @@ metadata. A changed original returns `READ_VERSION_CHANGED`; restart without
 offset/revision. This detects changes rather than retaining a working snapshot.
 Missing files return `null`. External-vector files and `paths` batches do not
 support ranges. Requests without range fields still return full originals with
-the existing shape; only the `read` file tool limits the size of its results (see
-[Shared file tools](#shared-file-tools)). Range reads fetch the full original from LambdaDB, so they
+the existing shape; only the `read` file tool limits the size of its results
+(see [Shared file tools](#shared-file-tools)). Range reads fetch the full
+original from LambdaDB, so they
 bound application/model output rather than database transfer size.
 
 ## Find literal text in originals
@@ -823,8 +824,9 @@ content hydration are supplied by the tool layer.
 `read` keeps each result within a size limit: the UTF-8 bytes of the result
 serialized as compact JSON with `JSON.stringify`, 40,000 by default.
 `createFileTools({ drive, tools, readLimit? })` takes a positive integer to
-change it and `false` to disable it. A single file or range over the limit comes back in
-the range-page shape (`revision`, `totalLines`, `range` and `next`) with a
+change it and `false` to disable it. A single file or range over the limit
+comes back in the range-page shape (`revision`, `totalLines`, `range` and
+`next`) with a
 `notice` saying which lines it holds, to call `read` with `next` for the rest
 and to read the whole file before replacing its full content. The page ends
 after the last whole line that fits, or inside a line only when that line alone
@@ -841,7 +843,8 @@ not even the first file fits, it comes back as a page and the others go to
 `unread`, so every call returns content. Only what cannot be shortened exceeds
 the limit: a page of one character (which can be two UTF-16 units, a CRLF or a
 surrogate pair) whose file's metadata alone nearly fills the limit, or one
-metadata-only entry larger than it. Results within the limit are unchanged. The limit and its value appear in no description or schema, so the
+metadata-only entry larger than it. Results within the limit are unchanged.
+The limit and its value appear in no description or schema, so the
 definitions are the same whatever a host sets. `drive.read()` has no limit and
 still returns whole originals, and arrays for `paths`. Set the limit for what
 the client delivers: a host that pretty-prints the JSON sends more by the
@@ -926,9 +929,9 @@ The default layout has consequences for hosts:
 In text mode, `read` says that results have a size limit that no option
 raises: a file or range over it returns its first part with `next`, and a
 `paths` batch, which takes no range options, returns the files that fit and
-lists the rest in `unread`. It
-suggests searching a long file with its path as `prefix`. In external mode it
-says only that a batch lists in `unread` the files that did not fit. A cut
+lists the rest in `unread`. It suggests searching a long file with its path as
+`prefix`. In external mode it says only that a batch lists in `unread` the
+files that did not fit. A cut
 result's `notice` carries the rest: what was cut, how to continue and that a
 file must be read completely before its whole content is replaced; the `write`
 description does not repeat it.
