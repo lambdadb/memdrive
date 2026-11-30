@@ -29,7 +29,9 @@ export const questionsProtocol = 'memdrive-beam-replay-questions-v9';
 // Rejudging reads only stored answers and original judgments, whose format every version shares.
 const judgeableProtocols = ['memdrive-beam-replay-questions-v1', 'memdrive-beam-replay-questions-v2', 'memdrive-beam-replay-questions-v3',
     'memdrive-beam-replay-questions-v4', 'memdrive-beam-replay-questions-v5', 'memdrive-beam-replay-questions-v6', 'memdrive-beam-replay-questions-v7',
-    'memdrive-beam-replay-questions-v8', questionsProtocol];
+    'memdrive-beam-replay-questions-v8', questionsProtocol,
+    // The reference stage (replay-reference.mjs) stores answers and judgments in the same format.
+    'memdrive-beam-replay-reference-v1'];
 // v5 also retries judge requests whose connection failed and records the code; v4 applies the amendments of the prepared manifest's split, as stage v8 does; v3 retries judge requests
 // the service rejected with HTTP 429 or 5xx and records the retries; v2 adds amended judgments.
 export const rejudgeProtocol = 'memdrive-beam-replay-rejudge-v5';
@@ -65,6 +67,9 @@ export const judgePrompt = judgeSource.unified_llm_judge_base_prompt;
 assert.equal(judgeSource.upstreamRevision, config.upstream.revision, 'Judge prompt revision differs from the pinned upstream');
 assert.equal(judgeSource.upstreamFileSha256, config.upstream.files[judgeSource.upstreamFile], 'Judge prompt source file is not pinned');
 assert.equal(hash(judgePrompt), judgePromptSha256, 'The stored judge prompt changed');
+/** What a stage manifest records about the judge prompt. */
+export const judgePromptRecord = Object.freeze({ file: 'benchmark/beam/original-judge-prompt.json', name: 'unified_llm_judge_base_prompt',
+    sha256: judgePromptSha256, upstreamRevision: judgeSource.upstreamRevision, upstreamFile: judgeSource.upstreamFile, upstreamFileSha256: judgeSource.upstreamFileSha256 });
 
 /** Every number or string inside nested arrays and objects, in order, as turn IDs. */
 export function flattenSourceIds(value) {
@@ -117,9 +122,9 @@ export function selectQuestions(classified, scope = 'replayed', limit) {
 
 /** Upstream's substitution order: the rubric item, then the response. The QUESTION is never substituted upstream. */
 export const judgeEfforts = Object.freeze(['low', 'medium', 'high']);
-const validEffort = effort => effort === undefined || judgeEfforts.includes(effort);
+export const validEffort = effort => effort === undefined || judgeEfforts.includes(effort);
 /** Upstream sends temperature 0. Reasoning models reject it: with `effort` the request sets `reasoning_effort` and no temperature. */
-const judgeSettings = effort => effort === undefined ? { temperature: 0 } : { reasoning_effort: effort };
+export const judgeSettings = effort => effort === undefined ? { temperature: 0 } : { reasoning_effort: effort };
 export const judgeRequest = (model, item, answer, effort) => ({ model, ...judgeSettings(effort), messages: [{ role: 'user',
     content: judgePrompt.replaceAll('<rubric_item>', () => item).replaceAll('<llm_response>', () => answer) }] });
 
@@ -212,7 +217,7 @@ export function classCounts(classified) {
 }
 
 const validUsage = usage => ['input_tokens', 'output_tokens'].every(key => Number.isSafeInteger(usage?.[key]) && usage[key] >= 0);
-function answerMetrics({ requests, events }) {
+export function answerMetrics({ requests, events }) {
     return { modelRequests: requests.length, modelRequestRetries: sum(requests, request => request.retries?.length ?? 0), inputTokens: sum(requests, request => validUsage(request.usage) ? request.usage.input_tokens : 0),
         outputTokens: sum(requests, request => validUsage(request.usage) ? request.usage.output_tokens : 0),
         unknownUsageRequests: requests.filter(request => !validUsage(request.usage)).length,
@@ -222,10 +227,10 @@ function answerMetrics({ requests, events }) {
 }
 
 /** The final assistant text: every output_text part of the last response, in order. */
-const finalText = response => response.output.filter(item => item.type === 'message' && item.role === 'assistant')
+export const finalText = response => response.output.filter(item => item.type === 'message' && item.role === 'assistant')
     .flatMap(item => item.content.map(part => part.text)).join('\n\n');
 
-const judgeTokens = items => {
+export const judgeTokens = items => {
     const usage = items.filter(item => ['prompt_tokens', 'completion_tokens'].every(key => Number.isSafeInteger(item.usage?.[key])));
     return { requests: items.length, failedRequests: items.filter(item => item.status === 'failed').length,
         retries: sum(items, item => item.retries?.length ?? 0),
@@ -233,8 +238,48 @@ const judgeTokens = items => {
         unknownUsageRequests: items.length - usage.length };
 };
 
+/**
+ * Judge an asked question's result in place: every rubric item once, in order, logged to
+ * `judge.jsonl`, then each amended item of `change` with its replacement text, logged to
+ * `amended-judge.jsonl`. Sets `judge` and `score` (null when unanswered) and, for a question with
+ * amended items, `amendedJudge` and `amendedScore` (null when unanswered). `append(file)` returns
+ * the logger of one file.
+ */
+export async function judgeResult({ result, rubric, change, judge, model, effort, clock, append }) {
+    result.judge = null;
+    result.score = null;
+    if (result.status === 'answered') {
+        const outcomes = [], logJudge = append('judge.jsonl');
+        for (const [index, item] of rubric.entries()) {
+            const outcome = { index, rubricItem: item, ...await judgeItem({ judge, model, item, answer: result.answer, effort, clock }) };
+            outcomes.push(outcome);
+            await logJudge(outcome);
+        }
+        result.score = questionScore(outcomes);
+        result.judge = { status: result.score === null ? 'failed' : 'judged',
+            items: outcomes.map(({ index, status, score, code, usage, retries }) => ({ index, status, ...(status === 'scored' ? { score } : { code }), usage: usage ?? null,
+                retries })) };
+        if (change?.items) {
+            // Each amended item is judged once more with its replacement text, apart from the original judgments.
+            const amended = [], logAmended = append('amended-judge.jsonl');
+            for (const { index, replacement, ...amendment } of change.items) {
+                const outcome = { index, rubricItem: replacement, amendment,
+                    ...await judgeItem({ judge, model, item: replacement, answer: result.answer, effort, clock }) };
+                amended.push(outcome);
+                await logAmended(outcome);
+            }
+            result.amendedScore = questionScore(withAmended(outcomes, amended));
+            result.amendedJudge = { status: amended.every(outcome => outcome.status === 'scored') ? 'judged' : 'failed',
+                items: amended.map(({ index, rubricItem, amendment, status, score, code, usage, retries }) => ({ index, rubricItem, amendment, status,
+                    ...(status === 'scored' ? { score } : { code }), usage: usage ?? null, retries })) };
+        }
+    }
+    // A question with amended items that was not answered has no amended score either.
+    if (change?.items && !Object.hasOwn(result, 'amendedScore')) Object.assign(result, { amendedScore: null, amendedJudge: null });
+}
+
 /** Amendment counts over judged or asked questions: those with amended items, their amended items, and excluded ones. */
-const amendmentCounts = (results, applied) => ({ amendedQuestions: results.filter(result => applied[result.id]?.items).length,
+export const amendmentCounts = (results, applied) => ({ amendedQuestions: results.filter(result => applied[result.id]?.items).length,
     amendedItems: sum(results, result => applied[result.id]?.items?.length ?? 0),
     excludedQuestions: results.filter(result => applied[result.id]?.excluded).length });
 
@@ -278,7 +323,7 @@ export function summarizeQuestions(manifest, results, store = null) {
  * What a stage records about amendments: the setting, the SHA-256 of the split's file and, when
  * on, what applies to this conversation by question ID. Loading checks the file against the evaluation.
  */
-async function amendmentRecord(setting, directory, prepared, conversationId, evaluation) {
+export async function amendmentRecord(setting, directory, prepared, conversationId, evaluation) {
     if (setting === 'off') return { setting, sha256: null };
     const { sha256, amendments } = await loadSplitAmendments(prepared.split, directory);
     return { setting, sha256, questions: Object.fromEntries(amendmentsFor(amendments, prepared, conversationId, evaluation)) };
@@ -359,7 +404,6 @@ export async function runQuestions({ run, manifest: manifestFile, output, scope 
     const drive = await MemDrive.open({ client, name: ledger.name });
 
     const definitions = getFileToolDefinitions({ embeddingMode: 'managed', tools });
-    const judgeSha256 = hash(judgePrompt);
     const manifest = { protocol: questionsProtocol, transport: ask ? 'injected-test' : 'openai-responses',
         judgeTransport: judge ? 'injected-test' : 'openai-chat-completions', startedAt: new Date().toISOString(), node: process.version,
         package: (await readJSON(path.join(root, 'package.json'))).version,
@@ -383,8 +427,7 @@ export async function runQuestions({ run, manifest: manifestFile, output, scope 
         retry: modelRetry,
         judgeRequest: { ...judgeSettings(judgeEffort), perRubricItem: true, retries: modelRetry.delaysMs.length },
         guide, tools, toolDefinitions: definitions, toolDefinitionsSha256: hash(JSON.stringify(definitions)),
-        judgePrompt: { file: 'benchmark/beam/original-judge-prompt.json', name: 'unified_llm_judge_base_prompt', sha256: judgeSha256,
-            upstreamRevision: judgeSource.upstreamRevision, upstreamFile: judgeSource.upstreamFile, upstreamFileSha256: judgeSource.upstreamFileSha256 },
+        judgePrompt: judgePromptRecord,
         amendments: applied, classification, selected: selected.map(question => question.id) };
 
     output = path.resolve(output);
@@ -418,36 +461,7 @@ export async function runQuestions({ run, manifest: manifestFile, output, scope 
         }
         const answeredAt = clock();
         result.metrics = answerMetrics(state);
-        result.judge = null;
-        result.score = null;
-        if (result.status === 'answered') {
-            const outcomes = [], logJudge = append('judge.jsonl');
-            for (const [index, item] of items.get(question.id).rubric.entries()) {
-                const outcome = { index, rubricItem: item, ...await judgeItem({ judge: judgeTransport, model: judgeModel, item, answer: result.answer, effort: judgeEffort, clock }) };
-                outcomes.push(outcome);
-                await logJudge(outcome);
-            }
-            result.score = questionScore(outcomes);
-            result.judge = { status: result.score === null ? 'failed' : 'judged',
-                items: outcomes.map(({ index, status, score, code, usage, retries }) => ({ index, status, ...(status === 'scored' ? { score } : { code }), usage: usage ?? null,
-                    retries })) };
-            if (change?.items) {
-                // Each amended item is judged once more with its replacement text, apart from the original judgments.
-                const amended = [], logAmended = append('amended-judge.jsonl');
-                for (const { index, replacement, ...amendment } of change.items) {
-                    const outcome = { index, rubricItem: replacement, amendment,
-                        ...await judgeItem({ judge: judgeTransport, model: judgeModel, item: replacement, answer: result.answer, effort: judgeEffort, clock }) };
-                    amended.push(outcome);
-                    await logAmended(outcome);
-                }
-                result.amendedScore = questionScore(withAmended(outcomes, amended));
-                result.amendedJudge = { status: amended.every(outcome => outcome.status === 'scored') ? 'judged' : 'failed',
-                    items: amended.map(({ index, rubricItem, amendment, status, score, code, usage, retries }) => ({ index, rubricItem, amendment, status,
-                        ...(status === 'scored' ? { score } : { code }), usage: usage ?? null, retries })) };
-            }
-        }
-        // A question with amended items that was not answered has no amended score either.
-        if (change?.items && !Object.hasOwn(result, 'amendedScore')) Object.assign(result, { amendedScore: null, amendedJudge: null });
+        await judgeResult({ result, rubric: items.get(question.id).rubric, change, judge: judgeTransport, model: judgeModel, effort: judgeEffort, clock, append });
         result.timing = { wallMs: clock() - started, modelRequestMs: sum(state.requests, receipt => receipt.elapsedMs ?? 0),
             toolMs: sum(state.events, event => event.elapsedMs), judgeMs: clock() - answeredAt };
         await writeFile(path.join(directory, 'result.json'), json(result), privateFile);
