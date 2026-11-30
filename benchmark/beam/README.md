@@ -801,9 +801,10 @@ and `--amendments off` judges them on the original rubric.
 
 Recorded so far, for the 100K split: one rule for every contradiction question
 (`contradiction-ask`), and question entries only for what was audited:
-conversations 6, 7, 8, 9, 14 and 15, and the event-ordering questions of
-conversation 2. They are three rubric amendments in two contradiction
-questions, beside the item the rule amends, and 29 exclusions. Nine of them
+conversations 6, 7, 8, 9, 14 and 15, the event-ordering questions of
+conversation 2, and conversations 11, 12, 13, 16, 18 and 20. They are six
+rubric amendments in five questions, four of them in three contradiction
+questions beside the item the rule amends, and 61 exclusions. Twenty-one of them
 are event-ordering questions that ask for a fixed number of items in order
 without stating which mentions count, while the conversation holds many more
 fitting mentions than the rubric rewards; rewording rubric items cannot fix
@@ -814,6 +815,13 @@ evidence: the [question classification](#questions-is-what-was-saved-enough-to-a
 looks only at the named evidence turns, so such questions are still asked.
 Questions whose named evidence is in assistant messages are `needs_assistant`,
 which the default scope does not ask; their defects are not recorded.
+Conversations 11, 12, 13, 16, 18 and 20 were audited before any system
+answered their questions: three blind audits read the user turns, questions
+and rubrics of all 120, and a second pass checked every entry against the user
+turns. Their entries are three rubric amendments (a contradiction item citing
+a statement that contradicts nothing, an item copied from another question and
+a misspelled item) and 32 exclusions; 20 of their questions are
+`needs_assistant` and have none.
 Other conversations have known defects that are not recorded; they, and the
 other questions of conversation 2, are not amended until they are audited the
 same way.
