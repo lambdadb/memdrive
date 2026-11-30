@@ -452,7 +452,7 @@ test('stored answers are judged again without asking, and agreement is counted p
     assert.equal(stage.protocol, 'memdrive-beam-replay-questions-v10');
     for (const protocol of ['memdrive-beam-replay-questions-v1', 'memdrive-beam-replay-questions-v2', 'memdrive-beam-replay-questions-v3',
         'memdrive-beam-replay-questions-v4', 'memdrive-beam-replay-questions-v5', 'memdrive-beam-replay-questions-v6', 'memdrive-beam-replay-questions-v7',
-        'memdrive-beam-replay-questions-v8']) {
+        'memdrive-beam-replay-questions-v8', 'memdrive-beam-replay-questions-v9']) {
         await writeFile(path.join(files.root, 'first', 'manifest.json'), JSON.stringify({ ...stage, protocol }));
         const earlier = await runRejudge({ answers: path.join(files.root, 'first'), manifest: files.manifest, output: path.join(files.root, protocol), judge: scored(1),
             amendmentsDirectory: files.amendments });

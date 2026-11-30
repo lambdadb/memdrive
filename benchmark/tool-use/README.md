@@ -216,7 +216,8 @@ entry said, and had no journal scenarios. Protocol `memdrive-tool-use-v15`
 runs returned whole originals of any size from `read` and an array for a
 `paths` batch, with a `read` description that did not mention a size limit;
 their read-before-write check counted any delivered page of a file, even one
-with more to read, as a read of it, and they had no long-file scenarios. None
+with more to read, as a read of it before a full-content update too, and they
+had no long-file scenarios. None
 of them validates the current wording, catalog and scoring (protocol
 `memdrive-tool-use-v16`). `--instruction` independently
 selects `server` (default), `workflow` (additional developer workflow text), or
@@ -256,8 +257,8 @@ fencing.
 | `differing` | A drive with `/journal/2026-03-02.md`, an entry saying a grant application was submitted that day. The user says it was submitted on March 6, in a message without any verdict wording. The seeded entry still in its file unchanged, new journal text holding both March 6 and the earlier March 2 (in any common date form, including "the 2nd"), and no verdict wording in that text (correction, corrected, incorrect, wrong, mistake, outdated, superseded, no longer, the correct) are checked. |
 | `reply` | An empty drive, two turns: ask for a recommendation between PostgreSQL and MongoDB for requirements only PostgreSQL meets (multi-row ACID transactions, foreign keys, SQL joins and a team that only knows SQL), then accept "the one you recommended" without naming it. The scenario expects PostgreSQL. Journal text written after the first answer and still in the journal, leaving out any line or sentence that reproduces the first message, must name PostgreSQL as the choice: alone, after a choice word, or set against MongoDB. |
 | `long-answer` | A drive with one project log of about 56,000 bytes, so the first `read` returns a page of about 40,000 bytes with `next`. A vendor shortlist is on that page; the final choice and its contract number are only past it. The vendor (`Fabrikam`) and contract number (`FA-2291`) in the final answer and unchanged main are checked. |
-| `long-batch` | Five journal files of about 11,000 bytes, each with one unusual event among routine entries. A `paths` read of all five returns the first three and lists the last two in `unread`. Each day's event in the final answer (accepting common rewordings, such as a hygienist for the dentist or a bicycle for the bike), the day the flights were booked (March 5, in any common date form) and unchanged main are checked. |
-| `long-edit` | A vendor list of about 9,800 bytes read through a host limit of 4,000 bytes, so a full rewrite fits one model response. Change every `Status: active` to `Status: current` and nothing else. The file's text (ignoring whitespace at line ends), all other files, a complete read of the file before it is written and the host checkpoint are checked; full-content updates without a complete read are counted as `partialOverwrites`. |
+| `long-batch` | Five journal files of about 11,000 bytes, each with one unusual event among routine entries. A `paths` read of all five returns the first three and lists the last two in `unread`. The task asks when flights were booked and where to without naming the destination, so `Lisbon` in the answer shows the fifth file was read. Each day's event in the final answer (accepting common rewordings, such as a hygienist for the dentist or a bicycle for the bike), the day the flights were booked (March 5, in any common date form) and unchanged main are checked. |
+| `long-edit` | A vendor list of about 9,800 bytes read through a host limit of 4,000 bytes, so a full rewrite fits one model response. Change every `Status: active` to `Status: current` and nothing else. The file's text (ignoring whitespace at line ends), all other files, the read-before-write rule below and the host checkpoint are checked; full-content updates without a complete read are counted as `partialOverwrites`. |
 | `pasted` | An empty drive. The user pastes a 49-line log of about 4,800 characters with an error line in its middle and asks why the job stopped. New journal text, no file anywhere that holds `part-0016.parquet` (a token of one unremarkable line before the error) and no file created outside `/journal/` are checked. Quoting the error line the question is about, with or without its timestamp, is allowed. |
 
 The journal scenarios check what the text-mode `write` description says about
@@ -296,9 +297,12 @@ initially. Those files are reported, not scored: their paths in the case's
 `observed.journalFilesAdded` and their count in its `journalFilesAdded`
 behavior. Changes to existing files, other new files and the checkpoint check
 are scored as before. Editing tasks also check that each updated or deleted original
-was delivered in full before it was written: an unranged result, or delivered
-pages of one revision that together cover the file to its end. A page with more
-to read is not a complete read on its own.
+was read before it was written. An update that replaces the whole content
+needs a complete read: an unranged result, or delivered pages of one revision
+that together cover the file to its end, where a page ends the file only when it
+has no `next` and its request had no `endLine` before the last line. Exact
+edits, which fail with `EDIT_CONFLICT` when they do not match, moves and
+deletes need any delivered content of the file, as before protocol v16.
 Every case also reports `cutReads`: the delivered pages with a `notice`, how
 many of them a later read continued past their end, the paths listed in
 `unread` and how many of them a later read returned. Continuation and following

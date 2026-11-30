@@ -65,9 +65,10 @@ export function scriptedAgent(scenario, guide) {
         add('read', { paths: Object.keys(scenario.files) });
         add('read', previous => ({ paths: previous.unread }));
     } else if (scenario.id === 'long-edit') {
-        // Line ranges small enough for the scenario's limit cover the file before its whole content is replaced.
-        const lines = vendorList.split('\n').length;
-        for (let startLine = 1; startLine <= lines; startLine += 60) add('read', { path: '/knowledge/vendors.md', startLine, endLine: Math.min(startLine + 59, lines) });
+        // The scenario's limit cuts the file into three pages; next reaches its end before its whole content is replaced.
+        add('read', { path: '/knowledge/vendors.md' });
+        add('read', previous => previous.next);
+        add('read', previous => previous.next);
         add('write', previous => ({ op: 'update', fileId: previous.fileId, content: vendorList.replaceAll('Status: active', 'Status: current') }));
     } else if (scenario.id === 'pasted') {
         // Long pasted material is described, not copied.

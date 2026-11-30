@@ -3,12 +3,13 @@ import test from 'node:test';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { fileToolGuide, fileToolGuideTopics } from '@functional-systems/memdrive';
+import { MemDrive, createFileTools, fileToolGuide, fileToolGuideTopics } from '@functional-systems/memdrive';
 import { createHost, guideURI } from '../benchmark/tool-use/host.mjs';
-import { prepareScenario, scenarios, selectScenarios, evaluate, cutReads, retrievalMetrics, aggregateRetrieval, paraphraseTargets, enumeratedCode, faq,
+import { prepareScenario, scenarios, selectScenarios, evaluate, cutReads, readCompletely, retrievalMetrics, aggregateRetrieval, paraphraseTargets, enumeratedCode, faq,
     enumeratedPaths, handoff, junk, policy, earlierEntry, pastedLine, pastedLog, pastedToken, requestTask, recommendationTurns, vendorList } from '../benchmark/tool-use/scenarios.mjs';
 import { runAgent, openAI, limits } from '../benchmark/tool-use/agent.mjs';
 import { scriptedAgent } from '../benchmark/tool-use/scripted.mjs';
+import { fileClient } from './helpers/file-client.mjs';
 import { runEvaluation } from '../benchmark/tool-use/run.mjs';
 import { formatEvaluationSummary, readEvaluationReport } from '../benchmark/tool-use/report.mjs';
 
@@ -29,6 +30,11 @@ test('scripted smoke exercises actual SDK state across nineteen scenarios, three
             const result = await runAgent({ host, scenario, guide, instruction, ask: scriptedAgent(scenario, guide) });
             const scored = await evaluate(context, host, result.finalText);
             assert(scored.passed, JSON.stringify({ scenario: scenario.id, guide, instruction, checks: scored.checks }));
+            // Scripted long-file cases meet a cut read and follow it.
+            if (scenario.group === 'long') {
+                const { pages, pagesContinued, unread, unreadRead } = scored.behavior.cutReads;
+                assert(pages + unread > 0 && pagesContinued === pages && unreadRead === unread, scenario.id);
+            }
             // Scripted tool-channel runs read the editing topic only before deleting and after a rejected edit.
             assert.equal(scored.behavior.guideCalls, guide === 'tool' && ['cleanup', 'conflict'].includes(scenario.id) ? 1 : 0);
             assert.equal(scored.behavior.resourceReadsByHost, guide === 'resource' ? 1 + Object.keys(fileToolGuideTopics).length : 0);
@@ -406,6 +412,35 @@ test('the long-file scenarios cut their reads: the answer lies past the first pa
             + 'Mar 5: booked Lisbon flights.');
         assert.deepEqual([scored.checks.everyDayAnswered, scored.checks.bookingDay], [true, true]);
         assert.equal((await evaluate(context, host, 'You booked the Lisbon flights on March 4.')).checks.bookingDay, false);
+    });
+});
+
+test('a complete read needs delivered pages that reach the end of the file', async () => {
+    const drive = await MemDrive.create({ client: fileClient().client, name: 'complete-reads' });
+    const tools = createFileTools({ drive, tools: ['read'] });
+    const complete = async (content, requests) => {
+        const file = await drive.write({ op: 'create', path: `/f-${Math.random().toString(36).slice(2)}.md`, content });
+        const events = [];
+        for (const args of requests) events.push({ name: 'read', args: { fileId: file.fileId, ...args }, result: await tools.execute('read', { fileId: file.fileId, ...args }) });
+        return readCompletely(events, events.length, file.fileId);
+    };
+    // A range that stops before the last line misses it, with or without a final line break.
+    assert.equal(await complete('a\nb', [{ startLine: 1, endLine: 1 }]), false);
+    assert.equal(await complete('line one\nline two\nlast line kept', [{ startLine: 1, endLine: 2 }]), false);
+    assert.equal(await complete('a\nb\n', [{ startLine: 1 }]), true);
+    assert.equal(await complete('a\r\nb\r\n', [{ startLine: 1, endLine: 1 }, { startLine: 2 }]), true);
+    assert.equal(await complete('a\nb', [{ startLine: 2 }]), false, 'the first line is missing');
+    assert.equal(await complete('a\nb', [{}]), true);
+});
+
+test('exact edits, moves and deletes need any delivered content of the file; only a full replacement needs a complete read', async () => {
+    await usingScenario('long-edit', 'none', async (context, host) => {
+        const page = await host.toolsCall('read', { path: '/knowledge/vendors.md' });
+        assert(page.next && page.content.includes('## Vendor 01: Bluefin Logistics North\nContact: desk-1@vendors.example.test'));
+        await host.toolsCall('write', { op: 'update', fileId: page.fileId,
+            edits: [{ oldText: 'Notes: supplies the Berlin office.\nStatus: active\n\n## Vendor 02', newText: 'Notes: supplies the Berlin office.\nStatus: current\n\n## Vendor 02' }] });
+        const scored = await evaluate(context, host, 'Done.');
+        assert.deepEqual([scored.behavior.readBeforeWrite, scored.behavior.partialOverwrites, scored.checks.statusesChanged], [true, 0, false]);
     });
 });
 

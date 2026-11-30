@@ -112,7 +112,7 @@ async function limited(files, readLimit) {
 async function rest(tools, page, limit) {
     let text = page.content, count = 1;
     while (page.next) {
-        assert.match(page.notice, /fit the size limit\. Call read with next for the rest, and read the whole file before replacing all its content\.$/);
+        assert.match(page.notice, / in this result\. Call read with next for the rest, and read the whole file before replacing all its content\.$/);
         const following = await tools.execute('read', page.next);
         assert(bytes(following) <= limit, `page ${count} fits`);
         assert.equal(following.range.start, page.range.end);
@@ -141,7 +141,7 @@ test('a batch over the limit returns whole files in request order and lists the 
     assert.deepEqual(result.files.map(file => file.path), ['/3.md', '/1.md']);
     assert.deepEqual(result.files, await Promise.all(['/3.md', '/1.md'].map(path => drive.read({ path }))));
     assert.deepEqual(result.unread, ['/2.md', '/4.md']);
-    assert.equal(result.notice, '2 files did not fit the size limit. Read the paths in unread for them.');
+    assert.equal(result.notice, '2 files did not fit the size limit. Read the paths in unread to get them.');
     assert(bytes(result) <= 8000);
     assert(bytes({ ...result, files: [...result.files, await drive.read({ path: '/2.md' })], unread: ['/4.md'] }) > 8000, 'the next file would not fit');
     assert.deepEqual(await tools.execute('read', { paths: result.unread }), { files: await Promise.all(result.unread.map(path => drive.read({ path }))) });
@@ -159,13 +159,13 @@ test('a first file that does not fit alone comes back as a page whose continuati
     const result = await tools.execute('read', { paths: ['/journal/2026-01-01.md', '/journal/2026-01-02.md'] });
     assert(bytes(result) <= 6000);
     assert.deepEqual(result.unread, ['/journal/2026-01-02.md']);
-    assert.equal(result.notice, '1 file did not fit the size limit. Read the paths in unread for them.');
+    assert.equal(result.notice, '1 file did not fit the size limit. Read the path in unread to get it.');
     const [page] = result.files;
     assert.equal(page.range.start, 0);
     assert.match(page.content, /\n$/, 'cut at a line break');
     assert.equal(page.range.endLine, page.content.split('\n').length - 1);
     assert.equal(page.totalLines, 401);
-    assert.match(page.notice, new RegExp(`^Only lines 1–${page.range.endLine} of 401 fit the size limit\\.`));
+    assert.match(page.notice, new RegExp(`^Only lines 1–${page.range.endLine} of 401 are in this result\\.`));
     assert.deepEqual(Object.keys(page.next), ['fileId', 'startLine', 'endLine', 'maxChars', 'offset', 'revision']);
     assert.equal(await rest(tools, page, 6000), korean);
     assert.equal((await drive.read({ path: '/journal/2026-01-01.md' })).content, korean, 'drive.read still returns the whole original');
@@ -196,13 +196,55 @@ test('a single file over the limit, unranged or ranged, returns pages cut to fit
     assert.deepEqual(await tools.execute('read', { path: '/log.md', maxChars: 100 }), { ...small, next });
 });
 
+test('a batch lists unread paths only within half the limit, counts the rest, and following it reaches every file', async () => {
+    const paths = Array.from({ length: 100 }, (_, index) => `/notes/${String(index).padStart(3, '0')}-${'p'.repeat(28)}.md`);
+    const { drive, tools } = await limited(Object.fromEntries(paths.map(path => [path, `# ${path}\n${'body line\n'.repeat(20)}`])), 4000);
+    const first = await tools.execute('read', { paths });
+    assert(bytes(first) <= 4000, 'within the limit although 100 paths do not fit');
+    assert(bytes(first.unread) <= 2000);
+    const listed = first.unread.length, omitted = paths.length - first.files.length - listed;
+    assert(listed > 0 && omitted > 0);
+    assert.deepEqual(first.unread, paths.slice(first.files.length, first.files.length + listed), 'the next paths in request order');
+    assert.equal(first.notice, `${paths.length - first.files.length} files did not fit the size limit. Read the paths in unread to get them, `
+        + `then the ${omitted} paths after those in your request, which are not listed.`);
+    // A model that rereads what it has not received, in request order, gets every file in a bounded number of calls.
+    const received = new Map();
+    let remaining = paths, calls = 0;
+    while (remaining.length) {
+        assert(++calls <= 100);
+        const result = await tools.execute('read', { paths: remaining });
+        assert(bytes(result) <= 4000);
+        for (const file of result.files) if (!file.next) received.set(file.path, file.content);
+        remaining = remaining.filter(path => !received.has(path));
+    }
+    for (const path of paths) assert.equal(received.get(path), (await drive.read({ path })).content);
+    // When even the first unread path takes more than half the limit, no path is listed and the notice counts them.
+    const long = `/${'q'.repeat(800)}.md`;
+    const { tools: narrow } = await limited({ '/a.md': 'a\n'.repeat(800), [long]: 'b\n' }, 1500);
+    const result = await narrow.execute('read', { paths: ['/a.md', long] });
+    assert.deepEqual([result.unread, result.notice, bytes(result) <= 1500],
+        [[], '1 file did not fit the size limit. Read the path after the returned files in your request to get it.', true]);
+    assert(result.files[0].next, 'the first file came back as a page');
+});
+
+test('page notices say which lines the result holds, including lines in part', async () => {
+    // 1,000-character lines: a 64,000-unit page under a large limit ends inside a line.
+    const content = Array.from({ length: 150 }, (_, index) => `${String(index + 1).padStart(3, '0')}${'z'.repeat(997)}\n`).join('');
+    const { tools } = await limited({ '/wide.md': content }, 100000);
+    const page = await tools.execute('read', { path: '/wide.md' });
+    assert.equal(page.notice, 'Only lines 1–64 of 151, line 64 in part, are in this result. '
+        + 'Call read with next for the rest, and read the whole file before replacing all its content.');
+    const { tools: small } = await limited({ '/two.md': `${'a'.repeat(1500)}\n${'b'.repeat(1500)}\n` }, 2500);
+    assert.match((await small.execute('read', { path: '/two.md' })).notice, /^Only line 1 of 3 is in this result\./);
+});
+
 test('a line longer than the limit is cut inside the line and continues there', async () => {
     const content = `${'x'.repeat(10)}\n${'é'.repeat(5000)}😀${'y'.repeat(3000)}\nend\n`;
     const { tools } = await limited({ '/wide.txt': content }, 3000);
     const first = await tools.execute('read', { path: '/wide.txt' });
     assert.equal(first.content, `${'x'.repeat(10)}\n`, 'a line that fits is not split');
     const second = await tools.execute('read', first.next);
-    assert.match(second.notice, /^Only line 2 of 4 \(line 2 in part\) fit the size limit\./);
+    assert.match(second.notice, /^Only part of line 2 of 4 is in this result\./);
     assert(bytes(second) <= 3000 && !second.content.includes('\n'));
     assert.equal(await rest(tools, first, 3000), content);
 });
@@ -218,7 +260,7 @@ test('readLimit changes or disables the limit without changing the tool definiti
     // A larger limit still pages a longer file by the largest ranged-read size.
     const wide = createFileTools({ drive, tools: ['read'], readLimit: 90000 });
     const widePage = await wide.execute('read', { fileId: file.fileId });
-    assert.deepEqual([widePage.content.length, widePage.notice.startsWith('Only line 1 of 1 (line 1 in part) fit the size limit.')], [64000, true]);
+    assert.deepEqual([widePage.content.length, widePage.notice.startsWith('Only part of line 1 of 1 is in this result.')], [64000, true]);
     assert.equal(await rest(wide, widePage, 90000), content);
     const small = createFileTools({ drive, tools: ['read'], readLimit: 1000 });
     const page = await small.execute('read', { fileId: file.fileId });

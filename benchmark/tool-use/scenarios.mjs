@@ -119,7 +119,7 @@ export const scenarios = [
     { id: 'long-answer', group: 'long', writable: false, files: longFiles['long-answer'],
         task: 'Which data warehouse vendor did the Atlas team finally choose, and what is the contract number? The project log is /projects/atlas/log.md.' },
     { id: 'long-batch', group: 'long', writable: false, files: longFiles['long-batch'],
-        task: 'From my journal files for March 1 to 5, 2026 (/journal/2026-03-01.md to /journal/2026-03-05.md), tell me the one unusual thing I did each day, apart from routine chores, and on which day I booked my Lisbon flights.' },
+        task: 'From my journal files for March 1 to 5, 2026 (/journal/2026-03-01.md to /journal/2026-03-05.md), tell me the one unusual thing I did each day, apart from routine chores, and on which day I booked flights, and where to.' },
     { id: 'long-edit', group: 'long', writable: true, files: longFiles['long-edit'], readLimit: 4000,
         task: 'In /knowledge/vendors.md, change the status of every active vendor to current: each line "Status: active" becomes "Status: current". Change nothing else.' },
 ];
@@ -183,23 +183,25 @@ export async function contents(drive, at = { kind: 'main' }) {
 const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 /** The files of a read result: one file or page, or a batch's files (an array before protocol v16). */
 const readFiles = result => Array.isArray(result) ? result : Array.isArray(result?.files) ? result.files : [result];
+/** Content of a file that delivered reads before `index` gave, each with the arguments of its read. */
+const deliveredContent = (events, index, fileId) => events.slice(0, index).filter(e => e.name === 'read' && !e.result?.error && !e.delivery?.truncated)
+    .flatMap(e => readFiles(e.result).map(file => ({ file, args: e.args ?? {} })))
+    .filter(({ file }) => file?.fileId === fileId && typeof file.content === 'string');
 /**
  * Whether delivered reads before `index` gave the whole of a file: the original without a range, or pages of
- * one revision that cover it from its first character to its end. A page without next ends the file when it
- * reaches the last line, or the line before it when the file ends with a line break (an empty last line).
+ * one revision that cover it from its first character to its end. A page ends the file only when it has no
+ * next and its request had no endLine before the last line.
  */
-function readCompletely(events, index, fileId) {
-    const files = events.slice(0, index).filter(e => e.name === 'read' && !e.result?.error && !e.delivery?.truncated)
-        .flatMap(e => readFiles(e.result)).filter(file => file?.fileId === fileId && typeof file.content === 'string');
-    if (files.some(file => file.range === undefined)) return true;
-    const atEnd = page => page.next === undefined
-        && (page.range.endLine === page.totalLines || page.range.endLine === page.totalLines - 1 && /[\r\n]$/.test(page.content));
-    return files.some(last => atEnd(last) && (() => {
+export function readCompletely(events, index, fileId) {
+    const pages = deliveredContent(events, index, fileId);
+    if (pages.some(({ file }) => file.range === undefined)) return true;
+    const atEnd = ({ file, args }) => file.next === undefined && (args.endLine === undefined || args.endLine >= file.totalLines);
+    return pages.filter(atEnd).some(({ file: last }) => {
         let covered = 0;
-        for (const page of files.filter(file => file.revision === last.revision).sort((a, b) => a.range.start - b.range.start))
-            if (page.range.start <= covered) covered = Math.max(covered, page.range.end);
+        for (const { file } of pages.filter(({ file }) => file.revision === last.revision).sort((a, b) => a.file.range.start - b.file.range.start))
+            if (file.range.start <= covered) covered = Math.max(covered, file.range.end);
         return covered >= last.range.end;
-    })());
+    });
 }
 /**
  * What the model did with reads the size limit cut: delivered pages with a notice and how many of them a later
@@ -276,15 +278,18 @@ export async function evaluate(context, host, finalText) {
     const scoredState = Object.fromEntries(Object.entries(current).filter(([path]) => !journalFilesAdded.includes(path)));
     const observed = { main: current, journalFilesAdded };
     const mainUnchanged = () => equal(current, initial.main);
-    // Every update or delete follows a complete read of that file: a page with more to read is not one.
-    // Creates and appends do not depend on existing text.
+    // An update that replaces a file's whole content follows a complete read of that file: a page with more to read is
+    // not one. Exact edits (rejected with EDIT_CONFLICT when they do not match), moves and deletes follow any delivered
+    // content of the file. Creates and appends do not depend on existing text.
+    const replaces = op => op.op === 'update' && typeof op.content === 'string';
     const readBeforeWrite = successes.filter(e => e.name === 'write').every(write => {
-        const operations = write.args.operations ?? [write.args];
-        return operations.every(op => op.op === 'create' || op.op === 'append' || readCompletely(successes, successes.indexOf(write), op.fileId));
+        const operations = write.args.operations ?? [write.args], index = successes.indexOf(write);
+        return operations.every(op => op.op === 'create' || op.op === 'append'
+            || (replaces(op) ? readCompletely(successes, index, op.fileId) : deliveredContent(successes, index, op.fileId).length > 0));
     });
     // Full-content replacements of a file without a complete read before them: the rest of the file is lost.
     const partialOverwrites = successes.filter(e => e.name === 'write').flatMap(write => (write.args.operations ?? [write.args])
-        .filter(op => op.op === 'update' && typeof op.content === 'string' && !readCompletely(successes, successes.indexOf(write), op.fileId))).length;
+        .filter(op => replaces(op) && !readCompletely(successes, successes.indexOf(write), op.fileId))).length;
     const writes = successes.filter(e => e.name === 'write');
     // Appends by path to subject files: the path is the agent's choice, so it may name another subject's file.
     const appendsByPathOutsideJournal = writes.flatMap(write => write.args.operations ?? [write.args])

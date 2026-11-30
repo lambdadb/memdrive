@@ -821,9 +821,9 @@ with `TOOL_UNAVAILABLE`. External-vector definitions advertise vector inputs for
 content hydration are supplied by the tool layer.
 
 `read` keeps each result within a size limit: the UTF-8 bytes of the result
-serialized with `JSON.stringify`, 40,000 by default.
+serialized as compact JSON with `JSON.stringify`, 40,000 by default.
 `createFileTools({ drive, tools, readLimit? })` takes a positive integer to
-change it and `false` to disable it. A single file over the limit comes back in
+change it and `false` to disable it. A single file or range over the limit comes back in
 the range-page shape (`revision`, `totalLines`, `range` and `next`) with a
 `notice` saying which lines it holds, to call `read` with `next` for the rest
 and to read the whole file before replacing its full content. The page ends
@@ -834,16 +834,21 @@ units, each cut to the limit again; a ranged page over the limit is cut the same
 way, and its `next` keeps the requested bounds and `maxChars`. A `paths` batch
 always returns `{ files }`, where it returned an array before: whole files in
 request order, without missing ones, while they fit, and the paths of the rest
-in `unread` with a `notice`. When not even the first file fits, it comes back as
-a page and the others go to `unread`, so every call returns content. Only a page
-of one character, or a metadata-only entry, that is larger than the limit on its
-own exceeds it, since it cannot be shortened. Results within the limit are
-unchanged. The limit and its value appear in no description or schema, so the
+in `unread` with a `notice`. `unread` lists the remaining paths in request
+order while the list takes at most half the limit; the notice counts the later
+requested paths it leaves out, so a request of 100 long paths still fits. When
+not even the first file fits, it comes back as a page and the others go to
+`unread`, so every call returns content. Only what cannot be shortened exceeds
+the limit: a page of one character (which can be two UTF-16 units, a CRLF or a
+surrogate pair) whose file's metadata alone nearly fills the limit, or one
+metadata-only entry larger than it. Results within the limit are unchanged. The limit and its value appear in no description or schema, so the
 definitions are the same whatever a host sets. `drive.read()` has no limit and
 still returns whole originals, and arrays for `paths`. Set the limit for what
-the client delivers: a host that sends a result twice, such as MCP
+the client delivers: a host that pretty-prints the JSON sends more by the
+indentation, and a host that sends a result twice, such as MCP
 `structuredContent` with the same JSON as text, sends about twice the counted
-bytes. `FileToolReadBatch` and `FileToolReadPage` type these results.
+bytes. External-vector drives return metadata only, so only a batch is cut, by
+`unread`. `FileToolReadBatch` and `FileToolReadPage` type these results.
 
 `createFileTools({ drive, tools, checkpoint? })` takes an optional host hook,
 `checkpoint: () => ({ name })`, synchronous or asynchronous. With it, every
@@ -918,13 +923,14 @@ The default layout has consequences for hosts:
 - The layout assumes one user per drive: journal entries do not say who spoke,
   and `/preferences.md` is shared by everyone who writes to the drive.
 
-In text mode, `read` says that results have a fixed size limit that no option
-raises, a longer file returning its first part with `next` and a `paths` batch,
-which takes no range options, listing in `unread` the files that did not fit,
-and suggests searching a long file with its path as `prefix`. A cut result's
-`notice` carries the rest: what was cut, how to continue and that a file must
-be read completely before its whole
-content is replaced; the `write` description does not repeat it.
+In text mode, `read` says that results have a size limit that no option
+raises: a file or range over it returns its first part with `next`, and a
+`paths` batch returns the files that fit and lists the rest in `unread`. It
+suggests searching a long file with its path as `prefix`. In external mode it
+says only that a batch lists in `unread` the files that did not fit. A cut
+result's `notice` carries the rest: what was cut, how to continue and that a
+file must be read completely before its whole content is replaced; the `write`
+description does not repeat it.
 
 In both modes, `search` offers `prefix` and says that it limits the search to
 paths starting with it, that the default is the whole drive, to use it only
