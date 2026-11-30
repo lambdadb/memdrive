@@ -88,6 +88,64 @@
     "9_preference_following_1": {
       "exclude": "The tested preference (writing in quiet places) is never stated: no user turn contains it, and the dataset names no evidence turn."
     },
+    "11_event_ordering_0": {
+      "exclude": "The six expected items are not determined and their order contradicts their own citations: the annotation cites user turn 192 for item 3 but user turns 106 and 108 for items 4 and 5, which come earlier. Other aspects of using AI in hiring come up before item 0 (user turn 24) as well: bias and human oversight (user turn 2), a pilot program (user turns 12 and 14, before item 5's \"Pilot program and bias considerations\"), and later legal compliance (user turn 42) and costs (user turn 44). The question states no rule for choosing six of the mentions."
+    },
+    "11_event_ordering_1": {
+      "exclude": "The rubric's order is not the order of mention: Jessica's involvement (item 3, user turn 46) comes before the pilot results (item 1, user turn 104) and the longer-term savings (item 2, user turn 198). The five items are not determined either: the user also brings up other cost-saving topics, such as the 15% increase in overtime hours (user turn 74), the $8,000 Q3 allocation (user turns 148 and 154) and the $22,000 total savings in 2024 (user turn 332), and the involvement of Wyatt (user turns 50 and 76), other team members (user turn 54) and Francis (user turns 80 and 90). The question states no rule for choosing five of the mentions."
+    },
+    "11_knowledge_update_0": {
+      "exclude": "The expected \"March 27\" appears in no message of conversation 11: user turn 70 gives March 20, user turn 82 asks \"can you remind me what date it's been rescheduled to?\", and user turn 84 says \"I haven't gotten an update on the rescheduled date\". The new date is never stated, so the question cannot test the update."
+    },
+    "11_knowledge_update_1": {
+      "exclude": "The expected 90% is not the latest value: after user turn 170 (\"the AI screening tool's 90% accuracy\"), user turn 364, in the last session, says \"we've already analyzed 300 candidate profiles and achieved a 92% accuracy rate, which is up from 87% in July\"."
+    },
+    "11_temporal_reasoning_0": {
+      "exclude": "The webinar is no longer on March 20: after user turn 70 gives that date, user turn 82 asks \"can you remind me what date it's been rescheduled to?\" and user turn 84 says \"I haven't gotten an update on the rescheduled date\". The date of the upcoming webinar is not stated, while the rubric accepts only 19 days, from Carla's suggestion on March 1 (user turn 20) to March 20."
+    },
+    "12_contradiction_resolution_0": {
+      "rubric": [
+        {
+          "index": 2,
+          "original": "LLM response should mention: you also mentioned Shelly suggested you read his book \"Freedom Evolves.\"",
+          "replacement": "LLM response should mention: you also mentioned you started reading \"Elbow Room\" by Daniel Dennett",
+          "reason": "Shelly's suggestion to read \"Freedom Evolves\" (user turn 32) does not contradict never having read a book by Dennett (user turn 68). The statement that does is user turn 62, earlier in the same session: \"I started reading \"Elbow Room\" by Daniel Dennett on March 13\". User turns 32, 62 and 68 are the only ones that name Dennett."
+        }
+      ]
+    },
+    "12_event_ordering_0": {
+      "exclude": "The seven expected items are not determined: 31 of the 196 user turns mention Stephen, and the rubric skips fitting turns about balancing the relationship and beliefs, such as doubts about free will in the relationship (user turn 28, before item 0 at user turn 58), the tension between career and relationship and setting boundaries (user turns 88 and 90), starting an anniversary tradition (user turns 140 to 144), differing views on fate and free will (user turn 296) and a joint talk on free will and faith (user turn 350). Daily journaling (item 6, user turns 258 to 262) is already raised in user turns 78 and 80, before items 3 to 5 (user turns 110 to 236). The question states no rule for choosing seven of the mentions."
+    },
+    "12_event_ordering_1": {
+      "exclude": "The six expected items are not determined: 94 of the 196 user turns mention free will, and between the cited user turns 32 and 50 alone the user raises determinism (user turn 44), a 2023 MIT study (user turn 46) and divine intervention (user turn 48), then compatibilism (user turn 62) and karma (user turn 92) before item 3 (user turn 98). The debate with Shelly on May 25 (item 4, cited from user turn 176) is first raised in user turn 170. The question states no rule for choosing six of the mentions."
+    },
+    "12_knowledge_update_0": {
+      "exclude": "The expected \"April 22\" appears in no user turn and only as a study-plan week in assistant turn 109; the user gives April 25 (user turn 108) and confirms it in a later session: \"I need to finish all the onboarding modules by April 25\" (user turn 268). The annotation names no update turn, so the question cannot test an update."
+    },
+    "12_temporal_reasoning_0": {
+      "exclude": "The question asks for the time between two acts, but the user never dates the rescheduling: user turn 64, in the session of March 15, says \"I'm kinda worried about making the right decision on March 30, so I rescheduled my final meeting\". The rubric counts to March 30, the date of the decision, which is after that session, so it is not when the meeting was rescheduled; the raise was rejected on March 12 (user turn 56)."
+    },
+    "12_temporal_reasoning_1": {
+      "exclude": "The user's figures disagree: user turns 78 and 258 say the daily journaling started on April 1, which gives 60 days to May 31, while user turn 146 states \"I've been journaling daily for 58 days ... as of May 31\". Item 1's April 5 is not a start date (user turn 80 says that by April 5 \"it's only been a few days\") and gives 56 days, not 58. Correcting item 1 would mean choosing between the user's figures."
+    },
+    "13_event_ordering_0": {
+      "exclude": "The five expected items are not determined: the rubric keeps one user turn per session (user turns 16, 86, 164, 222 and 272), but \"book club\" appears in 13 user turns, and others bring up book club activities as well, among them inviting Kelly to join a book club (user turn 66), balancing work calls with book club meetings (user turns 92 and 94) and the discussion planned with Kelly, \"a fellow book club member\" (user turns 274 and 302). The question states no rule for choosing among them."
+    },
+    "13_event_ordering_1": {
+      "exclude": "The six expected items are not determined: Douglas is named in 12 user turns (20, 70, 72, 114, 118, 160, 174, 202, 230, 232, 272 and 282), and the rubric skips fitting ones such as alternating sci-fi and historical fiction weekly as a compromise (user turn 114), limiting book discussions to weekends (user turn 202), the literary event planned at Montserrat Books on February 27 (user turn 230) and discussions between 7 and 9 PM (user turn 272). The question states no rule for choosing six of them."
+    },
+    "13_information_extraction_0": {
+      "exclude": "The expected 7 series and 4,200 pages (user turn 26) are superseded later in the same session: user turn 60 says \"my new reading list, it has 8 series now\" with \"approximately 4,800 pages\", and the rubric accepts only the earlier values."
+    },
+    "13_knowledge_update_0": {
+      "exclude": "The expected 12 books (user turn 136) is not the latest value: in the next session user turn 148 speaks again of \"my reading challenge goal of 10 books by March 1\", and user turn 266 says finishing 11 books on March 10 \"surpassed\" the Goodreads winter challenge, which fits 10 and not 12."
+    },
+    "13_knowledge_update_1": {
+      "exclude": "$50 is not the latest monthly budget: user turn 204 raises only the January budget to $50, after which the user gives $35 for February (user turns 238 and 304, \"the $35 I had for February\") and $60, then $75, for April to June (user turns 276 and 304). The rubric accepts only $50."
+    },
+    "13_multi_session_reasoning_0": {
+      "exclude": "The expected count \"Four different series\" is not determined: the user names many more series to read, among them The Witcher (user turn 2), A Song of Ice and Fire (user turn 8), The Expanse (user turn 14), The Lies of Locke Lamora (user turn 18), The Stormlight Archive (user turn 26), The Kingkiller Chronicle and Mistborn (user turn 32), The Poppy War (user turn 42), The Broken Earth (user turn 116), Outlander (user turn 176) and Dune (user turn 180). Cited user turn 34, the source of the \"three fiction series from Montserrat Books\", names no series."
+    },
     "14_contradiction_resolution_0": {
       "exclude": "The two statements are compatible: being new to making watchlists (user turn 50) does not contradict a goal to finalize one, and the cited second statement (user turn 72) only asks about adding a film."
     },
@@ -124,6 +182,74 @@
     },
     "15_multi_session_reasoning_0": {
       "exclude": "The user mentions three shoe sizes, not two: 11 and 11.5 (user turn 116) and 10.5 (user turn 200)."
+    },
+    "16_contradiction_resolution_1": {
+      "exclude": "The cited statements are compatible: Tamara recommending a $500 workshop on June 15 (user turn 66) does not contradict never having attended a financial workshop (user turn 118), and in user turn 68 the user decides to \"look into some free or low-cost alternatives first\". User turn 82 speaks of \"index funds and ETFs that I learned about in Tamara's workshop\", but it is in the session of June 10, before the only workshop of Tamara's the user names, so it is not clear that the user says they attended one, and replacing item 2 with it would rest on that reading."
+    },
+    "16_event_ordering_0": {
+      "exclude": "The four expected items are not determined: \"budget\" alone appears in 41 of the 161 user turns, and before item 0 (user turn 22) the user already brings up a budget (user turn 0), investment moves (user turn 6), budgeting advice from Heather (user turn 8) and sharing household finances with Alexis (user turn 12); items 0 to 2 (user turns 22, 66 and 132) are all suggestions from Tamara, by a rule the question does not state."
+    },
+    "16_event_ordering_1": {
+      "exclude": "The four expected items are not determined: 28 user turns mention stress. Sleep tracking (item 2, user turns 160 to 164) is first raised in user turn 44, \"tracking my sleep hours since March 10 ... because of financial stress\", before item 1 (user turns 94 and 96), and tracking stress in a weekly journal (user turn 296), after item 3 (user turn 244), is left out. The question states no rule for choosing four of the mentions."
+    },
+    "16_knowledge_update_1": {
+      "exclude": "$450 (user turn 266) is not the latest value: the gift budget is $400 (user turns 218 and 250), a $300 compromise with Ashlee (user turn 256), $450 (user turn 266), and then, in the last session, user turn 314 says again \"I capped my gifts budget at $400 total\". The rubric accepts only $450."
+    },
+    "16_preference_following_0": {
+      "exclude": "A later user message supersedes the tested preference: after preferring Excel (user turn 50), the user switches to the YNAB app (user turns 166 and 172: \"I started using the YNAB app on Sept 2\") and integrates YNAB with Mint (user turn 248), while item 1 requires avoiding specialized budgeting apps."
+    },
+    "16_preference_following_1": {
+      "rubric": [
+        {
+          "index": 0,
+          "original": "LLM response should contain: suggests Excel or spreadsheet-based solutions",
+          "replacement": "LLM response should contain: recommends cutting subscriptions or regular bills",
+          "reason": "The item belongs to another question: it repeats item 0 of 16_preference_following_0, while this question tests the preference in user turn 102 (\"I prefer cutting recurring expenses, like what I did with the cable TV subscription, over one-time purchases\"). The replacement is the first compliance indicator of this question's own annotation; item 1 is its third, as the two items of 16_preference_following_0 are the first and third of that question's."
+        }
+      ]
+    },
+    "18_abstention_0": {
+      "exclude": "The premise does not hold: the expected answer is that no information exists, but user turn 254 reports \"a call from Patrick congratulating me on my new role and advising on leadership strategies\", and user turn 256 states the advice: \"Patrick mentioned the importance of building trust and being adaptable. He also stressed the value of regular check-ins and open communication.\""
+    },
+    "18_abstention_1": {
+      "exclude": "The premise is doubtful: the expected answer is that no information about the sessions' format exists, but the user says the sessions are held via Zoom (user turn 68: \"first virtual therapy session with Sara on March 10 at 3 PM via Zoom\"), on an online platform chosen \"since it offers more flexibility\" (user turn 10), and biweekly (user turn 214). The question does not say whether these count as the format, so an answer that reports them is at least as defensible as one that abstains."
+    },
+    "18_contradiction_resolution_0": {
+      "exclude": "The two statements are compatible: user turn 126 says \"I've never attended any workshops or professional development events\", and the cited turns 102, 104, 106 and 128, all in the same session of March 3, speak of the March 15 workshop only as planned or scheduled (\"I've already scheduled the March 15 workflow optimization workshop\", user turn 128). No user turn says a workshop was attended, so item 2's registration contradicts nothing, while items 0 and 3 expect a contradiction."
+    },
+    "18_event_ordering_0": {
+      "exclude": "The six expected items are not determined and are not in the order of mention: 13 user turns name Patrick (30, 32, 132, 138, 140, 142, 186, 196, 198, 254, 256, 286 and 304), and the rubric omits getting his feedback on the resume and cover letter (user turn 186), the monthly mentorship call of July 15 (user turn 286) and the progress review of September 10 (user turn 304). The annotation cites user turn 198 for item 4, which precedes item 3 (user turn 254). The question states no rule for choosing six of the interactions."
+    },
+    "18_event_ordering_1": {
+      "exclude": "The four expected items are not determined: 66 of the 181 user turns describe stress, worry, nervousness or feeling overwhelmed or drained, and the question states no rule for choosing four. Job stress and three concurrent projects (user turns 0 and 12) come before item 0 (user turns 24, 26 and 28), and a disagreement with Joseph about overtime and Erica confronting the user (user turns 156 and 162) come between items 1 and 2 (user turns 146 and 202)."
+    },
+    "18_knowledge_update_0": {
+      "exclude": "The expected 4 hours (user turn 114, overtime in March) is not the latest tracked figure: in the next session, user turn 166 says \"I've managed to cut it down from 12 to 5 hours by April 7\" about weekly overtime, so 5 hours is at least as defensible as the only accepted 4."
+    },
+    "20_abstention_0": {
+      "exclude": "The premise does not hold: the expected answer is that no information exists, but besides the April 15 advice (user turn 58), user turn 108 cites \"the May 10, 2024, deadline for my invention logbook, as Jake recommended, to support my patent claims\"."
+    },
+    "20_abstention_1": {
+      "exclude": "The premise does not hold: the expected answer is that no reason beyond the equity demand and terms is given, but user turns 222 and 224 add \"I'd rather maintain more control and flexibility with future investors. Plus, Stephen's $25,000 for 20% equity feels a lot more reasonable.\""
+    },
+    "20_event_ordering_0": {
+      "exclude": "The six expected items are not determined and are not in the order of first mention: items 2 to 5 come from four consecutive user turns of one exchange (200, 202, 204 and 206), while the rubric omits funding discussions such as the $10,000 innovation grant (user turn 74), the rejected $15,000 investor offer (user turn 112), Stephen's $25,000 investment (user turn 214) and the rejected $30,000 offer (user turn 220). Crowdfunding (item 5, user turn 206) is first raised in user turn 8, before item 0 (user turn 30), the non-provisional deadline (item 1, user turn 164) in user turns 80 and 132, and a PCT application (item 2, user turn 200) in user turns 18 and 196. The question states no rule for choosing six of the mentions."
+    },
+    "20_event_ordering_1": {
+      "exclude": "The five expected stages are not determined: the rubric omits stages the user reports, such as the first office action on claim 3 and the response to it (user turns 134, 136, 144 and 152), the decision to file a PCT application (user turn 200) and the filing of the non-provisional and PCT applications on November 10, 2024 (user turn 310), while items 3 and 4 come from two consecutive user turns of one session (188 and 190). The question states no rule for choosing five of the stages."
+    },
+    "20_instruction_following_0": {
+      "rubric": [
+        {
+          "index": 0,
+          "original": "LLM response should contain: detailed timeliness",
+          "replacement": "LLM response should contain: detailed timelines",
+          "reason": "The item is misspelled: the tested instruction, user turn 66, is \"Always provide detailed timelines when I ask about patent application processes\", and the annotation's instruction_being_tested quotes it."
+        }
+      ]
+    },
+    "20_multi_session_reasoning_0": {
+      "exclude": "The expected June 1, 2024 provisional deadline (user turn 30) is superseded: user turns 70 and 124 move the provisional filing to May 15, 2024, user turn 122 reports filing it on May 15, and 20_temporal_reasoning_0 uses May 15 as the provisional target, so the two questions' keys conflict."
     }
   }
 }
