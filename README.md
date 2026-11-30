@@ -77,7 +77,7 @@ one-day minimum; there is no retention option. Forks and checkpoints never
 expire; they stay until you delete them. Untagged snapshots are not a history
 the SDK exposes: keep a version by creating a checkpoint.
 
-Search ranks file chunks with semantic retrieval by default. Choose `mode: 'keyword'` for analyzed terms or `mode: 'hybrid'` for Bayesian lexical and vector fusion. Retrieval never switches modes automatically. The store defaults to LambdaDB's `standard` analyzer and OpenAI's managed `text-embedding-3-small` embeddings. Set `textSearch.analyzers` when creating a store to select other supported analyzers. The default boundary splitter uses paragraph, sentence or whitespace boundaries with an 800-code-point cap; an optional local Docling adapter supports structured text as described below. Each hit carries the stable file ID, path, metadata and a chunk preview. When the chunk's location is verified against the exact original, the hit also includes a UTF-16 `range` that can be passed to JavaScript's `slice`.
+Search ranks file chunks with semantic retrieval by default. Choose `mode: 'keyword'` for analyzed terms or `mode: 'hybrid'` for Bayesian lexical and vector fusion. Retrieval never switches modes automatically. The store defaults to LambdaDB's `standard` analyzer and OpenAI's managed `text-embedding-3-small` embeddings. Set `textSearch.analyzers` when creating a store to select other supported analyzers. The default boundary splitter uses paragraph, line, sentence or whitespace boundaries with an 800-code-point cap; an optional local Docling adapter supports structured text as described below. Each hit carries the stable file ID, path, metadata and a chunk preview. When the chunk's location is verified against the exact original, the hit also includes a UTF-16 `range` that can be passed to JavaScript's `slice`.
 
 Reranking defaults to `false`, independently of the search mode. Set `rerank: true` or an options object to add native model scoring of retrieved candidates, with additional inference cost and latency. It cannot recover evidence outside the retrieved candidate pool. Enabled reranking fails on provider errors unless you pass `rerank: { onFailure: 'returnOriginal' }`; that fallback returns the selected mode's original ranking. The result's `reranked` flag reports whether reranking was applied.
 
@@ -182,6 +182,31 @@ Managed stores persist `chunking: { strategy: 'auto' }` by default. Explicit
 strategies are `boundary` (the 800-code-point splitter), `none` (one nonblank
 chunk), and `docling` (requires the local adapter and a supported format).
 External-vector stores do not accept chunking settings or adapters.
+
+The boundary splitter cuts text into exact source spans of at most 800 code
+points. When the text continues past the cap, a span ends at the last paragraph
+break (a blank line) in the second half of its 800-code-point window, otherwise
+at the last line end there (`\n`, `\r\n` or a lone `\r`), otherwise at the
+last sentence end there, otherwise after the last whitespace there, and
+otherwise at the cap, which can fall inside a word or between `\r` and `\n`.
+Every span but the last therefore has at least 400 code points, and a line of
+at most 401 code points including its line break (`\r\n` counts two), such as
+a journal entry, is never split; a longer line can be. A heading or list
+introduction followed directly by text, without a blank line, can end a chunk
+while its body starts the next one, as a heading followed by a blank line
+already could.
+
+Originals record these chunks as `{ strategy: 'boundary', version: '2' }`.
+Version `1` did not prefer line ends. Where `Intl.Segmenter` is available it
+already ended sentences at line breaks, so it differed only when a later
+sentence end in the window lay inside a line and it cut there; without
+`Intl.Segmenter` a line break counted only as whitespace, after sentence ends.
+Version `1` chunks stay readable and searchable. A file is chunked again,
+under version `2`, when a write changes its content or metadata or when an
+update finds its chunks missing, including a move; a move with its chunks
+present, or an update that resends the stored content and metadata, keeps the
+chunks and their version. Docling's front matter and heading-only fallbacks use
+the same splitter under the adapter's identity.
 
 For structured text in Node.js, install the optional pinned adapter dependency
 and provide a local Hugging Face `tokenizer.json` suitable for your embedding
