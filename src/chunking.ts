@@ -41,26 +41,60 @@ export function chunkSpans(text: string): Array<{start: number; end: number; tex
 export const markdownFrontMatter = /^(?:\uFEFF)?---\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)(?:\r?\n|$)/;
 type Heading = { start: number; level: number; title: string };
 
-// ATX headings (`#` to `######` after at most three spaces) outside fenced code blocks
-// and front matter; `start` is the UTF-16 offset of the first `#`. Setext headings and
-// headings inside block quotes, list items or HTML blocks are not recognized.
+/** Offset after up to three leading spaces of `line`. */
+const indent = (line: string) => { let i = 0; while (i < 3 && line[i] === ' ') i++; return i; };
+/** The length of the run of `char` at `from`. */
+const run = (line: string, from: number, char: string) => { let i = from; while (line[i] === char) i++; return i - from; };
+const blank = (char: string | undefined) => char === ' ' || char === '\t';
+
+/** The level and title of an ATX heading line, or undefined. Linear in the line's length. */
+function atxHeading(line: string): { level: number; title: string } | undefined {
+    const open = indent(line), level = run(line, open, '#'), from = open + level;
+    if (level < 1 || level > 6 || (from < line.length && !blank(line[from]))) return undefined;
+    let end = line.length;
+    while (end > from && blank(line[end - 1])) end--;
+    // An optional closing sequence: a final run of `#` preceded by a space, a tab or nothing.
+    let hashes = end;
+    while (hashes > from && line[hashes - 1] === '#') hashes--;
+    if (hashes < end && (hashes === from || blank(line[hashes - 1]))) end = hashes;
+    let title = '', points = 0;
+    for (const char of line.slice(from, end).replace(/\s+/gu, ' ').trim()) { if (++points > 100) break; title += char; }
+    return { level, title: title.trimEnd() };
+}
+
+// ATX headings (`#` to `######` after at most three spaces) outside fenced code blocks,
+// HTML comments and YAML front matter; `start` is the UTF-16 offset of the first `#`.
+// Lines end at `\r\n`, `\r` or `\n`, as for the splitter. This is a line scan, not a
+// Markdown parser: Setext headings and HTML blocks other than comments are not
+// recognized, block quote markers are not removed, and an indented heading or fence
+// inside a list item counts as at the top level (an unclosed fence runs to the end).
+// Titles are cut here once to their first 100 code points.
 function markdownHeadings(text: string): Heading[] {
     const headings: Heading[] = [];
-    const front = markdownFrontMatter.exec(text)?.[0].length ?? 0;
-    let fence: { marker: string; length: number } | undefined;
-    for (const { 1: line = '', index } of text.slice(front).matchAll(/([^\r\n]*)(?:\r\n|\r|\n|$)/gu)) {
-        const marks = /^ {0,3}(`{3,}|~{3,})(.*)$/u.exec(line);
+    const front = markdownFrontMatter.exec(text)?.[0].length ?? (text.startsWith('\uFEFF') ? 1 : 0);
+    let fence: { marker: string; length: number } | undefined, comment = false;
+    const breaks = /\r\n|\r|\n/gu;
+    breaks.lastIndex = front;
+    for (let start = front; ;) {
+        const found = breaks.exec(text), line = text.slice(start, found ? found.index : text.length);
+        const at = indent(line), marker = line[at] ?? '';
+        const length = marker === '`' || marker === '~' ? run(line, at, marker) : 0;
         if (fence) {
-            if (marks && marks[1]![0] === fence.marker && marks[1]!.length >= fence.length && !marks[2]!.trim()) fence = undefined;
-            continue;
+            if (marker === fence.marker && length >= fence.length && !line.slice(at + length).trim()) fence = undefined;
+        } else if (comment) {
+            if (line.includes('-->')) comment = false;
+        } else if (length >= 3 && !(marker === '`' && line.includes('`', at + length))) {
+            // A backtick fence's info string cannot contain a backtick; an unclosed fence runs to the end.
+            fence = { marker, length };
+        } else if (line.startsWith('<!--', at)) {
+            comment = !line.includes('-->', at + 4);
+        } else {
+            const heading = atxHeading(line);
+            if (heading) headings.push({ start: start + at, ...heading });
         }
-        // A backtick fence's info string cannot contain a backtick; an unclosed fence runs to the end.
-        if (marks && !(marks[1]![0] === '`' && marks[2]!.includes('`'))) { fence = { marker: marks[1]![0]!, length: marks[1]!.length }; continue; }
-        const atx = /^( {0,3})(#{1,6})(?:[ \t]+(.*))?$/u.exec(line);
-        if (atx) headings.push({ start: front + index + atx[1]!.length, level: atx[2]!.length,
-            title: (atx[3] ?? '').replace(/(?:^|[ \t]+)#+[ \t]*$/u, '').replace(/\s+/gu, ' ').trim() });
+        if (!found) return headings;
+        start = breaks.lastIndex;
     }
-    return headings;
 }
 
 /**
@@ -81,8 +115,7 @@ export function headingContext(text: string, spans: Array<{ start: number; text:
             stack.push(headings[next]!);
         }
         const own = headings[next]?.start === at ? headings[next]!.level : 7;
-        const titles = stack.filter(heading => heading.level < own && heading.title)
-            .map(heading => [...heading.title].slice(0, 100).join('').trimEnd());
+        const titles = stack.filter(heading => heading.level < own && heading.title).map(heading => heading.title);
         return titles.length ? `${titles.join('\n')}\n\n${span.text}` : span.text;
     });
 }

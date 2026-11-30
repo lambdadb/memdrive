@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { create } from '@functional-systems/memdrive';
 // Internal splitter of the boundary strategy; not part of the public API.
-import { chunkSpans } from '../dist/esm/chunking.js';
+import { chunkSpans, headingContext } from '../dist/esm/chunking.js';
 import { fileClient } from './helpers/file-client.mjs';
 
 /** Spans partition the text exactly, in order, each within the 800-code-point cap. */
@@ -225,4 +225,83 @@ test('each heading title in the embedding text is cut to its first 100 code poin
     assert.equal(chunks.length, 2);
     assert.equal(chunks[0].embeddingText, chunks[0].text);
     assert.equal(chunks[1].embeddingText, `😀${'h'.repeat(99)}\nShort\n\n${chunks[1].text}`);
+});
+
+/** The heading path of each span when `text` is cut at `cuts`, as title lists. */
+function paths(text, ...cuts) {
+    const starts = [0, ...cuts], spans = starts.map((start, index) => ({ start, text: text.slice(start, starts[index + 1] ?? text.length) }));
+    return headingContext(text, spans).map((embedded, index) => {
+        const prefix = embedded.slice(0, embedded.length - spans[index].text.length);
+        assert(embedded.endsWith(spans[index].text) && (prefix === '' || prefix.endsWith('\n\n')));
+        return prefix ? prefix.slice(0, -2).split('\n') : [];
+    });
+}
+const after = (text, marker) => text.indexOf(marker);
+
+test('fences, comments, front matter and indentation hide or reveal headings as a line scan of ATX headings', () => {
+    let text = '# A\n~~~md\n# no\n```\n# still no\n~~~\n## B\nbody';
+    assert.deepEqual(paths(text, after(text, 'body')), [[], ['A', 'B']]); // A tilde fence is closed only by tildes.
+    text = '# A\n```\n# no\n## no\nbody';
+    assert.deepEqual(paths(text, after(text, 'body')), [[], ['A']]); // An unclosed fence runs to the end.
+    text = '---\ntitle: x\n# yaml\n...\n## B\nbody';
+    assert.deepEqual(paths(text, after(text, 'body')), [[], ['B']]); // Front matter may end with `...`.
+    text = '# A\n#tag\n####### seven\n    # code\n\t# tab\n   ##\tC\t\tD  \nbody';
+    assert.deepEqual(paths(text, after(text, 'body')), [[], ['A', 'C D']]);
+    text = '# A\n<!--\n# commented\n```\n-->\n<!-- # inline -->\n## B\nbody\n<!-- unclosed\n# hidden\ntail';
+    assert.deepEqual(paths(text, after(text, 'body'), after(text, 'tail')), [[], ['A', 'B'], ['A', 'B']]);
+    text = '\uFEFF# Title\nbody';
+    assert.deepEqual(paths(text, after(text, 'body')), [[], ['Title']]); // A byte-order mark does not hide the first heading.
+    text = '# A\u2028B\n```x\u2028y\n# no\n```\n## C \\#\nbody';
+    assert.deepEqual(paths(text, after(text, 'body')), [[], ['A B', 'C \\#']]); // U+2028 stays inside a line; an escaped `#` stays.
+});
+
+test('heading paths follow levels, empty headings, line endings and where a span begins', () => {
+    let text = '# A\n### C\nx\n## B\ny';
+    assert.deepEqual(paths(text, after(text, 'x'), after(text, 'y')), [[], ['A', 'C'], ['A', 'B']]);
+    text = '### C\nx\n# A\ny';
+    assert.deepEqual(paths(text, after(text, 'x'), after(text, 'y')), [[], ['C'], ['A']]);
+    text = '# A\n## B\n##\nx\n## #\ny';
+    assert.deepEqual(paths(text, after(text, 'x'), after(text, 'y')), [[], ['A'], ['A']]); // Empty headings close sections and show nothing.
+    text = '# A\r\n## B\rbody';
+    assert.deepEqual(paths(text, after(text, '## B'), after(text, 'body')), [[], ['A'], ['A', 'B']]);
+    text = '# A\n\n\n## B\nbody';
+    assert.deepEqual(paths(text, after(text, '\n\n## B')), [[], ['A']]); // A span starting at the blank line before its heading.
+    text = '# Alpha\nbody';
+    assert.deepEqual(paths(text, 3), [[], ['Alpha']]); // A span starting inside a heading line.
+});
+
+test('heading titles are found in linear time on very long lines', { timeout: 30_000 }, () => {
+    // 5 MiB lines. The quadratic closing-sequence pattern this replaces took 2.4 s on an
+    // 80,000-space line, so these lines would take hours with it and time the test out;
+    // the linear scan takes milliseconds.
+    const long = 5 * 1024 * 1024;
+    let text = '# a' + ' '.repeat(long) + 'b\nbody';
+    assert.deepEqual(paths(text, after(text, 'body')), [[], ['a b']]);
+    text = '# a' + '\t'.repeat(long) + '#\nbody';
+    assert.deepEqual(paths(text, after(text, 'body')), [[], ['a']]);
+    text = '# ' + '#'.repeat(long) + '\nbody';
+    assert.deepEqual(paths(text, after(text, 'body')), [[], []]);
+    text = '# t' + 'x'.repeat(long) + '\n' + '`'.repeat(long) + '\n' + '~'.repeat(long) + '\nbody';
+    assert.deepEqual(paths(text, after(text, 'body')), [[], ['t' + 'x'.repeat(99)]]);
+});
+
+test('a version 2 Markdown original keeps its chunks through a move and gains heading paths when rewritten', async () => {
+    const fixture = fileClient();
+    const drive = await create({ client: fixture.client, name: 'moves', chunking: { strategy: 'boundary' } });
+    const docs = () => fixture.collections.get('moves').branches.get('main').docs;
+    const content = '# A\n' + 'a'.repeat(500) + '\n\n' + 'b'.repeat(600) + '\n';
+    const file = await drive.write({ op: 'create', path: '/notes/a.md', content });
+    const original = () => docs().get(`file:${file.fileId}`);
+    const chunks = () => [...docs().values()].filter(doc => doc.kind === 'chunk' && doc.fileId === file.fileId).sort((x, y) => x.start - y.start);
+    // As written by version 2: the same spans, embedded as their text.
+    original().chunking = { strategy: 'boundary', version: '2' };
+    for (const chunk of chunks()) chunk.embeddingText = chunk.content;
+    const stored = chunks().map(chunk => chunk.id);
+    await drive.write({ op: 'update', fileId: file.fileId, newPath: '/notes/b.md' });
+    assert.deepEqual(original().chunking, { strategy: 'boundary', version: '2' });
+    assert.deepEqual(chunks().map(chunk => chunk.id), stored);
+    assert(chunks().every(chunk => chunk.embeddingText === chunk.content));
+    await drive.write({ op: 'append', fileId: file.fileId, content: 'c' });
+    assert.deepEqual(original().chunking, { strategy: 'boundary', version: '3' });
+    assert.deepEqual(chunks().map(chunk => chunk.embeddingText.slice(0, chunk.embeddingText.length - chunk.content.length)), ['', 'A\n\n']);
 });

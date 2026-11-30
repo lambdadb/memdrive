@@ -202,15 +202,33 @@ in force where the chunk's text begins, one per line, then a blank line and the
 chunk text. Headings in force are the nearest heading of each level above that
 point, without deeper levels that a shallower heading closed; a heading the
 chunk itself begins with is not repeated, and a chunk spanning several sections
-gets the path at its start. Only ATX headings (`#` to `######` after at most
-three spaces) outside fenced code blocks count; Setext headings, headings inside
-block quotes, list items or HTML blocks, and YAML front matter, including a
-`title`, do not. A title is the heading text without its `#` marks and optional
-closing `#` sequence, with whitespace runs collapsed, cut to its first 100 code
-points. Chunks without a heading path, files of other formats and the `none`
-strategy embed their text unchanged. The chunk text, its offsets, search
-previews and ranges are the exact source span; keyword search and reranking
-match the chunk text, so heading words reach only the semantic side of search.
+gets the path at its start. A title is the heading text without its `#` marks
+and optional closing `#` sequence (a run of `#` after a space or tab), with
+whitespace runs collapsed, cut to its first 100 code points; an escaped closing
+`\#` keeps its backslash. Chunks without a heading path, files of other formats
+and the `none` strategy embed their text unchanged.
+
+Headings are found by a line scan, not a Markdown parser, in time linear in the
+file's length. Lines end at `\r\n`, `\r` or `\n`, as for the splitter. A heading is
+an ATX line (`#` to `######` after at most three spaces, followed by a space, a
+tab or the line end) outside fenced code blocks (backtick or tilde; an unclosed
+fence runs to the end of the file), HTML comments (`<!--` to the line containing
+`-->`) and YAML front matter, including its `title`. A byte-order mark before the
+first line is skipped. Setext headings are not recognized, so a section under one
+keeps the path of the previous ATX heading. Other HTML blocks are not recognized,
+and a line inside them can count as a heading. Block quote markers are not
+removed, so `> # Title` is not a heading. List items are not parsed: a heading or
+fence on an indented continuation line of a list item counts as one at the top
+level, and an unclosed fence there runs to the end of the file. A file that opens
+with a `---` thematic break is read as front matter up to the next `---` or `...`
+line, the same rule the Docling path uses.
+
+The chunk text, its offsets, search previews and ranges are the exact source
+span; keyword search and reranking match the chunk text, so heading words reach
+only the semantic side of search. A semantic hit can therefore match on heading
+words that its returned text does not contain. The format is decided by the
+path when a file is chunked: a move between a Markdown and a non-Markdown path
+keeps the stored chunks, as every move does, until the file is chunked again.
 
 Originals record these chunks as `{ strategy: 'boundary', version: '3' }`.
 Version `3` cuts the same spans as version `2` and adds the heading path to the
