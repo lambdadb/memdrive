@@ -6,7 +6,7 @@ on:
       scenario:
         description: Scenarios to evaluate across all three guide conditions
         type: choice
-        options: [recall, retrieval, filing, journal, all]
+        options: [recall, retrieval, filing, journal, long, all]
         default: recall
       model:
         description: OpenAI Responses model ID

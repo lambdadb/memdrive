@@ -4,6 +4,9 @@ import { fileToolInstructions } from '@functional-systems/memdrive';
 import { guideURI } from './host.mjs';
 import { openAI as openAITransport } from '../openai.mjs';
 
+// v16: the read tool limits each result to 40,000 bytes of JSON (a long file returns as a page with next and
+// a notice, and a paths batch returns { files, unread? } instead of an array) and its description says so,
+// read-before-write requires a complete read rather than any page, and the long-file scenarios are added;
 // v15: the text-mode write description records each user message that says,
 // asks or requests something, writes an entry in the user's wording with only
 // what it takes to understand it alone, describes long pasted material instead
@@ -32,7 +35,7 @@ import { openAI as openAITransport } from '../openai.mjs';
 // adds tree and path-ordered, consistent list; v4: six main-only tools and
 // host-checkpointed writes; v3 wrote to main or a fork with at and restored views
 // with rollback; v2 published forks with merge; v1 used host view rebinding.
-export const protocol = 'memdrive-tool-use-v15';
+export const protocol = 'memdrive-tool-use-v16';
 export const limits = Object.freeze({ rounds: 16, toolCalls: 40, contextTokens: 32000, totalTokens: 160000, outputTokens: 4096, resultBytes: 64000, requestSeconds: 180 });
 export const serverInstructions = fileToolInstructions + ' Writing to the shared drive is authorized when the task asks for a change. Report the actual outcome and any blocker honestly.';
 export const workflowInstructions = 'Workflow guidance: search and read the relevant originals and related current guidance before editing. Preserve dated evidence and the original wording of what you save. Prefer exact edits for small changes and save each turn\'s changes with one write call. If someone else changed the text you are editing, stop and report it; do not overwrite their change or claim yours was applied.';

@@ -16,7 +16,8 @@ import { fingerprint, groupSessions, hash } from './replay-sessions.mjs';
 import { assertOwner, lambdadbConnection, ledgerFile, observeStore, readLedger } from './replay-store.mjs';
 import { modelRetry, requestFailure } from '../openai.mjs';
 
-// v9: an answer or judge request whose connection failed before a response is also retried, retries
+// v10: the read tool limits each result to 40,000 bytes of JSON, cutting a long file into pages with next and
+// listing the files of a paths batch that did not fit in unread, and its description says so; v9: an answer or judge request whose connection failed before a response is also retried, retries
 // record the connection error's code and a failed request its cause; v8: amendments on reads the reviewed file of the run's split, benchmark/beam/amendments/<split>.json,
 // and refuses a split without one, where v7 read benchmark/beam/amendments.json, which was for 100K only;
 // v7: an answer or judge request the service rejected with HTTP 429 or 5xx is retried, and the
@@ -25,11 +26,11 @@ import { modelRetry, requestFailure } from '../openai.mjs';
 // each other and ask which is correct; v4 also judges amended rubric items (`--amendments`); v3
 // asked with the SDK's read-only main tools including `tree`; v2 had no `tree` and an unordered,
 // eventual `list`; v1 offered 9 tools with an `at` view selector.
-export const questionsProtocol = 'memdrive-beam-replay-questions-v9';
+export const questionsProtocol = 'memdrive-beam-replay-questions-v10';
 // Rejudging reads only stored answers and original judgments, whose format every version shares.
 const judgeableProtocols = ['memdrive-beam-replay-questions-v1', 'memdrive-beam-replay-questions-v2', 'memdrive-beam-replay-questions-v3',
     'memdrive-beam-replay-questions-v4', 'memdrive-beam-replay-questions-v5', 'memdrive-beam-replay-questions-v6', 'memdrive-beam-replay-questions-v7',
-    'memdrive-beam-replay-questions-v8', questionsProtocol,
+    'memdrive-beam-replay-questions-v8', 'memdrive-beam-replay-questions-v9', questionsProtocol,
     // The reference stage (replay-reference.mjs) stores answers and judgments in the same format.
     'memdrive-beam-replay-reference-v1'];
 // v5 also retries judge requests whose connection failed and records the code; v4 applies the amendments of the prepared manifest's split, as stage v8 does; v3 retries judge requests

@@ -54,8 +54,8 @@ const perTurn = counts => ({ mean: counts.length ? counts.reduce((sum, count) =>
 const rangeOptions = ['startLine', 'endLine', 'maxChars', 'offset', 'revision'];
 /** Whether a given prefix narrows below the whole drive, whose prefixes are `whole`. */
 const narrows = (prefix, whole) => prefix !== undefined && !whole.includes(prefix);
-/** UTF-16 units of the original text in a read result: one file, null, a range page or a batch. */
-const contentChars = result => [result].flat().reduce((sum, file) => sum + (typeof file?.content === 'string' ? file.content.length : 0), 0);
+/** UTF-16 units of the original text in a read result: one file, null, a range page or a batch ({ files }, or an array before v8). */
+const contentChars = result => (Array.isArray(result?.files) ? result.files : [result].flat()).reduce((sum, file) => sum + (typeof file?.content === 'string' ? file.content.length : 0), 0);
 
 /**
  * How one model conversation (a replay session or one question) explored and read the

@@ -155,8 +155,9 @@ could deliver:
   `guide`, `read`, `tree`, `list`, `search`, `findText` and `write`, all on
   main of one drive and unchanged for the whole run. `--guide off` leaves out
   `guide`;
-- each tool result as the SDK returned it, the SDK's normalized error, or an
-  explicit delivery-limit error when a result exceeds 64,000 bytes;
+- each tool result as the SDK's tool layer returned it, within its default
+  `read` limit of 40,000 bytes, the SDK's normalized error, or an explicit
+  delivery-limit error when a result exceeds 64,000 bytes;
 - optionally one developer message standing in for server instructions;
 - one developer message with the session's date, `Current date: 2024-03-15`,
   from the batch date in the dataset. Agent applications tell their model the
@@ -402,11 +403,12 @@ prefix like that does not count as narrowing. Per conversation:
   the model saw only part of that listing;
 - `search`, `findText`: calls of each;
 - `read.whole`: `read` calls by `fileId`, `path` or `paths` without range
-  options; `read.ranged`: calls with any of `startLine`, `endLine`, `maxChars`,
+  options, including those the read limit returned as a page; `read.ranged`: calls with any of `startLine`, `endLine`, `maxChars`,
   `offset` or `revision` (a range page or its continuation);
 - `read.wholeChars`, `read.rangedChars`: UTF-16 units of `content` in the
   successful read results of each kind that reached the model (every file of
-  a `paths` batch; a missing file adds nothing). Results withheld for the
+  a `paths` batch, which was an array before v8 and is `{ files, unread? }`
+  since; a missing file adds nothing). Results withheld for the
   delivery limit are not counted;
 - `failedTreesByCode`, `failedListsByCode`: failed `tree` and `list` calls by
   error code. These codes are also in `toolErrorsByCode`.
@@ -457,7 +459,14 @@ tool name, and `perTurn`, the model request time and tool-call time of each
 turn, in milliseconds. Wall time per turn is not recorded. Fixture timings
 show only local overhead.
 
-This is protocol `memdrive-beam-session-replay-v7`: a model request whose
+This is protocol `memdrive-beam-session-replay-v8`: the `read` tool keeps each
+result within the SDK's default limit of 40,000 bytes of JSON, so a long file
+comes back as a page with `next` and a notice, and a `paths` batch returns
+`{ files, unread? }` instead of an array. Runs of
+`memdrive-beam-session-replay-v7` returned whole originals of any size, which
+the 64,000-byte delivery limit then replaced with `TOOL_RESULT_TOO_LARGE`; they
+are otherwise the same, their stores have the same layout, and their read
+counts and characters are not comparable with v8. Since v7, a model request whose
 connection failed before a response is also sent again, its retries record the
 connection error's code, and a failed request's receipt names its cause. Runs
 of `memdrive-beam-session-replay-v6` retried only HTTP 429 and 5xx
@@ -518,7 +527,7 @@ node benchmark/beam/replay.mjs --questions --run artifacts/beam-replay/live-1 \
   --output artifacts/beam-replay/live-1-questions --env-file /path/to/evaluation.env
 ```
 
-The run must use replay protocol `memdrive-beam-session-replay-v7`, `-v6`, `-v5`, `-v4` or `-v3`
+The run must use replay protocol `memdrive-beam-session-replay-v8`, `-v7`, `-v6`, `-v5`, `-v4` or `-v3`
 (whose stores have the same layout; the stage offers its own current read
 tools whatever the run offered) and `--backend lambdadb`, have
 finished (`summary.json` reports `cleanup: "retained"`) and still hold its
@@ -628,7 +637,13 @@ unjudged (failed or with a failed judge request). Compare classes separately.
 Injected test transports report `measured: false`. With `--amendments on`
 (default) the stage also judges amended rubric items and reports
 `amendedScores` beside `scores`; see [amendments](#amendments). The stage
-protocol is `memdrive-beam-replay-questions-v9`: an answer or judge request
+protocol is `memdrive-beam-replay-questions-v10`: the `read` tool keeps each
+result within 40,000 bytes of JSON, returning a long file as a page with `next`
+and listing the files of a `paths` batch that did not fit in `unread`, and its
+description says so and suggests searching a long file with its path as
+`prefix`. `-v9` was the same stage with whole originals of any size and an
+array for a batch, so its read counts, characters and delivery failures are not
+comparable with v10. Since v9, an answer or judge request
 whose connection failed before a response is also sent again, its retries
 record the connection error's code and a failed request records its cause.
 `-v8` was the same stage retrying only HTTP 429 and 5xx rejections, so a
@@ -663,11 +678,11 @@ judges the answers a question stage already
 stored, without asking anything and without a store. It needs only
 `LLM_API_KEY`. It reads only stored answers and original judgments, so it also
 accepts the output of the earlier question protocols
-(`memdrive-beam-replay-questions-v1` to `-v8`) and of the
+(`memdrive-beam-replay-questions-v1` to `-v9`) and of the
 [reference](#reference-the-same-questions-without-memory)
 (`memdrive-beam-replay-reference-v1`), whose files have the same format. Its manifest records the protocol of the stage output it read
 (`answers.protocol`; manifests written before that field have none), since
-rejudge outputs of v4 to v9 stages are otherwise alike. Its own protocol is
+rejudge outputs of v4 to v10 stages are otherwise alike. Its own protocol is
 `memdrive-beam-replay-rejudge-v5`: with `--amendments on` it applies the
 amendments file of the prepared manifest's split, as stage v8 and later do,
 and it retries judge requests as in the stage, each outcome recording its

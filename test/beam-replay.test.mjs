@@ -233,7 +233,7 @@ test('the model request holds only utterances, SDK tool definitions and the sele
     const both = await run('both', { instructions: 'sdk', policyFile });
     const expected = fileToolInstructions + '\n\n' + policy;
     assert.deepEqual(both.manifest.instructions, { source: 'sdk', policySha256: hash(policy), text: expected, sha256: hash(expected) });
-    assert.deepEqual([both.manifest.tools, both.manifest.protocol], [['guide', 'read', 'tree', 'list', 'search', 'findText', 'write'], 'memdrive-beam-session-replay-v7']);
+    assert.deepEqual([both.manifest.tools, both.manifest.protocol], [['guide', 'read', 'tree', 'list', 'search', 'findText', 'write'], 'memdrive-beam-session-replay-v8']);
     assert.deepEqual(both.manifest.toolDefinitions, definitions);
     assert.equal(both.manifest.transport, 'injected-test');
     assert.equal(both.summary.modelBehavior, null, 'An injected transport is never a model measurement');
@@ -793,7 +793,9 @@ test('tool use records first tools, tree and list narrowing, partial listings, r
         // Valid JSON that is not an object is rejected by the SDK and has no arguments to split by.
         failed('list', null, 'INVALID_INPUT'), failed('tree', [], 'INVALID_INPUT'), failed('read', 5, 'INVALID_INPUT'),
         call('read', { path: '/a.md' }, { result: { content: 'abc' } }),
-        call('read', { paths: ['/a.md', '/b.md'] }, { result: [{ content: 'abc' }, { content: 'de' }] }),
+        call('read', { paths: ['/a.md', '/b.md'] }, { result: { files: [{ content: 'abc' }, { content: 'de' }] } }),
+        // Runs before v8 recorded a batch as an array.
+        call('read', { paths: ['/c.md'] }, { result: [{ content: 'fg' }] }),
         call('read', { path: '/gone.md' }, { result: null }),
         call('read', { fileId: 'x', startLine: 2, endLine: 3 }, { result: { content: 'line' } }),
         call('read', { fileId: 'x', maxChars: 10 }, { delivered: false, result: { content: '0123456789' } }),
@@ -807,7 +809,7 @@ test('tool use records first tools, tree and list narrowing, partial listings, r
         list: { listings: 4, continuations: 1, afterTree: 3, withPrefix: 1, withNameContains: 1, withDelimiter: 1, stoppedBeforeEnd: 1 },
         search: 2, findText: 1,
         // Characters of delivered successful results only.
-        read: { whole: 3, ranged: 4, wholeChars: 'abc'.length + 'abcde'.length, rangedChars: 'line'.length + 'more'.length },
+        read: { whole: 4, ranged: 4, wholeChars: 'abc'.length + 'abcde'.length + 'fg'.length, rangedChars: 'line'.length + 'more'.length },
         failedTreesByCode: { DATABASE_ERROR: 1, INVALID_INPUT: 1 }, failedListsByCode: { INVALID_INPUT: 1, INVALID_JSON: 1, LIST_TOO_MANY_FILES: 1 } });
     assert.deepEqual(toolUseTotals([used, toolUse([]), toolUse([call('guide', {})])]), { conversations: 3,
         firstTool: { guide: 2, none: 1 }, firstNonGuideTool: { list: 1, none: 2 }, tree: used.tree, list: used.list,

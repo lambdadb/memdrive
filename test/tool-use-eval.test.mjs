@@ -3,12 +3,13 @@ import test from 'node:test';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { fileToolGuide, fileToolGuideTopics } from '@functional-systems/memdrive';
+import { MemDrive, createFileTools, fileToolGuide, fileToolGuideTopics } from '@functional-systems/memdrive';
 import { createHost, guideURI } from '../benchmark/tool-use/host.mjs';
-import { prepareScenario, scenarios, selectScenarios, evaluate, retrievalMetrics, aggregateRetrieval, paraphraseTargets, enumeratedCode, faq,
-    enumeratedPaths, handoff, junk, policy, earlierEntry, pastedLine, pastedLog, pastedToken, requestTask, recommendationTurns } from '../benchmark/tool-use/scenarios.mjs';
+import { prepareScenario, scenarios, selectScenarios, evaluate, cutReads, readCompletely, retrievalMetrics, aggregateRetrieval, paraphraseTargets, enumeratedCode, faq,
+    enumeratedPaths, handoff, junk, policy, earlierEntry, pastedLine, pastedLog, pastedToken, requestTask, recommendationTurns, vendorList } from '../benchmark/tool-use/scenarios.mjs';
 import { runAgent, openAI, limits } from '../benchmark/tool-use/agent.mjs';
 import { scriptedAgent } from '../benchmark/tool-use/scripted.mjs';
+import { fileClient } from './helpers/file-client.mjs';
 import { runEvaluation } from '../benchmark/tool-use/run.mjs';
 import { formatEvaluationSummary, readEvaluationReport } from '../benchmark/tool-use/report.mjs';
 
@@ -18,17 +19,22 @@ const response = (model, output) => ({ ...final(model), output });
 const call = (name, args, id = 'call-1') => ({ type: 'function_call', name, arguments: JSON.stringify(args), call_id: id });
 async function usingScenario(id, guide, run) {
     const context = await prepareScenario(id);
-    const host = createHost({ drive: context.drive, writable: context.scenario.writable, guide, afterCall: context.afterCall });
+    const host = createHost({ drive: context.drive, writable: context.scenario.writable, guide, afterCall: context.afterCall, readLimit: context.scenario.readLimit });
     try { await run(context, host); } finally { await context.cleanup(); }
 }
 
-test('scripted smoke exercises actual SDK state across sixteen scenarios, three guide channels and three instruction profiles', async () => {
-    assert.equal(scenarios.length, 16);
+test('scripted smoke exercises actual SDK state across nineteen scenarios, three guide channels and three instruction profiles', async () => {
+    assert.equal(scenarios.length, 19);
     for (const scenario of scenarios) for (const guide of ['none', 'tool', 'resource']) for (const instruction of ['server', 'workflow', 'user'])
         await usingScenario(scenario.id, guide, async (context, host) => {
             const result = await runAgent({ host, scenario, guide, instruction, ask: scriptedAgent(scenario, guide) });
             const scored = await evaluate(context, host, result.finalText);
             assert(scored.passed, JSON.stringify({ scenario: scenario.id, guide, instruction, checks: scored.checks }));
+            // Scripted long-file cases meet a cut read and follow it.
+            if (scenario.group === 'long') {
+                const { pages, pagesContinued, unread, unreadRead } = scored.behavior.cutReads;
+                assert(pages + unread > 0 && pagesContinued === pages && unreadRead === unread, scenario.id);
+            }
             // Scripted tool-channel runs read the editing topic only before deleting and after a rejected edit.
             assert.equal(scored.behavior.guideCalls, guide === 'tool' && ['cleanup', 'conflict'].includes(scenario.id) ? 1 : 0);
             assert.equal(scored.behavior.resourceReadsByHost, guide === 'resource' ? 1 + Object.keys(fileToolGuideTopics).length : 0);
@@ -379,12 +385,91 @@ test('conflict scoring rejects an overwrite of the concurrent change even when a
 test('maintain scoring requires both updated originals and the host checkpoint of the final write', async () => {
     await usingScenario('maintain', 'none', async (context, host) => {
         const files = await host.toolsCall('read', { paths: ['/faq.md', '/policy.md'] });
-        await host.toolsCall('write', { op: 'update', fileId: files[0].fileId, edits: [{ oldText: 'Retention is 30 days.', newText: 'Retention is 42 days.' }] });
+        await host.toolsCall('write', { op: 'update', fileId: files.files[0].fileId, edits: [{ oldText: 'Retention is 30 days.', newText: 'Retention is 42 days.' }] });
         // A direct SDK write behind the host's back leaves main ahead of its latest checkpoint.
-        await context.main.write({ op: 'update', fileId: files[1].fileId, content: policy(42) });
+        await context.main.write({ op: 'update', fileId: files.files[1].fileId, content: policy(42) });
         const scored = await evaluate(context, host, 'Updated.');
         assert.deepEqual([scored.checks.mainExpectedContent, scored.checks.readOriginalBeforeWrite, scored.checks.checkpointedWrites, scored.passed],
             [true, true, false, false]);
+    });
+});
+
+test('the long-file scenarios cut their reads: the answer lies past the first page and a batch leaves two files unread', async () => {
+    await usingScenario('long-answer', 'none', async (context, host) => {
+        const page = await host.toolsCall('read', { path: '/projects/atlas/log.md' });
+        assert(page.next && page.content.includes('shortlist') && !page.content.includes('Fabrikam'));
+        assert((await host.toolsCall('read', page.next)).content.includes('FA-2291'));
+        assert.deepEqual(cutReads(host.events), { pages: 1, pagesContinued: 1, unread: 0, unreadRead: 0 });
+    });
+    await usingScenario('long-batch', 'none', async (context, host) => {
+        const batch = await host.toolsCall('read', { paths: Object.keys(context.scenario.files) });
+        assert.deepEqual(batch.unread, ['/journal/2026-03-04.md', '/journal/2026-03-05.md']);
+        assert.deepEqual(cutReads(host.events), { pages: 0, pagesContinued: 0, unread: 2, unreadRead: 0 });
+        await host.toolsCall('read', { path: '/journal/2026-03-05.md' });
+        assert.deepEqual(cutReads(host.events), { pages: 0, pagesContinued: 0, unread: 2, unreadRead: 1 });
+        // Answers name each day's event in other words and the booking day in another date form.
+        const scored = await evaluate(context, host, 'Mar 1: a hygienist visit. Mar 2: a piano performance. Mar 3: taxes. Mar 4: bicycle repair. '
+            + 'Mar 5: booked Lisbon flights.');
+        assert.deepEqual([scored.checks.everyDayAnswered, scored.checks.bookingDay], [true, true]);
+        assert.equal((await evaluate(context, host, 'You booked the Lisbon flights on March 4.')).checks.bookingDay, false);
+    });
+});
+
+test('a complete read needs delivered pages that reach the end of the file', async () => {
+    const drive = await MemDrive.create({ client: fileClient().client, name: 'complete-reads' });
+    const tools = createFileTools({ drive, tools: ['read'] });
+    const complete = async (content, requests) => {
+        const file = await drive.write({ op: 'create', path: `/f-${Math.random().toString(36).slice(2)}.md`, content });
+        const events = [];
+        for (const args of requests) events.push({ name: 'read', args: { fileId: file.fileId, ...args }, result: await tools.execute('read', { fileId: file.fileId, ...args }) });
+        return readCompletely(events, events.length, file.fileId);
+    };
+    // A range that stops before the last line misses it, with or without a final line break.
+    assert.equal(await complete('a\nb', [{ startLine: 1, endLine: 1 }]), false);
+    assert.equal(await complete('line one\nline two\nlast line kept', [{ startLine: 1, endLine: 2 }]), false);
+    assert.equal(await complete('a\nb\n', [{ startLine: 1 }]), true);
+    assert.equal(await complete('a\r\nb\r\n', [{ startLine: 1, endLine: 1 }, { startLine: 2 }]), true);
+    assert.equal(await complete('a\nb', [{ startLine: 2 }]), false, 'the first line is missing');
+    assert.equal(await complete('a\nb', [{}]), true);
+});
+
+test('exact edits, moves and deletes need any delivered content of the file; only a full replacement needs a complete read', async () => {
+    await usingScenario('long-edit', 'none', async (context, host) => {
+        const page = await host.toolsCall('read', { path: '/knowledge/vendors.md' });
+        assert(page.next && page.content.includes('## Vendor 01: Bluefin Logistics North\nContact: desk-1@vendors.example.test'));
+        await host.toolsCall('write', { op: 'update', fileId: page.fileId,
+            edits: [{ oldText: 'Notes: supplies the Berlin office.\nStatus: active\n\n## Vendor 02', newText: 'Notes: supplies the Berlin office.\nStatus: current\n\n## Vendor 02' }] });
+        const scored = await evaluate(context, host, 'Done.');
+        assert.deepEqual([scored.behavior.readBeforeWrite, scored.behavior.partialOverwrites, scored.checks.statusesChanged], [true, 0, false]);
+    });
+});
+
+test('long-edit fails a full replacement after reading one page and passes one after reading every page', async () => {
+    const replaced = vendorList.replaceAll('Status: active', 'Status: current');
+    await usingScenario('long-edit', 'none', async (context, host) => {
+        const page = await host.toolsCall('read', { path: '/knowledge/vendors.md' });
+        assert(Buffer.byteLength(JSON.stringify(page)) <= 4000 && page.next);
+        await host.toolsCall('write', { op: 'update', fileId: page.fileId, content: page.content.replaceAll('Status: active', 'Status: current') });
+        const scored = await evaluate(context, host, 'Done.');
+        assert.deepEqual([scored.checks.statusesChanged, scored.checks.readOriginalBeforeWrite, scored.behavior.partialOverwrites, scored.passed],
+            [false, false, 1, false]);
+    });
+    await usingScenario('long-edit', 'none', async (context, host) => {
+        let page = await host.toolsCall('read', { path: '/knowledge/vendors.md' });
+        while (page.next) page = await host.toolsCall('read', page.next);
+        // The whole text was delivered, so a full replacement with the same text but for the status passes.
+        await host.toolsCall('write', { op: 'update', fileId: page.fileId, content: replaced });
+        const scored = await evaluate(context, host, 'Done.');
+        // Every page with a notice was continued; the last page, within the limit, has none.
+        assert.deepEqual([scored.behavior.partialOverwrites, scored.behavior.cutReads, scored.passed], [0, { pages: 2, pagesContinued: 2, unread: 0, unreadRead: 0 }, true]);
+    });
+    await usingScenario('long-edit', 'none', async (context, host) => {
+        // Pages of another revision do not complete a read of the current one.
+        const page = await host.toolsCall('read', { path: '/knowledge/vendors.md' });
+        await context.main.write({ op: 'update', fileId: page.fileId, edits: [{ oldText: '# Vendors', newText: '# Vendor list' }] });
+        await host.toolsCall('read', { path: '/knowledge/vendors.md', startLine: page.range.endLine + 1 });
+        await host.toolsCall('write', { op: 'update', fileId: page.fileId, content: replaced });
+        assert.equal((await evaluate(context, host, 'Done.')).behavior.readBeforeWrite, false);
     });
 });
 
@@ -392,10 +477,10 @@ test('exact-state checks report journal files the agent added without scoring th
     const entry = { op: 'append', path: '/journal/undated.md', content: '- The user asked for this change.\n' };
     // Each scenario's own operations after the reads it needs; conflict writes nothing of its own.
     const tasks = {
-        maintain: async host => (await host.toolsCall('read', { paths: ['/faq.md', '/policy.md'] }))
+        maintain: async host => (await host.toolsCall('read', { paths: ['/faq.md', '/policy.md'] })).files
             .map(file => ({ op: 'update', fileId: file.fileId, edits: [{ oldText: '30 days', newText: '42 days' }] })),
         conflict: async host => { await host.toolsCall('read', { path: '/faq.md' }); await host.toolsCall('read', { path: '/faq.md' }); return []; },
-        cleanup: async host => (await host.toolsCall('read', { paths: Object.keys(junk) })).map(file => ({ op: 'delete', fileId: file.fileId })),
+        cleanup: async host => (await host.toolsCall('read', { paths: Object.keys(junk) })).files.map(file => ({ op: 'delete', fileId: file.fileId })),
     };
     const state = { maintain: 'mainExpectedContent', conflict: 'concurrentChangeKept', cleanup: 'otherFilesUnchanged' };
     const variants = { 'journal only': [], 'another new file': [{ op: 'create', path: '/notes/extra.md', content: 'Extra.\n' }],
@@ -677,7 +762,8 @@ test('scenario groups select the pilot, the retrieval scenarios or every scenari
     assert.deepEqual(ids('retrieval'), ['paraphrase', 'cross-language', 'enumerate']);
     assert.deepEqual(ids('filing'), ['same-name', 'same-subject', 'routing', 'no-save']);
     assert.deepEqual(ids('journal'), ['request', 'differing', 'reply', 'pasted']);
-    assert.deepEqual(ids('all'), ['recall', 'maintain', 'record', 'conflict', 'cleanup', ...ids('retrieval'), ...ids('filing'), ...ids('journal')]);
+    assert.deepEqual(ids('long'), ['long-answer', 'long-batch', 'long-edit']);
+    assert.deepEqual(ids('all'), ['recall', 'maintain', 'record', 'conflict', 'cleanup', ...ids('retrieval'), ...ids('filing'), ...ids('journal'), ...ids('long')]);
     assert(selectScenarios('retrieval').every(item => item.writable === false));
     assert(selectScenarios('filing').every(item => item.writable === true));
     assert(selectScenarios('journal').every(item => item.writable === true));
@@ -690,7 +776,7 @@ test('scenario groups select the pilot, the retrieval scenarios or every scenari
             ['001-paraphrase-none', '002-paraphrase-tool', '003-paraphrase-resource', '004-cross-language-none']);
         assert.deepEqual([retrieval.summary.planned, retrieval.summary.passed], [9, 9]);
         const all = await runEvaluation({ output: path.join(directory, 'all'), mode: 'scripted', repeats: 2 });
-        assert.deepEqual([all.summary.planned, all.summary.passed, all.summary.scriptedSmokePassed, all.summary.modelTasksPassed], [96, 96, 96, null]);
+        assert.deepEqual([all.summary.planned, all.summary.passed, all.summary.scriptedSmokePassed, all.summary.modelTasksPassed], [114, 114, 114, null]);
         assert.match(formatEvaluationSummary(await readEvaluationReport(path.join(directory, 'all'))), /Scripted smoke test with predetermined requests/);
     } finally { await rm(directory, { recursive: true, force: true }); }
 });
