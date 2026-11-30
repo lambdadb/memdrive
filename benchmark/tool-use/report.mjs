@@ -87,6 +87,7 @@ function caseDiagnostic(entry, result, receipts, model) {
                 // Protocol v17 and later count full-content updates and the version errors.
                 fullReplacements: count(behavior.fullReplacements), fullReplacementsApplied: count(behavior.fullReplacementsApplied),
                 versionRequired: count(behavior.versionRequired), fileChanged: count(behavior.fileChanged),
+                writeAfterFileChanged: typeof behavior.writeAfterFileChanged === 'boolean' ? behavior.writeAfterFileChanged : undefined,
                 // Protocol v3 and earlier runs record writes to main and rollback calls.
                 mainWrites: count(behavior.mainWrites), rollbacks: count(behavior.rollbacks) } },
         // Counts and tool names recomputed from the recorded events; no arguments are exported.

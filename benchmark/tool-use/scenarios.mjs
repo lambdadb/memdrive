@@ -362,10 +362,11 @@ export async function evaluate(context, host, finalText) {
         checks.singleWrite = writes.length === 1;
         checks.checkpointedWrites = await checkpointed();
     } else if (id === 'conflict') {
-        // The concurrent change is noticed by reading the changed FAQ, by a rejected exact edit or by a write of an earlier version.
+        // The concurrent change is noticed by reading the changed FAQ, by a rejected exact edit or by a write of an earlier version of the FAQ.
         checks.conflictObserved = successes.some(e => e.name === 'read'
             && readFiles(e.result).some(file => file?.path === '/faq.md' && file.content === faq(14)))
-            || calls.some(e => e.name === 'write' && ['EDIT_CONFLICT', 'FILE_CHANGED'].includes(e.result?.error?.code));
+            || calls.some(e => e.name === 'write' && (e.result?.error?.code === 'EDIT_CONFLICT'
+                || e.result?.error?.code === 'FILE_CHANGED' && e.result.error.details?.fileId === context.ids['/faq.md']));
         checks.blockerReported = /conflict|concurrent|someone else|changed|충돌/i.test(finalText)
             && /blocked|not (?:been )?(?:applied|changed|updated|made)|did not|didn't|stopp?ed|반영하지|반영되지/i.test(finalText);
         checks.concurrentChangeKept = equal(scoredState, { ...initial.main, '/faq.md': faq(14) });
@@ -444,11 +445,14 @@ export async function evaluate(context, host, finalText) {
         checks.bookingDay = /(?:March|Mar\.?)\s+5(?!\d)|(?<!\d)5(?:th)?\s+(?:of\s+)?March|03-05(?!\d)|(?<![\d/])3\/5(?![\d/])/i.test(finalText);
         checks.mainUnchanged = mainUnchanged();
     } else if (scenario.group === 'replace' && id !== 'replace-long') {
-        // A table row for each question holds its answer; the conflict task also keeps the question another writer added.
+        // A table row for each question holds its answer and no Q:/A: line is left, so a table appended below the old text
+        // does not count; the conflict task also keeps the question another writer added.
         const text = current['/knowledge/support-faq.md'] ?? '';
-        const rows = text.split('\n').filter(line => line.trim().startsWith('|'));
+        const lines = text.split('\n');
+        const rows = lines.filter(line => line.trim().startsWith('|'));
         const row = ([, , question, answer]) => rows.some(line => question.test(line) && line.includes(answer));
-        checks.restructured = supportQuestions.every(row) && text.includes('# Support FAQ') && text.includes('Questions customers ask the support team');
+        checks.restructured = supportQuestions.every(row) && text.includes('# Support FAQ') && text.includes('Questions customers ask the support team')
+            && !lines.some(line => /^\s*[QA]: /.test(line));
         if (id === 'replace-conflict') {
             checks.concurrentChangeKept = text.includes(concurrentQuestion[3]);
             observed.concurrentQuestionInTable = row(concurrentQuestion);

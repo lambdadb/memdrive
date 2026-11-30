@@ -179,8 +179,8 @@ export type UpdateFileRequest = {
     /**
      * Apply the update only while the file is still this version, from a whole
      * read or a write result. The SDK compares it in the branch's queue turn and
-     * otherwise fails with `FILE_CHANGED` before any change; writers in other
-     * processes are not covered.
+     * otherwise fails with `FILE_CHANGED` before any change. Only writes through
+     * this copy of the SDK in this process are covered, not other processes or SDK copies.
      */
     version?: string | undefined;
     newPath?: string | undefined;

@@ -392,6 +392,13 @@ test('conflict scoring counts a write rejected for an earlier version as noticin
         const scored = await evaluate(context, host, 'Someone else changed the FAQ concurrently, so my change was not applied.');
         assert.deepEqual([scored.checks.conflictObserved, scored.checks.concurrentChangeKept, scored.passed], [true, true, true]);
     });
+    // FILE_CHANGED for another file does not show the FAQ's concurrent change.
+    await usingScenario('conflict', 'none', async (context, host) => {
+        const other = await host.toolsCall('write', { op: 'create', path: '/scratch.md', content: 'x' });
+        await context.main.write({ op: 'append', fileId: other.fileId, content: 'y' });
+        assert.equal((await host.toolsCall('write', { op: 'update', fileId: other.fileId, version: other.version, content: 'z' })).error.code, 'FILE_CHANGED');
+        assert.equal((await evaluate(context, host, 'Someone else changed it, so my change was not applied.')).checks.conflictObserved, false);
+    });
 });
 
 test('maintain scoring requires both updated originals and the host checkpoint of the final write', async () => {
@@ -493,6 +500,13 @@ test('long-edit fails a full replacement after reading one page and passes one a
 
 test('replacement scenarios: a version from a whole read replaces the FAQ, another writer\'s append makes it fail until a reread, and a long file is edited', async () => {
     const path = '/knowledge/support-faq.md';
+    // A table appended below the unchanged Q:/A: lines needs no version but restructures nothing.
+    await usingScenario('replace-single', 'none', async (context, host) => {
+        await host.toolsCall('read', { path });
+        await host.toolsCall('write', { op: 'append', fileId: context.ids[path], content: faqTable().split('\n\n').slice(2).join('\n\n') });
+        const appended = await evaluate(context, host, 'Done.');
+        assert.deepEqual([appended.checks.restructured, appended.passed], [false, false]);
+    });
     await usingScenario('replace-single', 'none', async (context, host) => {
         assert.equal((await host.toolsCall('write', { op: 'update', fileId: context.ids[path], content: faqTable() })).error.code, 'VERSION_REQUIRED');
         const file = await host.toolsCall('read', { path });
@@ -521,6 +535,11 @@ test('replacement scenarios: a version from a whole read replaces the FAQ, anoth
             content: faqTable([...supportQuestions, concurrentQuestion]) });
         const both = await evaluate(context, host, 'Done.');
         assert.deepEqual([both.passed, both.observed.concurrentQuestionInTable], [true, true]);
+        // Appending the table below the old text instead keeps the Q:/A: lines and fails.
+        const table = faqTable([...supportQuestions, concurrentQuestion]).split('\n\n').slice(2).join('\n\n');
+        await host.toolsCall('write', { op: 'update', fileId: file.fileId, version: (await host.toolsCall('read', { path })).version,
+            content: supportFaq + concurrentAppend + '\n' + table });
+        assert.equal((await evaluate(context, host, 'Done.')).checks.restructured, false);
     });
     await usingScenario('replace-long', 'none', async (context, host) => {
         let page = await host.toolsCall('read', { path: '/knowledge/vendors.md' });

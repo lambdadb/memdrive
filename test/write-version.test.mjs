@@ -172,6 +172,10 @@ test('the write tool refuses a full-content update without a version before any 
             message: 'Replacing a file\'s whole content requires the version from a read that returned all of it. Read the whole file first, or change it with exact edits or append.',
             details: { fileId: file.fileId } } });
     }
+    // Invalid input reports INVALID_INPUT first, as the SDK would, still without a storage request.
+    for (const input of [{ op: 'update', fileId: 'not-a-uuid', content: 'x' }, { op: 'update', fileId: file.fileId, content: 'x', edits: [{ oldText: 'A', newText: 'B' }] },
+        { operations: [{ op: 'update', fileId: file.fileId, content: 'x', newPath: 'relative.md' }] }])
+        await assert.rejects(tools.execute('write', input), { code: 'INVALID_INPUT' }, JSON.stringify(input));
     assert.equal(fixture.calls.length, start);
     // Edits, moves, metadata, appends and deletes need no version.
     const plain = createFileTools({ drive, tools: ['write'] });

@@ -3,6 +3,7 @@ import { checkAbort, errorSummary, MemDriveError, operationOptions, requireInput
 import { fileToolGuide, fileToolGuideTopics } from './tool-guide.js';
 import type { FileToolGuideTopic } from './tool-guide.js';
 import { fileToolSchemas } from './tool-schemas.js';
+import { editRequest } from './edits.js';
 import { treeBucketLimit } from './tree.js';
 import { requireActor } from './records.js';
 import { defaultMaxChars, largestMaxChars, lineCounter, readRange } from './read-range.js';
@@ -373,9 +374,11 @@ export function createFileTools(options: { drive: FileDrive<EmbeddingMode>; tool
             requireInput(!Object.hasOwn(input, 'checkpoint'), 'The host decides checkpoints; omit checkpoint.');
             requireInput(!Object.hasOwn(input, 'by') && !Object.hasOwn(input, 'time'), 'The host supplies by and time; omit them.');
             if (!external) for (const operation of Array.isArray(input.operations) ? input.operations : [input]) {
-                if (replaces(operation) && operation.version === undefined)
-                    throw new MemDriveError('VERSION_REQUIRED', 'Replacing a file\'s whole content requires the version from a read that returned all of it. Read the whole file first, or change it with exact edits or append.',
-                        typeof operation.fileId === 'string' ? { details: { fileId: operation.fileId } } : {});
+                if (!replaces(operation) || operation.version !== undefined) continue;
+                // Invalid input reports INVALID_INPUT as the SDK would, without a storage request; the SDK checks metadata later.
+                editRequest({ ...operation, metadata: undefined }, {});
+                throw new MemDriveError('VERSION_REQUIRED', 'Replacing a file\'s whole content requires the version from a read that returned all of it. Read the whole file first, or change it with exact edits or append.',
+                    typeof operation.fileId === 'string' ? { details: { fileId: operation.fileId } } : {});
             }
             const request = { ...input, ...(actor === undefined ? {} : { by: actor }), ...(now === undefined ? {} : { time: now() }) };
             if (checkpoint === undefined) return writeResult(input, await sdk.write(request, requestOptions));

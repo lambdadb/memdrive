@@ -131,15 +131,15 @@ during the read can still run, succeed and then be deleted with the store.
 
 Because a write runs in its branch's turn, an `update` or `delete` that passes
 the `version` of the file it read (see [File versions](#file-versions)) fails
-with `FILE_CHANGED` when a write queued in this process changed the file after
-that read, instead of overwriting the change.
+with `FILE_CHANGED` when a write queued through the same copy of the SDK in this
+process changed the file after that read, instead of overwriting the change.
 
 Separate processes, and separate copies of the SDK in one process (for example
 its ESM and CommonJS builds loaded side by side), are not coordinated. Ordering
 their writers is the caller's job until LambdaDB offers conditional writes; the
 repair paths in [Edit files](#edit-files) cover what racing writers leave behind.
-A `version` does not protect against them: another process can write between the
-version check and the write.
+A `version` does not protect against them: another process or SDK copy can
+write between the version check and the write.
 
 ## What the SDK does not do
 
@@ -513,8 +513,9 @@ succeeds, since the file is gone either way. `append` and `create` take no
 version: an append does not depend on the existing text, and a create checks
 its path with `PATH_EXISTS`. After a rollback, a file holds the revision it had
 at the checkpoint, so a version read before the rolled-back writes matches
-again. A fork copies the revisions of its source. The comparison covers writes
-in this process only (see [Concurrent calls](#concurrent-calls)).
+again. A fork copies the revisions of its source. The comparison covers only
+writes through the same copy of the SDK in this process (see
+[Concurrent calls](#concurrent-calls)).
 
 ## File attribution
 
@@ -865,12 +866,16 @@ to a file it has not read. A model reads a file to see its text.
 
 In text mode the `write` tool requires a `version` for an `update` with
 `content`: without one the call fails with `VERSION_REQUIRED` before any storage
-request, and a batch writes nothing. A model gets the version from a `read`
+request, and a batch writes nothing; invalid input still fails with
+`INVALID_INPUT` first. A model gets the version from a `read`
 result that holds the whole file, or from the result of its own create or
 full-content update, so it can chain replacements without reading again. A
 `read` page never carries a version, whether the model asked for a range or the
 size limit cut the file, so a model cannot replace a file it has seen only in
-part; a file longer than the limit can be changed with exact edits or appends.
+part. A file longer than the limit can be replaced only with the version from
+the result of the create or full-content update that last wrote it; otherwise
+it is changed with exact edits or appends. With `readLimit: false` every
+unranged read is a whole read and carries the version.
 The `version` is optional for exact edits, moves, metadata updates and deletes,
 and checked when given (`FILE_CHANGED`). The tools keep no state: an agent that
 read the file holds the version, and two agents of one host each pass their
