@@ -45,7 +45,7 @@ test('file stores round-trip exact text and empty originals by path and stable I
     const [chunk, original] = writes[0].request.docs;
     const { revision, chunking, ...storedOriginal } = original;
     assert.equal(typeof revision, 'string');
-    assert.deepEqual(chunking, { strategy: 'boundary', version: '1' });
+    assert.deepEqual(chunking, { strategy: 'boundary', version: '2' });
     assert.deepEqual(storedOriginal, {
         id: `file:${file.fileId}`, kind: 'file', fileId: file.fileId, path, body: content, createdAt: file.createdAt, modifiedAt: file.modifiedAt,
         fileName: '한글 "draft":*?.md', ancestorPaths: ['/', '/notes/'],

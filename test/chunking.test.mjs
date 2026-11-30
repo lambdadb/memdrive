@@ -1,0 +1,104 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { create } from '@functional-systems/memdrive';
+// Internal splitter of the boundary strategy; not part of the public API.
+import { chunkSpans } from '../dist/esm/chunking.js';
+import { fileClient } from './helpers/file-client.mjs';
+
+/** Spans partition the text exactly, in order, each within the 800-code-point cap. */
+function spansOf(text) {
+    const spans = chunkSpans(text);
+    assert.equal(spans.map(span => span.text).join(''), text);
+    spans.forEach((span, index) => {
+        assert.equal(span.start, index ? spans[index - 1].end : 0);
+        assert.equal(span.text, text.slice(span.start, span.end));
+        assert([...span.text].length <= 800);
+    });
+    assert.equal(spans.at(-1)?.end ?? 0, text.length);
+    return spans.map(span => span.text);
+}
+
+test('a span ends at the last line end in its window rather than at a later sentence end', () => {
+    // Sentence ends follow the line end at 500 up to 800; version 1 ended the span at 800.
+    const first = 'x'.repeat(499) + '\n', second = 'Word. '.repeat(100);
+    assert.deepEqual(spansOf(first + second), [first, second]);
+    // A lone \r ends a line as in ranged reads.
+    const carriage = 'x'.repeat(499) + '\r';
+    assert.deepEqual(spansOf(carriage + second), [carriage, second]);
+});
+
+test('a paragraph break is still preferred over a later line end', () => {
+    const paragraph = 'a'.repeat(449) + '\n\n', rest = 'b'.repeat(99) + '\nWord. ' + 'c'.repeat(394);
+    assert.deepEqual(spansOf(paragraph + rest), [paragraph, rest]);
+});
+
+test('journal lines up to half the cap are never split and spans hold 400 to 800 code points', () => {
+    // Entries of 13 to 400 code points with sentence ends inside them; total well above the cap.
+    const lengths = [57, 343, 120, 400, 13, 250, 399, 180, 343, 77, 301, 222];
+    const lines = Array.from({ length: 60 }, (_, index) => {
+        const length = lengths[index % lengths.length];
+        return ('One. Two words. ' + 'e'.repeat(length)).slice(0, length - 1) + '\n';
+    });
+    const text = lines.join('');
+    const spans = spansOf(text);
+    assert(spans.length > 1);
+    const ends = new Set(lines.map((_, index) => lines.slice(0, index + 1).join('').length));
+    let offset = 0;
+    for (const [index, span] of spans.entries()) {
+        offset += span.length;
+        assert(ends.has(offset), `span ${index} ends at a line end`);
+        if (index < spans.length - 1) assert(span.length >= 400, `span ${index} has at least half the cap`);
+    }
+});
+
+test('a line longer than the cap splits at sentence ends, whitespace or the cap as before', () => {
+    const sentences = 'Word. '.repeat(300);
+    assert.deepEqual(spansOf(sentences + '\nTail.'), [sentences.slice(0, 798), sentences.slice(798, 1596), sentences.slice(1596) + '\nTail.']);
+    // Without sentence ends, the last whitespace in the window; without whitespace, the cap.
+    const words = 'abcdefghi '.repeat(170);
+    assert.deepEqual(spansOf(words), [words.slice(0, 800), words.slice(800, 1600), words.slice(1600)]);
+    const solid = 'x'.repeat(1700);
+    assert.deepEqual(spansOf(solid), [solid.slice(0, 800), solid.slice(800, 1600), solid.slice(1600)]);
+    // A short line before a long one is not a span of its own: the floor at half the cap applies to line ends.
+    const short = 'Heading line\n', long = 'Word. '.repeat(150);
+    assert.deepEqual(spansOf(short + long), [(short + long).slice(0, 13 + 6 * 131), (short + long).slice(13 + 6 * 131)]);
+});
+
+test('CRLF lines end after \\n and a span never ends inside \\r\\n', () => {
+    const line = 'x'.repeat(298) + '\r\n';
+    assert.deepEqual(spansOf(line.repeat(4)), [line.repeat(2), line.repeat(2)]);
+    // The \r of the second line end is the 800th code point; its \n is the 801st.
+    const first = 'a'.repeat(450) + '\r\n', second = 'b'.repeat(347) + '\r\n', third = 'c'.repeat(100);
+    assert.deepEqual(spansOf(first + second + third), [first, second + third]);
+});
+
+test('the cap counts code points and offsets are UTF-16 with non-BMP characters', () => {
+    const first = '😀'.repeat(449) + '\n', second = 'Done. '.repeat(100);
+    const spans = chunkSpans(first + second);
+    assert.deepEqual(spans.map(({ start, end }) => [start, end]), [[0, 899], [899, 899 + 600]]);
+    assert.deepEqual(spansOf(first + second), [first, second]);
+    // Code-point cut inside a long emoji line never splits a surrogate pair.
+    assert.deepEqual(spansOf('😀'.repeat(900)), ['😀'.repeat(800), '😀'.repeat(100)]);
+});
+
+test('boundary originals record version 2; version 1 originals stay readable and keep their version until rewritten', async () => {
+    const fixture = fileClient();
+    const drive = await create({ client: fixture.client, name: 'versions', chunking: { strategy: 'boundary' } });
+    const docs = () => fixture.collections.get('versions').branches.get('main').docs;
+    const file = await drive.write({ op: 'create', path: '/journal/a.md', content: 'First entry.' });
+    const original = () => docs().get(`file:${file.fileId}`);
+    assert.deepEqual(original().chunking, { strategy: 'boundary', version: '2' });
+    // An original written before this version, with its chunks.
+    original().chunking = { strategy: 'boundary', version: '1' };
+    assert.equal((await drive.read({ fileId: file.fileId })).content, 'First entry.');
+    assert.equal((await drive.search({ query: 'entry', mode: 'keyword' })).hits.length, 1);
+    // A move reuses the stored chunks and keeps their version; a content change chunks again.
+    await drive.write({ op: 'update', fileId: file.fileId, newPath: '/journal/b.md' });
+    assert.deepEqual(original().chunking, { strategy: 'boundary', version: '1' });
+    await drive.write({ op: 'append', fileId: file.fileId, content: 'Second entry.' });
+    assert.deepEqual(original().chunking, { strategy: 'boundary', version: '2' });
+    assert.deepEqual((await drive.search({ query: 'entry', mode: 'keyword' })).hits.map(hit => hit.content), ['First entry.\nSecond entry.']);
+    const none = await create({ client: fixture.client, name: 'whole', chunking: { strategy: 'none' } });
+    const whole = await none.write({ op: 'create', path: '/a.md', content: 'Text.' });
+    assert.deepEqual(fixture.collections.get('whole').branches.get('main').docs.get(`file:${whole.fileId}`).chunking, { strategy: 'none', version: '1' });
+});
