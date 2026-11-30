@@ -36,3 +36,112 @@ export function chunkSpans(text: string): Array<{start: number; end: number; tex
     }
     return spans;
 }
+
+/** YAML front matter at the start of a Markdown file. It is not a heading source. */
+export const markdownFrontMatter = /^(?:\uFEFF)?---\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)(?:\r?\n|$)/;
+type Heading = { start: number; level: number; title: string };
+
+/** Offset after up to three leading spaces of `line`. */
+const indent = (line: string) => { let i = 0; while (i < 3 && line[i] === ' ') i++; return i; };
+/** The length of the run of `char` at `from`. */
+const run = (line: string, from: number, char: string) => { let i = from; while (line[i] === char) i++; return i - from; };
+const blank = (char: string | undefined) => char === ' ' || char === '\t';
+
+/** The level and title of an ATX heading line, or undefined. Linear in the line's length. */
+function atxHeading(line: string): { level: number; title: string } | undefined {
+    const open = indent(line), level = run(line, open, '#'), from = open + level;
+    if (level < 1 || level > 6 || (from < line.length && !blank(line[from]))) return undefined;
+    let end = line.length;
+    while (end > from && blank(line[end - 1])) end--;
+    // An optional closing sequence: a final run of `#` preceded by a space, a tab or nothing.
+    let hashes = end;
+    while (hashes > from && line[hashes - 1] === '#') hashes--;
+    if (hashes < end && (hashes === from || blank(line[hashes - 1]))) end = hashes;
+    let title = '', points = 0;
+    for (const char of line.slice(from, end).replace(/\s+/gu, ' ').trim()) { if (++points > 100) break; title += char; }
+    return { level, title: title.trimEnd() };
+}
+
+/**
+ * HTML comments on one line: whether a comment is still open at its end, given whether
+ * one was open at its start, and the line without comment text. A comment opens at any
+ * `<!--` preceded by an even number of backticks on the line outside comments (an odd
+ * number means it lies in an inline code span) and closes at the next `-->` after its
+ * `<!` (so `<!-->` and `<!--->` close at once), on this line or a later one. Linear.
+ */
+function commentScan(line: string, open: boolean): { open: boolean; visible: string } {
+    let visible = '', pos = 0, ticks = 0;
+    for (;;) {
+        if (open) {
+            const close = line.indexOf('-->', pos);
+            if (close < 0) return { open: true, visible };
+            pos = close + 3;
+        }
+        const start = line.indexOf('<!--', pos), end = start < 0 ? line.length : start;
+        for (let i = pos; i < end; i++) if (line[i] === '`') ticks++;
+        visible += line.slice(pos, end);
+        if (start < 0) return { open: false, visible };
+        open = ticks % 2 === 0;
+        if (!open) visible += '<!--';
+        pos = start + (open ? 2 : 4);
+    }
+}
+
+// ATX headings (`#` to `######` after at most three spaces) outside fenced code blocks,
+// HTML comments and YAML front matter; `start` is the UTF-16 offset of the first `#`.
+// Lines end at `\r\n`, `\r` or `\n`, as for the splitter. This is a line scan, not a
+// Markdown parser: Setext headings, indented code blocks and HTML blocks other than
+// comments are not recognized, block quote markers are not removed, and an indented
+// heading or fence inside a list item counts as at the top level. An unclosed fence or
+// comment runs to the end. A line that begins inside a comment is neither a heading nor
+// a fence; a heading's title leaves out comment text. Titles are cut here once to their
+// first 100 code points.
+function markdownHeadings(text: string): Heading[] {
+    const headings: Heading[] = [];
+    const front = markdownFrontMatter.exec(text)?.[0].length ?? (text.startsWith('\uFEFF') ? 1 : 0);
+    let fence: { marker: string; length: number } | undefined, comment = false;
+    const breaks = /\r\n|\r|\n/gu;
+    breaks.lastIndex = front;
+    for (let start = front; ;) {
+        const found = breaks.exec(text), line = text.slice(start, found ? found.index : text.length);
+        const at = indent(line), marker = line[at] ?? '';
+        const length = marker === '`' || marker === '~' ? run(line, at, marker) : 0;
+        if (fence) {
+            if (marker === fence.marker && length >= fence.length && !line.slice(at + length).trim()) fence = undefined;
+        } else if (comment) {
+            comment = commentScan(line, true).open;
+        } else if (length >= 3 && !(marker === '`' && line.includes('`', at + length))) {
+            // A backtick fence's info string cannot contain a backtick; an unclosed fence runs to the end.
+            fence = { marker, length };
+        } else {
+            const scan = commentScan(line, false), heading = atxHeading(line);
+            comment = scan.open;
+            if (heading) headings.push({ start: start + at, level: heading.level, title: atxHeading(scan.visible)!.title });
+        }
+        if (!found) return headings;
+        start = breaks.lastIndex;
+    }
+}
+
+/**
+ * The embedding text of each span of a Markdown file: the titles of the headings in force
+ * where the span's text begins, one per line and each cut to its first 100 code points,
+ * then a blank line and the span's text. Headings in force are the nearest of each level
+ * above that point, without deeper ones that a shallower heading closed; a heading the
+ * span's text begins with is left out, as the text shows it. Without such headings the
+ * embedding text is the span's text. Spans must be in source order.
+ */
+export function headingContext(text: string, spans: Array<{ start: number; text: string }>): string[] {
+    const headings = markdownHeadings(text), stack: Heading[] = [];
+    let next = 0;
+    return spans.map(span => {
+        const at = span.start + span.text.search(/\S|$/u);
+        for (; next < headings.length && headings[next]!.start < at; next++) {
+            while (stack.length && stack.at(-1)!.level >= headings[next]!.level) stack.pop();
+            stack.push(headings[next]!);
+        }
+        const own = headings[next]?.start === at ? headings[next]!.level : 7;
+        const titles = stack.filter(heading => heading.level < own && heading.title).map(heading => heading.title);
+        return titles.length ? `${titles.join('\n')}\n\n${span.text}` : span.text;
+    });
+}

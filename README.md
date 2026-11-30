@@ -77,7 +77,7 @@ one-day minimum; there is no retention option. Forks and checkpoints never
 expire; they stay until you delete them. Untagged snapshots are not a history
 the SDK exposes: keep a version by creating a checkpoint.
 
-Search ranks file chunks with semantic retrieval by default. Choose `mode: 'keyword'` for analyzed terms or `mode: 'hybrid'` for Bayesian lexical and vector fusion. Retrieval never switches modes automatically. The store defaults to LambdaDB's `standard` analyzer and OpenAI's managed `text-embedding-3-small` embeddings. Set `textSearch.analyzers` when creating a store to select other supported analyzers. The default boundary splitter uses paragraph, line, sentence or whitespace boundaries with an 800-code-point cap; an optional local Docling adapter supports structured text as described below. Each hit carries the stable file ID, path, metadata and a chunk preview. When the chunk's location is verified against the exact original, the hit also includes a UTF-16 `range` that can be passed to JavaScript's `slice`.
+Search ranks file chunks with semantic retrieval by default. Choose `mode: 'keyword'` for analyzed terms or `mode: 'hybrid'` for Bayesian lexical and vector fusion. Retrieval never switches modes automatically. The store defaults to LambdaDB's `standard` analyzer and OpenAI's managed `text-embedding-3-small` embeddings. Set `textSearch.analyzers` when creating a store to select other supported analyzers. The default boundary splitter uses paragraph, line, sentence or whitespace boundaries with an 800-code-point cap and embeds Markdown chunks with their heading path; an optional local Docling adapter supports structured text as described below. Each hit carries the stable file ID, path, metadata and a chunk preview. When the chunk's location is verified against the exact original, the hit also includes a UTF-16 `range` that can be passed to JavaScript's `slice`.
 
 Reranking defaults to `false`, independently of the search mode. Set `rerank: true` or an options object to add native model scoring of retrieved candidates, with additional inference cost and latency. It cannot recover evidence outside the retrieved candidate pool. Enabled reranking fails on provider errors unless you pass `rerank: { onFailure: 'returnOriginal' }`; that fallback returns the selected mode's original ranking. The result's `reranked` flag reports whether reranking was applied.
 
@@ -196,17 +196,61 @@ introduction followed directly by text, without a blank line, can end a chunk
 while its body starts the next one, as a heading followed by a blank line
 already could.
 
-Originals record these chunks as `{ strategy: 'boundary', version: '2' }`.
-Version `1` did not prefer line ends. Where `Intl.Segmenter` is available it
-already ended sentences at line breaks, so it differed only when a later
-sentence end in the window lay inside a line and it cut there; without
-`Intl.Segmenter` a line break counted only as whitespace, after sentence ends.
-Version `1` chunks stay readable and searchable. A file is chunked again,
-under version `2`, when a write changes its content or metadata or when an
-update finds its chunks missing, including a move; a move with its chunks
-present, or an update that resends the stored content and metadata, keeps the
-chunks and their version. Docling's front matter and heading-only fallbacks use
-the same splitter under the adapter's identity.
+For a Markdown path (`.md` or `.markdown`), the text that is embedded for a
+boundary chunk starts with the chunk's heading path: the titles of the headings
+in force where the chunk's text begins, one per line, then a blank line and the
+chunk text. Headings in force are the nearest heading of each level above that
+point, without deeper levels that a shallower heading closed; a heading the
+chunk itself begins with is not repeated, and a chunk spanning several sections
+gets the path at its start. A title is the heading text without its `#` marks
+and optional closing `#` sequence (a run of `#` after a space or tab), with
+whitespace runs collapsed, cut to its first 100 code points; an escaped closing
+`\#` keeps its backslash. Chunks without a heading path, files of other formats
+and the `none` strategy embed their text unchanged.
+
+Headings are found by a line scan, not a Markdown parser, in time linear in the
+file's length. Lines end at `\r\n`, `\r` or `\n`, as for the splitter. A heading is
+an ATX line (`#` to `######` after at most three spaces, followed by a space, a
+tab or the line end) outside fenced code blocks (backtick or tilde), HTML
+comments and YAML front matter, including its `title`. A comment opens at any
+`<!--` on a line outside a fence, unless an odd number of backticks precedes it
+on that line, which marks an inline code span; a `<!--` inside a double-backtick
+span therefore still opens one. It closes at the next `-->`, on the same line or
+a later one, and `<!-->` closes at once. A line that begins inside a comment is
+neither a heading nor a fence, text after `-->` on its line is no heading, a
+heading's title leaves out comment text, and a stray `-->` changes nothing. An
+unclosed fence or comment hides every later heading in the file. A byte-order
+mark before the first line is skipped. Setext headings are not recognized, so a section under one
+keeps the path of the previous ATX heading. Other HTML blocks are not recognized,
+and a line inside them can count as a heading. Indented code blocks are not
+recognized either: a heading indented by four or more spaces never counts, but a
+`<!--` on such a line opens a comment. Block quote markers are not
+removed, so `> # Title` is not a heading. List items are not parsed: a heading or
+fence on an indented continuation line of a list item counts as one at the top
+level, and an unclosed fence there runs to the end of the file. A file that opens
+with a `---` thematic break is read as front matter up to the next `---` or `...`
+line, the same rule the Docling path uses.
+
+The chunk text, its offsets, search previews and ranges are the exact source
+span; keyword search and reranking match the chunk text, so heading words reach
+only the semantic side of search. A semantic hit can therefore match on heading
+words that its returned text does not contain. The format is decided by the
+path when a file is chunked: a move between a Markdown and a non-Markdown path
+keeps the stored chunks, as every move does, until the file is chunked again.
+
+Originals record these chunks as `{ strategy: 'boundary', version: '3' }`.
+Version `3` cuts the same spans as version `2` and adds the heading path to the
+embedded text of Markdown chunks. Version `1` did not prefer line ends. Where
+`Intl.Segmenter` is available it already ended sentences at line breaks, so it
+differed only when a later sentence end in the window lay inside a line and it
+cut there; without `Intl.Segmenter` a line break counted only as whitespace,
+after sentence ends. Version `1` and `2` chunks stay readable and searchable. A
+file is chunked again, under version `3`, when a write changes its content or
+metadata or when an update finds its chunks missing, including a move; a move
+with its chunks present, or an update that resends the stored content and
+metadata, keeps the chunks and their version. Docling's front matter and
+heading-only fallbacks use the same splitter under the adapter's identity and
+embed their text unchanged.
 
 For structured text in Node.js, install the optional pinned adapter dependency
 and provide a local Hugging Face `tokenizer.json` suitable for your embedding
