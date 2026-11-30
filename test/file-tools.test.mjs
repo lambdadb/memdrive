@@ -251,7 +251,7 @@ test('each tool forwards its input object unchanged to the SDK method of the sam
 
 test('text-mode read says that long results are cut and how to search a long file, without the limit itself', () => {
     const [read] = getFileToolDefinitions({ embeddingMode: 'managed', tools: ['read'] });
-    for (const sentence of ['Results have a fixed size limit: a longer file returns its first part with next, and a paths batch, which takes no range options, lists in unread the files that did not fit.',
+    for (const sentence of ['Results have a fixed size limit that no option raises: a longer file returns its first part with next, and a paths batch, which takes no range options, lists in unread the files that did not fit.',
         'To find something in a long file, search with its path as prefix.'])
         assert.equal(read.description.split(sentence).length, 2, sentence);
     assert.doesNotMatch(read.description, /40[,.]?000|bytes/);

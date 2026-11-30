@@ -918,11 +918,12 @@ The default layout has consequences for hosts:
 - The layout assumes one user per drive: journal entries do not say who spoke,
   and `/preferences.md` is shared by everyone who writes to the drive.
 
-In text mode, `read` says that results have a fixed size limit, a longer file
-returning its first part with `next` and a `paths` batch, which takes no range
-options, listing in `unread` the files that did not fit, and suggests searching
-a long file with its path as `prefix`. A cut result's `notice` carries the rest: what was cut,
-how to continue and that a file must be read completely before its whole
+In text mode, `read` says that results have a fixed size limit that no option
+raises, a longer file returning its first part with `next` and a `paths` batch,
+which takes no range options, listing in `unread` the files that did not fit,
+and suggests searching a long file with its path as `prefix`. A cut result's
+`notice` carries the rest: what was cut, how to continue and that a file must
+be read completely before its whole
 content is replaced; the `write` description does not repeat it.
 
 In both modes, `search` offers `prefix` and says that it limits the search to
