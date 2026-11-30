@@ -19,6 +19,7 @@ import { conversationMetrics, sessionMetrics } from './replay-metrics.mjs';
 import { dateOf, fingerprint, hash, loadSessions } from './replay-sessions.mjs';
 import { checkAmendments } from './replay-amendments.mjs';
 import { questionsSucceeded, runQuestions, runRejudge } from './replay-questions.mjs';
+import { runReference } from './replay-reference.mjs';
 import { cleanupStore, lambdadbConnection, ledgerFile, newStoreName, observeStore, storeLabels, storeProtocol, writeLedger } from './replay-store.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -203,6 +204,12 @@ Ask and judge the BEAM questions against the store a LambdaDB run retained:
   --questions --run RUN_DIR --manifest FILE --output NEW_DIR [--scope replayed|all]
   [--model ID] [--judge-model ID] [--judge-effort low|medium|high] [--limit N]
   [--answer-policy-file FILE] [--guide on|off] [--amendments on|off] [--env-file FILE]
+Answer the same questions with the conversation in the prompt, without a drive or tools:
+  --reference --manifest FILE (--run RUN_DIR | --conversation ID --model ID) --output NEW_DIR
+  [--variant user|cited] [--cited-roles user|all] [--scope replayed|all] [--model ID]
+  [--judge-model ID] [--judge-effort low|medium|high] [--limit N] [--amendments on|off]
+  [--context-tokens N] [--env-file FILE]
+The reference needs only LLM_API_KEY and makes paid model and judge requests.
 Delete the LambdaDB store a run retained:
   --cleanup --output RUN_DIR [--env-file FILE]
 Model mode needs LLM_API_KEY and makes paid requests. Scripted mode makes none.
@@ -224,9 +231,10 @@ Check the file of a prepared dataset's split against the whole dataset, without 
 async function main() {
     const { values } = parseArgs({ options: Object.fromEntries([
         ...['manifest', 'conversation', 'output', 'mode', 'model', 'instructions', 'policy-file', 'guide', 'sessions', 'turns', 'env-file',
-            'backend', 'session-tokens', 'session-seconds', 'context-tokens', 'run', 'scope', 'judge-model', 'judge-effort', 'limit', 'answer-policy-file', 'answers', 'repeats', 'amendments'].map(option => [option, { type: 'string' }]),
+            'backend', 'session-tokens', 'session-seconds', 'context-tokens', 'run', 'scope', 'judge-model', 'judge-effort', 'limit', 'answer-policy-file', 'answers', 'repeats', 'amendments',
+            'variant', 'cited-roles'].map(option => [option, { type: 'string' }]),
         ['help', { type: 'boolean' }], ['cleanup', { type: 'boolean' }], ['questions', { type: 'boolean' }], ['rejudge', { type: 'boolean' }],
-        ['check-amendments', { type: 'boolean' }],
+        ['check-amendments', { type: 'boolean' }], ['reference', { type: 'boolean' }],
     ]) });
     if (values.help) { console.log(help); return; }
     if (values['check-amendments']) {
@@ -255,6 +263,20 @@ async function main() {
         if (!questionsSucceeded(summary)) process.exitCode = 1;
         return;
     }
+    const referenceOptions = ['reference', 'run', 'conversation', 'manifest', 'output', 'variant', 'cited-roles', 'scope', 'model', 'judge-model', 'judge-effort',
+        'limit', 'amendments', 'context-tokens', 'env-file'];
+    if (values.reference) {
+        assert(values.manifest && values.output && Object.keys(values).every(option => referenceOptions.includes(option)),
+            'The reference takes --manifest FILE, --run RUN_DIR or --conversation ID, --output NEW_DIR and optionally --variant, --cited-roles, --scope, --model, '
+            + '--judge-model, --judge-effort, --limit, --amendments, --context-tokens and --env-file');
+        const { summary } = await runReference({ run: values.run, manifest: values.manifest, conversation: values.conversation, output: values.output,
+            variant: values.variant, citedRoles: values['cited-roles'], scope: values.scope, limit: count(values.limit), model: values.model,
+            judgeModel: values['judge-model'], judgeEffort: values['judge-effort'], amendments: values.amendments, contextTokens: count(values['context-tokens']),
+            key: env.LLM_API_KEY });
+        console.log(json(summary));
+        if (!questionsSucceeded(summary)) process.exitCode = 1;
+        return;
+    }
     if (values.rejudge) {
         assert(values.answers && values.manifest && values.output
             && Object.keys(values).every(option => ['rejudge', 'answers', 'manifest', 'output', 'judge-model', 'judge-effort', 'repeats', 'amendments', 'env-file'].includes(option)),
@@ -265,7 +287,8 @@ async function main() {
         if (!summary.questions.complete || summary.tokens.failedRequests || summary.amendedTokens?.failedRequests) process.exitCode = 1;
         return;
     }
-    assert(values.manifest && values.conversation && values.output && !['run', 'scope', 'judge-model', 'judge-effort', 'limit', 'answer-policy-file', 'answers', 'repeats', 'amendments'].some(option => option in values), help);
+    assert(values.manifest && values.conversation && values.output && !['run', 'scope', 'judge-model', 'judge-effort', 'limit', 'answer-policy-file', 'answers', 'repeats', 'amendments',
+        'variant', 'cited-roles'].some(option => option in values), help);
     const { summary } = await runReplay({ manifest: values.manifest, conversation: values.conversation, output: values.output,
         mode: values.mode, model: values.model, instructions: values.instructions, policyFile: values['policy-file'], guide: values.guide,
         sessions: count(values.sessions), turns: count(values.turns), sessionTokens: count(values['session-tokens']),

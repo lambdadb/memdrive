@@ -663,8 +663,9 @@ judges the answers a question stage already
 stored, without asking anything and without a store. It needs only
 `LLM_API_KEY`. It reads only stored answers and original judgments, so it also
 accepts the output of the earlier question protocols
-(`memdrive-beam-replay-questions-v1` to `-v8`), whose files have the same
-format. Its manifest records the protocol of the stage output it read
+(`memdrive-beam-replay-questions-v1` to `-v8`) and of the
+[reference](#reference-the-same-questions-without-memory)
+(`memdrive-beam-replay-reference-v1`), whose files have the same format. Its manifest records the protocol of the stage output it read
 (`answers.protocol`; manifests written before that field have none), since
 rejudge outputs of v4 to v9 stages are otherwise alike. Its own protocol is
 `memdrive-beam-replay-rejudge-v5`: with `--amendments on` it applies the
@@ -688,6 +689,99 @@ reasons are in each question's `judge.jsonl`. A different model changes the
 judge, so its scores are not comparable with upstream BEAM's `gpt-4.1-mini`.
 With `--amendments on` (default) it also judges amended items; see
 [re-scoring stored answers under amendments](#re-scoring-stored-answers-under-amendments).
+
+### Reference: the same questions without memory
+
+`--reference` answers the question stage's questions with the conversation in
+the prompt instead of a drive: no store, no tool and no LambdaDB request. It is
+a comparison point for the memory path, not an upper bound. The model still
+has to find what matters in what it is given, and judged scores of single runs
+vary by a few points.
+
+```sh
+# The questions of a replay run, as the question stage would select them:
+node benchmark/beam/replay.mjs --reference --run artifacts/beam-replay/live-1 \
+  --manifest artifacts/beam-original-100k/manifest.json \
+  --output artifacts/beam-replay/live-1-reference --env-file /path/to/model.env
+
+# Every askable question of a conversation, with only the turns each one cites:
+node benchmark/beam/replay.mjs --reference --conversation 1 --model gpt-6.1-sol \
+  --manifest artifacts/beam-original-100k/manifest.json --variant cited \
+  --output artifacts/beam-replay/c1-cited --env-file /path/to/model.env
+```
+
+Each question is a fresh model request without tools: a developer message with
+the record, `Current date: …` and the question text verbatim, with the answer
+request of the question stage (low reasoning, `store: false`, 8,192 output
+tokens) minus its empty tool list and tool-call setting. The record is:
+
+- `--variant user` (default): every user turn of the conversation in order,
+  as the replay sends them (trailing generation markers stripped), grouped by
+  session. Each session starts with `<session number="N">` and the line
+  `Current date: …` that the replay's recording model got for it, and each turn
+  is `<user>…</user>`. The dataset's assistant replies are left out because
+  the memory path never receives them. The record is the same for every
+  question of a run and is written once as `record.txt`.
+- `--variant cited`: only the messages the question's annotation cites
+  (`source_chat_ids`, matched to runtime turn IDs as the question
+  classification does), in conversation order under the same session headers;
+  `--cited-roles user` (default) shows the cited user turns only, `all` also
+  the cited assistant replies verbatim as `<assistant>…</assistant>`. A
+  question that cites nothing gets an empty record. Each question directory
+  has its own `record.txt`.
+
+The record is preceded by a frame saying what it holds (the whole user side,
+or excerpts) and by the two answering rules that the memory path's answerer
+reads in the SDK's managed-mode `search` description: say that something is
+not recorded instead of reconstructing it, and report both of two
+contradicting statements with when each was said and ask which is correct.
+They are reworded from drive entries to the record and kept in
+`replay-reference.mjs` with the SDK sentences they come from
+(`answerRuleSources`); a unit test fails when those sentences leave the SDK,
+so the two are reviewed together. The manifest records the frame, the rules,
+their sources and, for `user`, the record's SHA-256.
+
+With `--run RUN_DIR` the questions, their class and the date are exactly the
+question stage's for that run: `--scope replayed` (default) asks the
+`user_replayed` and `no_sources` questions the run's sent turns allow, and
+`all` adds `needs_assistant` and `not_replayed`; the date is that of the run's
+last completed session. The run must be a finished replay of a readable
+protocol (`summary.json` has its final `cleanup`), on either backend; its
+store is not used. The record still holds the whole conversation, also when
+the run stopped early. With `--conversation ID` (and `--model`) every user turn
+counts as sent, so `replayed` asks every question citing only user turns or
+nothing, and the date is that of the conversation's last session. The model
+defaults to the run's.
+
+`--amendments`, `--judge-model`, `--judge-effort`, `--limit`, the transport,
+its retries and the judging are those of the question stage. Before anything is
+written, each question's request is measured as the replay measures a request
+(`cl100k_base` over the serialized request plus the output budget); if any
+exceeds `--context-tokens N` (default 120,000) the stage refuses with that
+question's ID instead of failing at the provider. Evaluation annotations select
+the cited turns and are judged against; their text, the rubric, the answer key
+and the source IDs never reach the answering model.
+
+The output has the question stage's shapes as far as they apply, and
+`--rejudge` reads it. `manifest.json` adds `variant`, `citedRoles` and
+`prompt`, has `run: null` without a run, and has no `store`, `instructions`,
+`guide` or tool definitions. Each question directory has `transcript.jsonl`
+(the developer message with the record replaced by `{ role, recordSha256 }`),
+`requests.jsonl`, `judge.jsonl`, `amended-judge.jsonl` where it applies,
+`record.txt` for `cited`, and `result.json` as in the stage, with zero tool
+counts, `metrics.cachedInputTokens`, and for `cited` `record` (the cited
+messages and the user and assistant turns shown). There is no `events.jsonl`.
+`summary.json` has the stage's `questions`, `scores`, `amendedScores`,
+`tokens` (with `answer.cachedInput`), `timing` and `questionResults`, and no
+`retrieval` or `store`. The protocol is `memdrive-beam-replay-reference-v1`.
+
+Limits: the `cited` variant depends on the annotation's source IDs, which are
+incomplete for some question types (some knowledge-update, contradiction and
+instruction-following questions cite turns without the value the rubric
+asks for, and abstention questions cite none), so a low `cited` score can mean
+missing evidence rather than a wrong answer. Neither variant shows the
+dataset's assistant replies by default, as the memory path never has them.
+Compare classes separately, as for the question stage.
 
 ### Amendments
 
