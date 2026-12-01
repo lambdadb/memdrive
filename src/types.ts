@@ -199,23 +199,23 @@ export type UpdateFileRequest = {
 
 /**
  * Add text at the end of a text file without reading it. By path, a missing file
- * is created with the text the append would add to an empty file, and several files at the path fail with
- * `PATH_AMBIGUOUS`. Whitespace means spaces, tabs and line breaks (`\n`, `\r\n`,
- * `\r`); other Unicode spaces and separators are text. With `join: 'paragraph'`
- * (the default), `content` becomes one Markdown block: its line breaks are written
- * as `\n`, the blank lines at its start and the whitespace at its end are removed,
- * its own blank lines are kept, and content that is only whitespace fails with
- * `INVALID_INPUT`. The existing text keeps everything up to the end of its last
- * line with other text, trailing spaces included; the line breaks and blank lines
- * after it are replaced by one blank line before the block (a file that is new or
- * holds only whitespace becomes the block), and the file ends with one `\n`.
- * Existing `\r\n` line breaks are kept, so such a file ends with mixed line
- * breaks. With `join: 'line'`, for line-oriented text such as CSV,
- * JSONL or logs, `content` is stored as given, including content that is only
- * whitespace, after one `\n` when the existing text is nonempty and does not end
- * with a line break (`\n` or `\r`). In a batch, an
- * append by path claims its path before any read: two appends by one path, or an
- * append and a create at one path, fail with `INVALID_INPUT`; an append also
+ * is created with the text the append would add to an empty file, and several
+ * files at the path fail with `PATH_AMBIGUOUS`. Whitespace means spaces, tabs and
+ * line breaks (`\n`, `\r\n`, `\r`); other Unicode spaces and separators are text.
+ * With `join: 'paragraph'` (the default), `content` becomes one Markdown block:
+ * its line breaks are written as `\n`, the blank lines at its start and the
+ * whitespace at its end are removed, its own blank lines are kept, and content
+ * that is only whitespace fails with `INVALID_INPUT`. The existing text keeps
+ * everything up to the end of its last line with other text, trailing spaces
+ * included; the line breaks and blank lines after it are replaced by one blank
+ * line before the block (a file that is new or holds only whitespace becomes the
+ * block), and the file ends with one `\n`. Existing `\r\n` line breaks are kept,
+ * so such a file ends with mixed line breaks. With `join: 'line'`, for
+ * line-oriented text such as CSV, JSONL or logs, `content` is stored as given,
+ * including content that is only whitespace, after one `\n` when the existing
+ * text is nonempty and does not end with a line break (`\n` or `\r`). In a batch,
+ * an append by path claims its path before any read: two appends by one path, or
+ * an append and a create at one path, fail with `INVALID_INPUT`; an append also
  * targets the file it resolves to, which no other operation may target.
  */
 export type AppendFileRequest = {
