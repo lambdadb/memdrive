@@ -184,7 +184,7 @@ test('a scripted replay records tree and list use, lookups, checkpointed writes,
     // Main's latest checkpoint is the last successful write's; the rejected create changed nothing.
     const observation = await json(path.join(sessionDirectory, 'observation.json'));
     assert.deepEqual({ ...observation, inventory: observation.inventory.map(({ path: file, chars }) => ({ path: file, chars })) },
-        { latestCheckpointBefore: 'setup', latestCheckpointAfter: names[1], tree: { fileCount: 1, folders: [{ path: '/notes/', fileCount: 1 }], truncated: false },
+        { latestCheckpointBefore: null, latestCheckpointAfter: names[1], tree: { fileCount: 1, folders: [{ path: '/notes/', fileCount: 1 }], truncated: false },
             inventory: [{ path: '/notes/scripted.md', chars: 'Scripted note, revised.\n'.length }], errors: [] });
     const later = await json(path.join(files.output, 'session-002-s001', 'observation.json'));
     assert.deepEqual([later.latestCheckpointBefore, later.inventory.map(({ path: file, chars }) => [file, chars])], [names[1],
@@ -233,7 +233,7 @@ test('the model request holds only utterances, SDK tool definitions and the sele
     const both = await run('both', { instructions: 'sdk', policyFile });
     const expected = fileToolInstructions + '\n\n' + policy;
     assert.deepEqual(both.manifest.instructions, { source: 'sdk', policySha256: hash(policy), text: expected, sha256: hash(expected) });
-    assert.deepEqual([both.manifest.tools, both.manifest.protocol], [['guide', 'read', 'tree', 'list', 'search', 'findText', 'write'], 'memdrive-beam-session-replay-v11']);
+    assert.deepEqual([both.manifest.tools, both.manifest.protocol], [['guide', 'read', 'tree', 'list', 'search', 'findText', 'write'], 'memdrive-beam-session-replay-v12']);
     assert.deepEqual(both.manifest.toolDefinitions, definitions);
     assert.equal(both.manifest.transport, 'injected-test');
     assert.equal(both.summary.modelBehavior, null, 'An injected transport is never a model measurement');
@@ -826,13 +826,8 @@ test('the model can list a folder with over 1,000 files and observation reads th
     const outputs = [];
     const { results } = await runReplay({ manifest: files.manifest, conversation: '7', output: files.output, backend: 'lambdadb', connect: live.connect,
         mode: 'model', instructions: 'none', sessions: 1, turns: 1, askFactory: () => async (request, { round }) => {
-            // Stored directly in main and its setup checkpoint, as if a model had written them earlier.
-            if (round === 0) {
-                const [name] = live.fixture.collections.keys();
-                live.fixture.seedFiles(name, 'main', seeded);
-                const store = live.fixture.collections.get(name);
-                store.tags.get('checkpoint-setup').docs = new Map(store.branches.get('main').docs);
-            }
+            // Stored directly, as if a model had written them earlier.
+            if (round === 0) live.fixture.seedFiles([...live.fixture.collections.keys()][0], 'main', seeded);
             else outputs.push(JSON.parse(request.input.at(-1).output));
             return round < script.length ? toolCall(request, `call-${round}`, ...script[round]) : reply(request);
         } });
@@ -844,7 +839,7 @@ test('the model can list a folder with over 1,000 files and observation reads th
         [{}, {}, 2, 1]);
     const observation = await json(path.join(files.output, 'session-001-s000', 'observation.json'));
     const { inventory, ...summary } = observation;
-    assert.deepEqual(summary, { latestCheckpointBefore: 'setup', latestCheckpointAfter: 'setup', tree, errors: [] });
+    assert.deepEqual(summary, { latestCheckpointBefore: null, latestCheckpointAfter: null, tree, errors: [] });
     assert.deepEqual(inventory.map(file => file.path), seeded);
     assert.deepEqual([metrics.filesAfter, metrics.latestCheckpointAsExpected], [1001, true]);
 });
@@ -852,9 +847,9 @@ test('the model can list a folder with over 1,000 files and observation reads th
 test('a restored write keeps the latest checkpoint and leaves only the kept file in the inventory', async t => {
     const files = await prepared(t);
     const live = liveFixture();
-    // After the setup checkpoint, the second write call's checkpoint cannot be created, so the SDK restores main to the first one.
+    // The second write call's checkpoint cannot be created, so the SDK restores main to the first one.
     let tags = 0;
-    live.fixture.beforeTagCreate = () => { if (++tags === 3) throw Object.assign(new Error('tag unavailable'), { statusCode: 503 }); };
+    live.fixture.beforeTagCreate = () => { if (++tags === 2) throw Object.assign(new Error('tag unavailable'), { statusCode: 503 }); };
     const script = [['write', { op: 'create', path: '/one.md', content: '1' }], ['write', { op: 'create', path: '/two.md', content: '2' }]];
     const { results } = await runReplay({ manifest: files.manifest, conversation: '7', output: files.output, backend: 'lambdadb', connect: live.connect,
         mode: 'model', instructions: 'none', sessions: 1, turns: 1, askFactory: () => async (request, { round }) =>

@@ -707,8 +707,10 @@ see no batch half applied, no write in progress and no write that failed and
 was restored away, under three conditions:
 
 1. the branch has a checkpoint: before its first one, the view reads the
-   branch itself (below), so a host should take a checkpoint of a new store or
-   fork before its first write, for example `checkpoint({ name: 'setup' })`;
+   branch itself (below). LambdaDB checkpoints a branch only once it holds a
+   write, so main of a new store has no checkpoint until its first
+   checkpointed write creates one, or a `checkpoint` call after its first
+   write. Until then a reader can see a write in progress;
 2. every write to the branch is a checkpointed write made through one copy of
    the SDK in one process, whose queue keeps each write, tag and alias move
    together; a checkpointed write or checkpoint in another process, or one
@@ -840,7 +842,12 @@ Each call sends one native creation request (two for a checkpoint whose source
 moved; see [Tag creation conflicts](#tag-creation-conflicts)), plus the alias
 move for a checkpoint of a branch. A name already in use fails with
 `BRANCH_CONFLICT` or `CHECKPOINT_CONFLICT`, and a missing source with
-`BRANCH_NOT_FOUND` or `CHECKPOINT_NOT_FOUND`. Other rejections preserve the
+`BRANCH_NOT_FOUND` or `CHECKPOINT_NOT_FOUND`. LambdaDB creates a checkpoint
+only of a branch that holds a write: a checkpoint of a branch that was never
+written, such as main of a new store, fails with `DATABASE_ERROR` and status
+400 and changes nothing. So does a checkpointed write that sends no change to such a
+branch, such as a deletion of an absent file, as `CHECKPOINT_WRITE_FAILED`
+with stage `checkpoint`. Other rejections preserve the
 LambdaDB error and HTTP status. If the outcome is unknown, check with
 `listForks`/`listCheckpoints` before retrying. A checkpoint captures whatever its
 source holds when LambdaDB creates it. A fork or checkpoint of
@@ -1106,10 +1113,10 @@ With the hook, `read`, `tree`, `list`, `search` and `findText` also read main's
 [latest checkpoint](#read-the-latest-checkpoint) (`at: { kind: 'latest' }`)
 instead of main itself, so under the conditions given there an agent reads
 neither another agent's write in progress nor a write that was restored away,
-and reads its own write as soon as the write returns. Take a checkpoint of
-main before the first write tool call (for example
-`drive.checkpoint({ name: 'setup' })` on a new store), since before main's first
-checkpoint the tools read main itself. Every write to main must then be a
+and reads its own write as soon as the write returns. Before main's first
+checkpoint the tools read main itself; on a new store the hook creates that
+checkpoint with the first `write` tool call, since LambdaDB checkpoints a branch
+only once it holds a write. Every write to main must then be a
 checkpointed write through this host's tools or drive, in one process; a plain
 write stays invisible to the agent, which can then fail with `EDIT_CONFLICT`,
 `PATH_EXISTS` or `FILE_CHANGED` against text it cannot read. A host that offers no `write` tool,

@@ -191,8 +191,9 @@ export async function prepareScenario(id) {
         // Fixture search ignores the query. Path order keeps its candidates stable across conversations.
         fixture.rank = docs => [...docs].sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
     }
-    // The host's own setup checkpoint: main's latest checkpoint before the conversation.
-    if (scenario.writable) await main.checkpoint({ name: 'setup' });
+    // The host's own setup checkpoint: main's latest checkpoint before the conversation. LambdaDB checkpoints main
+    // only once it holds a write, so a scenario that starts from an empty drive has none and its reads fall back to main.
+    if (scenario.writable && files.length) await main.checkpoint({ name: 'setup' });
     const initial = { main: await contents(main) };
     // In the conflict task another writer changes the FAQ right after the model first reads it; in replace-conflict another
     // writer appends a question to the support FAQ right after the model's first read that delivers any of its text. The other

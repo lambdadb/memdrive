@@ -247,7 +247,9 @@ of the SDK's seven tools. Tool definitions never change during a conversation.
 Read-only cases offer `read`, `tree`, `list`, `search` and `findText` (plus `guide` in
 the tool channel) and never `write`. No tool takes `at`, so the model cannot
 select a fork or checkpoint, and there are no ref or rollback tools. In writable
-cases the host takes a `setup` checkpoint before the conversation and passes the
+cases that start from seeded files the host takes a `setup` checkpoint before the
+conversation (LambdaDB checkpoints only a branch that holds a write, so a case
+that starts from an empty drive has none until the model's first write) and passes the
 SDK's checkpoint hook, so every `write` call becomes a checkpointed write named
 `turn-<n>`; the model sees plain write results. With the hook the read tools read
 main's latest checkpoint, as the SDK does for every hook-configured host;

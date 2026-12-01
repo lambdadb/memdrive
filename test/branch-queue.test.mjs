@@ -97,11 +97,13 @@ test('a checkpoint requested while a write runs captures the finished write', as
 
 test('rollback waits for a running write on that branch', async () => {
     const { drive, other, hold, calls } = await setup();
-    await drive.checkpoint({ at: fork, name: 'empty' });
+    // LambdaDB checkpoints a branch only once it holds a write.
+    await drive.write({ at: fork, ...fileCreate('/before.txt', 'kept') });
+    await drive.checkpoint({ at: fork, name: 'before' });
     const held = hold('fork-draft');
     const writing = drive.write({ at: fork, ...fileCreate('/a.txt', 'rolled back') });
     await held.arrived;
-    const rolling = other.rollback({ at: fork, to: { kind: 'checkpoint', name: 'empty' } });
+    const rolling = other.rollback({ at: fork, to: { kind: 'checkpoint', name: 'before' } });
     await settleUntil(() => queueSizes()[0] === 2);
     assert.equal(count(calls, 'branch-rollback'), 0);
     held.release();

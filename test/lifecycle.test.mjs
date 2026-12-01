@@ -53,6 +53,8 @@ const ats = list => (list.forks ?? list.checkpoints).map(entry => entry.at);
 test('lists one name-ordered page of user forks or checkpoints with creation times, hides other refs and rejects malformed lists', async () => {
     const { fixture, drive, checkpoint, collections } = await setup();
     await drive.fork({ at: checkpoint, name: 'another' });
+    // LambdaDB checkpoints main only once it holds a write.
+    await drive.write(edit);
     await drive.checkpoint({ name: 'alpha' });
     await fixture.client.collection(name).branches.create({ branchName: 'unrelated', source: { kind: 'branch', name: 'main' } });
     assert(collections.get(name).branches.has('unrelated'));
@@ -78,6 +80,7 @@ test('lists one name-ordered page of user forks or checkpoints with creation tim
 
 test('ref listings page with stateless cursors bound to the store and listing kind', async () => {
     const { drive, calls, connection } = await setup();
+    await drive.write(edit);
     for (const label of ['b-one', 'c-two', 'd-three']) await drive.checkpoint({ name: label });
     const seen = [];
     let page = await drive.listCheckpoints({ limit: 2 });
@@ -94,6 +97,7 @@ test('ref listings page with stateless cursors bound to the store and listing ki
     await assert.rejects(drive.listForks(next), { code: 'LIST_CURSOR_UNAVAILABLE' });
     await assert.rejects(drive.listCheckpoints({ cursor: 'r1.e30' }), { code: 'LIST_CURSOR_UNAVAILABLE' });
     const other = await create({ client: connection.client, name: 'other-store' });
+    await other.write(edit);
     await other.checkpoint({ name: 'one' });
     await assert.rejects(other.listCheckpoints(next), { code: 'LIST_CURSOR_UNAVAILABLE' });
     // Main is not a fork: a page can hold fewer forks than its native size, even none.

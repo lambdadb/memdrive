@@ -62,11 +62,11 @@ async function observable(drive) {
  * create (PATH_EXISTS), a checkpointed write whose checkpoint failed and was undone, a deletion
  * and appends by path in one batch. The run's store is then lost, as in a service recovery.
  */
-async function lostRun(t, { failedTag = 4 } = {}) {
+async function lostRun(t, { failedTag = 3 } = {}) {
     const files = await prepared(t);
     const fixture = fileClient();
     const connect = () => ({ client: fixture.client, endpoint, project });
-    // The fourth checkpoint (after the setup checkpoint, session 1's first create) fails, so the SDK restores main to the third one.
+    // The third checkpoint (session 1's first create) fails, so the SDK restores main to the second one.
     let tags = 0;
     fixture.beforeTagCreate = () => { if (++tags === failedTag) throw Object.assign(new Error('tag unavailable'), { statusCode: 503 }); };
     const run = path.join(files.root, 'run');
@@ -188,7 +188,7 @@ test('runs whose records do not determine the store, or that the restore cannot 
     const events = path.join(files.run, 'session-002-s001', 'events.jsonl');
     const cases = [
         [manifestFile, text => JSON.stringify({ ...JSON.parse(text), protocol: 'memdrive-beam-session-replay-v2' }),
-            /used memdrive-beam-session-replay-v2; restore reads only memdrive-beam-session-replay-v3, .* and memdrive-beam-session-replay-v11 runs/],
+            /used memdrive-beam-session-replay-v2; restore reads only memdrive-beam-session-replay-v3, .* and memdrive-beam-session-replay-v12 runs/],
         [manifestFile, text => JSON.stringify({ ...JSON.parse(text), protocol: 'memdrive-beam-session-replay-v99' }), /used memdrive-beam-session-replay-v99/],
         [manifestFile, text => JSON.stringify({ ...JSON.parse(text), backend: 'native-client-fixture' }), /fixture run keeps no store/],
         [manifestFile, text => JSON.stringify({ ...JSON.parse(text), writes: undefined }), /did not checkpoint its writes/],
@@ -231,12 +231,12 @@ test('runs whose records do not determine the store, or that the restore cannot 
     assert.equal((await runRestore({ run: files.run, connect: files.connect })).status, 'ready');
 });
 
-test('appends are applied with the join of the run\'s protocol: a new paragraph from v11 on, by line before', async t => {
+test('appends are applied with the join of the run\'s protocol: a new paragraph from v12 on, by line before', async t => {
     // Without the failed checkpoint, session 1's create of /notes/unsearched.md is kept and the later append adds a paragraph to it.
     const files = await lostRun(t, { failedTag: 0 });
     assert.deepEqual(files.original.files.find(file => file.path === '/notes/unsearched.md').content, 'Saved without looking first.\n\nAn entry appended later.\n');
     // Labelled as an earlier protocol, the same records are applied by line and do not reproduce the recorded inventory.
-    const earlier = text => JSON.stringify({ ...JSON.parse(text), protocol: 'memdrive-beam-session-replay-v10' });
+    const earlier = text => JSON.stringify({ ...JSON.parse(text), protocol: 'memdrive-beam-session-replay-v11' });
     const originals = await Promise.all(['manifest.json', 'summary.json'].map(name => readFile(path.join(files.run, name), 'utf8')));
     for (const [index, name] of ['manifest.json', 'summary.json'].entries()) await writeFile(path.join(files.run, name), earlier(originals[index]));
     await assert.rejects(runRestore({ run: files.run, connect: files.connect }), /do not leave the inventory the run recorded/);
