@@ -20,6 +20,7 @@ import { dateOf, fingerprint, hash, loadSessions } from './replay-sessions.mjs';
 import { checkAmendments } from './replay-amendments.mjs';
 import { questionsSucceeded, runQuestions, runRejudge } from './replay-questions.mjs';
 import { runReference } from './replay-reference.mjs';
+import { runRestore } from './replay-restore.mjs';
 import { cleanupStore, lambdadbConnection, ledgerFile, newStoreName, observeStore, storeLabels, storeProtocol, writeLedger } from './replay-store.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -212,6 +213,8 @@ Answer the same questions with the conversation in the prompt, without a drive o
 The reference needs only LLM_API_KEY and makes paid model and judge requests.
 Delete the LambdaDB store a run retained:
   --cleanup --output RUN_DIR [--env-file FILE]
+Rebuild a finished LambdaDB run's deleted store from its recorded writes, without any model request:
+  --restore --run RUN_DIR [--env-file FILE]
 Model mode needs LLM_API_KEY and makes paid requests. Scripted mode makes none.
 The lambdadb backend needs LAMBDADB_BASE_URL, LAMBDADB_PROJECT_NAME and
 LAMBDADB_PROJECT_API_KEY, makes paid requests and keeps its store.
@@ -234,7 +237,7 @@ async function main() {
             'backend', 'session-tokens', 'session-seconds', 'context-tokens', 'run', 'scope', 'judge-model', 'judge-effort', 'limit', 'answer-policy-file', 'answers', 'repeats', 'amendments',
             'variant', 'cited-roles'].map(option => [option, { type: 'string' }]),
         ['help', { type: 'boolean' }], ['cleanup', { type: 'boolean' }], ['questions', { type: 'boolean' }], ['rejudge', { type: 'boolean' }],
-        ['check-amendments', { type: 'boolean' }], ['reference', { type: 'boolean' }],
+        ['check-amendments', { type: 'boolean' }], ['reference', { type: 'boolean' }], ['restore', { type: 'boolean' }],
     ]) });
     if (values.help) { console.log(help); return; }
     if (values['check-amendments']) {
@@ -247,6 +250,12 @@ async function main() {
         assert(values.output && Object.keys(values).every(option => ['cleanup', 'output', 'env-file'].includes(option)),
             'Cleanup takes only --output RUN_DIR and --env-file FILE');
         console.log(json(await cleanupStore({ output: values.output, ...lambdadbConnection(env) })));
+        return;
+    }
+    if (values.restore) {
+        assert(values.run && Object.keys(values).every(option => ['restore', 'run', 'env-file'].includes(option)),
+            'Restore takes only --run RUN_DIR and --env-file FILE');
+        console.log(json(await runRestore({ run: values.run, env })));
         return;
     }
     const count = value => value === undefined ? undefined : Number(value);

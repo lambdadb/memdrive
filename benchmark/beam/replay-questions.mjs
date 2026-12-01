@@ -13,7 +13,7 @@ import { amendmentSettings, amendmentsDirectory, amendmentsFor, loadSplitAmendme
 import { createToolHost, failureCodes, limits, openAI, readableProtocols, ReplayFailure, runSession, withGuide } from './replay-agent.mjs';
 import { toolUse, toolUseTotals } from './replay-metrics.mjs';
 import { fingerprint, groupSessions, hash } from './replay-sessions.mjs';
-import { assertOwner, lambdadbConnection, ledgerFile, observeStore, readLedger } from './replay-store.mjs';
+import { assertOwner, lambdadbConnection, ledgerFile, observeStore, readLedger, runStoreName } from './replay-store.mjs';
 import { modelRetry, requestFailure } from '../openai.mjs';
 
 // v11: whole read results carry the file's version; v10: the read tool limits each result to 40,000 bytes of JSON, cutting a long file into pages with next and
@@ -314,6 +314,7 @@ export function summarizeQuestions(manifest, results, store = null) {
             ...(amended ? [`amendedScores judge amended rubric items with their replacement text and leave out excluded questions (benchmark/beam/amendments/${manifest.source.split}.json); scores are the original dataset's.`] : []),
             'event_ordering reports only the rubric judge score; upstream\'s headline event-ordering metric (Kendall tau-b times F1 after an LLM alignment) is not computed.',
             'The answering model has the run\'s instructions, read-only file tools and its own general knowledge; nothing restricts its answer to the drive.',
+            ...(manifest.store.restore ? ['The store was rebuilt from the run\'s recorded writes (--restore) and chunked by the SDK build that restored it: file IDs, revisions and chunks are new, so search hits and findText order can differ from the original store.'] : []),
             ...(manifest.instructions.sameAsRun ? [] : ['The answers used a policy text that differs from the one the run saved with; a deployment has one text for both.']),
             ...(manifest.guide === manifest.run.guide ? [] : [`The answers were asked with the guide tool ${manifest.guide} while the run saved with it ${manifest.run.guide}.`]),
             'needs_assistant and not_replayed questions cite messages the replay never sent; scores are reported per class and must not be pooled across classes.',
@@ -360,7 +361,8 @@ export async function runQuestions({ run, manifest: manifestFile, output, scope 
     assert(runSummary.protocol === runManifest.protocol && runSummary.cleanup === 'retained' && runSummary.store?.name === runManifest.store.name,
         'The replay run is unfinished or did not retain its store');
     const ledger = await readLedger(runDirectory, connection);
-    assert(ledger.name === runManifest.store.name && ledger.status === 'ready', 'The run\'s store is not ready or was cleaned up');
+    // A restored store has a new name; the ledger keeps the run's own store as its first record.
+    assert(runStoreName(ledger) === runManifest.store.name && ledger.status === 'ready', 'The run\'s store is not ready or was cleaned up');
     const { text: runInstructions, sha256: instructionsSha256 } = runManifest.instructions;
     assert(runInstructions === null ? instructionsSha256 === null : hash(runInstructions) === instructionsSha256, 'Run instruction text changed');
     // Rules for answering can be tried on a finished drive without replaying: the file replaces the
@@ -417,7 +419,8 @@ export async function runQuestions({ run, manifest: manifestFile, output, scope 
         // The stage reads runs of several replay protocols; stages that omit it read v3 runs, the only ones accepted before.
         run: { directory: path.relative(root, runDirectory) || '.', manifestSha256: hash(runManifestBytes), protocol: runManifest.protocol, transport: runManifest.transport,
             model: runManifest.model, guide: runManifest.guide, complete: runSummary.complete },
-        store: { name: ledger.name },
+        store: { name: ledger.name, ...(ledger.restore ? { restore: { runStore: runManifest.store.name, verifiedAt: ledger.restore.verifiedAt,
+            package: ledger.restore.package, sourceCommit: ledger.restore.sourceCommit, chunking: ledger.restore.chunking } } : {}) },
         source: { split: source.split, conversationId: id, manifestSha256: source.manifestSha256, runtimeSha256: source.runtimeSha256,
             evaluationSha256: entry.evaluationSha256 },
         scope, limit: limit ?? null, model, judgeModel, limits: budget,
