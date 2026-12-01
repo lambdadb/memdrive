@@ -193,8 +193,14 @@ export type UpdateFileRequest = {
 /**
  * Add text at the end of a text file without reading it. By path, a missing file
  * is created with `content`, and several files at the path fail with
- * `PATH_AMBIGUOUS`. One `\n` separates `content` from existing content that is
- * nonempty and does not end with a line break (`\n` or `\r`). In a batch, an
+ * `PATH_AMBIGUOUS`. With `join: 'line'` (the default), one `\n` separates
+ * `content` from existing content that is nonempty and does not end with a line
+ * break (`\n` or `\r`), and `content` is stored as given. With
+ * `join: 'paragraph'`, `content` becomes one Markdown block: its line breaks are
+ * written as `\n`, blank lines at its start and whitespace at its end are removed,
+ * and it must keep some text. The file's trailing whitespace is replaced by one
+ * blank line before the block (none in an empty or new file), and the file ends
+ * with one `\n`. In a batch, an
  * append by path claims its path before any read: two appends by one path, or an
  * append and a create at one path, fail with `INVALID_INPUT`; an append also
  * targets the file it resolves to, which no other operation may target.
@@ -203,6 +209,8 @@ export type AppendFileRequest = {
     op: 'append';
     /** Nonempty text to add. */
     content: string;
+    /** How the content joins the file: `line` (default) or `paragraph`. */
+    join?: 'line' | 'paragraph' | undefined;
 } & ({ fileId: string; path?: never } | { path: string; fileId?: never });
 
 export interface DeleteFileRequest {

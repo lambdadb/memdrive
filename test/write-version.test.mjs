@@ -270,7 +270,7 @@ test('two agents in one process: a full replacement after another agent changed 
         const final = await drive.read({ fileId: created.fileId });
         assert.equal(final.path, theirs.path, kind);
         assert.deepEqual(final.metadata, theirs.metadata, kind);
-        if (kind === 'append') assert.equal(final.content, `${seed.replace('30', '42')}Contact: help@example.test`);
+        if (kind === 'append') assert.equal(final.content, `${seed.replace('30', '42')}\nContact: help@example.test\n`);
     }
     // Another agent's change is kept; after the other agent deleted the file, a replacement reports it missing.
     const { a, b, drive } = await agents();
@@ -282,7 +282,7 @@ test('two agents in one process: a full replacement after another agent changed 
         { operations: [{ op: 'create', path: '/new.md', content: 'x', version: read.version }] }])
         await assert.rejects(a.execute('write', input), { code: 'INVALID_INPUT', message: 'Only update takes a version; omit version from other operations.' });
     await assert.rejects(a.execute('write', { op: 'update', fileId: created.fileId, version: read.version, edits: [{ oldText: 'Kept.', newText: 'Gone.' }] }), changed);
-    assert.equal((await drive.read({ path: '/faq.md' })).content, `${seed}Kept.`);
+    assert.equal((await drive.read({ path: '/faq.md' })).content, `${seed}\nKept.\n`);
     await b.execute('write', { op: 'delete', fileId: created.fileId });
     await assert.rejects(a.execute('write', { op: 'update', fileId: created.fileId, version: read.version, content: 'x' }), { code: 'FILE_NOT_FOUND' });
 });

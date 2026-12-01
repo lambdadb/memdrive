@@ -53,6 +53,9 @@ export async function fileConsumer(client: LambdaDBClient, options: OpenFileStor
     await reopened.write({ operations: [appendRequest, { op: 'delete', fileId: appended.fileId }] });
     // @ts-expect-error Append takes exactly one of path or fileId.
     await reopened.write({ op: 'append', path: '/log.md', fileId: appended.fileId, content: 'Entry.' });
+    await reopened.write({ op: 'append', path: '/log.md', content: 'Entry.', join: 'paragraph' });
+    // @ts-expect-error An append joins by line or by paragraph.
+    await reopened.write({ op: 'append', path: '/log.md', content: 'Entry.', join: 'section' });
     // @ts-expect-error Append takes path or fileId.
     await reopened.write({ op: 'append', content: 'Entry.' });
     // @ts-expect-error Append does not move files or change metadata.

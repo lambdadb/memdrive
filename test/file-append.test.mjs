@@ -253,3 +253,42 @@ test('appends in one process run in queue order: a new path ends as one file wit
     const recreated = await byPath;
     assert.deepEqual([recreated.fileId === doomed.fileId, (await drive.read({ fileId: recreated.fileId })).content], [false, 'Recreated.']);
 });
+
+test('a paragraph append adds the content as one block after one blank line, and the file ends with one line break', async () => {
+    const { drive, fixture } = await setup();
+    const paragraph = (target, content) => ({ ...append(target, content), join: 'paragraph' });
+    const text = async fileId => (await drive.read({ fileId })).content;
+    // A new file, by path, starts with the block.
+    const log = await drive.write(paragraph({ path: '/log.md' }, '\n\nFirst entry.\n\n'));
+    assert.equal(await text(log.fileId), 'First entry.\n');
+    // Whatever whitespace ends the file, one blank line separates the blocks; repeated appends never leave two in a row.
+    for (const end of ['', '\n', '\n\n\n', '\r\n\r\n', ' \t\n  \n']) {
+        const file = await drive.write({ op: 'create', path: `/end-${JSON.stringify(end).length}-${end.length}.md`, content: `Earlier.${end}` });
+        await drive.write(paragraph({ fileId: file.fileId }, 'Later.'));
+        assert.equal(await text(file.fileId), 'Earlier.\n\nLater.\n', JSON.stringify(end));
+    }
+    await drive.write({ operations: [paragraph({ fileId: log.fileId }, 'Second entry.\r\n'), paragraph({ path: '/other.md' }, 'Other.')] });
+    await drive.write(paragraph({ path: '/log.md' }, '\r\n  \r\nLine one\r\n\r\nLine two\rLine three\r\n  \n'));
+    await drive.write(paragraph({ fileId: log.fileId }, '## Decision update\nWe chose the pilot.'));
+    await drive.write(paragraph({ fileId: log.fileId }, '```sh\n\nrun --all\n```\n'));
+    assert.equal(await text(log.fileId), 'First entry.\n\nSecond entry.\n\nLine one\n\nLine two\nLine three\n\n## Decision update\nWe chose the pilot.\n\n```sh\n\nrun --all\n```\n');
+    // An empty existing file gets the block without a leading blank line; indentation of the first line is kept.
+    const empty = await drive.write({ op: 'create', path: '/empty.md', content: '\n\n' });
+    await drive.write(paragraph({ fileId: empty.fileId }, '\n    indented code'));
+    assert.equal(await text(empty.fileId), '    indented code\n');
+    // Content without text, an unknown join and an external-vector drive fail before any storage request.
+    const before = fixture.calls.length;
+    for (const request of [paragraph({ fileId: log.fileId }, ' \r\n\t'), paragraph({ path: '/new.md' }, '\n'), paragraph({ fileId: log.fileId }, ''),
+        { ...append({ fileId: log.fileId }, 'x'), join: 'section' }])
+        await assert.rejects(drive.write(request), { code: 'INVALID_INPUT' }, JSON.stringify(request));
+    assert.equal(fixture.calls.length, before);
+    // The stored text is what the 5 MiB original limit measures.
+    await assert.rejects(drive.write(paragraph({ fileId: log.fileId }, 'x'.repeat(5 * 1024 * 1024))), { code: 'INVALID_INPUT' });
+    // The default join, and join: 'line', are unchanged.
+    const lines = await drive.write({ op: 'create', path: '/lines.md', content: 'a' });
+    await drive.write(append({ fileId: lines.fileId }, 'b\r\n'));
+    await drive.write({ ...append({ fileId: lines.fileId }, ' c'), join: 'line' });
+    assert.equal(await text(lines.fileId), 'a\nb\r\n c');
+    const { drive: vectors } = await setup({ embedding: { mode: 'external', dimensions: 64, similarity: 'cosine', identity: 'fixture-v1' } });
+    await assert.rejects(vectors.write(paragraph({ path: '/vector' }, 'text')), { code: 'INVALID_INPUT' });
+});

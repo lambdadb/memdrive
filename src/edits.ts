@@ -12,13 +12,18 @@ type AppendById = Extract<AppendFileRequest, { fileId: string }>;
 export function editRequest(request: unknown, schema: MetadataSchema, dimensions?: number): EditRequest | AppendFileRequest {
     if (isObject(request) && request.op === 'append') {
         requireInput(dimensions === undefined, 'Append requires a text-mode drive; external-vector drives store no text.');
-        requireInput(keysOnly(request, ['op', 'fileId', 'path', 'content']) && (request.fileId === undefined) !== (request.path === undefined),
+        requireInput(keysOnly(request, ['op', 'fileId', 'path', 'content', 'join']) && (request.fileId === undefined) !== (request.path === undefined),
             'Append requires exactly one of fileId or path, and content.');
         requireInput(request.fileId === undefined || validFileId(request.fileId), 'Provide a fileId returned by MemDrive.');
         if (request.path !== undefined) requirePath(request.path);
+        requireInput(request.join === undefined || request.join === 'line' || request.join === 'paragraph', 'Append join must be line or paragraph.');
         requireInput(validText(request.content) && request.content.length > 0, 'Append requires nonempty UTF-8 content.');
-        return request.fileId === undefined ? { op: 'append', path: request.path as string, content: request.content }
-            : { op: 'append', fileId: request.fileId, content: request.content };
+        const paragraph = request.join === 'paragraph';
+        const content = paragraph ? paragraphBlock(request.content) : request.content;
+        requireInput(content.length > 0, 'A paragraph append requires content other than whitespace.');
+        const join = paragraph ? { join: 'paragraph' as const } : {};
+        return request.fileId === undefined ? { op: 'append', path: request.path as string, content, ...join }
+            : { op: 'append', fileId: request.fileId, content, ...join };
     }
     const fields = dimensions === undefined ? ['op', 'fileId', 'version', 'newPath', 'metadata', 'content', 'edits']
         : ['op', 'fileId', 'version', 'newPath', 'metadata', 'content'];
@@ -76,11 +81,24 @@ function replaceExact(source: string, edits: TextEdit[]): string {
     return text.join('');
 }
 
+/** Content as the block a paragraph append adds: `\n` line breaks, no blank lines at its start, no whitespace at its end. */
+const paragraphBlock = (content: string) => content.replace(/\r\n?/g, '\n').replace(/^(?:[ \t]*\n)+/, '').replace(/[ \t\n]+$/, '');
+
+/** The text of a file a paragraph append creates. */
+export const paragraphFile = (block: string) => `${block}\n`;
+
 /**
- * Append text after the existing content, separated by one `\n` when the content is nonempty and does not
- * end with a line break. Like ranged reads and findText, `\n`, `\r\n` and a lone `\r` end a line.
+ * Append text after the existing content. By line, one `\n` separates them when the content is nonempty and does
+ * not end with a line break; like ranged reads and findText, `\n`, `\r\n` and a lone `\r` end a line. By paragraph,
+ * the content's trailing whitespace becomes one blank line before the block, and the file ends with one `\n`.
  */
-const appended = (existing: string, content: string) => existing === '' || /[\n\r]$/.test(existing) ? existing + content : `${existing}\n${content}`;
+function appended(existing: string, content: string, join: 'line' | 'paragraph' | undefined) {
+    if (join === 'paragraph') {
+        const base = existing.replace(/[ \t\r\n]+$/, '');
+        return base ? `${base}\n\n${paragraphFile(content)}` : paragraphFile(content);
+    }
+    return existing === '' || /[\n\r]$/.test(existing) ? existing + content : `${existing}\n${content}`;
+}
 
 export async function planEdit(edit: EditRequest | AppendById, doc: Record<string, unknown> | undefined, change: WriteChange,
     schema: MetadataSchema, dimensions?: number, chunker?: TextChunker, options?: { signal?: AbortSignal | undefined }) {
@@ -95,7 +113,7 @@ export async function planEdit(edit: EditRequest | AppendById, doc: Record<strin
     if (!current) throw new MemDriveError('FILE_NOT_FOUND', 'No current file with this ID exists in this view.', { details: { fileId } });
     // An append is an update that replaces the content with the appended text.
     const request: UpdateFileRequest | UpdateExternalFileRequest = edit.op === 'append'
-        ? { op: 'update', fileId, content: appended('content' in current ? current.content : '', edit.content) } : edit;
+        ? { op: 'update', fileId, content: appended('content' in current ? current.content : '', edit.content, edit.join) } : edit;
     const path = request.newPath ?? current.path;
     const metadata = request.metadata === undefined ? current.metadata : metadataValues(request.metadata, schema);
     const settings = { path, ...(metadata === undefined ? {} : { metadata }) };

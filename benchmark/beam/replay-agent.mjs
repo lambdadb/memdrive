@@ -9,6 +9,7 @@ import { get_encoding } from 'tiktoken';
 import { createFileTools, fileToolError, getFileToolDefinitions } from '@functional-systems/memdrive';
 import { openAI as openAITransport, requestFailure } from '../openai.mjs';
 
+// v10: in text mode the write tool's append adds content as a new paragraph, and its description says so.
 // v9: whole reads and the results of creates and full-content updates carry the file's version, a full-content update
 // requires it (VERSION_REQUIRED without it, FILE_CHANGED when the file changed since), and the text-mode write description,
 // write schema and cut-page notice say so. v8: the read tool limits each result to 40,000 bytes of JSON: a long file returns as a page with next and a
@@ -19,10 +20,10 @@ import { openAI as openAITransport, requestFailure } from '../openai.mjs';
 // `list`, and returned each written file's content; v2 offered six tools without
 // `tree` and an unordered, eventual `list`; v1 used 16 tools with an `at` view
 // selector and published forks with merge. Their runs are not comparable.
-export const protocol = 'memdrive-beam-session-replay-v9';
+export const protocol = 'memdrive-beam-session-replay-v10';
 /** Replay protocols whose retained stores the question stage reads: from v3 on, stores have the same layout. */
 export const readableProtocols = Object.freeze(['memdrive-beam-session-replay-v3', 'memdrive-beam-session-replay-v4', 'memdrive-beam-session-replay-v5',
-    'memdrive-beam-session-replay-v6', 'memdrive-beam-session-replay-v7', 'memdrive-beam-session-replay-v8', protocol]);
+    'memdrive-beam-session-replay-v6', 'memdrive-beam-session-replay-v7', 'memdrive-beam-session-replay-v8', 'memdrive-beam-session-replay-v9', protocol]);
 /** The SDK's whole agent catalog, in its documented order. `--guide off` leaves out `guide`. */
 export const toolNames = Object.freeze(['guide', 'read', 'tree', 'list', 'search', 'findText', 'write']);
 export const guideSettings = Object.freeze(['on', 'off']);

@@ -34,7 +34,7 @@ export function fileToolSchemas(external: boolean) {
     const withFilter = <T extends Schema>(schema: T) => ({ ...schema, $defs: { filter } });
     const content = external
         ? described(array({ type: 'number' }), 'Finite vector with the dimensions and embedding identity configured for this drive.')
-        : described(string, 'Original text to store. On update, replaces the full content; prefer exact edits for partial changes. On append, the text to add at the end, after a line break when the file does not end with one.');
+        : described(string, 'Original text to store. On update, replaces the full content; prefer exact edits for partial changes. On append, the text to add as a new paragraph at the end, after a blank line when the file has content.');
     // Only update takes a version in the tools. The property list of a single operation says where it comes from;
     // the update schemas of the single and batch forms, which repeat it, say only when it is required.
     const version = described(string, external ? 'Update only: from a read or the result of your create or replacement.'
@@ -48,7 +48,7 @@ export function fileToolSchemas(external: boolean) {
         ...(external ? {} : { not: { required: ['content', 'edits'] } }) };
     const remove = object({ op: { type: 'string', const: 'delete', description: 'Delete a file and its chunks by stable fileId.' }, fileId }, ['op', 'fileId']);
     // Text mode only: external-vector files have no text to append to.
-    const append = external ? [] : [{ ...object({ op: { type: 'string', const: 'append', description: 'Add content at the end of a file by exactly one of path or stable fileId, without reading it. By path, creates the file when the path has none.' },
+    const append = external ? [] : [{ ...object({ op: { type: 'string', const: 'append', description: 'Add content as a new paragraph at the end of a file by exactly one of path or stable fileId, without reading it. By path, creates the file when the path has none.' },
         fileId, path, content: { ...content, minLength: 1 } }, ['op', 'content']), oneOf: [{ required: ['fileId'] }, { required: ['path'] }] }];
     const operation = { type: 'object', oneOf: [create, update, ...append, remove] };
     const operations = described(array(operation, 100), 'One to 100 write operations. Not transactional; a failure can leave partial work.');

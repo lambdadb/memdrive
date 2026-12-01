@@ -326,7 +326,7 @@ writes: every append chunks and embeds its whole file again, as it did in the
 run.
 
 The run must be a finished LambdaDB replay (`summary.json` reports `cleanup:
-"retained"`) of protocol `memdrive-beam-session-replay-v3` to `-v9`, whose
+"retained"`) of protocol `memdrive-beam-session-replay-v3` to `-v10`, whose
 write events share one format, made with checkpointed writes, with a ledger of
 `memdrive-beam-session-replay-store-v3` (some v3 and v4 runs have `-store-v2`
 ledgers and are refused); other protocols, fixture runs and unfinished runs are
@@ -338,7 +338,9 @@ another restore of the same run holds its `.restore-active` directory; after
 a hard kill, confirm the process has exited before removing it.
 
 The restore applies every operation of every `write` call that succeeded, in
-the order of the sessions and of `events.jsonl`, each as its own write. The
+the order of the sessions and of `events.jsonl`, each as its own write; appends
+of v10 runs, whose `write` tool joined them as paragraphs, are applied with
+`join: 'paragraph'`. The
 harness passed neither `by` nor `time` to the original writes, so files have
 no actors, and their times were the SDK's clock at each operation; each
 recorded result carries the file's `createdAt` and `modifiedAt`, and the
@@ -574,7 +576,13 @@ tool name, and `perTurn`, the model request time and tool-call time of each
 turn, in milliseconds. Wall time per turn is not recorded. Fixture timings
 show only local overhead.
 
-This is protocol `memdrive-beam-session-replay-v9`: a `read` result that holds
+This is protocol `memdrive-beam-session-replay-v10`: in text mode the `write`
+tool adds each append as a new paragraph (`join: 'paragraph'`: one blank line
+before the content, the file ending with one line break), and its description
+says so. Runs of `memdrive-beam-session-replay-v9` stored appended content as
+the model passed it after one line break; they are otherwise the same and their
+stores have the same layout, but the form of their appended text, such as
+journal entries, is not comparable with v10. Since v9, a `read` result that holds
 a whole file carries its `version`, and so does a `write` result of a create or
 full-content update; a full-content update requires that version and fails
 with `VERSION_REQUIRED` without it or `FILE_CHANGED` when the file changed
@@ -649,7 +657,7 @@ node benchmark/beam/replay.mjs --questions --run artifacts/beam-replay/live-1 \
   --output artifacts/beam-replay/live-1-questions --env-file /path/to/evaluation.env
 ```
 
-The run must use replay protocol `memdrive-beam-session-replay-v9`, `-v8`, `-v7`, `-v6`, `-v5`, `-v4` or `-v3`
+The run must use replay protocol `memdrive-beam-session-replay-v10`, `-v9`, `-v8`, `-v7`, `-v6`, `-v5`, `-v4` or `-v3`
 (whose stores have the same layout; the stage offers its own current read
 tools whatever the run offered) and `--backend lambdadb`, have
 finished (`summary.json` reports `cleanup: "retained"`) and still hold its

@@ -85,7 +85,7 @@ const writeParts = (external: boolean) => [
     'Nothing persists unless it is written, so do not wait to be asked.',
     'Put all of a turn\'s changes in one call: one operation, or { operations: [...] } with 1–100 operations.',
     external ? 'Create by path; update, move or delete by fileId after reading the original.'
-        : 'Create by path; update, move or delete by fileId after reading the original; to replace its whole content, pass the version from a read that returned all of it. Append adds content at the end of a file by path or fileId without reading it, and creates the file when the path has none.',
+        : 'Create by path; update, move or delete by fileId after reading the original; to replace its whole content, pass the version from a read that returned all of it. Append adds content as a new paragraph at the end of a file by path or fileId without reading it, and creates the file when the path has none.',
     ...(external ? [] : ['Prefer exact oldText/newText edits for partial changes; reread on EDIT_CONFLICT, or on FILE_CHANGED, which means the file changed after that read.']),
     ...(external ? [] : ['Keep the user\'s wording for what they said.']),
     ...(external ? [] : ['Save what the user says they want in your answers always or from now on, and what they say they prefer, in /preferences.md, one per line, replacing the line when the user changes one, and nothing else in that file.']),
@@ -326,6 +326,15 @@ function writeResult(input: Record<string, unknown>, result: unknown) {
 }
 
 /**
+ * A text-mode `write` input whose appends, alone or in `operations`, join their file as a new
+ * paragraph (`join: 'paragraph'`, whatever the input said). Other operations are passed on unchanged.
+ */
+function paragraphAppends(input: Record<string, unknown>): Record<string, unknown> {
+    const joined = (operation: unknown) => isObject(operation) && operation.op === 'append' ? { ...operation, join: 'paragraph' } : operation;
+    return Array.isArray(input.operations) ? { ...input, operations: input.operations.map(joined) } : joined(input) as Record<string, unknown>;
+}
+
+/**
  * Execute a deliberately selected tool subset against main of one host-authorized
  * drive. Each call forwards its validated input to the SDK method of the same
  * name. With `checkpoint`, every `write` call becomes a checkpointed write named
@@ -337,7 +346,9 @@ function writeResult(input: Record<string, unknown>, result: unknown) {
  * a page with next and a `paths` batch lists the files that did not fit in
  * `unread`. Only a page that cannot be shortened, one character (which can be a
  * CRLF or a surrogate pair, two UTF-16 units) with the file's metadata, or one
- * metadata-only entry, exceeds it. `drive.read` is unaffected.
+ * metadata-only entry, exceeds it. `drive.read` is unaffected. On a text-mode
+ * drive, every append the `write` tool sends joins its file as a new paragraph
+ * (`join: 'paragraph'`); `drive.write` appends join by line unless asked otherwise.
  */
 export function createFileTools(options: { drive: FileDrive<EmbeddingMode>; tools: readonly FileToolName[]; checkpoint?: FileToolCheckpoint | undefined;
     actor?: FileActor | undefined; now?: (() => Date) | undefined; readLimit?: number | false | undefined }): FileTools {
@@ -384,7 +395,7 @@ export function createFileTools(options: { drive: FileDrive<EmbeddingMode>; tool
                 throw new MemDriveError('VERSION_REQUIRED', 'Replacing a file\'s whole content requires the version from a read that returned all of it. Read the whole file first, or change it with exact edits or append.',
                     typeof operation.fileId === 'string' ? { details: { fileId: operation.fileId } } : {});
             }
-            const request = { ...input, ...(actor === undefined ? {} : { by: actor }), ...(now === undefined ? {} : { time: now() }) };
+            const request = { ...(external ? input : paragraphAppends(input)), ...(actor === undefined ? {} : { by: actor }), ...(now === undefined ? {} : { time: now() }) };
             if (checkpoint === undefined) return writeResult(input, await sdk.write(request, requestOptions));
             try { return writeResult(input, (await sdk.write({ ...request, checkpoint: await checkpoint() }, requestOptions) as { result: unknown }).result); }
             catch (cause) { throw agentFailure(cause); }

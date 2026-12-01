@@ -188,7 +188,7 @@ test('a scripted replay records tree and list use, lookups, checkpointed writes,
             inventory: [{ path: '/notes/scripted.md', chars: 'Scripted note, revised.\n'.length }], errors: [] });
     const later = await json(path.join(files.output, 'session-002-s001', 'observation.json'));
     assert.deepEqual([later.latestCheckpointBefore, later.inventory.map(({ path: file, chars }) => [file, chars])], [names[1],
-        [['/notes/log.md', 'First log entry.\n'.length], ['/notes/unsearched.md', 'Saved without looking first.\nAn entry appended later.\n'.length]]]);
+        [['/notes/log.md', 'First log entry.\n'.length], ['/notes/unsearched.md', 'Saved without looking first.\n\nAn entry appended later.\n'.length]]]);
     // Write results identify files without their content.
     const appended = (await jsonl(path.join(files.output, 'session-002-s001', 'events.jsonl'))).at(-1);
     assert.deepEqual(appended.result.map(file => [file.path, Object.keys(file).sort()]), ['/notes/unsearched.md', '/notes/log.md']
@@ -233,7 +233,7 @@ test('the model request holds only utterances, SDK tool definitions and the sele
     const both = await run('both', { instructions: 'sdk', policyFile });
     const expected = fileToolInstructions + '\n\n' + policy;
     assert.deepEqual(both.manifest.instructions, { source: 'sdk', policySha256: hash(policy), text: expected, sha256: hash(expected) });
-    assert.deepEqual([both.manifest.tools, both.manifest.protocol], [['guide', 'read', 'tree', 'list', 'search', 'findText', 'write'], 'memdrive-beam-session-replay-v9']);
+    assert.deepEqual([both.manifest.tools, both.manifest.protocol], [['guide', 'read', 'tree', 'list', 'search', 'findText', 'write'], 'memdrive-beam-session-replay-v10']);
     assert.deepEqual(both.manifest.toolDefinitions, definitions);
     assert.equal(both.manifest.transport, 'injected-test');
     assert.equal(both.summary.modelBehavior, null, 'An injected transport is never a model measurement');
