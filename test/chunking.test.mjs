@@ -135,7 +135,7 @@ test('boundary originals record version 3; version 1 originals stay readable and
     assert.deepEqual(original().chunking, { strategy: 'boundary', version: '1' });
     await drive.write({ op: 'append', fileId: file.fileId, content: 'Second entry.' });
     assert.deepEqual(original().chunking, { strategy: 'boundary', version: '3' });
-    assert.deepEqual((await drive.search({ query: 'entry', mode: 'keyword' })).hits.map(hit => hit.content), ['First entry.\nSecond entry.']);
+    assert.deepEqual((await drive.search({ query: 'entry', mode: 'keyword' })).hits.map(hit => hit.content), ['First entry.\n\nSecond entry.\n']);
     const none = await create({ client: fixture.client, name: 'whole', chunking: { strategy: 'none' } });
     const whole = await none.write({ op: 'create', path: '/a.md', content: 'Text.' });
     assert.deepEqual(fixture.collections.get('whole').branches.get('main').docs.get(`file:${whole.fileId}`).chunking, { strategy: 'none', version: '1' });

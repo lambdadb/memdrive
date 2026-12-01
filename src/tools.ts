@@ -86,7 +86,7 @@ const writeParts = (external: boolean) => [
     'Nothing persists unless it is written, so do not wait to be asked.',
     'Put all of a turn\'s changes in one call: one operation, or { operations: [...] } with 1–100 operations.',
     external ? 'Create by path; update, move or delete by fileId after reading the original.'
-        : 'Create by path; update, move or delete by fileId after reading the original; to replace its whole content, pass the version from a read that returned all of it. Append adds content at the end of a file by path or fileId without reading it, and creates the file when the path has none.',
+        : 'Create by path; update, move or delete by fileId after reading the original; to replace its whole content, pass the version from a read that returned all of it. Append adds content as a new paragraph at the end of a file by path or fileId without reading it, and creates the file when the path has none.',
     ...(external ? [] : ['Prefer exact oldText/newText edits for partial changes; reread on EDIT_CONFLICT, or on FILE_CHANGED, which means the file changed after that read.']),
     ...(external ? [] : ['Keep the user\'s wording for what they said.']),
     ...(external ? [] : ['Save what the user says they want in your answers always or from now on, and what they say they prefer, in /preferences.md, one per line, replacing the line when the user changes one, and nothing else in that file.']),
@@ -344,7 +344,9 @@ function writeResult(input: Record<string, unknown>, result: unknown) {
  * a page with next and a `paths` batch lists the files that did not fit in
  * `unread`. Only a page that cannot be shortened, one character (which can be a
  * CRLF or a surrogate pair, two UTF-16 units) with the file's metadata, or one
- * metadata-only entry, exceeds it. `drive.read` is unaffected.
+ * metadata-only entry, exceeds it. `drive.read` is unaffected. Appends the `write`
+ * tool sends use the SDK's default join, a new paragraph; an input with `join`
+ * fails with `INVALID_INPUT`.
  */
 export function createFileTools(options: { drive: FileDrive<EmbeddingMode>; tools: readonly FileToolName[]; checkpoint?: FileToolCheckpoint | undefined;
     actor?: FileActor | undefined; now?: (() => Date) | undefined; readLimit?: number | false | undefined; readLatestCheckpoint?: true | undefined }): FileTools {
@@ -389,6 +391,10 @@ export function createFileTools(options: { drive: FileDrive<EmbeddingMode>; tool
             // The SDK also accepts a version on delete; the tools offer it only on update.
             requireInput(operations.every(operation => !isObject(operation) || operation.op === 'update' || !Object.hasOwn(operation, 'version')),
                 'Only update takes a version; omit version from other operations.');
+            // The SDK also accepts a join on append; the tools always use its default, a new paragraph. On other
+            // operations a join is an unknown property, which the SDK rejects.
+            requireInput(operations.every(operation => !isObject(operation) || operation.op !== 'append' || !Object.hasOwn(operation, 'join')),
+                'An append adds a new paragraph; omit join.');
             if (!external) for (const operation of operations) {
                 if (!replaces(operation) || operation.version !== undefined) continue;
                 // Invalid input reports INVALID_INPUT as the SDK would, without a storage request; the SDK checks metadata later.

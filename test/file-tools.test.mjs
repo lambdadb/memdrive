@@ -115,7 +115,7 @@ test('in text mode write records what the user says in the day\'s journal file, 
     const keep = 'When new information differs from what is saved, keep the earlier statement and add the new one with when it was said, unless asked to change the saved text.';
     const create = 'Create by path; update, move or delete by fileId after reading the original.';
     const replace = 'Create by path; update, move or delete by fileId after reading the original; to replace its whole content, pass the version from a read that returned all of it.';
-    const append = 'Append adds content at the end of a file by path or fileId without reading it, and creates the file when the path has none.';
+    const append = 'Append adds content as a new paragraph at the end of a file by path or fileId without reading it, and creates the file when the path has none.';
     const entries = 'Record each user message that says, asks or requests something as an entry appended to /journal/YYYY-MM-DD.md for the day it was said '
         + '(for example /journal/2024-05-10.md), or to /journal/undated.md when you do not know the date. '
         + 'Write an entry in the user\'s wording. Add only what it takes to understand the entry alone, such as what a reply refers to; '
@@ -219,8 +219,8 @@ test('the text-mode write schema offers append by exactly one of path or fileId 
     assert.deepEqual([Object.keys(single.properties), single.required, single.additionalProperties, single.oneOf],
         [['op', 'fileId', 'path', 'content'], ['op', 'content'], false, [{ required: ['fileId'] }, { required: ['path'] }]]);
     assert.deepEqual([single.properties.content.type, single.properties.content.minLength], ['string', 1]);
-    assert.match(single.properties.op.description, /exactly one of path or stable fileId, without reading it\. By path, creates the file when the path has none\./);
-    assert.match(schema.properties.content.description, /On append, the text to add at the end, after a line break when the file does not end with one\.$/);
+    assert.match(single.properties.op.description, /^Add content as a new paragraph at the end of a file by exactly one of path or stable fileId, without reading it\. By path, creates the file when the path has none\./);
+    assert.match(schema.properties.content.description, /On append, the text to add as a new paragraph at the end, after a blank line when the file has text\.$/);
     assert.deepEqual([appendOf(external.inputSchema.oneOf), appendOf(external.inputSchema.properties.operations.items.oneOf)], [[], []]);
     assert.doesNotMatch(JSON.stringify(external.inputSchema), /append/i);
 });
@@ -291,6 +291,62 @@ test('tools work on main only: inputs with at are rejected before storage and re
     }
 });
 
+test('write tool appends add a new paragraph, the SDK default; whole-file writes keep their content and a line append keeps its form', async () => {
+    const { drive } = await setup();
+    const tools = createFileTools({ drive, tools: ['write', 'read'] });
+    const content = async path => (await drive.read({ path })).content;
+    // Entries become blocks separated by one blank line; a model-written list marker is kept as written.
+    const created = await tools.execute('write', { op: 'append', path: '/journal/2026-03-02.md', content: 'I moved the review to Friday.\n' });
+    assert.deepEqual(Object.keys(created).sort(), ['createdAt', 'fileId', 'modifiedAt', 'path']);
+    await tools.execute('write', { op: 'append', fileId: created.fileId, content: '\n\n- Can you remind me what the agenda was?' });
+    await tools.execute('write', { operations: [{ op: 'append', path: '/journal/2026-03-02.md', content: 'Here is the draft:\n\n# Agenda\n- budget\n' }] });
+    assert.equal(await content('/journal/2026-03-02.md'), 'I moved the review to Friday.\n\n- Can you remind me what the agenda was?\n\nHere is the draft:\n\n# Agenda\n- budget\n');
+    // A section appended to a document stays a heading after the document's last paragraph.
+    const prose = '# Pilot plan\n\nWe will test the screening tool on three hires.';
+    const [document] = await tools.execute('write', { operations: [{ op: 'create', path: '/projects/pilot.md', content: prose }] });
+    assert.equal(await content('/projects/pilot.md'), prose);
+    await tools.execute('write', { op: 'append', fileId: document.fileId, content: '\n\n## Decision update — May 2\nThe pilot continues.' });
+    assert.equal(await content('/projects/pilot.md'), `${prose}\n\n## Decision update — May 2\nThe pilot continues.\n`);
+    await tools.execute('write', { op: 'update', fileId: document.fileId, edits: [{ oldText: 'continues', newText: 'continues with audits' }] });
+    assert.equal(await content('/projects/pilot.md'), `${prose}\n\n## Decision update — May 2\nThe pilot continues with audits.\n`);
+    // drive.write with join: 'line' keeps line-oriented text as given.
+    await drive.write({ op: 'append', path: '/log.csv', content: 'a,1\n', join: 'line' });
+    await drive.write({ op: 'append', path: '/log.csv', content: 'b,2', join: 'line' });
+    assert.equal(await content('/log.csv'), 'a,1\nb,2');
+});
+
+test('the write tool takes no join, like any property its schema does not offer, and content without text fails, all before storage access', async () => {
+    const { fixture, drive } = await setup();
+    const tools = createFileTools({ drive, tools: ['write'] });
+    const before = fixture.calls.length;
+    for (const input of [{ op: 'append', path: '/journal/undated.md', content: 'Entry.', join: 'line' },
+        { op: 'append', path: '/journal/undated.md', content: 'Entry.', note: 'x' },
+        { op: 'create', path: '/a.md', content: 'Text.', join: 'line' }]) {
+        const failure = await tools.execute('write', input).catch(fileToolError);
+        assert.equal(failure.error.code, 'INVALID_INPUT', JSON.stringify(input));
+    }
+    const blank = await tools.execute('write', { op: 'append', path: '/blank.md', content: ' \n' }).catch(fileToolError);
+    assert.deepEqual(blank.error, { code: 'INVALID_INPUT', message: 'Append content must contain text other than spaces, tabs and line breaks.' });
+    assert.equal(fixture.calls.length, before);
+    // A join on an append is rejected before the host's checkpoint hook runs, alone or in a batch.
+    let hooks = 0;
+    const checkpointed = createFileTools({ drive, tools: ['write'], checkpoint: () => ({ name: `turn-${++hooks}` }) });
+    for (const input of [{ op: 'append', path: '/journal/undated.md', content: 'Entry.', join: 'paragraph' },
+        { operations: [{ op: 'create', path: '/b.md', content: 'Text.' }, { op: 'append', path: '/journal/undated.md', content: 'Entry.', join: 'line' }] }])
+        assert.deepEqual((await checkpointed.execute('write', input).catch(fileToolError)).error, { code: 'INVALID_INPUT', message: 'An append adds a new paragraph; omit join.' });
+    assert.deepEqual([hooks, fixture.calls.length], [0, before]);
+    // The tool forwards an append without adding a join; external-vector drives reject append as drive.write does.
+    const forwarded = [];
+    const append = { op: 'append', path: '/journal/undated.md', content: 'Entry.' };
+    await createFileTools({ drive: { write: request => { forwarded.push(request); return Promise.resolve({}); }, findText: () => Promise.resolve({}) }, tools: ['write'] })
+        .execute('write', append);
+    assert.deepEqual(forwarded, [append]);
+    const { drive: vectors } = await setup({ embedding: { mode: 'external', dimensions: 64, similarity: 'cosine', identity: 'fixture-v1' } });
+    const [viaTool, viaDrive] = await Promise.all([createFileTools({ drive: vectors, tools: ['write'] }).execute('write', append).catch(error => error),
+        vectors.write(append).catch(error => error)]);
+    assert.deepEqual([viaTool.code, viaTool.message], [viaDrive.code, viaDrive.message]);
+});
+
 test('a host checkpoint hook makes every write tool call a checkpointed write and returns the plain write result', async () => {
     const { fixture, drive } = await setup();
     let turn = 0;
@@ -328,7 +384,7 @@ test('a host checkpoint hook makes every write tool call a checkpointed write an
     assert.doesNotMatch(JSON.stringify(unrestored), /turn-|checkpoint-/);
     await drive.write({ op: 'delete', fileId: (await drive.read({ path: '/partial.md' })).fileId });
     assert.equal(await drive.read({ path: '/lost.md' }), null);
-    assert.equal((await drive.read({ fileId: first.fileId })).content, 'First turn.\nSecond turn.');
+    assert.equal((await drive.read({ fileId: first.fileId })).content, 'First turn.\n\nSecond turn.\n');
     // A hook result is validated by the SDK before any mutation.
     const invalid = createFileTools({ drive, tools: ['write'], checkpoint: () => ({ name: 'x' }) });
     const start = mutations(fixture.calls).length;

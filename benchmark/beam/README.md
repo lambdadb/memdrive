@@ -335,7 +335,7 @@ writes: every append chunks and embeds its whole file again, as it did in the
 run.
 
 The run must be a finished LambdaDB replay (`summary.json` reports `cleanup:
-"retained"`) of protocol `memdrive-beam-session-replay-v3` to `-v9` or `-v11`, whose
+"retained"`) of protocol `memdrive-beam-session-replay-v3` to `-v9`, `-v11` or `-v12`, whose
 write events share one format, made with checkpointed writes, with a ledger of
 `memdrive-beam-session-replay-store-v3` (some v3 and v4 runs have `-store-v2`
 ledgers and are refused); other protocols, fixture runs and unfinished runs are
@@ -348,6 +348,10 @@ a hard kill, confirm the process has exited before removing it.
 
 The restore applies every operation of every `write` call that succeeded, in
 the order of the sessions and of `events.jsonl`, each as its own write. The
+recorded arguments of an append hold no `join`, so the restore gives each append
+the join of its run's protocol: `join: 'paragraph'` for v12 runs, whose appends
+added a new paragraph, and `join: 'line'` for earlier runs, which appended by
+line. The
 harness passed neither `by` nor `time` to the original writes, so files have
 no actors, and their times were the SDK's clock at each operation; each
 recorded result carries the file's `createdAt` and `modifiedAt`, and the
@@ -586,7 +590,13 @@ tool name, and `perTurn`, the model request time and tool-call time of each
 turn, in milliseconds. Wall time per turn is not recorded. Fixture timings
 show only local overhead.
 
-This is protocol `memdrive-beam-session-replay-v11`: the model's read tools read
+This is protocol `memdrive-beam-session-replay-v12`: in text mode the `write`
+tool's append adds its content as a new paragraph (one blank line before it,
+the file ending with one line break), and its description says so. Runs of
+`memdrive-beam-session-replay-v11` and earlier stored appended content as the
+model passed it after one line break; they are otherwise the same as v12 and
+their stores have the same layout, but the form of their appended text, such as
+journal entries, is not comparable with v12. Since v11, the model's read tools read
 main's latest checkpoint instead of main itself, and main itself before the
 model's first successful write. Runs of `memdrive-beam-session-replay-v10` also
 took a checkpoint of the empty store before the first session, which LambdaDB
@@ -673,7 +683,7 @@ node benchmark/beam/replay.mjs --questions --run artifacts/beam-replay/live-1 \
   --output artifacts/beam-replay/live-1-questions --env-file /path/to/evaluation.env
 ```
 
-The run must use replay protocol `memdrive-beam-session-replay-v11`, `-v9`, `-v8`, `-v7`, `-v6`, `-v5`, `-v4` or `-v3`
+The run must use replay protocol `memdrive-beam-session-replay-v12`, `-v11`, `-v9`, `-v8`, `-v7`, `-v6`, `-v5`, `-v4` or `-v3`
 (whose stores have the same layout; the stage offers its own current read
 tools whatever the run offered) and `--backend lambdadb`, have
 finished (`summary.json` reports `cleanup: "retained"`) and still hold its

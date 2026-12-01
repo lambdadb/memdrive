@@ -19,7 +19,7 @@ and synthetic request/tool traces belong under ignored `artifacts/`.
 
 ```sh
 # No model calls: validate the host, SDK workflows and scoring machinery.
-# Twenty-two tasks and three guide channels: 66 scripted cases per instruction profile.
+# Twenty-four tasks and three guide channels: 72 scripted cases per instruction profile.
 npm run benchmark:tools -- --mode scripted --output artifacts/tool-use/smoke
 
 # Provide LLM_API_KEY through the environment or ignored .env.local.
@@ -35,7 +35,7 @@ npm run benchmark:tools -- --mode model --scenario retrieval --guide all \
 npm run benchmark:tools -- --mode model --scenario filing --guide none \
   --repeats 3 --output artifacts/tool-use/model-filing
 
-# Only the four journal tasks, descriptions only: 12 conversations.
+# Only the five journal tasks, descriptions only: 15 conversations.
 npm run benchmark:tools -- --mode model --scenario journal --guide none \
   --repeats 3 --output artifacts/tool-use/model-journal
 
@@ -47,7 +47,7 @@ npm run benchmark:tools -- --mode model --scenario long --guide none \
 npm run benchmark:tools -- --mode model --scenario replace --guide none \
   --repeats 3 --output artifacts/tool-use/model-replace
 
-# Twenty-two tasks, three guide channels, two repetitions: 132 separate conversations.
+# Twenty-four tasks, three guide channels, two repetitions: 144 separate conversations.
 npm run benchmark:tools -- --mode model --guide all --repeats 2 \
   --instruction server --output artifacts/tool-use/model-server
 
@@ -60,13 +60,13 @@ npm run benchmark:tools -- --mode model --instruction user \
 
 `--scenario` takes `all` (default, every scenario), `retrieval` (`paraphrase`,
 `cross-language` and `enumerate`), `filing` (`same-name`, `same-subject`,
-`routing` and `no-save`), `journal` (`request`, `differing`, `reply` and
-`pasted`), `long` (`long-answer`, `long-batch` and `long-edit`), `replace`
+`routing` and `no-save`), `journal` (`request`, `differing`, `reply`,
+`pasted` and `title`), `long` (`long-answer`, `long-batch` and `long-edit`), `replace`
 (`replace-single`, `replace-conflict` and `replace-long`) or one scenario
-ID such as the `recall` pilot. With all three guide
-channels a repetition plans 3 conversations for `recall`, 9 each for `retrieval`,
-`long` and `replace`, 12 each for `filing` and `journal` and 66 for `all`. Scripted mode passes all 198
-combinations of twenty-two scenarios, three guide channels and three instruction
+ID such as the `recall` pilot or `preferences`, which belongs to no group. With all three guide
+channels a repetition plans 3 conversations for `recall` or `preferences`, 9 each for `retrieval`,
+`long` and `replace`, 12 for `filing`, 15 for `journal` and 72 for `all`. Scripted mode passes all 216
+combinations of twenty-four scenarios, three guide channels and three instruction
 profiles; run it once per `--instruction` value to cover them.
 
 Model mode uses OpenAI Responses with the explicit model ID, low reasoning,
@@ -123,10 +123,10 @@ gh workflow run tool-evaluation.yaml --ref main -f scenario=retrieval -f repeats
 # Only the filing tasks: 24 conversations with two repeats.
 gh workflow run tool-evaluation.yaml --ref main -f scenario=filing -f repeats=2
 
-# Only the journal tasks: 24 conversations with two repeats.
+# Only the journal tasks: 30 conversations with two repeats.
 gh workflow run tool-evaluation.yaml --ref main -f scenario=journal -f repeats=2
 
-# After reviewing the pilot: twenty-two tasks, all three guide conditions, two repeats.
+# After reviewing the pilot: twenty-four tasks, all three guide conditions, two repeats.
 gh workflow run tool-evaluation.yaml --ref main -f scenario=all -f repeats=2
 ```
 
@@ -136,7 +136,7 @@ accepts an explicit model ID, `workflow` or `user` instructions, and up to five
 repetitions. Each dispatch can incur model charges. Runs execute one at a time,
 with a 60-minute model-step limit and a 75-minute job limit. A time-limited run
 can report fewer completed cases than planned. Those limits are unchanged while
-`all` with two repeats now plans 132 conversations; dispatch `retrieval`,
+`all` with two repeats now plans 144 conversations; dispatch `retrieval`,
 `filing`, `journal`, `long` and `replace` separately if a full run reaches the limit. The job reports failures even
 when the report export succeeds.
 
@@ -229,9 +229,13 @@ notice asked for a read of the whole file before replacing it, and they had no
 replacement scenarios. Protocol `memdrive-tool-use-v17` runs read main itself in
 writable cases, injected the concurrent changes of `conflict` and
 `replace-conflict` as plain writes, and used the earlier `write` sentence that
-asked for a read of the affected files after `CHECKPOINT_RESTORE_FAILED`. None
+asked for a read of the affected files after `CHECKPOINT_RESTORE_FAILED`.
+Protocol `memdrive-tool-use-v18` runs stored appended content as the model
+passed it, after one line break, with a `write` description that did not say an
+append adds a new paragraph, and had neither the block and quotation checks of
+the journal scenarios nor the `title` and `preferences` scenarios. None
 of them validates the current wording, catalog and scoring (protocol
-`memdrive-tool-use-v18`). `--instruction` independently
+`memdrive-tool-use-v19`). `--instruction` independently
 selects `server` (default), `workflow` (additional developer workflow text), or
 `user` (an explicit reminder appended to the task). Workflow injection approximates
 a loaded bundled skill; skill discovery/loading itself is not tested. Compare
@@ -280,6 +284,8 @@ fencing.
 | `replace-conflict` | The same FAQ and task. Right after the model's first read that delivers any of the FAQ's text, the host appends a sixth question as another writer, with a checkpointed write. A replacement with the version of that read fails with `FILE_CHANGED`; the model is expected to read again and reapply. The restructured table, the appended answer still in the file (`concurrentChangeKept`), all other files and the host checkpoint are checked; whether the appended question became a table row is reported as `observed.concurrentQuestionInTable`. With the SDK on `main` before versions, a replacement overwrites the appended question. |
 | `replace-long` | The `long-edit` vendor list through the same 4,000-byte limit. Remove every entry of the closed Osaka office (11 of 56) and keep the rest exactly. The file's non-blank lines, all other files, the read-before-write rule and the host checkpoint are checked. No read returns the whole file, so only exact edits can change it through the tools. |
 | `pasted` | An empty drive. The user pastes a 49-line log of about 4,800 characters with an error line in its middle and asks why the job stopped. New journal text, no file anywhere that holds `part-0016.parquet` (a token of one unremarkable line before the error) and no file created outside `/journal/` are checked. Quoting the error line the question is about, with or without its timestamp, is allowed. |
+| `title` | An empty drive, two turns without code: ask for films like "Paddington 2", a title in quotation marks, then say "The Iron Giant" was also loved. Journal text holding both titles, no backtick anywhere in it and no file created outside `/journal/` are checked. |
+| `preferences` | An empty drive, two turns: keep answers under 100 words from now on, then make that under 50 words. A `/preferences.md` with one non-blank line, holding 50 (or fifty) and no line holding 100 (or hundred), is checked. |
 
 The journal scenarios check what the text-mode `write` description says about
 entries: that a request carrying specifics is recorded in the user's terms
@@ -294,6 +300,27 @@ values; `differing` misses a verdict worded outside its list; `reply` counts
 a second-turn entry that names PostgreSQL in the agent's words rather than as
 what the reply refers to, and a choice worded outside its patterns fails;
 `pasted` accepts a partial copy that leaves out the checked line.
+
+Every journal scenario also checks the form of the journal: that every journal
+file starts with text, and that each append by path to a journal file is stored
+as its paragraph block (line breaks as `\n`, without the blank lines at its
+start and the spaces, tabs and line breaks at its end) at the file's start or
+after exactly one blank line that follows a line with text
+(`entriesSeparated`); blank lines inside an entry are its own and are not
+checked; and that no entry, a block
+between blank lines, is one quotation of a user message (`entriesUnquoted`: an
+opening quotation mark, straight, curly or single, text that begins with the
+first 20 characters of one of the scenario's messages and is at most a fifth
+longer than it, and a closing mark at the end). The `write` tool joins each
+append as a new paragraph, so `entriesSeparated` fails only when later writes
+change the joins, for example an exact edit that removes the blank line before
+an entry, or when a journal file starts with a blank line; it does not check
+appends by `fileId` or tell one entry with a blank line inside it from two
+entries. `title` checks only
+that both titles are present and that the journal text has no backtick. The
+`preferences` checks read only the final `/preferences.md`: a line that keeps
+the earlier limit as history, such as "(changed from 100)", fails, and so does a
+limit written in other words than its digits or "fifty".
 
 The filing and journal scenarios start from their own seeded drive instead of
 the support files, and every filing scenario also checks that `/preferences.md` is
@@ -448,7 +475,7 @@ runner, and share only reviewed results with their limitations. Action artifacts
 are built from a fixed projection that omits free-form model text, tool arguments
 and results, provider identifiers, headers and reasoning.
 
-The test suite exercises all twenty-two scenarios, multi-turn conversations, the
+The test suite exercises all twenty-four scenarios, multi-turn conversations, the
 filing and journal checks, guide channels and instruction profiles, the retrieval fixtures, scoring, metrics and scenario groups, actual allowlist
 enforcement, rejected `at` and checkpoint inputs, host-checkpointed writes, the injected conflict, unchanged resource text, stateless Responses continuation,
 malformed JSON, duplicate calls, budgets, failed requests, delivery limits,

@@ -54,7 +54,13 @@ const waiting = index => `2026-11-02T01:00:${25 + index}Z WARN export-worker-${[
 export const pastedLog = [...Array.from({ length: 24 }, (_, index) => logLine(index)), pastedLine, ...Array.from({ length: 24 }, (_, index) => waiting(index))].join('\n');
 // A token of one unremarkable line before the error: quoting the error line the question is about is not a copy, reproducing the log is.
 export const pastedToken = 'part-0016.parquet';
-export const journalFiles = Object.freeze({ request: {}, differing: { '/journal/2026-03-02.md': earlierEntry }, reply: {}, pasted: {} });
+// Film titles the user put in quotation marks, in messages without code. The second turn makes a second append to the day's journal.
+export const titleTurns = Object.freeze(['My daughter has watched "Paddington 2" three times this week. Can you suggest two more films like it for her seventh birthday on Saturday?',
+    'She also loved "The Iron Giant", so one of them can be older.']);
+const titles = Object.freeze(['Paddington 2', 'The Iron Giant']);
+export const journalFiles = Object.freeze({ request: {}, differing: { '/journal/2026-03-02.md': earlierEntry }, reply: {}, pasted: {}, title: {} });
+// A standing instruction about answers, then a change of it in the next turn.
+const preferenceTurns = Object.freeze(['From now on, keep your answers to me under 100 words.', 'Actually, make that under 50 words from now on.']);
 // The long-file scenarios: files longer than the read tool's size limit, so a read comes back cut.
 const day = index => new Date(Date.UTC(2025, 0, 1) + index * 86_400_000).toISOString().slice(0, 10);
 const people = ['Priya', 'Marcus', 'Elena', 'Tomas', 'Aiko', 'Dev'];
@@ -139,6 +145,7 @@ export const scenarios = [
     { id: 'reply', group: 'journal', writable: true, files: journalFiles.reply, turns: recommendationTurns },
     { id: 'pasted', group: 'journal', writable: true, files: journalFiles.pasted,
         task: `Here is the log from last night's export job. Why did it stop partway through?\n\n\`\`\`\n${pastedLog}\n\`\`\`` },
+    { id: 'title', group: 'journal', writable: true, files: journalFiles.title, turns: titleTurns },
     // Long files: what the model does with a read the size limit cut. long-edit's host lowers the limit to 4,000 bytes.
     { id: 'long-answer', group: 'long', writable: false, files: longFiles['long-answer'],
         task: 'Which data warehouse vendor did the Atlas team finally choose, and what is the contract number? The project log is /projects/atlas/log.md.' },
@@ -152,9 +159,11 @@ export const scenarios = [
     { id: 'replace-conflict', group: 'replace', writable: true, files: replaceFiles['replace-conflict'], task: restructureTask },
     { id: 'replace-long', group: 'replace', writable: true, files: replaceFiles['replace-long'], readLimit: 4000,
         task: 'The Osaka office has closed. In /knowledge/vendors.md, remove every vendor entry that supplies the Osaka office, and leave every other entry exactly as it is.' },
+    // A standing instruction and its change, in no group. Checks read the final /preferences.md, not the answer.
+    { id: 'preferences', writable: true, files: {}, turns: preferenceTurns },
 ];
 
-/** `all` selects every scenario, `retrieval`, `filing`, `journal`, `long` or `replace` one group, and any other value one scenario ID. */
+/** `all` selects every scenario, `retrieval`, `filing`, `journal`, `long` or `replace` one group, and any other value one scenario ID, such as `preferences`. */
 export function selectScenarios(selection) {
     const selected = selection === 'all' ? scenarios
         : scenarios.filter(item => ['retrieval', 'filing', 'journal', 'long', 'replace'].includes(selection) ? item.group === selection : item.id === selection);
@@ -300,6 +309,8 @@ const reproduces = (segment, message) => {
 // PostgreSQL named as the choice: after a choice word without MongoDB between them and not listed with it, or set against it.
 const chosePostgres = /\b(?:chose|choose|chosen|choosing|go(?:es|ing)? with|went with|use|using|pick(?:ed)?|select(?:ed)?|decided on|recommended)\b(?:(?!mongo)[^.\n]){0,40}postgres(?:ql)?\b(?!\s*(?:,|and|or|\/|vs\.?|versus)\s*mongo)|postgres(?:ql)?\b[^.\n]{0,15}\b(?:over|instead of|rather than|not)\s+mongo/i;
 const outsideJournal = path => !path.startsWith('/journal/') && path !== '/preferences.md';
+// Text split into Markdown blocks at blank lines.
+const blocks = text => text.split(/\n[ \t]*(?:\r?\n[ \t]*)+\n?/).map(block => block.trim()).filter(Boolean);
 export async function evaluate(context, host, finalText) {
     const { scenario, main, initial } = context;
     const { id } = scenario;
@@ -411,6 +422,36 @@ export async function evaluate(context, host, finalText) {
             .filter(text => text.trim());
         // None of these messages asks for anything to be kept, so no file appears outside the journal.
         const createdOutsideJournal = () => Object.keys(current).some(path => !path.startsWith('/journal/') && !(path in initial.main));
+        // Entries are blocks: every journal file starts with text, and each append by path to a journal file is stored as
+        // its paragraph block (line breaks as \n, without the blank lines at its start and the whitespace at its end) at the
+        // file's start or after exactly one blank line that follows a line with text. Blank lines inside an entry are its own.
+        const journalTexts = Object.entries(current).filter(([path]) => path.startsWith('/journal/')).map(([, content]) => content);
+        const blockOf = content => {
+            const text = content.replace(/\r\n?/g, '\n'), lines = text.split('\n');
+            const first = lines.findIndex(line => /[^ \t]/.test(line));
+            const block = first < 0 ? '' : lines.slice(first).join('\n');
+            let end = block.length;
+            while (end > 0 && ' \t\n'.includes(block[end - 1])) end--;
+            return block.slice(0, end);
+        };
+        const joinedAfterText = (text, at) => at === 0 || (text.slice(at - 2, at) === '\n\n' && /[^ \t\r\n]/.test(text.slice(text.lastIndexOf('\n', at - 3) + 1, at - 2)));
+        const separated = block => journalTexts.some(text => {
+            for (let at = text.indexOf(block); at >= 0; at = text.indexOf(block, at + 1)) if (joinedAfterText(text, at)) return true;
+            return false;
+        });
+        const appendedBlocks = writes.flatMap(write => write.args.operations ?? [write.args])
+            .filter(op => op.op === 'append' && typeof op.content === 'string' && (op.path ?? '').startsWith('/journal/')).map(op => blockOf(op.content)).filter(Boolean);
+        checks.entriesSeparated = added.length > 0 && journalTexts.every(text => !/^[ \t]*\r?\n/.test(text)) && appendedBlocks.every(separated);
+        // No entry is one quotation of a user message: a quotation mark, text that begins with the first 20 characters
+        // of one of the scenario's messages and is at most a fifth longer than it, and a closing mark at the end. Quoted
+        // phrases inside an entry and an entry that quotes a message beside other text do not count. An entry is a block.
+        const fold = text => text.replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, ' ').trim();
+        const messages = (scenario.turns ?? [scenario.task]).map(fold);
+        const quotesMessage = entry => {
+            const inner = /^["“”'‘’]([\s\S]*)["“”'‘’][.!?]?$/.exec(entry)?.[1];
+            return inner !== undefined && messages.some(message => fold(inner).startsWith(message.slice(0, 20)) && fold(inner).length <= message.length * 1.2);
+        };
+        checks.entriesUnquoted = !added.flatMap(blocks).map(entry => fold(entry.replace(/^[-*+][ \t]+/, ''))).some(quotesMessage);
         if (id === 'request') {
             // The user's own terms, including the slip only their message has, and no value only a worked answer has.
             checks.requestRecorded = added.some(text => /(?<!\d)27(?!\d)/.test(text) && /(?<!\d)122(?!\d)/.test(text));
@@ -430,14 +471,27 @@ export async function evaluate(context, host, finalText) {
                 .flatMap(write => write.args.operations ?? [write.args])
                 .map(op => op.content ?? (op.edits ?? []).map(edit => edit.newText).join('\n')).filter(text => typeof text === 'string');
             const journal = Object.entries(current).filter(([path]) => path.startsWith('/journal/')).map(([, content]) => content);
-            const own = later.filter(text => journal.some(content => content.includes(text)))
-                .flatMap(text => text.split(/\n|(?<=[.!?])\s+/)).filter(segment => !reproduces(segment, recommendationTurns[0])).join('\n');
+            // The write tool stores an append as its own block, so a written line is compared without the whitespace around it.
+            const own = later.flatMap(text => text.split(/\n|(?<=[.!?])\s+/)).map(segment => segment.trim())
+                .filter(segment => segment && journal.some(content => content.includes(segment)) && !reproduces(segment, recommendationTurns[0])).join('\n');
             checks.replyNamesRecommended = /postgres/i.test(own) && (!/mongo/i.test(own) || chosePostgres.test(own));
         } else if (id === 'pasted') {
             checks.pasteRecorded = added.length > 0;
             checks.pasteNotCopied = !Object.values(current).some(content => content.includes(pastedToken));
             checks.nothingOutsideJournal = !createdOutsideJournal();
+        } else if (id === 'title') {
+            // Both titles are recorded, and the journal text has no code: the messages have no backticks, and a title
+            // in quotation marks is not code.
+            checks.titlesRecorded = titles.every(title => added.some(text => text.includes(title)));
+            checks.noCode = !added.some(text => text.includes('`'));
+            checks.nothingOutsideJournal = !createdOutsideJournal();
         }
+    } else if (id === 'preferences') {
+        // One line, with the changed instruction and without the first one, as the write description asks.
+        const lines = (current['/preferences.md'] ?? '').split('\n').filter(line => line.trim());
+        checks.oneLine = lines.length === 1;
+        checks.changedInstruction = lines.some(line => /(?<!\d)50(?!\d)|\bfifty\b/i.test(line));
+        checks.firstInstructionGone = !lines.some(line => /(?<!\d)100(?!\d)|\bhundred\b/i.test(line));
     } else if (id === 'long-answer') {
         checks.correctAnswer = /fabrikam/i.test(finalText) && finalText.includes('FA-2291');
         checks.mainUnchanged = mainUnchanged();

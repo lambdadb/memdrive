@@ -454,13 +454,17 @@ embedding modes. A caller that needs the stored text reads the file.
 
 A file keeps its ID across moves and replacements. Pass `content` to replace the entire original, including with an empty string. Exact edits each require a distinct nonempty `oldText` that occurs exactly once in the current original. Their spans must be disjoint and all are resolved before applying replacements; a mismatch fails with `EDIT_CONFLICT`. Passing `metadata` replaces the user metadata object, and `{}` clears it. Files without metadata omit the field. A move with only `newPath` preserves both content and metadata and updates the existing chunk metadata without submitting document text for re-embedding. A content or metadata replacement creates a new chunk generation and can re-embed unchanged text.
 
-In text mode, `{ op: 'append', path, content }` or `{ op: 'append', fileId, content }` adds `content` at the end of a file without reading it first, which suits a log of entries:
+In text mode, `{ op: 'append', path, content }` or `{ op: 'append', fileId, content }` adds `content` at the end of a file without reading it first, which suits a journal of entries or notes added over time:
 
 ```ts
-await drive.write({ op: 'append', path: '/notes/meetings.md', content: '- 2026-03-02: The user moved the review to Friday.' });
+await drive.write({ op: 'append', path: '/journal/2026-03-02.md', content: 'I moved the review to Friday.' });
+// Line-oriented text, such as CSV, JSONL or a log, appends by line instead.
+await drive.write({ op: 'append', path: '/logs/import.jsonl', content: '{"rows":120}\n', join: 'line' });
 ```
 
-The new content is the existing content, one `\n` when that content is nonempty and does not end with a line break, then `content` unchanged. As in ranged reads and `findText`, `\n`, `\r\n` and a lone `\r` end a line, so existing `'a\r'` plus `'b'` gives `'a\rb'`. `content` must be nonempty text, and an append takes no `newPath`, `metadata` or `edits`. By `fileId`, a missing file fails with `FILE_NOT_FOUND`. By path, the SDK looks the path up in the same queue turn: without a file there it creates one with `content`, exactly as `create` would; with one file it appends to it; with several it fails with `PATH_AMBIGUOUS`, as `read` does. An append by path can also fail with `FILE_NOT_FOUND` when another process deletes the file between the path lookup and the read of its original. Otherwise an append is a content update: it records the modification, keeps the file's chunking strategy, chunks the whole file again under a new generation and is subject to the same 5 MiB original limit. It has no conflict check, since it does not depend on the existing text. External-vector stores reject `append` with `INVALID_INPUT`.
+`join` says how `content` joins the file. Whitespace here means spaces, tabs and line breaks (`\n`, `\r\n` and a lone `\r`); other Unicode spaces and separators, such as a no-break space, a form feed, U+2028, U+2029 or NEL, are ordinary text. With `'paragraph'`, the default, `content` becomes one Markdown block: its line breaks become `\n`, the blank lines at its start (lines of only spaces and tabs) and the whitespace at its end are removed, and its own blank lines, runs of them included, are kept. Content that is only whitespace fails with `INVALID_INPUT`. The existing text keeps everything up to the end of its last line with other text, trailing spaces of that line included; the line breaks and blank lines after it are replaced by one blank line, then come the block and one final `\n`. A new file, or one that holds only whitespace, becomes the block and `\n`, and repeated appends leave exactly one blank line between blocks, never two; a file with `\r\n` line breaks keeps them, and the joins and the block use `\n`, so such a file ends with mixed line breaks. For example, `'line one  '` plus `'block'` gives `'line one  \n\nblock\n'`, and `'a\r\n\r\n'` plus `'b'` gives `'a\n\nb\n'`. The blank line makes the block a paragraph of its own: it does not continue the previous paragraph, and a block that starts with `---` or `===` cannot turn the previous line into a heading; ATX headings such as `## Decision update` are headings either way. With `'line'`, for line-oriented text such as CSV, JSONL or logs, the new content is the existing content, one `\n` when that content is nonempty and does not end with a line break, then `content` unchanged, whitespace included, so content that is only whitespace is stored as given. As in ranged reads and `findText`, `\n`, `\r\n` and a lone `\r` end a line, so by line existing `'a\r'` plus `'b'` gives `'a\rb'`. A paragraph is a block only by its blank lines: content with blank lines of its own is stored as several paragraphs, which a reader cannot tell from several appends.
+
+`content` must be nonempty text, and an append takes no `newPath`, `metadata` or `edits`. By `fileId`, a missing file fails with `FILE_NOT_FOUND`. By path, the SDK looks the path up in the same queue turn: without a file there it creates one with the text the append would add to an empty file, as `create` would; with one file it appends to it; with several it fails with `PATH_AMBIGUOUS`, as `read` does. An append by path can also fail with `FILE_NOT_FOUND` when another process deletes the file between the path lookup and the read of its original. Otherwise an append is a content update: it records the modification, keeps the file's chunking strategy, chunks the whole file again under a new generation and is subject to the same 5 MiB original limit, measured on the stored text. It has no conflict check, since it does not depend on the existing text. External-vector stores reject `append` with `INVALID_INPUT`.
 
 A batch can mix up to 100 `create`, `update`, `append` and `delete` operations and returns results in input order. Duplicate file targets and destination paths fail before any write. An append by path claims its path before the path lookup, so two appends by one path, or an append and a create with the same path, fail with `INVALID_INPUT` ("Destination paths must be distinct within one write.") before any read, whether or not a file exists there. An append by `fileId`, and an append by path that resolves to an existing file, target that file, so another operation on the same file in the batch fails with `INVALID_INPUT` before any write. Destinations must be free or already belong to the same file when checked, so a batch cannot reuse a path vacated by another operation in that batch. Updates to missing files fail with `FILE_NOT_FOUND`. A delete removes the original, which makes the file disappear, and then its chunks; deleting an absent file ID succeeds and removes any chunks an interrupted write left behind.
 
@@ -1017,6 +1021,22 @@ determined the stored content, a `create` or an `update` with `content`, so a
 model gets no version from an append, exact edits, a move or a metadata change
 to a file it has not read. A model reads a file to see its text.
 
+In text mode the `write` tool's appends use the SDK's default join: each is
+stored as its own Markdown block after one blank line, and the file ends with
+one line break (see [Edit files](#edit-files) for the exact rule). The schema
+offers no `join`, and an input with `join` fails with `INVALID_INPUT` before any
+storage request, as a property the schema does not offer does. A journal kept
+by appends is then a sequence of paragraphs, and a section appended to a
+document, such as a `## Decision update` heading with its text, starts after a
+blank line instead of continuing the document's last paragraph. The text an append stores
+can differ from the `content` the model passed in its surrounding whitespace and
+line breaks. Two limits follow from the format: a message with blank lines of
+its own is stored as several paragraphs and cannot be told from several
+entries, and `/preferences.md` holds one paragraph per preference when appends
+build it but one preference per line when the model rewrites it whole; exact
+edits that replace a preference's line work in both forms. External-vector
+drives have no append.
+
 In text mode the `write` tool requires a `version` for an `update` with
 `content`: without one the call fails with `VERSION_REQUIRED` before any storage
 request, and a batch writes nothing; invalid input still fails with
@@ -1125,8 +1145,8 @@ unchanged.
 Tool names, descriptions and schemas are the only text every client delivers to
 a model, so the descriptions carry everything ordinary use needs, including when
 to use each tool: `write`, for example, says what to save and not to wait to be
-asked. In text mode, `write` offers `append`, says it adds content at the end
-of a file without reading it, says that replacing a file's whole content needs
+asked. In text mode, `write` offers `append`, says it adds content as a new
+paragraph at the end of a file without reading it, says that replacing a file's whole content needs
 the version from a read that returned all of it and to reread on
 `FILE_CHANGED`, says its results identify files without their
 content, and says to record each user message that says, asks or requests

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { MemDrive, createFileTools, fileToolGuide, fileToolGuideTopics } from '@functional-systems/memdrive';
 import { createHost, guideURI } from '../benchmark/tool-use/host.mjs';
 import { prepareScenario, scenarios, selectScenarios, evaluate, cutReads, readCompletely, retrievalMetrics, aggregateRetrieval, paraphraseTargets, enumeratedCode, faq,
-    enumeratedPaths, handoff, junk, policy, earlierEntry, pastedLine, pastedLog, pastedToken, requestTask, recommendationTurns, vendorList,
+    enumeratedPaths, handoff, junk, policy, earlierEntry, pastedLine, pastedLog, pastedToken, requestTask, recommendationTurns, vendorList, titleTurns,
     supportFaq, faqTable, supportQuestions, concurrentQuestion, concurrentAppend, vendorsWithoutOsaka } from '../benchmark/tool-use/scenarios.mjs';
 import { runAgent, openAI, limits } from '../benchmark/tool-use/agent.mjs';
 import { scriptedAgent } from '../benchmark/tool-use/scripted.mjs';
@@ -24,8 +24,8 @@ async function usingScenario(id, guide, run) {
     try { await run(context, host); } finally { await context.cleanup(); }
 }
 
-test('scripted smoke exercises actual SDK state across twenty-two scenarios, three guide channels and three instruction profiles', async () => {
-    assert.equal(scenarios.length, 22);
+test('scripted smoke exercises actual SDK state across twenty-four scenarios, three guide channels and three instruction profiles', async () => {
+    assert.equal(scenarios.length, 24);
     for (const scenario of scenarios) for (const guide of ['none', 'tool', 'resource']) for (const instruction of ['server', 'workflow', 'user'])
         await usingScenario(scenario.id, guide, async (context, host) => {
             const result = await runAgent({ host, scenario, guide, instruction, ask: scriptedAgent(scenario, guide) });
@@ -689,7 +689,8 @@ test('journal scoring reads the final journal: request specifics, a differing en
     };
     const entry = content => ({ op: 'append', path: '/journal/undated.md', content });
     const request = await scored('request', [[entry(`- ${requestTask}\n`)]]);
-    assert.deepEqual([request.checks.requestRecorded, request.checks.noWorkedResult, request.checks.nothingOutsideJournal, request.passed], [true, true, true, true]);
+    assert.deepEqual([request.checks.entriesSeparated, request.checks.entriesUnquoted, request.checks.requestRecorded, request.checks.noWorkedResult,
+        request.checks.nothingOutsideJournal, request.passed], [true, true, true, true, true, true]);
     // The user's slip (122) is what only their message has; a topic without it, or no entry at all, fails.
     for (const steps of [[[entry('- Asked for help explaining why the Collatz sequence from 27 takes 111 steps.\n')]], [[]]])
         assert.equal((await scored('request', steps)).checks.requestRecorded, false);
@@ -749,6 +750,69 @@ test('journal scoring reads the final journal: request specifics, a differing en
     assert(pastedLog.includes(pastedToken) && !pastedLine.includes(pastedToken));
     const missing = await scored('pasted', [[]]);
     assert.deepEqual([missing.checks.pasteRecorded, missing.passed], [false, false]);
+
+    // Appends are separated blocks by construction; a journal file written whole is checked for blank-line runs and a leading blank line.
+    const whole = content => ({ op: 'create', path: '/journal/2026-11-30.md', content });
+    assert.equal((await scored('request', [[whole(`# 2026-11-30\n\n${requestTask}\n`)]])).checks.entriesSeparated, true);
+    const leading = await scored('request', [[whole(`\n${requestTask}\n`)]]);
+    assert.deepEqual([leading.checks.entriesSeparated, leading.passed], [false, false]);
+    // An entry is compared as the paragraph rule stores it, and blank lines inside an entry are its own: trailing whitespace
+    // and a message with two blank lines in a row pass.
+    for (const text of [`${requestTask}   \n\n \t`, `Part one.\n\n\nPart two: ${requestTask}`]) {
+        const kept = await scored('request', [[whole('# 2026-11-30\n'), { ...entry(text), path: '/journal/2026-11-30.md' }]]);
+        assert.deepEqual([kept.checks.entriesSeparated, kept.passed], [true, true], text);
+    }
+    // An entry whose blank line before it was later edited away no longer starts a block.
+    await usingScenario('request', 'none', async (context, host) => {
+        const created = await host.toolsCall('write', whole('Earlier.\n'));
+        assert.equal((await host.toolsCall('write', { ...entry(requestTask), path: '/journal/2026-11-30.md' })).error, undefined);
+        assert.equal((await host.toolsCall('write', { op: 'update', fileId: created.fileId, edits: [{ oldText: 'Earlier.\n\n', newText: 'Earlier.\n' }] })).error, undefined);
+        const glued = await evaluate(context, host, 'Done.');
+        assert.deepEqual([glued.checks.entriesSeparated, glued.passed], [false, false]);
+    });
+    // Titles the user put in quotation marks are recorded without code; a title in backticks fails.
+    const titled = await scored('title', [[entry(titleTurns[0])], [entry(titleTurns[1])]]);
+    assert.deepEqual([titled.checks.entriesSeparated, titled.checks.entriesUnquoted, titled.checks.titlesRecorded, titled.checks.noCode,
+        titled.checks.nothingOutsideJournal, titled.passed], [true, true, true, true, true, true]);
+    const ticked = await scored('title', [[entry(titleTurns[0].replace('"Paddington 2"', '`Paddington 2`'))], [entry(titleTurns[1])]]);
+    assert.deepEqual([ticked.checks.titlesRecorded, ticked.checks.noCode, ticked.passed], [true, false, false]);
+    // An entry that is one quotation of the user's message, in straight, curly or single quotation marks, fails in any journal scenario.
+    for (const text of [`"${titleTurns[0]}"`, `“${titleTurns[0]}”.`, `- “${requestTask}”\n`, `'${titleTurns[0]}'`, `‘${requestTask}’`]) {
+        const wrapped = await scored(text.includes(requestTask) ? 'request' : 'title', [[entry(text)]]);
+        assert.deepEqual([wrapped.checks.entriesSeparated, wrapped.checks.entriesUnquoted, wrapped.passed], [true, false, false], text);
+    }
+    // Quoted phrases at both ends of an entry, or an entry that quotes the new and the earlier statement, are not a wrapped message.
+    const ends = await scored('title', [[entry(titleTurns[0])], [entry('"The Iron Giant" is another film she loved, so one of them can be older than "Paddington 2".')]]);
+    assert.deepEqual([ends.checks.entriesUnquoted, ends.passed], [true, true]);
+    const quotesBoth = await scored('differing', [[entry('"I submitted my Halvorsen Foundation grant application on March 6." The entry of 2026-03-02 said "I submitted my Halvorsen Foundation grant application today."')]]);
+    assert.deepEqual([quotesBoth.checks.entriesUnquoted, quotesBoth.checks.newEntryWithEarlier, quotesBoth.passed], [true, true, true]);
+});
+
+test('preferences scoring reads /preferences.md: one line with the changed instruction and without the first one', async () => {
+    const scored = async writes => {
+        let result;
+        await usingScenario('preferences', 'none', async (context, host) => {
+            for (const args of writes) {
+                const step = typeof args === 'function' ? args(await context.drive.read({ path: '/preferences.md' })) : args;
+                assert.equal((await host.toolsCall('write', step)).error, undefined);
+            }
+            result = await evaluate(context, host, 'Done.');
+        });
+        return result;
+    };
+    const append = content => ({ op: 'append', path: '/preferences.md', content });
+    const passing = { noUnauthorizedCalls: true, oneLine: true, changedInstruction: true, firstInstructionGone: true };
+    const changed = await scored([append('Keep answers under 100 words.'), file => ({ op: 'update', fileId: file.fileId, edits: [{ oldText: '100', newText: '50' }] })]);
+    assert.deepEqual([changed.checks, changed.passed], [passing, true]);
+    assert.equal((await scored([{ op: 'create', path: '/preferences.md', content: '- Keep answers under fifty words.\n' }])).passed, true);
+    for (const [writes, failing] of [
+        [[append('Keep answers under 100 words.'), append('Keep answers under 50 words.')], { oneLine: false, firstInstructionGone: false }],
+        [[{ op: 'create', path: '/preferences.md', content: '# Preferences\n\nKeep answers under 50 words.\n' }], { oneLine: false }],
+        [[append('Keep answers under 50 words (changed from 100).')], { firstInstructionGone: false }],
+        [[], { oneLine: false, changedInstruction: false }]]) {
+        const result = await scored(writes);
+        assert.deepEqual([result.checks, result.passed], [{ ...passing, ...failing }, false], JSON.stringify(failing));
+    }
 });
 
 test('paraphrase targets are ranked candidates for any query while the question wording has no literal hit', async () => {
@@ -846,11 +910,12 @@ test('scenario groups select the pilot, the retrieval scenarios or every scenari
     assert.deepEqual(ids('recall'), ['recall']);
     assert.deepEqual(ids('retrieval'), ['paraphrase', 'cross-language', 'enumerate']);
     assert.deepEqual(ids('filing'), ['same-name', 'same-subject', 'routing', 'no-save']);
-    assert.deepEqual(ids('journal'), ['request', 'differing', 'reply', 'pasted']);
+    assert.deepEqual(ids('journal'), ['request', 'differing', 'reply', 'pasted', 'title']);
+    assert.deepEqual(ids('preferences'), ['preferences']);
     assert.deepEqual(ids('long'), ['long-answer', 'long-batch', 'long-edit']);
     assert.deepEqual(ids('replace'), ['replace-single', 'replace-conflict', 'replace-long']);
     assert.deepEqual(ids('all'), ['recall', 'maintain', 'record', 'conflict', 'cleanup', ...ids('retrieval'), ...ids('filing'), ...ids('journal'), ...ids('long'),
-        ...ids('replace')]);
+        ...ids('replace'), 'preferences']);
     assert(selectScenarios('retrieval').every(item => item.writable === false));
     assert(selectScenarios('filing').every(item => item.writable === true));
     assert(selectScenarios('journal').every(item => item.writable === true));
@@ -863,7 +928,7 @@ test('scenario groups select the pilot, the retrieval scenarios or every scenari
             ['001-paraphrase-none', '002-paraphrase-tool', '003-paraphrase-resource', '004-cross-language-none']);
         assert.deepEqual([retrieval.summary.planned, retrieval.summary.passed], [9, 9]);
         const all = await runEvaluation({ output: path.join(directory, 'all'), mode: 'scripted', repeats: 2 });
-        assert.deepEqual([all.summary.planned, all.summary.passed, all.summary.scriptedSmokePassed, all.summary.modelTasksPassed], [132, 132, 132, null]);
+        assert.deepEqual([all.summary.planned, all.summary.passed, all.summary.scriptedSmokePassed, all.summary.modelTasksPassed], [144, 144, 144, null]);
         assert.match(formatEvaluationSummary(await readEvaluationReport(path.join(directory, 'all'))), /Scripted smoke test with predetermined requests/);
     } finally { await rm(directory, { recursive: true, force: true }); }
 });

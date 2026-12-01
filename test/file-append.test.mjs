@@ -4,12 +4,15 @@ import { createRequire } from 'node:module';
 import { create, open } from '@functional-systems/memdrive';
 // Internal test hook of the same module instance the package root loads; not part of the public API.
 import { queueSizes } from '../dist/esm/branch-queue.js';
+// Internal joining of the SDK's writer, timed directly.
+import { appended, editRequest } from '../dist/esm/edits.js';
 import { fileClient } from './helpers/file-client.mjs';
 
 // The CommonJS build is a separate SDK copy with its own branch queues, like another process.
 const separateCopy = createRequire(import.meta.url)('@functional-systems/memdrive');
 const name = 'append-store';
-const append = (target, content) => ({ op: 'append', ...target, content });
+// Most tests here append by line, whose joining they check exactly; the paragraph default has its own test.
+const append = (target, content) => ({ op: 'append', ...target, content, join: 'line' });
 const mutationKinds = new Set(['upsert', 'update', 'delete', 'tag-create', 'alias-create', 'alias-retarget', 'branch-rollback']);
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
@@ -23,7 +26,7 @@ async function setup(options = {}) {
 
 test.afterEach(() => assert.deepEqual(queueSizes(), []));
 
-test('append by fileId or by path adds content after one line break, and by path creates a missing file as create would', async () => {
+test('a line append by fileId or by path adds content after one line break, and by path creates a missing file as create would', async () => {
     const { drive } = await setup();
     const by = { user: 'alice' }, time = new Date('2026-01-02T03:04:05.006Z'), later = new Date('2026-02-03T04:05:06.007Z');
     const created = await drive.write({ ...append({ path: '/log.md' }, 'First.'), by, time });
@@ -252,4 +255,85 @@ test('appends in one process run in queue order: a new path ends as one file wit
     await assert.rejects(byId, { code: 'FILE_NOT_FOUND' });
     const recreated = await byPath;
     assert.deepEqual([recreated.fileId === doomed.fileId, (await drive.read({ fileId: recreated.fileId })).content], [false, 'Recreated.']);
+});
+
+test('by default an append adds the content as one block after one blank line, and the file ends with one line break', async () => {
+    const { drive, fixture } = await setup();
+    // The default join; join: 'paragraph' is the same.
+    const paragraph = (target, content, join = {}) => ({ op: 'append', ...target, content, ...join });
+    const text = async fileId => (await drive.read({ fileId })).content;
+    // A new file, by path, starts with the block.
+    const log = await drive.write(paragraph({ path: '/log.md' }, '\n\nFirst entry.\n\n'));
+    assert.equal(await text(log.fileId), 'First entry.\n');
+    // The line breaks and blank lines that end the file become one blank line; trailing spaces of its last line with text stay,
+    // and earlier CRLF line breaks are left as they are.
+    for (const [index, [existing, stored]] of [['Earlier.', 'Earlier.\n\nLater.\n'], ['Earlier.\n', 'Earlier.\n\nLater.\n'],
+        ['Earlier.\n\n\n', 'Earlier.\n\nLater.\n'], ['A\r\nEarlier.\r\n\r\n', 'A\r\nEarlier.\n\nLater.\n'], ['Earlier. \t\n  \n', 'Earlier. \t\n\nLater.\n'],
+        ['line one  ', 'line one  \n\nLater.\n'], ['Earlier.\r', 'Earlier.\n\nLater.\n'], [' \t\r\n \n', 'Later.\n']].entries()) {
+        const file = await drive.write({ op: 'create', path: `/end-${index}.md`, content: existing });
+        await drive.write(paragraph({ fileId: file.fileId }, 'Later.'));
+        assert.equal(await text(file.fileId), stored, JSON.stringify(existing));
+    }
+    // Other Unicode spaces and separators are text: a no-break space, a form feed, U+2028 and NEL are kept and can be an entry.
+    for (const [index, [content, stored]] of [['\u00a0', '\u00a0\n'], ['\f', '\f\n'], ['\u2028', '\u2028\n'], ['\u0085', '\u0085\n'],
+        ['\u3000 \n', '\u3000\n']].entries()) {
+        const file = await drive.write(paragraph({ path: `/space-${index}.md` }, content));
+        assert.equal(await text(file.fileId), stored, JSON.stringify(content));
+    }
+    await drive.write({ operations: [paragraph({ fileId: log.fileId }, 'Second entry.\r\n'), paragraph({ path: '/other.md' }, 'Other.')] });
+    await drive.write(paragraph({ path: '/log.md' }, '\r\n  \r\nLine one\r\n\r\nLine two\rLine three\r\n  \n'));
+    await drive.write(paragraph({ fileId: log.fileId }, '## Decision update\nWe chose the pilot.', { join: 'paragraph' }));
+    await drive.write(paragraph({ fileId: log.fileId }, '```sh\n\nrun --all\n```\n'));
+    assert.equal(await text(log.fileId), 'First entry.\n\nSecond entry.\n\nLine one\n\nLine two\nLine three\n\n## Decision update\nWe chose the pilot.\n\n```sh\n\nrun --all\n```\n');
+    // An empty existing file gets the block without a leading blank line; indentation of the first line is kept.
+    const empty = await drive.write({ op: 'create', path: '/empty.md', content: '\n\n' });
+    await drive.write(paragraph({ fileId: empty.fileId }, '\n    indented code'));
+    assert.equal(await text(empty.fileId), '    indented code\n');
+    // Content without text, an unknown join and an external-vector drive fail before any storage request.
+    const before = fixture.calls.length;
+    for (const request of [paragraph({ fileId: log.fileId }, ' \r\n\t'), paragraph({ path: '/new.md' }, '\n'), paragraph({ fileId: log.fileId }, ''),
+        { op: 'append', fileId: log.fileId, content: 'x', join: 'section' }])
+        await assert.rejects(drive.write(request), { code: 'INVALID_INPUT' }, JSON.stringify(request));
+    assert.equal(fixture.calls.length, before);
+    // join: 'line' stores the content as given, whitespace included, after one line break when the file does not end with one.
+    const lines = await drive.write({ op: 'create', path: '/lines.csv', content: 'a,1' });
+    await drive.write(append({ fileId: lines.fileId }, 'b,2\r\n'));
+    await drive.write(append({ fileId: lines.fileId }, ' \n'));
+    await drive.write(append({ fileId: lines.fileId }, 'c,3'));
+    assert.equal(await text(lines.fileId), 'a,1\nb,2\r\n \nc,3');
+    const created = await drive.write(append({ path: '/new.jsonl' }, '{"a":1}\n'));
+    assert.equal(await text(created.fileId), '{"a":1}\n');
+    const { drive: vectors } = await setup({ embedding: { mode: 'external', dimensions: 64, similarity: 'cosine', identity: 'fixture-v1' } });
+    await assert.rejects(vectors.write(paragraph({ path: '/vector' }, 'text')), { code: 'INVALID_INPUT' });
+});
+
+test('the 5 MiB original limit measures the stored text: an append that fits by line can exceed it as a paragraph', async () => {
+    const { drive, docs } = await setup();
+    const limit = 5 * 1024 * 1024, encoder = new TextEncoder();
+    // An updated original's JSON grows by one byte per printable ASCII character of content, so one stored original gives
+    // the longest such content an update, and so an append, can store.
+    const probe = await drive.write({ op: 'create', path: '/limit.md', content: 'x' });
+    await drive.write({ op: 'update', fileId: probe.fileId, content: 'x'.repeat(limit - 8192) });
+    const longest = limit - 8192 + limit - encoder.encode(JSON.stringify(docs().get(`file:${probe.fileId}`))).length;
+    await drive.write({ op: 'update', fileId: probe.fileId, content: 'x'.repeat(longest - 3) });
+    // JSON writes a line break as two bytes. By line, 'y' adds three bytes and fits exactly; as a paragraph it adds seven
+    // ('\n\ny\n') and the original would exceed the limit.
+    await assert.rejects(drive.write({ op: 'append', fileId: probe.fileId, content: 'y' }), { code: 'INVALID_INPUT' });
+    await drive.write(append({ fileId: probe.fileId }, 'y'));
+    assert.equal((await drive.read({ fileId: probe.fileId })).content, `${'x'.repeat(longest - 3)}\ny`);
+});
+
+test('joining runs in linear time over long runs of whitespace inside and at the end of the text', () => {
+    // Text with long interior and trailing runs of spaces, tabs and line breaks; a quadratic scan of 600 KiB takes seconds.
+    const runs = size => `x${' '.repeat(size)}y${' \t\n'.repeat(size / 3)}z${' \n\t'.repeat(size / 3)}`;
+    const timed = size => {
+        const text = runs(size), started = performance.now();
+        const { content } = editRequest({ op: 'append', path: '/a.md', content: text }, {});
+        appended(text, content, 'paragraph');
+        return performance.now() - started;
+    };
+    timed(3000);
+    const small = timed(60_000), large = timed(600_000);
+    // Ten times the text: far below the hundredfold of a quadratic scan, with room for noise.
+    assert(large < Math.max(500, small * 40), `${Math.round(small)} ms and ${Math.round(large)} ms`);
 });

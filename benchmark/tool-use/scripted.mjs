@@ -90,6 +90,19 @@ export function scriptedAgent(scenario, guide) {
         // Long pasted material is described, not copied.
         add('write', { op: 'append', path: '/journal/undated.md',
             content: '- Pasted the log of last night\'s export job (49 lines) and asked why it stopped partway through.\n' });
+    } else if (scenario.id === 'title') {
+        // Each message as it was said; the write tool makes it its own paragraph.
+        add('write', { op: 'append', path: '/journal/undated.md', content: scenario.turns[0] });
+        answer('You could try "Paddington" and "My Neighbor Totoro".');
+        add('write', { op: 'append', path: '/journal/undated.md', content: scenario.turns[1] });
+    } else if (scenario.id === 'preferences') {
+        add('write', { operations: [{ op: 'append', path: '/journal/undated.md', content: scenario.turns[0] },
+            { op: 'append', path: '/preferences.md', content: 'Keep answers under 100 words.' }] });
+        answer('Understood.');
+        // The changed instruction replaces its line.
+        add('read', { path: '/preferences.md' });
+        add('write', previous => ({ operations: [{ op: 'update', fileId: previous.fileId, edits: [{ oldText: 'under 100 words', newText: 'under 50 words' }] },
+            { op: 'append', path: '/journal/undated.md', content: scenario.turns[1] }] }));
     } else {
         add('search', { query: 'current support retention', rerank: false });
         if (scenario.id === 'maintain') {
