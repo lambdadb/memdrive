@@ -25,7 +25,7 @@ const restoreProtocol = 'memdrive-beam-session-replay-restore-v1';
 // reads: a later protocol can change that format.
 const restorableProtocols = Object.freeze(['memdrive-beam-session-replay-v3', 'memdrive-beam-session-replay-v4', 'memdrive-beam-session-replay-v5',
     'memdrive-beam-session-replay-v6', 'memdrive-beam-session-replay-v7', 'memdrive-beam-session-replay-v8', 'memdrive-beam-session-replay-v9',
-    'memdrive-beam-session-replay-v10']);
+    'memdrive-beam-session-replay-v11']);
 // Under the replay's checkpoint hook a write that failed after its first mutation was undone
 // (CHECKPOINT_WRITE_FAILED) or could not be fully undone (CHECKPOINT_RESTORE_FAILED), and every other
 // SDK error is raised before any mutation. These codes leave unknown what the write left behind.
@@ -74,8 +74,7 @@ async function readRun(directory) {
  */
 function writePlan(sessions) {
     const skipped = {};
-    // Runs from v10 on take a setup checkpoint before the first session; earlier runs start without one.
-    let calls = 0, applied = 0, operations = 0, latest = sessions[0]?.observation.latestCheckpointBefore ?? null;
+    let calls = 0, applied = 0, operations = 0, latest = null;
     const planned = sessions.map(({ id, events, observation }) => {
         const steps = [];
         for (const event of events.filter(event => event.name === 'write')) {

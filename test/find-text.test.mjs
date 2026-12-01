@@ -134,8 +134,10 @@ test('batched findText pages equal the one-original-per-query reference and boun
         files.push({ id: `file:${fileId}`, kind: 'file', fileId, path, ancestorPaths: ['/', path.slice(0, path.lastIndexOf('/') + 1)], createdAt: modifiedAt, modifiedAt,
             metadata: { topic: index % 3 === 0 ? 'drop' : 'keep' }, body });
     }
-    const branch = fixture.collections.get(name).branches.get('fork-draft').docs;
-    for (const file of files) branch.set(file.id, file);
+    // Stored directly, as a write would; LambdaDB checkpoints only a branch that holds a write.
+    const fork = fixture.collections.get(name).branches.get('fork-draft');
+    fork.written = true;
+    for (const file of files) fork.docs.set(file.id, file);
     const { at: checkpoint } = await drive.checkpoint({ at, name: 'scan' });
     const matchesOf = prefix => file => {
         const found = [];

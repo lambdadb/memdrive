@@ -562,7 +562,8 @@ function store(handle: Handle, description: FileStoreDescription<EmbeddingMode>,
             const details = error.details ?? {};
             const touched = stage === 'write' ? new Set([...(Array.isArray(details.completedFileIds) ? details.completedFileIds : []),
                 ...[details.incompleteTargets, details.targets].flatMap(targets => Array.isArray(targets) ? targets.map(item => item?.fileId) : [])]) : undefined;
-            const unrestoredFileIds = track.changed.filter(fileId => !touched || touched.has(fileId));
+            // A write that sent no change, such as deleting an absent file, left every file as it was.
+            const unrestoredFileIds = track.dispatched ? track.changed.filter(fileId => !touched || touched.has(fileId)) : [];
             try { if (track.created.length) await writer.write(branch, track.created.map(fileId => ({ op: 'delete' as const, fileId })), {}); }
             catch (restoreError) { throw notRestored(partial, restoreError, { restoredTo: null, createdFileIds: [...track.created], unrestoredFileIds, ...removal }); }
             if (unrestoredFileIds.length) throw notRestored(`${applied}. The branch has no earlier checkpoint, so its created files were removed but changes to existing files remain.`,

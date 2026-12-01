@@ -97,6 +97,7 @@ test('omitted at reads and writes the main branch directly, isolated from forks'
 test('checkpoints reject writes before storage access', async () => {
     const fixture = fileClient();
     const drive = await create({ client: fixture.client, name: 'workspace' });
+    await drive.write(request('/kept.txt'));
     await drive.checkpoint({ name: 'saved' });
     const before = fixture.calls.length;
     await assert.rejects(drive.write({ at: checkpoint('saved'), ...request('/x.txt') }), { code: 'INVALID_INPUT', message: /read-only/ });
@@ -1391,6 +1392,7 @@ test('deleted refs and stores report not found on later use', async () => {
     const { client } = fixture;
     const drive = await create({ client, name: 'workspace' });
     await drive.fork({ name: 'research' });
+    await drive.write(request('/kept.txt'));
     await drive.checkpoint({ name: 'saved' });
     // The newer checkpoint becomes main's latest, so saved can be deleted.
     await drive.checkpoint({ name: 'newer' });

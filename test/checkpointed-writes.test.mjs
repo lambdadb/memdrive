@@ -430,6 +430,7 @@ test('fork deletion that removed the alias but not the branch says so, and a ser
     assert.equal(error.details.latestCheckpointCleared, true);
     assert.match(error.message, /the fork itself remains/);
     // Another process moved an alias to the checkpoint after the SDK's alias check.
+    await drive.write(create('/main.md'));
     await drive.checkpoint({ name: 'main-one' });
     await drive.checkpoint({ name: 'main-two' });
     fixture.beforeRefDelete = (kind, tagName) => {
@@ -679,4 +680,18 @@ test('calls queued behind a checkpointed write wait through its retry delay and 
     assert.deepEqual(kinds, ['upsert', 'tag-create', 'tag-create', 'alias-retarget', 'upsert', 'tag-create', 'alias-retarget']);
     assert.deepEqual(state().tags.get('checkpoint-manual').docs, state().branches.get('main').docs);
     assert.equal(state().aliases.get('latest-main').targetName, 'checkpoint-manual');
+});
+
+test('a branch that holds no write cannot be checkpointed, as LambdaDB answers, while its first checkpointed write can', async () => {
+    const { fixture, drive, state, since } = await setup();
+    const start = fixture.calls.length;
+    await assert.rejects(drive.checkpoint({ name: 'empty' }), { code: 'DATABASE_ERROR', status: 400 });
+    assert.deepEqual(since(start), ['tag-create']);
+    assert.equal((await drive.describe()).latestCheckpoint, null);
+    // A checkpointed write that sends no change, such as deleting an absent file, has nothing to capture either.
+    const absent = await drive.write({ op: 'delete', fileId: globalThis.crypto.randomUUID(), checkpoint: { name: 'noop' } }).catch(cause => cause);
+    assert.deepEqual([absent.code, absent.details.stage, absent.details.cause.status], ['CHECKPOINT_WRITE_FAILED', 'checkpoint', 400]);
+    assert.equal(state().tags.size, 0);
+    const { checkpoint } = await drive.write({ ...create('/first.md'), checkpoint: { name: 'first' } });
+    assert.deepEqual((await drive.describe()).latestCheckpoint, checkpoint);
 });

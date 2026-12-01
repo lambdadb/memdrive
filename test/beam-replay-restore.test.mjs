@@ -66,9 +66,9 @@ async function lostRun(t) {
     const files = await prepared(t);
     const fixture = fileClient();
     const connect = () => ({ client: fixture.client, endpoint, project });
-    // The fourth checkpoint (after the setup checkpoint, session 1's first create) fails, so the SDK restores main to the third one.
+    // The third checkpoint (session 1's first create) fails, so the SDK restores main to the second one.
     let tags = 0;
-    fixture.beforeTagCreate = () => { if (++tags === 4) throw Object.assign(new Error('tag unavailable'), { statusCode: 503 }); };
+    fixture.beforeTagCreate = () => { if (++tags === 3) throw Object.assign(new Error('tag unavailable'), { statusCode: 503 }); };
     const run = path.join(files.root, 'run');
     const replay = await runReplay({ manifest: files.manifest, conversation: '7', output: run, backend: 'lambdadb', mode: 'scripted', connect });
     delete fixture.beforeTagCreate;
@@ -188,7 +188,7 @@ test('runs whose records do not determine the store, or that the restore cannot 
     const events = path.join(files.run, 'session-002-s001', 'events.jsonl');
     const cases = [
         [manifestFile, text => JSON.stringify({ ...JSON.parse(text), protocol: 'memdrive-beam-session-replay-v2' }),
-            /used memdrive-beam-session-replay-v2; restore reads only memdrive-beam-session-replay-v3, .* and memdrive-beam-session-replay-v10 runs/],
+            /used memdrive-beam-session-replay-v2; restore reads only memdrive-beam-session-replay-v3, .* and memdrive-beam-session-replay-v11 runs/],
         [manifestFile, text => JSON.stringify({ ...JSON.parse(text), protocol: 'memdrive-beam-session-replay-v99' }), /used memdrive-beam-session-replay-v99/],
         [manifestFile, text => JSON.stringify({ ...JSON.parse(text), backend: 'native-client-fixture' }), /fixture run keeps no store/],
         [manifestFile, text => JSON.stringify({ ...JSON.parse(text), writes: undefined }), /did not checkpoint its writes/],
