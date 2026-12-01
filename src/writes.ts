@@ -1,5 +1,5 @@
 import type { TextChunker } from './text-chunks.js';
-import { editRequest, paragraphFile, planEdit } from './edits.js';
+import { appended, editRequest, planEdit } from './edits.js';
 import { checkAbort, databaseError, MemDriveError, mutationOptions, nativeOptions, nativeRequest, operationOptions, requireInput } from './errors.js';
 import { bytes, createRecords, fileOriginal, fileRecords, originalId, resultDocs, validFileId, type WriteChange } from './records.js';
 import { afterId, branchRead, branchRef, fetchOriginals, pathQuery, viewRead, type Handle, type ViewRef } from './storage-reads.js';
@@ -190,8 +190,8 @@ export function fileWriter(handle: Handle, name: string, schema: MetadataSchema,
             const [fileId] = found.get(input.path)!;
             return fileId === undefined
                 ? { op: 'create', records: await createRecords({ op: 'create', path: input.path,
-                    content: input.join === 'paragraph' ? paragraphFile(input.content) : input.content }, change, schema, dimensions, chunker, { signal }) }
-                : { op: 'append', fileId, content: input.content, ...(input.join === undefined ? {} : { join: input.join }) };
+                    content: appended('', input.content, input.join) }, change, schema, dimensions, chunker, { signal }) }
+                : { op: 'append', fileId, content: input.content, join: input.join };
         }));
     }
 

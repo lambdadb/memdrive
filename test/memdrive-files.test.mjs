@@ -264,8 +264,8 @@ test('write results are the list entries of the written files with their stored 
             checkpoint: { name: `two-${at.kind}` } });
         await listed(savedBatch.result, at);
         // The stored text is read, not returned.
-        assert.equal((await drive.read({ at, fileId: created.fileId })).content, 'Gamma.\nBy ID.\nBy path.');
-        assert.equal((await drive.read({ at, path: '/journal/day.md' })).content, 'New file.\nAgain.\nSaved.');
+        assert.equal((await drive.read({ at, fileId: created.fileId })).content, 'Gamma.\n\nBy ID.\n\nBy path.\n');
+        assert.equal((await drive.read({ at, path: '/journal/day.md' })).content, 'New file.\n\nAgain.\n\nSaved.\n');
     }
     const vectors = fileClient();
     const external = await create({ client: vectors.client, name: 'vectors', embedding: { mode: 'external', dimensions: 64, similarity: 'cosine', identity: 'fixture-v1' } });

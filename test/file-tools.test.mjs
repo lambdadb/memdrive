@@ -242,7 +242,7 @@ test('each tool forwards its input object unchanged to the SDK method of the sam
         calls.length = 0;
         const result = await tools.execute(name, input, { signal });
         assert.deepEqual(calls, [[name, input, { signal }]]);
-        // write copies its input to add the host's by and time, and in text mode the join of appends.
+        // write copies its input to add the host's by and time.
         if (name !== 'write') assert.equal(calls[0][1], input);
         // Search and write results carry no view selectors and pass through; read, tree, list and findText drop at.
         if (name === 'search' || name === 'write') assert.equal(result, results.get(name));
@@ -291,14 +291,14 @@ test('tools work on main only: inputs with at are rejected before storage and re
     }
 });
 
-test('in text mode every write tool append joins its file as a new paragraph; whole-file writes and drive.write appends keep their form', async () => {
+test('write tool appends add a new paragraph, the SDK default; whole-file writes keep their content and a line append keeps its form', async () => {
     const { drive } = await setup();
     const tools = createFileTools({ drive, tools: ['write', 'read'] });
     const content = async path => (await drive.read({ path })).content;
-    // Entries become blocks separated by one blank line; a model-written list marker is kept as written, and so is a join the model sent.
+    // Entries become blocks separated by one blank line; a model-written list marker is kept as written.
     const created = await tools.execute('write', { op: 'append', path: '/journal/2026-03-02.md', content: 'I moved the review to Friday.\n' });
     assert.deepEqual(Object.keys(created).sort(), ['createdAt', 'fileId', 'modifiedAt', 'path']);
-    await tools.execute('write', { op: 'append', fileId: created.fileId, content: '\n\n- Can you remind me what the agenda was?', join: 'line' });
+    await tools.execute('write', { op: 'append', fileId: created.fileId, content: '\n\n- Can you remind me what the agenda was?' });
     await tools.execute('write', { operations: [{ op: 'append', path: '/journal/2026-03-02.md', content: 'Here is the draft:\n\n# Agenda\n- budget\n' }] });
     assert.equal(await content('/journal/2026-03-02.md'), 'I moved the review to Friday.\n\n- Can you remind me what the agenda was?\n\nHere is the draft:\n\n# Agenda\n- budget\n');
     // A section appended to a document stays a heading after the document's last paragraph.
@@ -309,25 +309,30 @@ test('in text mode every write tool append joins its file as a new paragraph; wh
     assert.equal(await content('/projects/pilot.md'), `${prose}\n\n## Decision update — May 2\nThe pilot continues.\n`);
     await tools.execute('write', { op: 'update', fileId: document.fileId, edits: [{ oldText: 'continues', newText: 'continues with audits' }] });
     assert.equal(await content('/projects/pilot.md'), `${prose}\n\n## Decision update — May 2\nThe pilot continues with audits.\n`);
-    // Content without text fails as a paragraph append, before any storage request.
-    await assert.rejects(tools.execute('write', { op: 'append', path: '/blank.md', content: ' \n' }), { code: 'INVALID_INPUT' });
-    assert.equal(await drive.read({ path: '/blank.md' }), null);
-    // drive.write appends by line unless asked otherwise.
-    await drive.write({ op: 'append', path: '/raw.md', content: 'Raw entry.\n' });
-    await drive.write({ op: 'append', path: '/raw.md', content: 'Second raw entry.' });
-    assert.equal(await content('/raw.md'), 'Raw entry.\nSecond raw entry.');
+    // drive.write with join: 'line' keeps line-oriented text as given.
+    await drive.write({ op: 'append', path: '/log.csv', content: 'a,1\n', join: 'line' });
+    await drive.write({ op: 'append', path: '/log.csv', content: 'b,2', join: 'line' });
+    assert.equal(await content('/log.csv'), 'a,1\nb,2');
 });
 
-test('the write tool adds join: paragraph to text-mode appends only; external-vector input is forwarded unchanged', async () => {
-    const calls = [];
-    const stub = { write: request => { calls.push(request); return Promise.resolve({}); }, findText: () => Promise.resolve({}) };
-    const input = { operations: [{ op: 'append', path: '/journal/undated.md', content: 'Entry.' }, { op: 'create', path: '/a.md', content: 'Whole.' }] };
-    await createFileTools({ drive: stub, tools: ['write'] }).execute('write', input);
-    assert.deepEqual(calls.at(-1), { operations: [{ ...input.operations[0], join: 'paragraph' }, input.operations[1]] });
-    assert.equal(Object.hasOwn(input.operations[0], 'join'), false, 'the input object is not modified');
+test('the write tool takes no join, like any property its schema does not offer, and content without text fails, all before storage access', async () => {
+    const { fixture, drive } = await setup();
+    const tools = createFileTools({ drive, tools: ['write'] });
+    const before = fixture.calls.length;
+    for (const input of [{ op: 'append', path: '/journal/undated.md', content: 'Entry.', join: 'line' },
+        { operations: [{ op: 'append', path: '/journal/undated.md', content: 'Entry.', join: 'paragraph' }] },
+        { op: 'append', path: '/journal/undated.md', content: 'Entry.', note: 'x' }]) {
+        const failure = await tools.execute('write', input).catch(fileToolError);
+        assert.equal(failure.error.code, 'INVALID_INPUT', JSON.stringify(input));
+    }
+    const blank = await tools.execute('write', { op: 'append', path: '/blank.md', content: ' \n' }).catch(fileToolError);
+    assert.equal(blank.error.code, 'INVALID_INPUT');
+    assert.equal(fixture.calls.length, before);
+    // The tool forwards an append without adding a join; external-vector drives reject append as drive.write does.
     const forwarded = [];
-    const append = { op: 'append', path: '/vector', content: 'text' };
-    await createFileTools({ drive: { write: request => { forwarded.push(request); return Promise.resolve({}); } }, tools: ['write'] }).execute('write', append);
+    const append = { op: 'append', path: '/journal/undated.md', content: 'Entry.' };
+    await createFileTools({ drive: { write: request => { forwarded.push(request); return Promise.resolve({}); }, findText: () => Promise.resolve({}) }, tools: ['write'] })
+        .execute('write', append);
     assert.deepEqual(forwarded, [append]);
     const { drive: vectors } = await setup({ embedding: { mode: 'external', dimensions: 64, similarity: 'cosine', identity: 'fixture-v1' } });
     const [viaTool, viaDrive] = await Promise.all([createFileTools({ drive: vectors, tools: ['write'] }).execute('write', append).catch(error => error),

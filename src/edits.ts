@@ -6,24 +6,26 @@ import { validFileId, validPath, validText, requirePath, decodeStoredFile, fileO
 import type { AppendFileRequest, DeleteFileRequest, MetadataSchema, TextEdit, UpdateExternalFileRequest, UpdateFileRequest } from './types.js';
 
 type EditRequest = UpdateFileRequest | UpdateExternalFileRequest | DeleteFileRequest;
-type AppendById = Extract<AppendFileRequest, { fileId: string }>;
+type AppendJoin = NonNullable<AppendFileRequest['join']>;
+/** A validated append: its join resolved and, for a paragraph, its content as the block it adds. */
+type ParsedAppend = AppendFileRequest & { join: AppendJoin };
+type AppendById = Extract<ParsedAppend, { fileId: string }>;
 
 /** Validate an update, delete or append; an append by path is resolved by the writer. */
-export function editRequest(request: unknown, schema: MetadataSchema, dimensions?: number): EditRequest | AppendFileRequest {
+export function editRequest(request: unknown, schema: MetadataSchema, dimensions?: number): EditRequest | ParsedAppend {
     if (isObject(request) && request.op === 'append') {
         requireInput(dimensions === undefined, 'Append requires a text-mode drive; external-vector drives store no text.');
         requireInput(keysOnly(request, ['op', 'fileId', 'path', 'content', 'join']) && (request.fileId === undefined) !== (request.path === undefined),
             'Append requires exactly one of fileId or path, and content.');
         requireInput(request.fileId === undefined || validFileId(request.fileId), 'Provide a fileId returned by MemDrive.');
         if (request.path !== undefined) requirePath(request.path);
-        requireInput(request.join === undefined || request.join === 'line' || request.join === 'paragraph', 'Append join must be line or paragraph.');
+        requireInput(request.join === undefined || request.join === 'paragraph' || request.join === 'line', 'Append join must be paragraph or line.');
         requireInput(validText(request.content) && request.content.length > 0, 'Append requires nonempty UTF-8 content.');
-        const paragraph = request.join === 'paragraph';
-        const content = paragraph ? paragraphBlock(request.content) : request.content;
-        requireInput(content.length > 0, 'A paragraph append requires content other than whitespace.');
-        const join = paragraph ? { join: 'paragraph' as const } : {};
-        return request.fileId === undefined ? { op: 'append', path: request.path as string, content, ...join }
-            : { op: 'append', fileId: request.fileId, content, ...join };
+        const join: AppendJoin = request.join ?? 'paragraph';
+        const content = join === 'paragraph' ? paragraphBlock(request.content) : request.content;
+        requireInput(content.length > 0, 'A paragraph append requires content other than whitespace; join: line appends whitespace as given.');
+        return request.fileId === undefined ? { op: 'append', path: request.path as string, content, join }
+            : { op: 'append', fileId: request.fileId, content, join };
     }
     const fields = dimensions === undefined ? ['op', 'fileId', 'version', 'newPath', 'metadata', 'content', 'edits']
         : ['op', 'fileId', 'version', 'newPath', 'metadata', 'content'];
@@ -84,20 +86,16 @@ function replaceExact(source: string, edits: TextEdit[]): string {
 /** Content as the block a paragraph append adds: `\n` line breaks, no blank lines at its start, no whitespace at its end. */
 const paragraphBlock = (content: string) => content.replace(/\r\n?/g, '\n').replace(/^(?:[ \t]*\n)+/, '').replace(/[ \t\n]+$/, '');
 
-/** The text of a file a paragraph append creates. */
-export const paragraphFile = (block: string) => `${block}\n`;
-
 /**
- * Append text after the existing content. By line, one `\n` separates them when the content is nonempty and does
- * not end with a line break; like ranged reads and findText, `\n`, `\r\n` and a lone `\r` end a line. By paragraph,
- * the content's trailing whitespace becomes one blank line before the block, and the file ends with one `\n`.
+ * The text of a file after an append; `existing` is empty for a file the append creates. By paragraph, the existing
+ * text's trailing whitespace is replaced by one blank line when any text remains, and the block ends with one `\n`.
+ * By line, one `\n` separates the content from existing text that is nonempty and does not end with a line break;
+ * like ranged reads and findText, `\n`, `\r\n` and a lone `\r` end a line.
  */
-function appended(existing: string, content: string, join: 'line' | 'paragraph' | undefined) {
-    if (join === 'paragraph') {
-        const base = existing.replace(/[ \t\r\n]+$/, '');
-        return base ? `${base}\n\n${paragraphFile(content)}` : paragraphFile(content);
-    }
-    return existing === '' || /[\n\r]$/.test(existing) ? existing + content : `${existing}\n${content}`;
+export function appended(existing: string, content: string, join: AppendJoin) {
+    if (join === 'line') return existing === '' || /[\n\r]$/.test(existing) ? existing + content : `${existing}\n${content}`;
+    const base = existing.replace(/[ \t\r\n]+$/, '');
+    return `${base ? `${base}\n\n` : ''}${content}\n`;
 }
 
 export async function planEdit(edit: EditRequest | AppendById, doc: Record<string, unknown> | undefined, change: WriteChange,

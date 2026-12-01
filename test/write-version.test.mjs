@@ -65,11 +65,11 @@ test('update and delete with a current version apply; with an earlier one they f
     }
     await assert.rejects(drive.write({ op: 'delete', fileId: file.fileId, version: read.version }), changed);
     assert.equal(mutations(), before);
-    assert.equal((await drive.read({ fileId: file.fileId })).content, 'one two\nthree');
+    assert.equal((await drive.read({ fileId: file.fileId })).content, 'one two\n\nthree\n');
     // An edit whose oldText still matches is checked against the version too, and applies with the current one.
     const edited = await drive.write({ op: 'update', fileId: file.fileId, version: theirs.version, edits: [{ oldText: 'one', newText: 'uno' }] });
     const moved = await drive.write({ op: 'update', fileId: file.fileId, version: edited.version, newPath: '/b.md' });
-    assert.equal((await drive.read({ path: '/b.md' })).content, 'uno two\nthree');
+    assert.equal((await drive.read({ path: '/b.md' })).content, 'uno two\n\nthree\n');
     assert.deepEqual(await drive.write({ op: 'delete', fileId: file.fileId, version: moved.version }), { fileId: file.fileId });
     // The requested end state of a delete holds when the file is gone; an update still reports it missing.
     assert.deepEqual(await drive.write({ op: 'delete', fileId: file.fileId, version: moved.version }), { fileId: file.fileId });
@@ -107,7 +107,7 @@ test('a batch with one earlier version writes nothing, and a checkpointed write 
     assert.deepEqual([mutations(), fixture.collections.get(name).tags.size], [before, tags]);
     assert.deepEqual((await drive.describe()).latestCheckpoint, { at: { kind: 'checkpoint', name: 'setup' } });
     assert.equal(await drive.read({ path: '/c.md' }), null);
-    assert.deepEqual((await drive.read({ paths: ['/a.md', '/b.md'] })).map(file => file.content), ['A', 'B\nB2']);
+    assert.deepEqual((await drive.read({ paths: ['/a.md', '/b.md'] })).map(file => file.content), ['A', 'B\n\nB2\n']);
     const { result } = await drive.write({ op: 'update', fileId: b.fileId, version: later.version, content: 'B3', checkpoint: { name: 'turn-2' } });
     assert.equal((await drive.read({ at: { kind: 'checkpoint', name: 'turn-2' }, fileId: b.fileId })).version, result.version);
 });
@@ -122,7 +122,7 @@ test('a write queued before the versioned one in the same process is detected, a
         drive.write({ op: 'update', fileId: file.fileId, version: read.version, content: 'first, revised' })]);
     assert.equal(appended.status, 'fulfilled');
     assert.equal(replaced.reason.code, 'FILE_CHANGED');
-    assert.equal((await drive.read({ fileId: file.fileId })).content, 'first\nsecond');
+    assert.equal((await drive.read({ fileId: file.fileId })).content, 'first\n\nsecond\n');
     // Rolling back restores the stored revision with the document, so a version read before the rolled-back write applies again.
     await drive.rollback({ at: { kind: 'main' }, to: { kind: 'checkpoint', name: 'before' } });
     await assert.rejects(drive.write({ op: 'update', fileId: file.fileId, version: appended.value.version, content: 'x' }), changed);

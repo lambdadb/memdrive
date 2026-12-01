@@ -327,15 +327,6 @@ function writeResult(input: Record<string, unknown>, result: unknown) {
 }
 
 /**
- * A text-mode `write` input whose appends, alone or in `operations`, join their file as a new
- * paragraph (`join: 'paragraph'`, whatever the input said). Other operations are passed on unchanged.
- */
-function paragraphAppends(input: Record<string, unknown>): Record<string, unknown> {
-    const joined = (operation: unknown) => isObject(operation) && operation.op === 'append' ? { ...operation, join: 'paragraph' } : operation;
-    return Array.isArray(input.operations) ? { ...input, operations: input.operations.map(joined) } : joined(input) as Record<string, unknown>;
-}
-
-/**
  * Execute a deliberately selected tool subset against main of one host-authorized
  * drive. Each call forwards its validated input to the SDK method of the same
  * name. With `checkpoint`, every `write` call becomes a checkpointed write named
@@ -353,9 +344,9 @@ function paragraphAppends(input: Record<string, unknown>): Record<string, unknow
  * a page with next and a `paths` batch lists the files that did not fit in
  * `unread`. Only a page that cannot be shortened, one character (which can be a
  * CRLF or a surrogate pair, two UTF-16 units) with the file's metadata, or one
- * metadata-only entry, exceeds it. `drive.read` is unaffected. On a text-mode
- * drive, every append the `write` tool sends joins its file as a new paragraph
- * (`join: 'paragraph'`); `drive.write` appends join by line unless asked otherwise.
+ * metadata-only entry, exceeds it. `drive.read` is unaffected. Appends the `write`
+ * tool sends use the SDK's default join, a new paragraph; an input with `join`
+ * fails with `INVALID_INPUT`.
  */
 export function createFileTools(options: { drive: FileDrive<EmbeddingMode>; tools: readonly FileToolName[]; checkpoint?: FileToolCheckpoint | undefined;
     actor?: FileActor | undefined; now?: (() => Date) | undefined; readLimit?: number | false | undefined; readLatestCheckpoint?: true | undefined }): FileTools {
@@ -400,6 +391,8 @@ export function createFileTools(options: { drive: FileDrive<EmbeddingMode>; tool
             // The SDK also accepts a version on delete; the tools offer it only on update.
             requireInput(operations.every(operation => !isObject(operation) || operation.op === 'update' || !Object.hasOwn(operation, 'version')),
                 'Only update takes a version; omit version from other operations.');
+            // The SDK also accepts a join on append; the tools always use its default, a new paragraph.
+            requireInput(operations.every(operation => !isObject(operation) || !Object.hasOwn(operation, 'join')), 'Appends add a new paragraph; omit join.');
             if (!external) for (const operation of operations) {
                 if (!replaces(operation) || operation.version !== undefined) continue;
                 // Invalid input reports INVALID_INPUT as the SDK would, without a storage request; the SDK checks metadata later.
@@ -407,7 +400,7 @@ export function createFileTools(options: { drive: FileDrive<EmbeddingMode>; tool
                 throw new MemDriveError('VERSION_REQUIRED', 'Replacing a file\'s whole content requires the version from a read that returned all of it. Read the whole file first, or change it with exact edits or append.',
                     typeof operation.fileId === 'string' ? { details: { fileId: operation.fileId } } : {});
             }
-            const request = { ...(external ? input : paragraphAppends(input)), ...(actor === undefined ? {} : { by: actor }), ...(now === undefined ? {} : { time: now() }) };
+            const request = { ...input, ...(actor === undefined ? {} : { by: actor }), ...(now === undefined ? {} : { time: now() }) };
             if (checkpoint === undefined) return writeResult(input, await sdk.write(request, requestOptions));
             try { return writeResult(input, (await sdk.write({ ...request, checkpoint: await checkpoint() }, requestOptions) as { result: unknown }).result); }
             catch (cause) { throw agentFailure(cause); }
