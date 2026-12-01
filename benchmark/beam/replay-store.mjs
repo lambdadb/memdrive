@@ -64,13 +64,31 @@ export async function readLedger(directory, { endpoint, project }) {
     assert(storeName.test(ledger.name) && uuid.test(ledger.labels?.['beam.owner'] ?? '')
         && JSON.stringify(ledger.labels) === JSON.stringify(storeLabels(ledger.labels['beam.owner'])), 'Invalid replay store ownership receipt');
     assert(['pending', 'ready', 'cleaned'].includes(ledger.status), 'Unexpected replay store ledger state');
+    // A restored store's ledger keeps the records of the stores before it, oldest first.
+    assert(ledger.previous === undefined || (Array.isArray(ledger.previous) && ledger.previous.length > 0
+        && ledger.previous.every(entry => storeName.test(entry?.name))), 'Invalid replay store ledger history');
     return ledger;
 }
+
+/** The store the run itself created: the first one its ledger recorded, before any restore. */
+export const runStoreName = ledger => (ledger.previous?.[0] ?? ledger).name;
 
 /** The store's labels must match the ledger's, so a ledger cannot point at a store it does not own. */
 export function assertOwner(collection, ledger) {
     for (const [key, expected] of Object.entries(ledger.labels))
         assert.equal(collection.tags?.[key], expected, 'Replay store owner differs');
+}
+
+/** The collection of a named store, or null when LambdaDB reports that it does not exist. */
+export async function findStore(client, name) {
+    try {
+        const { collection } = await client.collection(name).get();
+        assert.equal(collection.collectionName, name, 'Unexpected replay store name');
+        return collection;
+    } catch (error) {
+        if (error.statusCode === 404) return null;
+        throw error;
+    }
 }
 
 /**
@@ -82,22 +100,11 @@ export async function cleanupStore({ output, client, endpoint, project }) {
     const directory = path.resolve(output);
     const ledger = await readLedger(directory, { endpoint, project });
     if (ledger.status === 'cleaned') return { status: 'cleaned', name: ledger.name };
-    const handle = client.collection(ledger.name);
-    const inspect = async () => {
-        try {
-            const { collection } = await handle.get();
-            assert.equal(collection.collectionName, ledger.name, 'Unexpected replay store name');
-            return collection;
-        } catch (error) {
-            if (error.statusCode === 404) return null;
-            throw error;
-        }
-    };
-    const collection = await inspect();
+    const collection = await findStore(client, ledger.name);
     if (collection) {
         assertOwner(collection, ledger);
         await MemDrive.destroy({ client, name: ledger.name });
-        for (let attempt = 0; await inspect(); attempt++) {
+        for (let attempt = 0; await findStore(client, ledger.name); attempt++) {
             assert(attempt < 8, 'Deletion is unconfirmed; retain the ledger and retry cleanup');
             await new Promise(resolve => setTimeout(resolve, 250));
         }

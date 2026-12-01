@@ -309,6 +309,118 @@ that this SDK cannot open or destroy: `-v2` a `files-v1` store, `-v1` a
 ledger before any request, and its collections have to be deleted with LambdaDB
 directly.
 
+### Restoring a run's store
+
+A retained store can be lost, for example when its collection is deleted
+outside the benchmark. `--restore` rebuilds it from the run's own records,
+so that the question stage can ask a finished run again:
+
+```sh
+node benchmark/beam/replay.mjs --restore --run artifacts/beam-replay/live-1 \
+  --env-file /path/to/evaluation.env
+```
+
+It makes no model request and needs only the LambdaDB settings of the run.
+Its cost is the database writes and managed embeddings of the original
+writes: every append chunks and embeds its whole file again, as it did in the
+run.
+
+The run must be a finished LambdaDB replay (`summary.json` reports `cleanup:
+"retained"`) of protocol `memdrive-beam-session-replay-v3` to `-v8`, whose
+write events share one format, made with checkpointed writes, with a ledger of
+`memdrive-beam-session-replay-store-v3` (some v3 and v4 runs have `-store-v2`
+ledgers and are refused); other protocols, fixture runs and unfinished runs are
+refused with the reason. The ledger must
+belong to the configured endpoint and project, and its current store must no
+longer exist: a restore never replaces a store that is still there (ask
+against it, or delete it with `--cleanup` first). A restore is refused while
+another restore of the same run holds its `.restore-active` directory; after
+a hard kill, confirm the process has exited before removing it.
+
+The restore applies every operation of every `write` call that succeeded, in
+the order of the sessions and of `events.jsonl`, each as its own write. The
+harness passed neither `by` nor `time` to the original writes, so files have
+no actors, and their times were the SDK's clock at each operation; each
+recorded result carries the file's `createdAt` and `modifiedAt`, and the
+restore passes that `modifiedAt` as the write's `time`, which reproduces both.
+A batch is applied one operation at a time because its operations can carry
+times a millisecond apart. File IDs in updates, appends and deletions are
+mapped to the new store's IDs, and each write must return the recorded file:
+the same path, times, actors and metadata, and the mapped ID.
+
+Failed calls are skipped by their recorded code. Under the replay's
+checkpoint hook, a write that failed after its first change was undone,
+`CHECKPOINT_WRITE_FAILED`, which restores main to the previous checkpoint;
+every other SDK error, such as `PATH_EXISTS`, `EDIT_CONFLICT` or
+`INVALID_INPUT`, is raised before any change. `CHECKPOINT_RESTORE_FAILED`,
+`WRITE_UNCONFIRMED` and `TOOL_EXECUTION_FAILED` can leave part of a write in
+the store, so a run with one is refused. A session that failed midway kept
+the writes it made before the failure, and the run ended there; its writes are
+applied and its observation is the final one. Each session's recorded latest
+checkpoint must be that of the last successful write so far (a skipped call
+that kept its write would have moved it), the tool events of each session must
+be as many as its recorded tool calls, and the run must have no session records
+that its summary does not list.
+
+Before anything is written to LambdaDB, the operations are rehearsed on the
+in-memory fixture. After each session the rehearsal must hold the inventory
+the session's observation recorded (mapped file IDs, paths, `modifiedAt` and
+lengths) and its folder tree. Only then is the store created, with a new
+`beam-replay-<32 hex>` name and owner label and the default settings of a
+replay. After the writes, its inventory and tree must equal the run's final
+observation, and every file (path, times, actors, metadata and the SHA-256 of
+its content) must equal the rehearsal's, which is the drive the run's writes
+reconstruct. If any check or request fails after the create request, the
+store is deleted and the ledger marked `cleaned`; if that deletion fails, the
+ledger stays `pending` for `--cleanup`. Requests are not retried and there is
+no resume: a failed request, such as an HTTP 429 or 5xx, deletes the store, and
+the restore can be run again from the start.
+
+The ledger keeps its format and records the restore in place:
+
+- `name`, `labels` and `status` describe the new store: `pending` from before
+  its create request until it passes the checks, then `ready`;
+- `previous` lists the records of the earlier stores, oldest first, each as
+  its ledger held it with `absentAt`, the time LambdaDB reported it missing. The
+  first is the store the run created, which the run's `manifest.json` and
+  `summary.json` still name; those files are not changed;
+- `restore` holds the restore protocol (`memdrive-beam-session-replay-restore-v1`),
+  the start time, the Node.js and package version, source commit and
+  `buildSha256` (the SHA-256 of the built SDK's file hashes) of the build that
+  rebuilt the store, the run's protocol, package and source commit,
+  the chunking the SDK recorded for the rebuilt files, the write counts
+  (`calls`, `applied`, `operations`, `skipped` by code), `checkpoints: "none"`
+  and, once ready, `verifiedAt`, `files`, `verification` (with the SHA-256 of
+  the file list) and `timing`, or `failedAt` after a failure.
+
+`--questions --run` accepts a ledger whose first store is the run's, opens
+the current one with the same ownership checks and records the restore in its
+manifest's `store`, with a limitation in the summary. `--reference --run`
+does not use the store. `--cleanup --output` deletes the current store and
+keeps `restore` and `previous`, after which the run can be restored again.
+
+What an answering model can see:
+
+- reproduced: every file's path, content, `createdAt`, `modifiedAt` and
+  metadata, the absence of actors, the folder tree and the path-ordered
+  listings, and therefore `read` content and line ranges, `tree`, `list` and
+  the hits of `findText`;
+- not reproduced: file IDs and revisions are new (they appear in `read`,
+  `list`, `search` and `findText` results, and a model uses them only to
+  address files); checkpoints are not recreated, because the question stage
+  only reads and its tools never show them (`describe` reports no latest
+  checkpoint, so the stage's `store.before.latestCheckpoint` is null).
+  `findText` scans originals in file ID order, so when matches span more files
+  than one page returns, which files' matches come first can differ;
+- chunks: the store is chunked by the SDK build that restores it, not the one
+  that made the original store. Boundary chunking is version 1 before commit
+  `8ef58c7`, version 2 from it and version 3 from `db1a2ac`; the run's
+  `sourceCommit` tells which made the original store. Where the versions
+  differ, `search` hits, ranges and scores can differ even with identical files,
+  and ranking can vary between two stores of the same files. Compare
+  question-stage results on a restored store with the original's as separate
+  measurements.
+
 ### Observation after each session
 
 After each session the runner reads main's latest checkpoint with `describe`,
@@ -531,7 +643,8 @@ The run must use replay protocol `memdrive-beam-session-replay-v8`, `-v7`, `-v6`
 (whose stores have the same layout; the stage offers its own current read
 tools whatever the run offered) and `--backend lambdadb`, have
 finished (`summary.json` reports `cleanup: "retained"`) and still hold its
-store (`store.json` status `ready`). A run of an older protocol is rejected
+store (`store.json` status `ready`), the one it created or one
+[restored](#restoring-a-runs-store) from its records. A run of an older protocol is rejected
 with its protocol named, and a fixture run because its store is gone. The run does not record
 where its prepared data lives, so `--manifest` names it; the stage checks the
 SHA-256 of that manifest and of the runtime file against the run's manifest,
