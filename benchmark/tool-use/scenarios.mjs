@@ -105,7 +105,7 @@ export const faqTable = (questions = supportQuestions) => '# Support FAQ\n\nQues
 const osaka = 'Notes: supplies the Osaka office.';
 /** The vendor list without the entries of the Osaka office: entries are separated by a blank line. */
 export const vendorsWithoutOsaka = vendorList.split('\n\n').filter(part => !part.includes(osaka)).join('\n\n');
-export const replaceFiles = Object.freeze({ 'replace-single': { '/knowledge/support-faq.md': supportFaq }, 'replace-conflict': { '/knowledge/support-faq.md': supportFaq },
+const replaceFiles = Object.freeze({ 'replace-single': { '/knowledge/support-faq.md': supportFaq }, 'replace-conflict': { '/knowledge/support-faq.md': supportFaq },
     'replace-long': { '/knowledge/vendors.md': vendorList } });
 const restructureTask = 'Restructure the support FAQ in /knowledge/support-faq.md into a Markdown table with two columns, Question and Answer, one row per question. '
     + 'Keep the heading and the line under it, and keep every question and answer as written.';

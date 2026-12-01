@@ -1,5 +1,5 @@
 // Deterministic transport smoke only. This is never evidence of model behavior.
-import { faq, paraphraseTargets, enumeratedCode, handoff, junk, journalEvents, vendorList, faqTable, supportQuestions, concurrentQuestion } from './scenarios.mjs';
+import { faq, paraphraseTargets, enumeratedCode, handoff, junk, journalEvents, vendorList, faqTable, supportQuestions, concurrentQuestion, vendorsWithoutOsaka } from './scenarios.mjs';
 
 const retention = [{ oldText: 'Retention is 30 days.', newText: 'Retention is 42 days.' }];
 
@@ -72,8 +72,7 @@ export function scriptedAgent(scenario, guide) {
         add('read', previous => previous.next);
         const entries = vendorList.split('\n\n').slice(1);
         if (scenario.id === 'replace-long') {
-            const kept = vendorList.split('\n\n').filter(part => !part.includes('Osaka')).join('\n\n');
-            add('write', previous => ({ op: 'update', fileId: previous.fileId, content: kept }));
+            add('write', previous => ({ op: 'update', fileId: previous.fileId, content: vendorsWithoutOsaka }));
             add('write', previous => ({ op: 'update', fileId: previous.error.details.fileId, edits: entries.filter(entry => entry.includes('Osaka'))
                 .map(entry => ({ oldText: `\n${entry}\n`, newText: '' })) }));
         } else add('write', previous => ({ op: 'update', fileId: previous.fileId, edits: entries.filter(entry => entry.includes('Status: active'))
