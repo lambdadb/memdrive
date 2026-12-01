@@ -220,7 +220,7 @@ test('the text-mode write schema offers append by exactly one of path or fileId 
         [['op', 'fileId', 'path', 'content'], ['op', 'content'], false, [{ required: ['fileId'] }, { required: ['path'] }]]);
     assert.deepEqual([single.properties.content.type, single.properties.content.minLength], ['string', 1]);
     assert.match(single.properties.op.description, /^Add content as a new paragraph at the end of a file by exactly one of path or stable fileId, without reading it\. By path, creates the file when the path has none\./);
-    assert.match(schema.properties.content.description, /On append, the text to add as a new paragraph at the end, after a blank line when the file has content\.$/);
+    assert.match(schema.properties.content.description, /On append, the text to add as a new paragraph at the end, after a blank line when the file has text\.$/);
     assert.deepEqual([appendOf(external.inputSchema.oneOf), appendOf(external.inputSchema.properties.operations.items.oneOf)], [[], []]);
     assert.doesNotMatch(JSON.stringify(external.inputSchema), /append/i);
 });
@@ -320,14 +320,21 @@ test('the write tool takes no join, like any property its schema does not offer,
     const tools = createFileTools({ drive, tools: ['write'] });
     const before = fixture.calls.length;
     for (const input of [{ op: 'append', path: '/journal/undated.md', content: 'Entry.', join: 'line' },
-        { operations: [{ op: 'append', path: '/journal/undated.md', content: 'Entry.', join: 'paragraph' }] },
-        { op: 'append', path: '/journal/undated.md', content: 'Entry.', note: 'x' }]) {
+        { op: 'append', path: '/journal/undated.md', content: 'Entry.', note: 'x' },
+        { op: 'create', path: '/a.md', content: 'Text.', join: 'line' }]) {
         const failure = await tools.execute('write', input).catch(fileToolError);
         assert.equal(failure.error.code, 'INVALID_INPUT', JSON.stringify(input));
     }
     const blank = await tools.execute('write', { op: 'append', path: '/blank.md', content: ' \n' }).catch(fileToolError);
-    assert.equal(blank.error.code, 'INVALID_INPUT');
+    assert.deepEqual(blank.error, { code: 'INVALID_INPUT', message: 'Append content must contain text other than spaces, tabs and line breaks.' });
     assert.equal(fixture.calls.length, before);
+    // A join on an append is rejected before the host's checkpoint hook runs, alone or in a batch.
+    let hooks = 0;
+    const checkpointed = createFileTools({ drive, tools: ['write'], checkpoint: () => ({ name: `turn-${++hooks}` }) });
+    for (const input of [{ op: 'append', path: '/journal/undated.md', content: 'Entry.', join: 'paragraph' },
+        { operations: [{ op: 'create', path: '/b.md', content: 'Text.' }, { op: 'append', path: '/journal/undated.md', content: 'Entry.', join: 'line' }] }])
+        assert.deepEqual((await checkpointed.execute('write', input).catch(fileToolError)).error, { code: 'INVALID_INPUT', message: 'An append adds a new paragraph; omit join.' });
+    assert.deepEqual([hooks, fixture.calls.length], [0, before]);
     // The tool forwards an append without adding a join; external-vector drives reject append as drive.write does.
     const forwarded = [];
     const append = { op: 'append', path: '/journal/undated.md', content: 'Entry.' };

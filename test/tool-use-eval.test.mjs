@@ -754,10 +754,22 @@ test('journal scoring reads the final journal: request specifics, a differing en
     // Appends are separated blocks by construction; a journal file written whole is checked for blank-line runs and a leading blank line.
     const whole = content => ({ op: 'create', path: '/journal/2026-11-30.md', content });
     assert.equal((await scored('request', [[whole(`# 2026-11-30\n\n${requestTask}\n`)]])).checks.entriesSeparated, true);
-    for (const text of [`\n${requestTask}\n`, `# 2026-11-30\n\n\n${requestTask}\n`]) {
-        const run = await scored('request', [[whole(text)]]);
-        assert.deepEqual([run.checks.entriesSeparated, run.passed], [false, false], text);
+    const leading = await scored('request', [[whole(`\n${requestTask}\n`)]]);
+    assert.deepEqual([leading.checks.entriesSeparated, leading.passed], [false, false]);
+    // An entry is compared as the paragraph rule stores it, and blank lines inside an entry are its own: trailing whitespace
+    // and a message with two blank lines in a row pass.
+    for (const text of [`${requestTask}   \n\n \t`, `Part one.\n\n\nPart two: ${requestTask}`]) {
+        const kept = await scored('request', [[whole('# 2026-11-30\n'), { ...entry(text), path: '/journal/2026-11-30.md' }]]);
+        assert.deepEqual([kept.checks.entriesSeparated, kept.passed], [true, true], text);
     }
+    // An entry whose blank line before it was later edited away no longer starts a block.
+    await usingScenario('request', 'none', async (context, host) => {
+        const created = await host.toolsCall('write', whole('Earlier.\n'));
+        assert.equal((await host.toolsCall('write', { ...entry(requestTask), path: '/journal/2026-11-30.md' })).error, undefined);
+        assert.equal((await host.toolsCall('write', { op: 'update', fileId: created.fileId, edits: [{ oldText: 'Earlier.\n\n', newText: 'Earlier.\n' }] })).error, undefined);
+        const glued = await evaluate(context, host, 'Done.');
+        assert.deepEqual([glued.checks.entriesSeparated, glued.passed], [false, false]);
+    });
     // Titles the user put in quotation marks are recorded without code; a title in backticks fails.
     const titled = await scored('title', [[entry(titleTurns[0])], [entry(titleTurns[1])]]);
     assert.deepEqual([titled.checks.entriesSeparated, titled.checks.entriesUnquoted, titled.checks.titlesRecorded, titled.checks.noCode,

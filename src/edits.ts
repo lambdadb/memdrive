@@ -23,7 +23,7 @@ export function editRequest(request: unknown, schema: MetadataSchema, dimensions
         requireInput(validText(request.content) && request.content.length > 0, 'Append requires nonempty UTF-8 content.');
         const join: AppendJoin = request.join ?? 'paragraph';
         const content = join === 'paragraph' ? paragraphBlock(request.content) : request.content;
-        requireInput(content.length > 0, 'A paragraph append requires content other than whitespace; join: line appends whitespace as given.');
+        requireInput(content.length > 0, 'Append content must contain text other than spaces, tabs and line breaks.');
         return request.fileId === undefined ? { op: 'append', path: request.path as string, content, join }
             : { op: 'append', fileId: request.fileId, content, join };
     }
@@ -83,19 +83,40 @@ function replaceExact(source: string, edits: TextEdit[]): string {
     return text.join('');
 }
 
-/** Content as the block a paragraph append adds: `\n` line breaks, no blank lines at its start, no whitespace at its end. */
-const paragraphBlock = (content: string) => content.replace(/\r\n?/g, '\n').replace(/^(?:[ \t]*\n)+/, '').replace(/[ \t\n]+$/, '');
+// Whitespace for appends: spaces, tabs and line breaks. Other Unicode spaces and separators are text.
+const space = (char: string | undefined) => char === ' ' || char === '\t';
+const whitespace = (char: string | undefined) => space(char) || char === '\n' || char === '\r';
+
+/**
+ * Content as the block a paragraph append adds: line breaks as `\n`, without the blank lines at its start (lines of
+ * only spaces and tabs) and the whitespace at its end. Empty when the content is only whitespace. Linear scans.
+ */
+function paragraphBlock(content: string) {
+    const text = content.replace(/\r\n?/g, '\n');
+    let start = 0;
+    for (let at = 0; ; at++) {
+        if (text[at] === '\n') start = at + 1;
+        else if (!space(text[at])) break;
+    }
+    let end = text.length;
+    while (end > start && whitespace(text[end - 1])) end--;
+    return text.slice(start, end);
+}
 
 /**
  * The text of a file after an append; `existing` is empty for a file the append creates. By paragraph, the existing
- * text's trailing whitespace is replaced by one blank line when any text remains, and the block ends with one `\n`.
- * By line, one `\n` separates the content from existing text that is nonempty and does not end with a line break;
- * like ranged reads and findText, `\n`, `\r\n` and a lone `\r` end a line.
+ * text keeps everything up to the end of its last line with text other than whitespace, trailing spaces of that line
+ * included; the line breaks and blank lines after it are replaced by one blank line, and the block ends with one `\n`.
+ * Existing text that is only whitespace is replaced. By line, one `\n` separates the content from existing text that
+ * is nonempty and does not end with a line break; like ranged reads and findText, `\n`, `\r\n` and a lone `\r` end a line.
  */
 export function appended(existing: string, content: string, join: AppendJoin) {
     if (join === 'line') return existing === '' || /[\n\r]$/.test(existing) ? existing + content : `${existing}\n${content}`;
-    const base = existing.replace(/[ \t\r\n]+$/, '');
-    return `${base ? `${base}\n\n` : ''}${content}\n`;
+    let end = existing.length;
+    while (end > 0 && whitespace(existing[end - 1])) end--;
+    if (end === 0) return `${content}\n`;
+    while (space(existing[end])) end++;
+    return `${existing.slice(0, end)}\n\n${content}\n`;
 }
 
 export async function planEdit(edit: EditRequest | AppendById, doc: Record<string, unknown> | undefined, change: WriteChange,

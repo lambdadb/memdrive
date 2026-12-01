@@ -391,8 +391,10 @@ export function createFileTools(options: { drive: FileDrive<EmbeddingMode>; tool
             // The SDK also accepts a version on delete; the tools offer it only on update.
             requireInput(operations.every(operation => !isObject(operation) || operation.op === 'update' || !Object.hasOwn(operation, 'version')),
                 'Only update takes a version; omit version from other operations.');
-            // The SDK also accepts a join on append; the tools always use its default, a new paragraph.
-            requireInput(operations.every(operation => !isObject(operation) || !Object.hasOwn(operation, 'join')), 'Appends add a new paragraph; omit join.');
+            // The SDK also accepts a join on append; the tools always use its default, a new paragraph. On other
+            // operations a join is an unknown property, which the SDK rejects.
+            requireInput(operations.every(operation => !isObject(operation) || operation.op !== 'append' || !Object.hasOwn(operation, 'join')),
+                'An append adds a new paragraph; omit join.');
             if (!external) for (const operation of operations) {
                 if (!replaces(operation) || operation.version !== undefined) continue;
                 // Invalid input reports INVALID_INPUT as the SDK would, without a storage request; the SDK checks metadata later.

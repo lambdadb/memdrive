@@ -325,10 +325,3 @@ test('a version 2 Markdown original keeps its chunks through a move and gains he
     assert.deepEqual(original().chunking, { strategy: 'boundary', version: '3' });
     assert.deepEqual(chunks().map(chunk => chunk.embeddingText.slice(0, chunk.embeddingText.length - chunk.content.length)), ['', 'A\n\n']);
 });
-
-test('a section that a paragraph append adds after prose is a heading of the Markdown scan', () => {
-    // The text a paragraph append stores: the document, one blank line, then the section.
-    const text = '# Pilot plan\n\nWe will test the screening tool on three hires.\n\n## Decision update\nThe pilot continues with audits.\n';
-    const at = text.indexOf('The pilot continues');
-    assert.deepEqual(headingContext(text, [{ start: at, text: text.slice(at) }]), ['Pilot plan\nDecision update\n\nThe pilot continues with audits.\n']);
-});

@@ -4,6 +4,8 @@ import { createRequire } from 'node:module';
 import { create, open } from '@functional-systems/memdrive';
 // Internal test hook of the same module instance the package root loads; not part of the public API.
 import { queueSizes } from '../dist/esm/branch-queue.js';
+// Internal joining of the SDK's writer, timed directly.
+import { appended, editRequest } from '../dist/esm/edits.js';
 import { fileClient } from './helpers/file-client.mjs';
 
 // The CommonJS build is a separate SDK copy with its own branch queues, like another process.
@@ -263,11 +265,20 @@ test('by default an append adds the content as one block after one blank line, a
     // A new file, by path, starts with the block.
     const log = await drive.write(paragraph({ path: '/log.md' }, '\n\nFirst entry.\n\n'));
     assert.equal(await text(log.fileId), 'First entry.\n');
-    // Whatever whitespace ends the file, one blank line separates the blocks; repeated appends never leave two in a row.
-    for (const end of ['', '\n', '\n\n\n', '\r\n\r\n', ' \t\n  \n']) {
-        const file = await drive.write({ op: 'create', path: `/end-${JSON.stringify(end).length}-${end.length}.md`, content: `Earlier.${end}` });
+    // The line breaks and blank lines that end the file become one blank line; trailing spaces of its last line with text stay,
+    // and earlier CRLF line breaks are left as they are.
+    for (const [index, [existing, stored]] of [['Earlier.', 'Earlier.\n\nLater.\n'], ['Earlier.\n', 'Earlier.\n\nLater.\n'],
+        ['Earlier.\n\n\n', 'Earlier.\n\nLater.\n'], ['A\r\nEarlier.\r\n\r\n', 'A\r\nEarlier.\n\nLater.\n'], ['Earlier. \t\n  \n', 'Earlier. \t\n\nLater.\n'],
+        ['line one  ', 'line one  \n\nLater.\n'], ['Earlier.\r', 'Earlier.\n\nLater.\n'], [' \t\r\n \n', 'Later.\n']].entries()) {
+        const file = await drive.write({ op: 'create', path: `/end-${index}.md`, content: existing });
         await drive.write(paragraph({ fileId: file.fileId }, 'Later.'));
-        assert.equal(await text(file.fileId), 'Earlier.\n\nLater.\n', JSON.stringify(end));
+        assert.equal(await text(file.fileId), stored, JSON.stringify(existing));
+    }
+    // Other Unicode spaces and separators are text: a no-break space, a form feed, U+2028 and NEL are kept and can be an entry.
+    for (const [index, [content, stored]] of [['\u00a0', '\u00a0\n'], ['\f', '\f\n'], ['\u2028', '\u2028\n'], ['\u0085', '\u0085\n'],
+        ['\u3000 \n', '\u3000\n']].entries()) {
+        const file = await drive.write(paragraph({ path: `/space-${index}.md` }, content));
+        assert.equal(await text(file.fileId), stored, JSON.stringify(content));
     }
     await drive.write({ operations: [paragraph({ fileId: log.fileId }, 'Second entry.\r\n'), paragraph({ path: '/other.md' }, 'Other.')] });
     await drive.write(paragraph({ path: '/log.md' }, '\r\n  \r\nLine one\r\n\r\nLine two\rLine three\r\n  \n'));
@@ -284,8 +295,6 @@ test('by default an append adds the content as one block after one blank line, a
         { op: 'append', fileId: log.fileId, content: 'x', join: 'section' }])
         await assert.rejects(drive.write(request), { code: 'INVALID_INPUT' }, JSON.stringify(request));
     assert.equal(fixture.calls.length, before);
-    // The stored text is what the 5 MiB original limit measures.
-    await assert.rejects(drive.write(paragraph({ fileId: log.fileId }, 'x'.repeat(5 * 1024 * 1024))), { code: 'INVALID_INPUT' });
     // join: 'line' stores the content as given, whitespace included, after one line break when the file does not end with one.
     const lines = await drive.write({ op: 'create', path: '/lines.csv', content: 'a,1' });
     await drive.write(append({ fileId: lines.fileId }, 'b,2\r\n'));
@@ -296,4 +305,35 @@ test('by default an append adds the content as one block after one blank line, a
     assert.equal(await text(created.fileId), '{"a":1}\n');
     const { drive: vectors } = await setup({ embedding: { mode: 'external', dimensions: 64, similarity: 'cosine', identity: 'fixture-v1' } });
     await assert.rejects(vectors.write(paragraph({ path: '/vector' }, 'text')), { code: 'INVALID_INPUT' });
+});
+
+test('the 5 MiB original limit measures the stored text: an append that fits by line can exceed it as a paragraph', async () => {
+    const { drive, docs } = await setup();
+    const limit = 5 * 1024 * 1024, encoder = new TextEncoder();
+    // An updated original's JSON grows by one byte per printable ASCII character of content, so one stored original gives
+    // the longest such content an update, and so an append, can store.
+    const probe = await drive.write({ op: 'create', path: '/limit.md', content: 'x' });
+    await drive.write({ op: 'update', fileId: probe.fileId, content: 'x'.repeat(limit - 8192) });
+    const longest = limit - 8192 + limit - encoder.encode(JSON.stringify(docs().get(`file:${probe.fileId}`))).length;
+    await drive.write({ op: 'update', fileId: probe.fileId, content: 'x'.repeat(longest - 3) });
+    // JSON writes a line break as two bytes. By line, 'y' adds three bytes and fits exactly; as a paragraph it adds seven
+    // ('\n\ny\n') and the original would exceed the limit.
+    await assert.rejects(drive.write({ op: 'append', fileId: probe.fileId, content: 'y' }), { code: 'INVALID_INPUT' });
+    await drive.write(append({ fileId: probe.fileId }, 'y'));
+    assert.equal((await drive.read({ fileId: probe.fileId })).content, `${'x'.repeat(longest - 3)}\ny`);
+});
+
+test('joining runs in linear time over long runs of whitespace inside and at the end of the text', () => {
+    // Text with long interior and trailing runs of spaces, tabs and line breaks; a quadratic scan of 600 KiB takes seconds.
+    const runs = size => `x${' '.repeat(size)}y${' \t\n'.repeat(size / 3)}z${' \n\t'.repeat(size / 3)}`;
+    const timed = size => {
+        const text = runs(size), started = performance.now();
+        const { content } = editRequest({ op: 'append', path: '/a.md', content: text }, {});
+        appended(text, content, 'paragraph');
+        return performance.now() - started;
+    };
+    timed(3000);
+    const small = timed(60_000), large = timed(600_000);
+    // Ten times the text: far below the hundredfold of a quadratic scan, with room for noise.
+    assert(large < Math.max(500, small * 40), `${Math.round(small)} ms and ${Math.round(large)} ms`);
 });

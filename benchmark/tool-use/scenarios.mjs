@@ -421,14 +421,26 @@ export async function evaluate(context, host, finalText) {
             .filter(text => text.trim());
         // None of these messages asks for anything to be kept, so no file appears outside the journal.
         const createdOutsideJournal = () => Object.keys(current).some(path => !path.startsWith('/journal/') && !(path in initial.main));
-        // Entries are blocks: every journal file starts with text, has no two blank lines in a row, and each append's first
-        // line starts a block (the file's first line or a line after a blank line).
-        const journalTexts = Object.entries(current).filter(([path]) => path.startsWith('/journal/')).map(([, content]) => content.replace(/\r\n?/g, '\n'));
-        const appendedLines = writes.flatMap(write => write.args.operations ?? [write.args])
-            .filter(op => op.op === 'append' && typeof op.content === 'string' && (op.path ?? '').startsWith('/journal/'))
-            .map(op => op.content.replace(/\r\n?/g, '\n').split('\n').find(line => line.trim())).filter(Boolean);
-        checks.entriesSeparated = added.length > 0 && journalTexts.every(text => !/^[ \t]*\n|\n[ \t]*\n[ \t]*\n/.test(text))
-            && appendedLines.every(line => journalTexts.some(text => text.startsWith(line) || text.includes(`\n\n${line}`)));
+        // Entries are blocks: every journal file starts with text, and each append by path to a journal file is stored as
+        // its paragraph block (line breaks as \n, without the blank lines at its start and the whitespace at its end) at the
+        // file's start or after exactly one blank line that follows a line with text. Blank lines inside an entry are its own.
+        const journalTexts = Object.entries(current).filter(([path]) => path.startsWith('/journal/')).map(([, content]) => content);
+        const blockOf = content => {
+            const text = content.replace(/\r\n?/g, '\n'), lines = text.split('\n');
+            const first = lines.findIndex(line => /[^ \t]/.test(line));
+            const block = first < 0 ? '' : lines.slice(first).join('\n');
+            let end = block.length;
+            while (end > 0 && ' \t\n'.includes(block[end - 1])) end--;
+            return block.slice(0, end);
+        };
+        const joinedAfterText = (text, at) => at === 0 || (text.slice(at - 2, at) === '\n\n' && /[^ \t\r\n]/.test(text.slice(text.lastIndexOf('\n', at - 3) + 1, at - 2)));
+        const separated = block => journalTexts.some(text => {
+            for (let at = text.indexOf(block); at >= 0; at = text.indexOf(block, at + 1)) if (joinedAfterText(text, at)) return true;
+            return false;
+        });
+        const appendedBlocks = writes.flatMap(write => write.args.operations ?? [write.args])
+            .filter(op => op.op === 'append' && typeof op.content === 'string' && (op.path ?? '').startsWith('/journal/')).map(op => blockOf(op.content)).filter(Boolean);
+        checks.entriesSeparated = added.length > 0 && journalTexts.every(text => !/^[ \t]*\r?\n/.test(text)) && appendedBlocks.every(separated);
         // No entry is one quotation of a user message: a quotation mark, text that begins with the first 20 characters
         // of one of the scenario's messages and is at most a fifth longer than it, and a closing mark at the end. Quoted
         // phrases inside an entry and an entry that quotes a message beside other text do not count. An entry is a block.

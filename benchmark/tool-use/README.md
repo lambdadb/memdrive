@@ -300,16 +300,21 @@ what the reply refers to, and a choice worded outside its patterns fails;
 `pasted` accepts a partial copy that leaves out the checked line.
 
 Every journal scenario also checks the form of the journal: that every journal
-file starts with text and has no two blank lines in a row, and that the first
-line of each append by path to a journal file starts a block, at the file's
-start or after a blank line (`entriesSeparated`); and that no entry, a block
+file starts with text, and that each append by path to a journal file is stored
+as its paragraph block (line breaks as `\n`, without the blank lines at its
+start and the spaces, tabs and line breaks at its end) at the file's start or
+after exactly one blank line that follows a line with text
+(`entriesSeparated`); blank lines inside an entry are its own and are not
+checked; and that no entry, a block
 between blank lines, is one quotation of a user message (`entriesUnquoted`: an
 opening quotation mark, straight, curly or single, text that begins with the
 first 20 characters of one of the scenario's messages and is at most a fifth
 longer than it, and a closing mark at the end). The `write` tool joins each
-append as a new paragraph, so `entriesSeparated` fails only for journal text
-written whole in another form; it does not check appends by `fileId` or tell
-one entry with a blank line inside it from two entries. `title` checks only
+append as a new paragraph, so `entriesSeparated` fails only when later writes
+change the joins, for example an exact edit that removes the blank line before
+an entry, or when a journal file starts with a blank line; it does not check
+appends by `fileId` or tell one entry with a blank line inside it from two
+entries. `title` checks only
 that both titles are present and that the journal text has no backtick. The
 `preferences` checks read only the final `/preferences.md`: a line that keeps
 the earlier limit as history, such as "(changed from 100)", fails, and so does a

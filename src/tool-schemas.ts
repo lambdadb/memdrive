@@ -34,7 +34,7 @@ export function fileToolSchemas(external: boolean) {
     const withFilter = <T extends Schema>(schema: T) => ({ ...schema, $defs: { filter } });
     const content = external
         ? described(array({ type: 'number' }), 'Finite vector with the dimensions and embedding identity configured for this drive.')
-        : described(string, 'Original text to store. On update, replaces the full content; prefer exact edits for partial changes. On append, the text to add as a new paragraph at the end, after a blank line when the file has content.');
+        : described(string, 'Original text to store. On update, replaces the full content; prefer exact edits for partial changes. On append, the text to add as a new paragraph at the end, after a blank line when the file has text.');
     // Only update takes a version in the tools. The property list of a single operation says where it comes from;
     // the update schemas of the single and batch forms, which repeat it, say only when it is required.
     const version = described(string, external ? 'Update only: from a read or the result of your create or replacement.'
