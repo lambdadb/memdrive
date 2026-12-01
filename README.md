@@ -587,8 +587,8 @@ the whole sequence:
 
 On success this adds two requests to the write's own requests: one tag
 creation and one alias retarget (plus one alias creation the first time, and a
-second tag creation after a moved head). The alias is not read beforehand. A plain `write` sends no tag, alias or rollback
-requests.
+second tag creation after a moved head). The alias is not read beforehand. A
+plain `write` sends no tag, alias or rollback requests.
 
 Errors raised before the write sends its first mutation, such as
 `INVALID_INPUT`, `PATH_EXISTS`, `EDIT_CONFLICT`, `FILE_NOT_FOUND` or an abort, are
