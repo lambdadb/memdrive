@@ -1003,21 +1003,29 @@ same way.
 
 For the 500K split: the same `contradiction-ask` rule, which matches 64 items
 there (the other six contradiction questions already ask for clarification in
-other words), and question entries only for conversations 1, 9, 11 and 12, all
-80 of whose questions two blind audits read, one of conversations 9 and 11 and
-one of conversations 12 and 1. Each read only the prepared conversations and
-evaluation files, never any system's answers or judgments, and for each
-question located the supporting user turns before reading the rubric. The
-entries are three rubric amendments in two contradiction questions, beside the
-items the rule amends (two in a question whose items quote another
-conversation, one that drops a word the user never says), and 19 exclusions:
+other words), and question entries only for conversations 1, 2, 6, 9, 11, 12
+and 14. Two blind audits read all 80 questions of conversations 1, 9, 11 and
+12, one of conversations 9 and 11 and one of conversations 12 and 1. Each read
+only the prepared conversations and evaluation files, never any system's
+answers or judgments, and for each question located the supporting user turns
+before reading the rubric. Their entries are three rubric amendments in two
+contradiction questions, beside the items the rule amends (two in a question
+whose items quote another conversation, one that drops a word the user never
+says), and 19 exclusions:
 eight event-ordering, four knowledge-update and three temporal-reasoning
 questions, and one each of abstention, contradiction-resolution,
 information-extraction and multi-session-reasoning questions. Fourteen
 questions of the four conversations name assistant messages as evidence and
-are `needs_assistant`; as for 100K, their defects are not recorded. The other
-31 conversations of the split are not audited and have no question entries;
-only the rule applies to them.
+are `needs_assistant`; as for 100K, their defects are not recorded.
+Conversations 2, 6 and 14 were audited before any system answered their
+questions: three blind audits, one per conversation, read the user turns,
+questions and rubrics of all 60, and a second pass checked every entry against
+the user turns. Their entries are 19 exclusions and no amendments: six
+event-ordering, four information-extraction, three temporal-reasoning and three
+multi-session-reasoning questions, two abstention questions and one
+knowledge-update question. Nine of their questions are `needs_assistant` and
+have none. The other 28 conversations of the split are not audited and have no
+question entries; only the rule applies to them.
 
 For the 1M split: the same `contradiction-ask` rule, which matches the item in
 all 70 contradiction questions there, and question entries only for
