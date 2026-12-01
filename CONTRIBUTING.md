@@ -71,6 +71,20 @@ archive.
 
 Add focused tests for distinct correctness risks. Public API changes need type-consumer coverage in addition to runtime checks. Avoid broad captured fixtures, private paths and credentials. Keep experiment outputs under ignored `artifacts/` and describe any live coverage separately.
 
+Decide text that a model reads by measurement, not by how it reads: tool
+descriptions, schema field descriptions, error messages, result notices and the
+shape of tool results. Compare a change with a control run at the same time on
+the same harness, count behavior with denominators, and judge a smaller model
+only over several runs, because its behavior varies widely between runs. Apply a
+wording suggestion from review only after measuring it, and record measured and
+rejected alternatives in the pull request.
+
+The test fixture must reject what LambdaDB rejects. When a change relies on
+service behavior, including a part added after review or after the
+measurements, run it against the service before merging; when a test waits for
+the SDK to reach a point, wait on an observable event, never on a number of
+event-loop turns or on elapsed time.
+
 A passing local suite establishes unit and package behavior only. `npm run test:live`
 requires Node.js 24 and `LAMBDADB_BASE_URL`, `LAMBDADB_PROJECT_NAME` and
 `LAMBDADB_PROJECT_API_KEY` in the environment or a local `.env.local`. It creates
