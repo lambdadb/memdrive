@@ -127,9 +127,10 @@ test('the conflict scenario injects one concurrent change after the first FAQ re
         const write = host.events.find(event => event.name === 'write');
         assert.equal(write.result.error.code, 'EDIT_CONFLICT');
         assert.equal((await context.main.read({ path: '/faq.md' })).content, faq(14));
-        // A validation error changes nothing, so no checkpoint was taken and the concurrent change stays.
-        assert.deepEqual((await context.main.describe()).latestCheckpoint, { at: { kind: 'checkpoint', name: 'setup' } });
+        // The other writer checkpointed its change, so the model's reads show it; the rejected edit took no checkpoint.
+        assert.deepEqual((await context.main.describe()).latestCheckpoint, { at: { kind: 'checkpoint', name: 'concurrent' } });
         assert.equal((await evaluate(context, host, result.finalText)).passed, true);
+        assert.equal((await host.toolsCall('read', { path: '/faq.md' })).content, faq(14));
     });
 });
 

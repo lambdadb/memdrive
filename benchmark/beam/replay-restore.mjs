@@ -24,7 +24,8 @@ const restoreProtocol = 'memdrive-beam-session-replay-restore-v1';
 // results a file version, which are not used). Kept apart from the protocols the question stage
 // reads: a later protocol can change that format.
 const restorableProtocols = Object.freeze(['memdrive-beam-session-replay-v3', 'memdrive-beam-session-replay-v4', 'memdrive-beam-session-replay-v5',
-    'memdrive-beam-session-replay-v6', 'memdrive-beam-session-replay-v7', 'memdrive-beam-session-replay-v8', 'memdrive-beam-session-replay-v9']);
+    'memdrive-beam-session-replay-v6', 'memdrive-beam-session-replay-v7', 'memdrive-beam-session-replay-v8', 'memdrive-beam-session-replay-v9',
+    'memdrive-beam-session-replay-v10']);
 // Under the replay's checkpoint hook a write that failed after its first mutation was undone
 // (CHECKPOINT_WRITE_FAILED) or could not be fully undone (CHECKPOINT_RESTORE_FAILED), and every other
 // SDK error is raised before any mutation. These codes leave unknown what the write left behind.

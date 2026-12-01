@@ -53,7 +53,8 @@ main, without `at` in schemas, inputs or results, one fixed schema set per
 embedding mode and an explicit allowlist. Each tool except `guide` calls the
 public SDK method of the same name; refs, rollback and checkpoint retention stay
 host operations. The optional host `checkpoint` hook makes every `write` call a
-checkpointed write without exposing the checkpoint to the agent. Schemas describe JSON input while SDK validation enforces semantic
+checkpointed write without exposing the checkpoint to the agent, and makes the
+read tools read main's latest checkpoint. Schemas describe JSON input while SDK validation enforces semantic
 constraints. Schema tests use Ajv only as a development dependency. Keep guide
 text independent of host authentication, product policy and provider adapters.
 Change the shared guide `version` only in release pull requests, not for each

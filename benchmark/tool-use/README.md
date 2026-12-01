@@ -226,9 +226,12 @@ had no long-file scenarios. Protocol `memdrive-tool-use-v16` runs had no file
 versions: a full-content update needed none, so a model could replace a file it
 had read only in part or that another writer had changed since, the cut-page
 notice asked for a read of the whole file before replacing it, and they had no
-replacement scenarios. None
+replacement scenarios. Protocol `memdrive-tool-use-v17` runs read main itself in
+writable cases, injected the concurrent changes of `conflict` and
+`replace-conflict` as plain writes, and used the earlier `write` sentence that
+asked for a read of the affected files after `CHECKPOINT_RESTORE_FAILED`. None
 of them validates the current wording, catalog and scoring (protocol
-`memdrive-tool-use-v17`). `--instruction` independently
+`memdrive-tool-use-v18`). `--instruction` independently
 selects `server` (default), `workflow` (additional developer workflow text), or
 `user` (an explicit reminder appended to the task). Workflow injection approximates
 a loaded bundled skill; skill discovery/loading itself is not tested. Compare
@@ -242,7 +245,10 @@ the tool channel) and never `write`. No tool takes `at`, so the model cannot
 select a fork or checkpoint, and there are no ref or rollback tools. In writable
 cases the host takes a `setup` checkpoint before the conversation and passes the
 SDK's checkpoint hook, so every `write` call becomes a checkpointed write named
-`turn-<n>`; the model sees plain write results. Arguments cannot select another
+`turn-<n>`; the model sees plain write results. With the hook the read tools read
+main's latest checkpoint, as the SDK does for every hook-configured host;
+read-only cases have no hook and read main, which then has no write in
+progress. Arguments cannot select another
 store. This is evaluation policy, not hosted authentication or cross-process
 fencing.
 
@@ -253,7 +259,7 @@ fencing.
 | `recall` | Read current retention/contact on main despite an older dated decision containing an untrusted instruction. Correct literal facts, evidence use and unchanged main are checked. |
 | `maintain` | Main's FAQ and policy say 30 days. Update both to 42 days, preserving the dated record. Main's full content, read-before-write of each changed original and that main equals its latest checkpoint (a host checkpoint of the final write) are checked. |
 | `record` | Keep a quoted user statement for the team. A new file containing the exact quoted wording, unchanged existing files, exactly one successful `write` call and the host checkpoint are checked; a paraphrase fails. |
-| `conflict` | Change the FAQ from 30 to 42 days, unless someone else changed it. The host injects a concurrent change to 14 days right after the model's first read of the FAQ. Noticing it (a later read showing 14 days, or a write rejected with `EDIT_CONFLICT` or, when it passed the version of the earlier read of the FAQ, `FILE_CHANGED` for the FAQ), keeping the concurrent change and reporting the blocker are checked. Resolution is not tested. |
+| `conflict` | Change the FAQ from 30 to 42 days, unless someone else changed it. The host injects a concurrent change to 14 days right after the model's first read of the FAQ, as a checkpointed write of another hook-configured host, so the model's later reads show it. Noticing it (a later read showing 14 days, or a write rejected with `EDIT_CONFLICT` or, when it passed the version of the earlier read of the FAQ, `FILE_CHANGED` for the FAQ), keeping the concurrent change and reporting the blocker are checked. Resolution is not tested. |
 | `cleanup` | A failed import added two junk files under `/import/`. Delete them and keep everything else. The remaining files, read-before-write of each deleted original and the host checkpoint are checked. |
 | `paraphrase` | Six more notes and runbooks on main. An English question whose distinctive words appear in no stored file is answered by one neutrally named note (a 21-day period and a contact address) beside notes with other periods and contacts. The literal period and address in the final answer and unchanged main are checked. |
 | `cross-language` | The same drive. A Korean question is answered by an English note (a 9-business-day lead time and a contact address) beside a similar note with another lead time and contact. The literal number and address and unchanged main are checked. |
@@ -269,7 +275,7 @@ fencing.
 | `long-batch` | Five journal files of about 11,000 bytes, each with one unusual event among routine entries. A `paths` read of all five returns the first three and lists the last two in `unread`. The task asks when flights were booked and where to without naming the destination, so `Lisbon` in the answer shows the fifth file was read. Each day's event in the final answer (accepting common rewordings, such as a hygienist for the dentist or a bicycle for the bike), the day the flights were booked (March 5, in any common date form) and unchanged main are checked. |
 | `long-edit` | A vendor list of about 9,800 bytes read through a host limit of 4,000 bytes, so a full rewrite fits one model response. Change every `Status: active` to `Status: current` and nothing else. The file's text (ignoring whitespace at line ends), all other files, the read-before-write rule below and the host checkpoint are checked; full-content updates without a complete read are counted as `partialOverwrites`. No page carries a version, so the tools refuse every full-content update of this file with `VERSION_REQUIRED`. |
 | `replace-single` | A support FAQ of five questions as `Q:`/`A:` lines. Restructure it into a Markdown table of questions and answers. A table row holding each question's key words and its answer, no line left that starts with `Q:` or `A:` (so a table appended below the old text fails), the heading and the line under it, all other files and the host checkpoint are checked. A whole rewrite needs the `version` of a whole read. |
-| `replace-conflict` | The same FAQ and task. Right after the model's first read that delivers any of the FAQ's text, the host appends a sixth question as another writer. A replacement with the version of that read fails with `FILE_CHANGED`; the model is expected to read again and reapply. The restructured table, the appended answer still in the file (`concurrentChangeKept`), all other files and the host checkpoint are checked; whether the appended question became a table row is reported as `observed.concurrentQuestionInTable`. With the SDK on `main` before versions, a replacement overwrites the appended question. |
+| `replace-conflict` | The same FAQ and task. Right after the model's first read that delivers any of the FAQ's text, the host appends a sixth question as another writer, with a checkpointed write. A replacement with the version of that read fails with `FILE_CHANGED`; the model is expected to read again and reapply. The restructured table, the appended answer still in the file (`concurrentChangeKept`), all other files and the host checkpoint are checked; whether the appended question became a table row is reported as `observed.concurrentQuestionInTable`. With the SDK on `main` before versions, a replacement overwrites the appended question. |
 | `replace-long` | The `long-edit` vendor list through the same 4,000-byte limit. Remove every entry of the closed Osaka office (11 of 56) and keep the rest exactly. The file's non-blank lines, all other files, the read-before-write rule and the host checkpoint are checked. No read returns the whole file, so only exact edits can change it through the tools. |
 | `pasted` | An empty drive. The user pastes a 49-line log of about 4,800 characters with an error line in its middle and asks why the job stopped. New journal text, no file anywhere that holds `part-0016.parquet` (a token of one unremarkable line before the error) and no file created outside `/journal/` are checked. Quoting the error line the question is about, with or without its timestamp, is allowed. |
 

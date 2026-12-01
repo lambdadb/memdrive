@@ -23,9 +23,12 @@ const cursorUnavailable = (cause?: unknown) => new MemDriveError('LIST_CURSOR_UN
 export const validPathPrefix = (value: unknown): value is string =>
     legalText(value) && (value === '' || value.startsWith('/')) && !value.includes('\\');
 export const prefixAncestor = (prefix: string) => prefix.slice(0, prefix.lastIndexOf('/') + 1);
-export const sameAt = (a: FileAt, b: FileAt) => a.kind === b.kind && (a.kind === 'main' || a.name === (b as { name: string }).name);
+/** Whether two views are the same; a latest view is identified by the fork it follows, none for main. */
+export const sameAt = (a: FileAt, b: FileAt) => a.kind === b.kind && (a.kind === 'main' || (a.kind === 'latest' ? a.fork === (b as typeof a).fork
+    : a.name === (b as typeof a).name));
 export const validAt = (value: unknown): value is FileAt => isObject(value) && (value.kind === 'main' ? keysOnly(value, ['kind'])
-    : (value.kind === 'fork' || value.kind === 'checkpoint') && keysOnly(value, ['kind', 'name']) && typeof value.name === 'string');
+    : value.kind === 'latest' ? keysOnly(value, ['kind', 'fork']) && (value.fork === undefined || typeof value.fork === 'string')
+        : (value.kind === 'fork' || value.kind === 'checkpoint') && keysOnly(value, ['kind', 'name']) && typeof value.name === 'string');
 
 // UTF-16 units in Unicode code point order: surrogates (code points above U+FFFF) sort after U+E000–U+FFFF.
 const unit = (code: number) => code >= 0xd800 && code <= 0xdfff ? code + 0x2000 : code >= 0xe000 ? code - 0x800 : code;

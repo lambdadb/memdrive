@@ -67,8 +67,16 @@ export function fileClient() {
         collection(name) {
             const state = () => collections.get(name) ?? fail(404, 'Collection missing');
             const docsAt = branch => (state().branches.get(branch) ?? fail(404, 'Branch missing')).docs;
-            const sourceDocs = ref => ref.kind === 'tag'
-                ? (state().tags.get(ref.name) ?? fail(404, 'Checkpoint missing')).docs : docsAt(ref.name);
+            // Like LambdaDB, an alias reads its target: a missing alias is 404, a missing target
+            // 400, and a consistent read through an alias that names a tag 400.
+            const sourceDocs = (ref, consistentRead) => {
+                if (ref.kind === 'tag') return (state().tags.get(ref.name) ?? fail(404, 'Checkpoint missing')).docs;
+                if (ref.kind !== 'alias') return docsAt(ref.name);
+                const alias = state().aliases.get(ref.name) ?? fail(404, 'Alias missing');
+                if (alias.targetKind !== 'TAG') return docsAt(alias.targetName);
+                if (consistentRead) fail(400, 'consistentRead requires a branch');
+                return (state().tags.get(alias.targetName) ?? fail(400, 'Alias target missing')).docs;
+            };
             const copyView = ref => new Map(structuredClone([...sourceDocs(ref)]));
             // One native page of sorted ref details, with numeric page tokens.
             const refPage = (entries, { size = 10, pageToken } = {}) => {
@@ -219,9 +227,11 @@ export function fileClient() {
                         return { aliases: page.map(({ name: _name, ...alias }) => aliasResult(alias).alias), ...next };
                     },
                 },
+                // `fixture.beforeRead` may throw to fail a query, fetch or listing before it reads.
                 async query(request, options) {
                     calls.push({ kind: 'query', request: structuredClone(request) });
-                    const source = [...sourceDocs(request.ref).values()];
+                    await fixture.beforeRead?.(request);
+                    const source = [...sourceDocs(request.ref, request.consistentRead).values()];
                     // Tree queries: facets with LambdaDB's semantics.
                     if (request.facets !== undefined) {
                         const facets = Object.entries(request.facets ?? {});
@@ -326,6 +336,7 @@ export function fileClient() {
                 docs: {
                     async list(request, options) {
                         calls.push({ kind: 'docs-list', request: structuredClone(request), signal: options?.signal });
+                        await fixture.beforeRead?.(request);
                         const override = await fixture.listDocs?.(request, options);
                         if (override !== undefined) return override;
                         if (request.consistentRead && request.ref.kind !== 'branch') fail(400, 'consistentRead requires a branch');
@@ -340,7 +351,7 @@ export function fileClient() {
                             if (!after) fail(400, 'Invalid document list pageToken');
                         }
                         const size = Math.min(request.size, fixture.listPageSize ?? request.size);
-                        const docs = [...sourceDocs(request.ref).values()].filter(doc => matches(doc, request.filter)
+                        const docs = [...sourceDocs(request.ref, request.consistentRead).values()].filter(doc => matches(doc, request.filter)
                             && (!after || sort(doc, after) > 0)).sort(sort);
                         const selected = docs.slice(0, size);
                         const native = response(selected, request.fields);
@@ -352,7 +363,8 @@ export function fileClient() {
                     },
                     async fetch(request) {
                         calls.push({ kind: 'fetch', request: structuredClone(request) });
-                        const docs = sourceDocs(request.ref);
+                        await fixture.beforeRead?.(request);
+                        const docs = sourceDocs(request.ref, request.consistentRead);
                         const override = await fixture.beforeFetch?.(request, docs);
                         const selected = request.ids.map(id => docs.get(id)).filter(Boolean);
                         return override ?? response(request.includeVectors ? selected.map(doc => doc.kind === 'chunk' && !doc.embedding

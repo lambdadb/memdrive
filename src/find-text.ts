@@ -4,7 +4,7 @@ import { compileFilter } from './filter.js';
 import { prefixAncestor, sameAt, validAt, validPathPrefix } from './list.js';
 import { decodeFile, decodeFileEntry, fileEntryFields, fingerprintOf, originalId, resultDocs, validPath, validText } from './records.js';
 import { afterId, ancestorFilter, viewRead, type Handle, type ViewRef, type WithoutAt } from './storage-reads.js';
-import type { DriveFile, FileAt, FileFilter, FindTextRequest, FindTextResult, MetadataSchema, RequestOptions } from './types.js';
+import type { CheckpointAt, DriveFile, FileAt, FileFilter, FindTextRequest, FindTextResult, ForkAt, MetadataSchema, RequestOptions } from './types.js';
 import { decodeToken, encodeToken } from './cursor-tokens.js';
 import { lineCounter } from './read-range.js';
 
@@ -35,6 +35,8 @@ const originalPattern = /^file:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-
 const unavailable = (cause?: unknown) => new MemDriveError('FIND_TEXT_CURSOR_UNAVAILABLE',
     'Text match cursor is malformed, or its view or resumed file is no longer available. Start again without a cursor.', { cause });
 const insidePair = (text: string, offset: number) => text.charCodeAt(offset) >= 0xdc00 && text.charCodeAt(offset) <= 0xdfff;
+/** Whether a scan of the view is bound to a ref's incarnation: only forks and checkpoints are. */
+const bound = (at: FileAt): at is ForkAt | CheckpointAt => at.kind === 'fork' || at.kind === 'checkpoint';
 
 /** Validate search criteria for a new scan or a decoded continuation. */
 function prepare(criteria: Criteria, schema: MetadataSchema) {
@@ -56,10 +58,13 @@ function prepare(criteria: Criteria, schema: MetadataSchema) {
  * position; the view is re-resolved and verified from the request on every page.
  * A fork or checkpoint scan is bound to that ref's incarnation, so a recreated
  * ref with the same name is never continued. Main exists as long as its store.
+ * A latest view is not bound to the checkpoint it showed: it is a live scan
+ * whose pages read whatever checkpoint the alias names at the time, and the live
+ * scan's upper bound and fingerprints apply as on a branch.
  */
 export function fileTextFinder(handle: Handle, name: string, schema: MetadataSchema, store: string,
-    incarnation: (at: Exclude<FileAt, { kind: 'main' }>, signal?: AbortSignal) => Promise<string>) {
-    async function current(at: Exclude<FileAt, { kind: 'main' }>, signal?: AbortSignal) {
+    incarnation: (at: ForkAt | CheckpointAt, signal?: AbortSignal) => Promise<string>) {
+    async function current(at: ForkAt | CheckpointAt, signal?: AbortSignal) {
         try { return await incarnation(at, signal); }
         catch (cause) {
             if (cause instanceof MemDriveError && (cause.code === 'BRANCH_NOT_FOUND' || cause.code === 'CHECKPOINT_NOT_FOUND')) throw unavailable(cause);
@@ -103,7 +108,7 @@ export function fileTextFinder(handle: Handle, name: string, schema: MetadataSch
             || (resume && ((after !== undefined && resume.id <= after) || (upper !== undefined && resume.id > upper))))
             throw unavailable();
         // The read ref comes from the request's view, never from the token.
-        if (at.kind === 'main') {
+        if (!bound(at)) {
             if (Object.hasOwn(value, 'i')) throw unavailable();
         } else {
             if (typeof value.i !== 'string' || !incarnationPattern.test(value.i)) throw unavailable();
@@ -114,7 +119,7 @@ export function fileTextFinder(handle: Handle, name: string, schema: MetadataSch
         const snapshot = isSnapshot(ref);
         if (snapshot ? upper !== undefined || resume?.fingerprint !== undefined
             : upper === undefined || (resume !== undefined && resume.fingerprint === undefined)) throw unavailable();
-        return { ...criteria, ref, ...(at.kind === 'main' ? {} : { incarnation: value.i as string }), ...(upper === undefined ? {} : { upper: upper as string }),
+        return { ...criteria, ref, ...(bound(at) ? { incarnation: value.i as string } : {}), ...(upper === undefined ? {} : { upper: upper as string }),
             ...(after === undefined ? {} : { after: after as string }), ...(resume === undefined ? {} : { resume }) };
     }
 
@@ -239,7 +244,7 @@ export function fileTextFinder(handle: Handle, name: string, schema: MetadataSch
             const { query, prefix = '', limit = 20, filter } = request;
             const criteria = prepare({ query, prefix, limit, ...(filter === undefined ? {} : { filter }) }, schema);
             run = async () => {
-                const scan = { ...criteria, ref, ...(at.kind === 'main' ? {} : { incarnation: await incarnation(at, signal) }) };
+                const scan = { ...criteria, ref, ...(bound(at) ? { incarnation: await incarnation(at, signal) } : {}) };
                 if (isSnapshot(ref)) return page(scan, signal);
                 const [last] = await originals(ref, criteria.clauses, 1, signal, true);
                 if (!last) return { result: { hits: [], consistency: 'live' } };

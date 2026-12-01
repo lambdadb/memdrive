@@ -1,5 +1,5 @@
 import type { CheckpointAt, CheckpointedWriteResult, ConnectionOptions, CreateExternalFileStoreOptions, CreateFileStoreOptions, EmbeddingMode, FileAt, FileDrive, FileListEntry, FileSearchHit,
-    FileStoreDescription, FindTextRequest, ForkAt, ListFilesRequest, TreeRequest, OpenFileStoreOptions, ReadFileRequest, ReadFilesRequest, RequestOptions, SearchExternalFilesRequest,
+    FileStoreDescription, FindTextRequest, ForkAt, LatestAt, ListFilesRequest, TreeRequest, OpenFileStoreOptions, ReadFileRequest, ReadFilesRequest, RequestOptions, SearchExternalFilesRequest,
     SearchFilesRequest, WritableAt, CreateExternalFileRequest, UpdateExternalFileRequest, WriteFileRequest } from './types.js';
 import { checkAbort, databaseError, errorSummary, MemDriveError, mutationOptions, nativeOptions, nativeRequest, operationOptions, requireInput } from './errors.js';
 import { isObject, keysOnly, parseStore, snapshotRetentionInDays, storeConfiguration } from './config.js';
@@ -28,6 +28,8 @@ export type { FileToolGuideTopic } from './tool-guide.js';
 export type { FileToolCheckpoint, FileToolDefinition, FileToolErrorResult, FileToolName, FileToolReadBatch, FileToolReadPage, FileTools } from './tools.js';
 
 type RefAt = ForkAt | CheckpointAt;
+/** The native ref of a fork or checkpoint source: a branch or a tag, never an alias. */
+type SourceRef = Exclude<ViewRef, { kind: 'alias' }>;
 type WriteOperation = WriteFileRequest | CreateExternalFileRequest | UpdateExternalFileRequest;
 
 const forkPrefix = 'fork-';
@@ -86,29 +88,39 @@ function pause(milliseconds: number, signal?: AbortSignal) {
 }
 /** A native 4xx other than a timeout: the request was not applied. */
 const rejected = (error: MemDriveError) => error.status !== undefined && error.status >= 400 && error.status < 500 && error.status !== 408;
-const atShape = 'at must be { kind: "main" }, { kind: "fork", name } or { kind: "checkpoint", name }';
+const atShape = 'at must be { kind: "main" }, { kind: "fork", name }, { kind: "checkpoint", name } or { kind: "latest" } with an optional fork';
+const forkNameRule = 'A fork name in at must be 3–40 letters, digits, underscores or hyphens and cannot be main.';
 
 /** Normalize a request's view. Omission selects main. */
 function parseAt(value: unknown): FileAt {
     if (value === undefined) return { kind: 'main' };
-    requireInput(isObject(value) && (value.kind === 'main' ? keysOnly(value, ['kind'])
+    requireInput(isObject(value) && (value.kind === 'main' ? keysOnly(value, ['kind']) : value.kind === 'latest' ? keysOnly(value, ['kind', 'fork'])
         : (value.kind === 'fork' || value.kind === 'checkpoint') && keysOnly(value, ['kind', 'name']) && Object.hasOwn(value, 'name')),
     `${atShape}.`);
     if (value.kind === 'main') return { kind: 'main' };
+    if (value.kind === 'latest') {
+        if (value.fork === undefined) return { kind: 'latest' };
+        requireInput(validForkName(value.fork), forkNameRule);
+        return { kind: 'latest', fork: value.fork };
+    }
     if (value.kind === 'fork') {
-        requireInput(validForkName(value.name), 'A fork name in at must be 3–40 letters, digits, underscores or hyphens and cannot be main.');
+        requireInput(validForkName(value.name), forkNameRule);
         return { kind: 'fork', name: value.name };
     }
     requireInput(validCheckpointName(value.name), 'A checkpoint name in at must be 3–41 letters, digits, underscores or hyphens.');
     return { kind: 'checkpoint', name: value.name };
 }
 
-/** The native ref of a view: main and forks are branches, checkpoints are tags. */
+/** The branch of main, a fork, or the branch a latest view follows. */
+const branchOf = (at: WritableAt | LatestAt) => at.kind === 'main' ? 'main'
+    : at.kind === 'fork' ? forkPrefix + at.name : at.fork === undefined ? 'main' : forkPrefix + at.fork;
+/** The native ref of a view: main and forks are branches, checkpoints are tags, and a latest view is its branch's reserved alias. */
+function refOf(at: WritableAt | CheckpointAt): SourceRef;
+function refOf(at: FileAt): ViewRef;
 function refOf(at: FileAt): ViewRef {
-    if (at.kind === 'main') return { kind: 'branch', name: 'main' };
-    return at.kind === 'fork' ? { kind: 'branch', name: forkPrefix + at.name } : { kind: 'tag', name: checkpointPrefix + at.name };
+    if (at.kind === 'checkpoint') return { kind: 'tag', name: checkpointPrefix + at.name };
+    return at.kind === 'latest' ? { kind: 'alias', name: latestAlias(branchOf(at)) } : branchRef(branchOf(at));
 }
-const branchOf = (at: WritableAt) => at.kind === 'main' ? 'main' : forkPrefix + at.name;
 
 /** Split a request object into its normalized view and the remaining SDK input. */
 function target(request: unknown, message: string) {
@@ -178,8 +190,9 @@ function store(handle: Handle, description: FileStoreDescription<EmbeddingMode>,
             if (await absent(() => handle.get(nativeOptions(signal)), signal))
                 throw notFound('STORE_NOT_FOUND', 'The file store does not exist.');
             for (const at of views) {
-                if (at.kind === 'fork' && await absent(() => handle.branches.get(forkPrefix + at.name, nativeOptions(signal)), signal))
-                    throw notFound('BRANCH_NOT_FOUND', `The fork ${at.name} does not exist.`);
+                const fork = at.kind === 'fork' ? at.name : at.kind === 'latest' ? at.fork : undefined;
+                if (fork !== undefined && await absent(() => handle.branches.get(forkPrefix + fork, nativeOptions(signal)), signal))
+                    throw notFound('BRANCH_NOT_FOUND', `The fork ${fork} does not exist.`);
                 if (at.kind === 'checkpoint' && await absent(() => handle.tags.get(checkpointPrefix + at.name, nativeOptions(signal)), signal))
                     throw notFound('CHECKPOINT_NOT_FOUND', `The checkpoint ${at.name} does not exist.`);
             }
@@ -187,12 +200,23 @@ function store(handle: Handle, description: FileStoreDescription<EmbeddingMode>,
         }
     }
 
-    /** Run a request against the view its at selects. */
+    /**
+     * Run a request against the view its at selects. A latest view reads through
+     * its branch's reserved alias; when LambdaDB reports a 404 there, which is how
+     * a branch without a checkpoint answers, the whole request runs once more on
+     * the branch itself. Any other failure is reported as it is.
+     */
     async function onView<T>(request: unknown, message: string, options: RequestOptions | undefined,
         apply: (at: FileAt, ref: ViewRef, rest: Record<string, unknown>, signal?: AbortSignal) => Promise<T>) {
         const signal = begin(options);
         const { at, rest } = target(request, message);
-        return onViews([at], () => apply(at, refOf(at), rest, signal), signal);
+        return onViews([at], async () => {
+            try { return await apply(at, refOf(at), rest, signal); }
+            catch (cause) {
+                if (at.kind !== 'latest' || !(cause instanceof MemDriveError) || cause.status !== 404) throw cause;
+                return apply(at, branchRef(branchOf(at)), rest, signal);
+            }
+        }, signal);
     }
 
     /** A fork's or checkpoint's current identity; a recreated ref with the same name differs. */
@@ -455,7 +479,7 @@ function store(handle: Handle, description: FileStoreDescription<EmbeddingMode>,
      * the failure followed the retry. Requests without a response are never
      * resent: the tag may exist.
      */
-    async function createTag(tagName: string, source: ViewRef, signal?: AbortSignal) {
+    async function createTag(tagName: string, source: SourceRef, signal?: AbortSignal) {
         for (let retried = false; ; retried = true) {
             try { return await nativeRequest(() => handle.tags.create({ tagName, source }, mutationOptions(signal)), signal); }
             catch (cause) {
@@ -496,7 +520,7 @@ function store(handle: Handle, description: FileStoreDescription<EmbeddingMode>,
             const notRestored = (message: string, restoreError: unknown, details: Record<string, unknown>) => fail('CHECKPOINT_RESTORE_FAILED', message,
                 { restored: false, ...(restoreError === undefined ? {} : { restoreCause: errorSummary(databaseError(restoreError, 'The restore failed.')) }), ...details });
             const applied = stage === 'write' ? 'The write failed' : 'The write was applied, but its checkpoint could not be recorded';
-            const partial = `${applied}, and the branch could not be fully restored; it may hold part of the write. Read the affected files before deciding what to do.`;
+            const partial = `${applied}, and the branch could not be fully restored; it may hold part of the write. Read the affected files on the branch, not its latest checkpoint, before deciding what to do.`;
             const created = { checkpointCreated: tagged ?? 'unknown' };
             let previous: string | null;
             try { previous = await latestCheckpoint(branch); }
@@ -573,6 +597,7 @@ function store(handle: Handle, description: FileStoreDescription<EmbeddingMode>,
         const signal = begin(options);
         requireInput(keysOnly(request, ['at', 'name']), `${kind} accepts an optional source at and a name.`);
         const source = parseAt(request.at);
+        requireInput(source.kind !== 'latest', `${kind} copies main, a fork or a checkpoint; a latest view cannot be its source.`);
         requireInput(kind === 'fork' ? validForkName(request.name) : validCheckpointName(request.name), kind === 'fork'
             ? 'Fork name must be 3–40 letters, digits, underscores or hyphens and cannot be main.'
             : 'Checkpoint name must be 3–41 letters, digits, underscores or hyphens.');
@@ -653,7 +678,7 @@ function store(handle: Handle, description: FileStoreDescription<EmbeddingMode>,
             const signal = begin(options);
             requireInput(keysOnly(request, ['at']), 'describe accepts only an optional at selecting main or a fork.');
             const at = parseAt(request.at);
-            requireInput(at.kind !== 'checkpoint', 'describe reports the latest checkpoint of main or a fork; select one of them.');
+            requireInput(at.kind === 'main' || at.kind === 'fork', 'describe reports the latest checkpoint of main or a fork; select one of them.');
             const latest = await latestCheckpoint(branchOf(at), signal);
             return { ...structuredClone(description), latestCheckpoint: latest === null ? null : { at: { kind: 'checkpoint' as const, name: latest } } };
         },
@@ -682,6 +707,7 @@ function store(handle: Handle, description: FileStoreDescription<EmbeddingMode>,
         deleteCheckpoint: (request: unknown, options?: RequestOptions) => deleteRef('checkpoint', request, options),
         write: (request: unknown, options?: RequestOptions) => onView(request, 'Write requires a request object.', options, (at, _ref, rest, signal) => {
             requireInput(at.kind !== 'checkpoint', 'Checkpoints are read-only. Write to main or a fork.');
+            requireInput(at.kind !== 'latest', 'A latest view is read-only. Write to main or a fork.');
             const { checkpoint, by, time, ...body } = rest;
             requireInput(!('operations' in body) || keysOnly(body, ['operations']) && Array.isArray(body.operations),
                 'A batch write accepts only at, by, time, checkpoint and an operations array.');
@@ -702,7 +728,7 @@ function store(handle: Handle, description: FileStoreDescription<EmbeddingMode>,
             const message = 'rollback requires at, selecting main or a fork, and to, selecting a checkpoint.';
             requireInput(keysOnly(request, ['at', 'to']) && isObject(request.at) && isObject(request.to), message);
             const at = parseAt(request.at), to = parseAt(request.to);
-            requireInput(at.kind !== 'checkpoint' && to.kind === 'checkpoint', message);
+            requireInput((at.kind === 'main' || at.kind === 'fork') && to.kind === 'checkpoint', message);
             const branch = branchOf(at);
             await onBranch(cursorStore, branch, signal, async () => {
                 await onViews([at, to], () => remote(() => handle.branches.rollback(branch, { tag: checkpointPrefix + to.name }, mutationOptions(signal)),

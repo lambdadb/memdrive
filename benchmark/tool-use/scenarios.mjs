@@ -186,7 +186,8 @@ export async function prepareScenario(id) {
     if (scenario.writable) await main.checkpoint({ name: 'setup' });
     const initial = { main: await contents(main) };
     // In the conflict task another writer changes the FAQ right after the model first reads it; in replace-conflict another
-    // writer appends a question to the support FAQ right after the model's first read that delivers any of its text.
+    // writer appends a question to the support FAQ right after the model's first read that delivers any of its text. The other
+    // writer is a host with the same checkpoint hook, so its write becomes main's latest checkpoint, which the model's tools read.
     let concurrent = false;
     const concurrentWrites = { conflict: ['/faq.md', fileId => ({ op: 'update', fileId, content: faq(14) })],
         'replace-conflict': ['/knowledge/support-faq.md', fileId => ({ op: 'append', fileId, content: concurrentAppend })] };
@@ -195,7 +196,7 @@ export async function prepareScenario(id) {
         const files = event.name === 'read' && !event.result?.error ? readFiles(event.result) : [];
         if (concurrent || !files.some(file => file?.path === path && typeof file.content === 'string')) return;
         concurrent = true;
-        await main.write(operation(ids[path]));
+        await main.write({ ...operation(ids[path]), checkpoint: { name: 'concurrent' } });
     };
     // `drive` is the single authorized drive; tools always use its main branch.
     return { scenario, main, drive: main, client, fixture, initial, ids, name, afterCall,
