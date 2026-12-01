@@ -4,7 +4,7 @@ import { checkAbort, databaseError, MemDriveError, mutationOptions, nativeOption
 import { bytes, createRecords, fileOriginal, fileRecords, originalId, resultDocs, validFileId, type WriteChange } from './records.js';
 import { afterId, branchRead, branchRef, fetchOriginals, pathQuery, viewRead, type Handle, type ViewRef } from './storage-reads.js';
 import type { CreateExternalFileRequest, FileListEntry, MetadataSchema, RequestOptions, UpdateExternalFileRequest,
-    WriteFileRequest } from './types.js';
+    WriteFileRequest, WrittenFile } from './types.js';
 
 const requestMaxBytes = 6_029_312;
 const maximumInputBytes = 300_000;
@@ -26,8 +26,9 @@ type Stage = 'write-chunks' | 'write-original' | 'delete-original' | 'cleanup-ch
 /** Filled by a tracked write: created and targeted file IDs, and whether a native mutation was sent. */
 export type WriteTrack = { created: string[]; changed: string[]; dispatched?: boolean };
 type Expected = { present: Pick<NativeRecord, 'id' | 'kind' | 'fileId' | 'revision'>[] } | { absent: string[] };
-/** A written file as its result identifies it: the fields of a listing entry, without the text. */
-const entry = ({ content: _content, ...file }: FileListEntry & { content?: string }): FileListEntry => file;
+/** A written file as its result identifies it: the fields of a listing entry, without the text, and the version written. */
+const entry = ({ content: _content, ...file }: FileListEntry & { content?: string }, original: NativeRecord): WrittenFile =>
+    ({ ...file, version: original.revision! });
 
 export function writeBatches(records: { docs: WriteRecord[] }[], branch: string): WriteRecord[][] {
     const envelope = bytes({ docs: [], branch });
@@ -283,7 +284,7 @@ export function fileWriter(handle: Handle, name: string, schema: MetadataSchema,
         }
         queueCreates();
 
-        const completed: (FileListEntry | { fileId: string })[] = [];
+        const completed: (WrittenFile | { fileId: string })[] = [];
         const staged = new Map<string, Identity>();
         const context = () => ({ completedFileIds: completed.map(file => file.fileId), incompleteTargets: [...staged.values()] });
         const failed = (error: MemDriveError, stage: Stage, targets: Identity[]) => {
@@ -384,14 +385,15 @@ export function fileWriter(handle: Handle, name: string, schema: MetadataSchema,
                 for (const batch of step.batches) {
                     const docs = batch.map(record => record.doc);
                     await put(docs, false);
-                    for (const doc of docs) if (doc.kind === 'file') completed.push(entry(files.get(doc.fileId)!));
+                    for (const doc of docs) if (doc.kind === 'file') completed.push(entry(files.get(doc.fileId)!, doc));
                 }
                 continue;
             }
             const edit = step.edit;
             if (edit.op === 'update') {
                 for (const batch of step.batches) await put(batch.map(record => record.doc), step.patch);
-                completed.push(entry(edit.file));
+                // Every update writes its original, the last document of its last batch.
+                completed.push(entry(edit.file, step.batches.at(-1)!.at(-1)!.doc));
                 if (dimensions === undefined) await cleanup({ fileId: edit.file.fileId, path: edit.file.path });
             } else {
                 const { fileId, path, removeOriginal } = edit;

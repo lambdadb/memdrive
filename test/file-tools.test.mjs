@@ -114,6 +114,7 @@ test('in text mode write keeps standing instructions and stated preferences in /
 test('in text mode write records what the user says in the day\'s journal file, keeps documents under /people/, /companies/, /projects/ or /knowledge/, checks the subject of other files, offers append and returns files without content; external mode keeps the earlier sentences', () => {
     const keep = 'When new information differs from what is saved, keep the earlier statement and add the new one with when it was said, unless asked to change the saved text.';
     const create = 'Create by path; update, move or delete by fileId after reading the original.';
+    const replace = 'Create by path; update, move or delete by fileId after reading the original; to replace its whole content, pass the version from a read that returned all of it.';
     const append = 'Append adds content at the end of a file by path or fileId without reading it, and creates the file when the path has none.';
     const entries = 'Record each user message that says, asks or requests something as an entry appended to /journal/YYYY-MM-DD.md for the day it was said '
         + '(for example /journal/2024-05-10.md), or to /journal/undated.md when you do not know the date. '
@@ -132,11 +133,11 @@ test('in text mode write records what the user says in the day\'s journal file, 
     const [external] = getFileToolDefinitions({ embeddingMode: 'external', tools: ['write'] });
     // The append sentence follows the create sentence; the journal, entry and layout sentences follow the /preferences.md sentence
     // and precede the metadata rule.
-    assert(managed.description.includes(`with 1–100 operations. ${create} ${append} Prefer exact oldText/newText edits`));
+    assert(managed.description.includes(`with 1–100 operations. ${replace} ${append} Prefer exact oldText/newText edits`));
     assert.equal(managed.description.split(entries).length, 2, 'the entry and layout sentences appear once, together and in order');
     assert(managed.description.includes(`and nothing else in that file. ${entries} Metadata given on update replaces the whole map.`));
     // The general wording sentence is unscoped and stays short; the entry limits belong to the journal sentences.
-    assert(managed.description.includes('reread on EDIT_CONFLICT. Keep the user\'s wording for what they said. Save what the user says they want'));
+    assert(managed.description.includes('reread on EDIT_CONFLICT, or on FILE_CHANGED, which means the file changed after that read. Keep the user\'s wording for what they said. Save what the user says they want'));
     assert(managed.description.endsWith(`read the affected files before retrying. ${result}`), 'the result sentence comes last');
     assert(!managed.description.includes(keep), 'text mode no longer has the earlier sentence');
     assert.doesNotMatch(managed.description, /Outside \/preferences\.md|appended to a file|if known/, 'text mode no longer has the unplaced entry sentence');

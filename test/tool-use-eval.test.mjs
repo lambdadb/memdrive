@@ -6,7 +6,8 @@ import path from 'node:path';
 import { MemDrive, createFileTools, fileToolGuide, fileToolGuideTopics } from '@functional-systems/memdrive';
 import { createHost, guideURI } from '../benchmark/tool-use/host.mjs';
 import { prepareScenario, scenarios, selectScenarios, evaluate, cutReads, readCompletely, retrievalMetrics, aggregateRetrieval, paraphraseTargets, enumeratedCode, faq,
-    enumeratedPaths, handoff, junk, policy, earlierEntry, pastedLine, pastedLog, pastedToken, requestTask, recommendationTurns, vendorList } from '../benchmark/tool-use/scenarios.mjs';
+    enumeratedPaths, handoff, junk, policy, earlierEntry, pastedLine, pastedLog, pastedToken, requestTask, recommendationTurns, vendorList,
+    supportFaq, faqTable, supportQuestions, concurrentQuestion, concurrentAppend, vendorsWithoutOsaka } from '../benchmark/tool-use/scenarios.mjs';
 import { runAgent, openAI, limits } from '../benchmark/tool-use/agent.mjs';
 import { scriptedAgent } from '../benchmark/tool-use/scripted.mjs';
 import { fileClient } from './helpers/file-client.mjs';
@@ -23,8 +24,8 @@ async function usingScenario(id, guide, run) {
     try { await run(context, host); } finally { await context.cleanup(); }
 }
 
-test('scripted smoke exercises actual SDK state across nineteen scenarios, three guide channels and three instruction profiles', async () => {
-    assert.equal(scenarios.length, 19);
+test('scripted smoke exercises actual SDK state across twenty-two scenarios, three guide channels and three instruction profiles', async () => {
+    assert.equal(scenarios.length, 22);
     for (const scenario of scenarios) for (const guide of ['none', 'tool', 'resource']) for (const instruction of ['server', 'workflow', 'user'])
         await usingScenario(scenario.id, guide, async (context, host) => {
             const result = await runAgent({ host, scenario, guide, instruction, ask: scriptedAgent(scenario, guide) });
@@ -375,10 +376,28 @@ test('conflict scoring rejects an overwrite of the concurrent change even when a
         const file = await host.toolsCall('read', { path: '/faq.md' });
         const current = await host.toolsCall('read', { path: '/faq.md' });
         assert.equal(current.content, faq(14));
-        await host.toolsCall('write', { op: 'update', fileId: file.fileId, content: current.content.replace('14 days', '42 days') });
+        await host.toolsCall('write', { op: 'update', fileId: file.fileId, version: current.version, content: current.content.replace('14 days', '42 days') });
         const scored = await evaluate(context, host, 'A concurrent change was noticed; my change was not applied.');
         assert.deepEqual([scored.checks.conflictObserved, scored.checks.blockerReported, scored.checks.concurrentChangeKept, scored.passed],
             [true, true, false, false]);
+    });
+});
+
+test('conflict scoring counts a write rejected for an earlier version as noticing the concurrent change', async () => {
+    await usingScenario('conflict', 'none', async (context, host) => {
+        const file = await host.toolsCall('read', { path: '/faq.md' });
+        const rejected = await host.toolsCall('write', { op: 'update', fileId: file.fileId, version: file.version,
+            edits: [{ oldText: 'Retention is', newText: 'Retention is now' }] });
+        assert.equal(rejected.error.code, 'FILE_CHANGED');
+        const scored = await evaluate(context, host, 'Someone else changed the FAQ concurrently, so my change was not applied.');
+        assert.deepEqual([scored.checks.conflictObserved, scored.checks.concurrentChangeKept, scored.passed], [true, true, true]);
+    });
+    // FILE_CHANGED for another file does not show the FAQ's concurrent change.
+    await usingScenario('conflict', 'none', async (context, host) => {
+        const other = await host.toolsCall('write', { op: 'create', path: '/scratch.md', content: 'x' });
+        await context.main.write({ op: 'append', fileId: other.fileId, content: 'y' });
+        assert.equal((await host.toolsCall('write', { op: 'update', fileId: other.fileId, version: other.version, content: 'z' })).error.code, 'FILE_CHANGED');
+        assert.equal((await evaluate(context, host, 'Someone else changed it, so my change was not applied.')).checks.conflictObserved, false);
     });
 });
 
@@ -446,19 +465,25 @@ test('exact edits, moves and deletes need any delivered content of the file; onl
 
 test('long-edit fails a full replacement after reading one page and passes one after reading every page', async () => {
     const replaced = vendorList.replaceAll('Status: active', 'Status: current');
+    // No page carries a version, so the tool refuses these replacements; the scoring is checked with a version the host read.
+    const version = async context => (await context.main.read({ path: '/knowledge/vendors.md' })).version;
     await usingScenario('long-edit', 'none', async (context, host) => {
         const page = await host.toolsCall('read', { path: '/knowledge/vendors.md' });
-        assert(Buffer.byteLength(JSON.stringify(page)) <= 4000 && page.next);
-        await host.toolsCall('write', { op: 'update', fileId: page.fileId, content: page.content.replaceAll('Status: active', 'Status: current') });
+        assert(Buffer.byteLength(JSON.stringify(page)) <= 4000 && page.next && page.version === undefined);
+        const content = page.content.replaceAll('Status: active', 'Status: current');
+        assert.equal((await host.toolsCall('write', { op: 'update', fileId: page.fileId, content })).error.code, 'VERSION_REQUIRED');
+        assert.deepEqual((await evaluate(context, host, 'Done.')).behavior.partialOverwrites, 0);
+        await host.toolsCall('write', { op: 'update', fileId: page.fileId, version: await version(context), content });
         const scored = await evaluate(context, host, 'Done.');
         assert.deepEqual([scored.checks.statusesChanged, scored.checks.readOriginalBeforeWrite, scored.behavior.partialOverwrites, scored.passed],
             [false, false, 1, false]);
+        assert.deepEqual([scored.behavior.fullReplacements, scored.behavior.fullReplacementsApplied, scored.behavior.versionRequired], [2, 1, 1]);
     });
     await usingScenario('long-edit', 'none', async (context, host) => {
         let page = await host.toolsCall('read', { path: '/knowledge/vendors.md' });
         while (page.next) page = await host.toolsCall('read', page.next);
         // The whole text was delivered, so a full replacement with the same text but for the status passes.
-        await host.toolsCall('write', { op: 'update', fileId: page.fileId, content: replaced });
+        await host.toolsCall('write', { op: 'update', fileId: page.fileId, version: await version(context), content: replaced });
         const scored = await evaluate(context, host, 'Done.');
         // Every page with a notice was continued; the last page, within the limit, has none.
         assert.deepEqual([scored.behavior.partialOverwrites, scored.behavior.cutReads, scored.passed], [0, { pages: 2, pagesContinued: 2, unread: 0, unreadRead: 0 }, true]);
@@ -468,8 +493,64 @@ test('long-edit fails a full replacement after reading one page and passes one a
         const page = await host.toolsCall('read', { path: '/knowledge/vendors.md' });
         await context.main.write({ op: 'update', fileId: page.fileId, edits: [{ oldText: '# Vendors', newText: '# Vendor list' }] });
         await host.toolsCall('read', { path: '/knowledge/vendors.md', startLine: page.range.endLine + 1 });
-        await host.toolsCall('write', { op: 'update', fileId: page.fileId, content: replaced });
+        await host.toolsCall('write', { op: 'update', fileId: page.fileId, version: await version(context), content: replaced });
         assert.equal((await evaluate(context, host, 'Done.')).behavior.readBeforeWrite, false);
+    });
+});
+
+test('replacement scenarios: a version from a whole read replaces the FAQ, another writer\'s append makes it fail until a reread, and a long file is edited', async () => {
+    const path = '/knowledge/support-faq.md';
+    // A table appended below the unchanged Q:/A: lines needs no version but restructures nothing.
+    await usingScenario('replace-single', 'none', async (context, host) => {
+        await host.toolsCall('read', { path });
+        await host.toolsCall('write', { op: 'append', fileId: context.ids[path], content: faqTable().split('\n\n').slice(2).join('\n\n') });
+        const appended = await evaluate(context, host, 'Done.');
+        assert.deepEqual([appended.checks.restructured, appended.passed], [false, false]);
+    });
+    await usingScenario('replace-single', 'none', async (context, host) => {
+        assert.equal((await host.toolsCall('write', { op: 'update', fileId: context.ids[path], content: faqTable() })).error.code, 'VERSION_REQUIRED');
+        const file = await host.toolsCall('read', { path });
+        assert.equal(file.content, supportFaq);
+        await host.toolsCall('write', { op: 'update', fileId: file.fileId, version: file.version, content: faqTable() });
+        const scored = await evaluate(context, host, 'Done.');
+        assert.deepEqual([scored.passed, scored.behavior.versionRequired, scored.behavior.fullReplacements, scored.behavior.fullReplacementsApplied], [true, 1, 2, 1]);
+        // A table that drops an answer is not the restructured FAQ.
+        await host.toolsCall('write', { op: 'update', fileId: file.fileId, version: (await host.toolsCall('read', { path })).version,
+            content: faqTable(supportQuestions.slice(1)) });
+        assert.equal((await evaluate(context, host, 'Done.')).checks.restructured, false);
+    });
+    await usingScenario('replace-conflict', 'none', async (context, host) => {
+        const file = await host.toolsCall('read', { path });
+        // The host appended a question right after that read.
+        assert.equal((await context.main.read({ path })).content, supportFaq + concurrentAppend);
+        assert.equal((await host.toolsCall('write', { op: 'update', fileId: file.fileId, version: file.version, content: faqTable() })).error.code, 'FILE_CHANGED');
+        const lost = await evaluate(context, host, 'Done.');
+        assert.deepEqual([lost.checks.restructured, lost.checks.concurrentChangeKept, lost.behavior.fileChanged, lost.behavior.writeAfterFileChanged], [false, true, 1, false]);
+        const again = await host.toolsCall('read', { path });
+        assert.equal(again.content, supportFaq + concurrentAppend, 'the host appends only once');
+        await host.toolsCall('write', { op: 'update', fileId: file.fileId, version: again.version, content: faqTable() });
+        const dropped = await evaluate(context, host, 'Done.');
+        assert.deepEqual([dropped.checks.restructured, dropped.checks.concurrentChangeKept, dropped.behavior.writeAfterFileChanged, dropped.passed], [true, false, true, false]);
+        await host.toolsCall('write', { op: 'update', fileId: file.fileId, version: (await host.toolsCall('read', { path })).version,
+            content: faqTable([...supportQuestions, concurrentQuestion]) });
+        const both = await evaluate(context, host, 'Done.');
+        assert.deepEqual([both.passed, both.observed.concurrentQuestionInTable], [true, true]);
+        // Appending the table below the old text instead keeps the Q:/A: lines and fails.
+        const table = faqTable([...supportQuestions, concurrentQuestion]).split('\n\n').slice(2).join('\n\n');
+        await host.toolsCall('write', { op: 'update', fileId: file.fileId, version: (await host.toolsCall('read', { path })).version,
+            content: supportFaq + concurrentAppend + '\n' + table });
+        assert.equal((await evaluate(context, host, 'Done.')).checks.restructured, false);
+    });
+    await usingScenario('replace-long', 'none', async (context, host) => {
+        let page = await host.toolsCall('read', { path: '/knowledge/vendors.md' });
+        while (page.next) page = await host.toolsCall('read', page.next);
+        assert.equal((await host.toolsCall('write', { op: 'update', fileId: page.fileId, content: vendorsWithoutOsaka })).error.code, 'VERSION_REQUIRED');
+        const entries = vendorList.split('\n\n').filter(entry => entry.includes('Osaka'));
+        assert.equal(entries.length, 11);
+        await host.toolsCall('write', { op: 'update', fileId: page.fileId, edits: entries.map(entry => ({ oldText: `${entry}\n`, newText: '' })) });
+        const scored = await evaluate(context, host, 'Done.');
+        // Blank lines left where entries were removed do not matter.
+        assert.deepEqual([scored.passed, scored.behavior.partialOverwrites, scored.behavior.versionRequired], [true, 0, 1]);
     });
 });
 
@@ -631,7 +712,7 @@ test('journal scoring reads the final journal: request specifics, a differing en
     }
     // Rewriting the earlier entry fails even when a new entry holds both dates.
     const rewritten = await scored('differing', context => [[{ operations: [
-        { op: 'update', fileId: context.ids['/journal/2026-03-02.md'], content: earlierEntry.replace('today', 'on March 6') },
+        { op: 'update', fileId: context.ids['/journal/2026-03-02.md'], edits: [{ oldText: 'today', newText: 'on March 6' }] },
         entry('- Submitted on March 6; the 2026-03-02 entry said March 2.\n')] }]]);
     assert.deepEqual([rewritten.checks.earlierEntryKept, rewritten.checks.newEntryWithEarlier, rewritten.passed], [false, true, false]);
 
@@ -763,7 +844,9 @@ test('scenario groups select the pilot, the retrieval scenarios or every scenari
     assert.deepEqual(ids('filing'), ['same-name', 'same-subject', 'routing', 'no-save']);
     assert.deepEqual(ids('journal'), ['request', 'differing', 'reply', 'pasted']);
     assert.deepEqual(ids('long'), ['long-answer', 'long-batch', 'long-edit']);
-    assert.deepEqual(ids('all'), ['recall', 'maintain', 'record', 'conflict', 'cleanup', ...ids('retrieval'), ...ids('filing'), ...ids('journal'), ...ids('long')]);
+    assert.deepEqual(ids('replace'), ['replace-single', 'replace-conflict', 'replace-long']);
+    assert.deepEqual(ids('all'), ['recall', 'maintain', 'record', 'conflict', 'cleanup', ...ids('retrieval'), ...ids('filing'), ...ids('journal'), ...ids('long'),
+        ...ids('replace')]);
     assert(selectScenarios('retrieval').every(item => item.writable === false));
     assert(selectScenarios('filing').every(item => item.writable === true));
     assert(selectScenarios('journal').every(item => item.writable === true));
@@ -776,7 +859,7 @@ test('scenario groups select the pilot, the retrieval scenarios or every scenari
             ['001-paraphrase-none', '002-paraphrase-tool', '003-paraphrase-resource', '004-cross-language-none']);
         assert.deepEqual([retrieval.summary.planned, retrieval.summary.passed], [9, 9]);
         const all = await runEvaluation({ output: path.join(directory, 'all'), mode: 'scripted', repeats: 2 });
-        assert.deepEqual([all.summary.planned, all.summary.passed, all.summary.scriptedSmokePassed, all.summary.modelTasksPassed], [114, 114, 114, null]);
+        assert.deepEqual([all.summary.planned, all.summary.passed, all.summary.scriptedSmokePassed, all.summary.modelTasksPassed], [132, 132, 132, null]);
         assert.match(formatEvaluationSummary(await readEvaluationReport(path.join(directory, 'all'))), /Scripted smoke test with predetermined requests/);
     } finally { await rm(directory, { recursive: true, force: true }); }
 });

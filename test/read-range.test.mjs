@@ -112,7 +112,7 @@ async function limited(files, readLimit) {
 async function rest(tools, page, limit) {
     let text = page.content, count = 1;
     while (page.next) {
-        assert.match(page.notice, / in this result\. Call read with next for the rest, and read the whole file before replacing all its content\.$/);
+        assert.match(page.notice, / in this result\. Call read with next for the rest; change this file with edits or append, not by replacing all its content\.$/);
         const following = await tools.execute('read', page.next);
         assert(bytes(following) <= limit, `page ${count} fits`);
         assert.equal(following.range.start, page.range.end);
@@ -233,7 +233,7 @@ test('page notices say which lines the result holds, including lines in part', a
     const { tools } = await limited({ '/wide.md': content }, 100000);
     const page = await tools.execute('read', { path: '/wide.md' });
     assert.equal(page.notice, 'Only lines 1–64 of 151, line 64 in part, are in this result. '
-        + 'Call read with next for the rest, and read the whole file before replacing all its content.');
+        + 'Call read with next for the rest; change this file with edits or append, not by replacing all its content.');
     const { tools: small } = await limited({ '/two.md': `${'a'.repeat(1500)}\n${'b'.repeat(1500)}\n` }, 2500);
     assert.match((await small.execute('read', { path: '/two.md' })).notice, /^Only line 1 of 3 is in this result\./);
 });

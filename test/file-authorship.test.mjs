@@ -232,7 +232,7 @@ test('file tools pass the host actor and time on every write and reject them fro
     const tools = createFileTools({ drive, tools: ['write', 'read'], actor: alice, now });
     const file = await tools.execute('write', { op: 'create', path: '/a.md', content: 'Alpha.' });
     assert.deepEqual(attribution(file), stamp(t1, alice));
-    const [updated] = await tools.execute('write', { operations: [{ op: 'update', fileId: file.fileId, content: 'Alpha, revised.' }] });
+    const [updated] = await tools.execute('write', { operations: [{ op: 'update', fileId: file.fileId, version: file.version, content: 'Alpha, revised.' }] });
     assert.deepEqual(attribution(updated), stamp(t1, alice, t2, alice));
     const { content, ...entry } = await tools.execute('read', { fileId: file.fileId });
     assert.deepEqual([content, entry], ['Alpha, revised.', updated]);
