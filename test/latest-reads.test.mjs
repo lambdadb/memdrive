@@ -165,7 +165,7 @@ test('a restore that fails leaves the latest view at the last good checkpoint wh
     const failure = await tools.execute('write', create('/c.md', 'c v2')).catch(fileToolError);
     fixture.beforeAliasRetarget = fixture.beforeRollback = undefined;
     assert.deepEqual([failure.error.code, failure.error.message], ['CHECKPOINT_RESTORE_FAILED',
-        'The write failed and could not be fully undone; the drive may hold part of it, which reads may not show. Do not retry; tell the user.']);
+        'The write failed and could not be fully undone; the drive may hold part of it, which reads may not show. Do not write again; tell the user.']);
     assert.equal(await tools.execute('read', { path: '/c.md' }), null);
     assert.equal((await drive.read({ path: '/c.md' })).content, 'c v2');
 });
@@ -262,7 +262,7 @@ test('cursors at the latest view continue across an alias move by position and f
     await drive.write({ op: 'update', fileId: ids[0], content: 'z z z', checkpoint: { name: 'four' } });
     const page = await drive.findText({ at: latest, query: 'z', limit: 1 });
     assert.equal(page.consistency, 'live');
-    assert.deepEqual(Object.keys(decoded(page.next.cursor)).filter(key => key === 'i'), []);
+    assert.equal(Object.hasOwn(decoded(page.next.cursor), 'i'), false);
     await drive.write({ ...create('/e.md', 'no match'), checkpoint: { name: 'five' } });
     const resumed = await drive.findText(page.next);
     assert.deepEqual(resumed.hits.map(hit => hit.range.start), [2]);
@@ -279,6 +279,28 @@ test('cursors at the latest view continue across an alias move by position and f
     await assert.rejects(drive.read(more.next), { code: 'READ_VERSION_CHANGED' });
 });
 
+test('a findText scan of a fork\'s latest view is bound to the fork, like a scan of the fork itself; main\'s latest view is not', async () => {
+    const { fixture, drive, since } = await setup();
+    await drive.write({ operations: Array.from({ length: 20 }, (_, index) => create(`/f${String(index).padStart(2, '0')}.md`, `needle ${index}`)),
+        checkpoint: { name: 'one' } });
+    await drive.fork({ name: 'draft' });
+    await drive.checkpoint({ at: draft, name: 'draft-one' });
+    const forkPage = await drive.findText({ at: draft, query: 'needle', limit: 3 });
+    const start = fixture.calls.length;
+    const page = await drive.findText({ at: latestDraft, query: 'needle', limit: 3 });
+    assert.equal(typeof decoded(page.next.cursor).i, 'string');
+    // Two reads like the fork's own scan, the upper bound and one batch, after the fork lookup the fixture does not record.
+    assert.deepEqual(reads(since(start)).map(([kind, ref]) => [kind, ref]), [['alias', 'latest-fork-draft'], ['alias', 'latest-fork-draft']]);
+    assert.equal((await drive.findText(page.next)).hits.length, 3);
+    // A fork deleted and created again under the same name is another fork: neither scan continues into it.
+    await drive.deleteFork({ at: draft });
+    await drive.fork({ name: 'draft' });
+    await drive.checkpoint({ at: draft, name: 'draft-two' });
+    await assert.rejects(drive.findText(forkPage.next), { code: 'FIND_TEXT_CURSOR_UNAVAILABLE' });
+    await assert.rejects(drive.findText(page.next), { code: 'FIND_TEXT_CURSOR_UNAVAILABLE' });
+    assert.equal(Object.hasOwn(decoded((await drive.findText({ at: latest, query: 'needle', limit: 3 })).next.cursor), 'i'), false);
+});
+
 test('a listing begun before the first checkpoint continues through the alias, bypassing the head\'s native page token', async () => {
     const { fixture, drive, since } = await setup();
     await drive.write({ operations: ['/a.md', '/b.md', '/c.md'].map(path => create(path)) });
@@ -290,10 +312,8 @@ test('a listing begun before the first checkpoint continues through the alias, b
     const start = fixture.calls.length;
     const rest = await drive.list(first.next);
     assert.deepEqual(rest.files.map(file => file.path), ['/c.md']);
-    // The alias read rejects the head's token with 400 and the listing restarts from its position, still through the alias.
-    const listed = since(start).filter(call => call.kind === 'docs-list');
-    assert(listed.every(call => call.request.ref.kind === 'alias'));
-    assert.deepEqual(listed.slice(0, 2).map(call => call.request.pageToken !== undefined), [true, false]);
+    // The listing continues from its position through the alias.
+    assert(since(start).filter(call => call.kind === 'docs-list').every(call => call.request.ref.kind === 'alias'));
 });
 
 test('search through the latest view drops a hit whose original moved to a new checkpoint between its two requests', async () => {

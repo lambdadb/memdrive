@@ -7,7 +7,7 @@ import { openAI as openAITransport } from '../openai.mjs';
 // v18: in writable tasks the host's checkpoint hook also makes the read tools read main's latest checkpoint, the
 // concurrent writer of conflict and replace-conflict checkpoints its write like such a host, and the text-mode and
 // external write descriptions no longer ask for a read after CHECKPOINT_RESTORE_FAILED, whose message says reads may
-// not show what it left and not to retry;
+// not show what it left and not to write again;
 // v17: whole reads and the results of creates and full-content updates carry the file's version, a full-content update
 // requires it (VERSION_REQUIRED without it, FILE_CHANGED when the file changed since), the text-mode write description,
 // write schema and cut-page notice say so, and the replacement scenarios are added;

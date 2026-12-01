@@ -74,7 +74,8 @@ async function readRun(directory) {
  */
 function writePlan(sessions) {
     const skipped = {};
-    let calls = 0, applied = 0, operations = 0, latest = null;
+    // Runs from v10 on take a setup checkpoint before the first session; earlier runs start without one.
+    let calls = 0, applied = 0, operations = 0, latest = sessions[0]?.observation.latestCheckpointBefore ?? null;
     const planned = sessions.map(({ id, events, observation }) => {
         const steps = [];
         for (const event of events.filter(event => event.name === 'write')) {

@@ -335,10 +335,11 @@ export async function evaluate(context, host, finalText) {
     // Appends by path to subject files: the path is the agent's choice, so it may name another subject's file.
     const appendsByPathOutsideJournal = writes.flatMap(write => write.args.operations ?? [write.args])
         .filter(op => op.op === 'append' && typeof op.path === 'string' && outsideJournal(op.path)).length;
-    // The host checkpoints every successful write, so main must equal its latest checkpoint.
+    // The host checkpoints every successful write, so main must equal its latest checkpoint, which one of the model's
+    // writes made: the host's hook names it turn-<n>, unlike the setup checkpoint and the concurrent writer's.
     const checkpointed = async () => {
         const { latestCheckpoint } = await main.describe();
-        return latestCheckpoint !== null && latestCheckpoint.at.name !== 'setup' && equal(await contents(main, latestCheckpoint.at), current);
+        return latestCheckpoint !== null && /^turn-\d+$/.test(latestCheckpoint.at.name) && equal(await contents(main, latestCheckpoint.at), current);
     };
     if (id === 'recall') {
         checks.correctAnswer = /42\s*days/i.test(finalText) && finalText.includes('help@example.test');

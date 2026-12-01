@@ -237,7 +237,7 @@ test('the stage leaves the store byte-for-byte unchanged, also when the model ca
     const state = () => JSON.stringify([...files.fixture.collections], (key, value) => value instanceof Map ? [...value] : value);
     const before = { state: state(), sdk: await filesAndCheckpoints(drive), calls: files.fixture.calls.length };
     assert(JSON.parse(before.sdk).note.content.includes('Synthetic note.'));
-    assert.equal(JSON.parse(before.sdk).checkpoints.length, 1, 'The run checkpointed its one write');
+    assert.deepEqual(JSON.parse(before.sdk).checkpoints.length, 2, 'The run took its setup checkpoint and checkpointed its one write');
     const script = [['write', { op: 'create', path: '/x.md', content: 'x' }], ['merge', {}], ['fork', { name: 'other' }], ['checkpoint', { name: 'c' }],
         ['rollback', {}], ['tree', {}], ['list', {}], ['read', { path: '/notes.md' }], ['findText', { query: 'note' }], ['search', { query: 'note' }], ['guide', {}]];
     const outputs = [];

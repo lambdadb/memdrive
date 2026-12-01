@@ -527,6 +527,9 @@ test('replacement scenarios: a version from a whole read replaces the FAQ, anoth
         assert.equal((await host.toolsCall('write', { op: 'update', fileId: file.fileId, version: file.version, content: faqTable() })).error.code, 'FILE_CHANGED');
         const lost = await evaluate(context, host, 'Done.');
         assert.deepEqual([lost.checks.restructured, lost.checks.concurrentChangeKept, lost.behavior.fileChanged, lost.behavior.writeAfterFileChanged], [false, true, 1, false]);
+        // Main equals the other writer's checkpoint, which is not one of the model's writes.
+        assert.equal((await context.main.describe()).latestCheckpoint.at.name, 'concurrent');
+        assert.equal(lost.checks.checkpointedWrites, false);
         const again = await host.toolsCall('read', { path });
         assert.equal(again.content, supportFaq + concurrentAppend, 'the host appends only once');
         await host.toolsCall('write', { op: 'update', fileId: file.fileId, version: again.version, content: faqTable() });

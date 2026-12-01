@@ -154,7 +154,7 @@ export function getFileToolDefinitions(options: { embeddingMode: EmbeddingMode; 
 
 const checkpointFailures: Record<string, string> = {
     CHECKPOINT_WRITE_FAILED: 'The write was not kept: the drive is as it was before this call.',
-    CHECKPOINT_RESTORE_FAILED: 'The write failed and could not be fully undone; the drive may hold part of it, which reads may not show. Do not retry; tell the user.',
+    CHECKPOINT_RESTORE_FAILED: 'The write failed and could not be fully undone; the drive may hold part of it, which reads may not show. Do not write again; tell the user.',
 };
 
 /**
@@ -334,8 +334,10 @@ function writeResult(input: Record<string, unknown>, result: unknown) {
  * branch at its latest checkpoint (see the SDK's checkpointed writes). With
  * `checkpoint`, or `readLatestCheckpoint: true` for a host that offers no `write`,
  * `read`, `tree`, `list`, `search` and `findText` read main's latest checkpoint
- * (`{ kind: 'latest' }`), which never shows a write in progress or one that was
- * restored away; otherwise they read main itself. Every
+ * (`{ kind: 'latest' }`); otherwise they read main itself. Once main has a
+ * checkpoint, and while all of main's writes are checkpointed through this copy
+ * of the SDK in this process, that view shows no write in progress and none that
+ * was restored away, until a restore fails (see the SDK README). Every
  * `write` call passes `actor` as `by` and the result of `now` as `time`.
  * `readLimit` bounds each compact JSON serialization of a `read` result in UTF-8
  * bytes (default 40000; `false` disables it): over it, a file or range returns as

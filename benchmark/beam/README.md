@@ -189,7 +189,10 @@ event in `events.jsonl` records it. With the hook, `read`, `tree`, `list`,
 `search` and `findText` read main's
 [latest checkpoint](../../README.md#read-the-latest-checkpoint), so the model
 never reads a write in progress or one that was restored away; its own write
-shows as soon as the call returns. There is no switch for this. The runner
+shows as soon as the call returns. Before the first session the runner takes a
+checkpoint named `setup` of the empty store, so the model's reads never fall
+back to main itself and a failed first write restores to that checkpoint.
+There is no switch for this. The runner
 never writes or deletes for the model. Before each session it reads main's
 latest checkpoint with `describe`, and after each session it reads as
 described under the observation below.
@@ -365,8 +368,9 @@ every other SDK error, such as `PATH_EXISTS`, `EDIT_CONFLICT` or
 the store, so a run with one is refused. A session that failed midway kept
 the writes it made before the failure, and the run ended there; its writes are
 applied and its observation is the final one. Each session's recorded latest
-checkpoint must be that of the last successful write so far (a skipped call
-that kept its write would have moved it), the tool events of each session must
+checkpoint must be that of the last successful write so far, or the one the
+first session started from (the `setup` checkpoint from v10 on, none before),
+since a skipped call that kept its write would have moved it; the tool events of each session must
 be as many as its recorded tool calls, and the run must have no session records
 that its summary does not list.
 
@@ -583,9 +587,11 @@ turn, in milliseconds. Wall time per turn is not recorded. Fixture timings
 show only local overhead.
 
 This is protocol `memdrive-beam-session-replay-v10`: the model's read tools read
-main's latest checkpoint instead of main itself. Every write is checkpointed, so
-the two differ only while a write is in progress or after a write failed with
-`CHECKPOINT_RESTORE_FAILED`. Reads through the alias take no consistent read,
+main's latest checkpoint instead of main itself, and the runner takes a `setup`
+checkpoint of the empty store before the first session, so session 1's
+`latestCheckpointBefore` is `setup` instead of null. Every write is
+checkpointed, so main and its latest checkpoint differ only while a write is in
+progress or after a write failed with `CHECKPOINT_RESTORE_FAILED`. Reads through the alias take no consistent read,
 and right after a checkpoint they can be slower than reads of main until
 LambdaDB publishes the checkpoint's writes, so tool timings are not comparable
 with v9. Runs of `memdrive-beam-session-replay-v9` read main and are otherwise

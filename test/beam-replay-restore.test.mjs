@@ -66,9 +66,9 @@ async function lostRun(t) {
     const files = await prepared(t);
     const fixture = fileClient();
     const connect = () => ({ client: fixture.client, endpoint, project });
-    // The third checkpoint (session 1's first create) fails, so the SDK restores main to the second one.
+    // The fourth checkpoint (after the setup checkpoint, session 1's first create) fails, so the SDK restores main to the third one.
     let tags = 0;
-    fixture.beforeTagCreate = () => { if (++tags === 3) throw Object.assign(new Error('tag unavailable'), { statusCode: 503 }); };
+    fixture.beforeTagCreate = () => { if (++tags === 4) throw Object.assign(new Error('tag unavailable'), { statusCode: 503 }); };
     const run = path.join(files.root, 'run');
     const replay = await runReplay({ manifest: files.manifest, conversation: '7', output: run, backend: 'lambdadb', mode: 'scripted', connect });
     delete fixture.beforeTagCreate;

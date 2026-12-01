@@ -23,6 +23,8 @@ const cursorUnavailable = (cause?: unknown) => new MemDriveError('LIST_CURSOR_UN
 export const validPathPrefix = (value: unknown): value is string =>
     legalText(value) && (value === '' || value.startsWith('/')) && !value.includes('\\');
 export const prefixAncestor = (prefix: string) => prefix.slice(0, prefix.lastIndexOf('/') + 1);
+/** The fork a view reads: a fork itself or the fork whose latest checkpoint it is; none for main and checkpoints. */
+export const forkOf = (at: FileAt) => at.kind === 'fork' ? at.name : at.kind === 'latest' ? at.fork : undefined;
 /** Whether two views are the same; a latest view is identified by the fork it follows, none for main. */
 export const sameAt = (a: FileAt, b: FileAt) => a.kind === b.kind && (a.kind === 'main' || (a.kind === 'latest' ? a.fork === (b as typeof a).fork
     : a.name === (b as typeof a).name));

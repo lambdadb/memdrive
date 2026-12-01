@@ -8,7 +8,7 @@ import { contentHash, decodeFile, decodeFileEntry, fileEntryFields, requireActor
 import { branchRef, fetchOriginals, pathQuery, viewRead, type Handle, type ViewRef, type WithoutAt } from './storage-reads.js';
 import { fileWriter, writeBatchLimit, type WriteTrack } from './writes.js';
 import { searchQuery, validateReranking, vectorSearchQuery } from './search.js';
-import { fileLister } from './list.js';
+import { fileLister, forkOf } from './list.js';
 import { fileTree } from './tree.js';
 import { fileTextFinder } from './find-text.js';
 import { textChunker } from './text-chunks.js';
@@ -112,8 +112,10 @@ function parseAt(value: unknown): FileAt {
 }
 
 /** The branch of main, a fork, or the branch a latest view follows. */
-const branchOf = (at: WritableAt | LatestAt) => at.kind === 'main' ? 'main'
-    : at.kind === 'fork' ? forkPrefix + at.name : at.fork === undefined ? 'main' : forkPrefix + at.fork;
+const branchOf = (at: WritableAt | LatestAt) => {
+    const fork = forkOf(at);
+    return fork === undefined ? 'main' : forkPrefix + fork;
+};
 /** The native ref of a view: main and forks are branches, checkpoints are tags, and a latest view is its branch's reserved alias. */
 function refOf(at: WritableAt | CheckpointAt): SourceRef;
 function refOf(at: FileAt): ViewRef;
@@ -190,7 +192,7 @@ function store(handle: Handle, description: FileStoreDescription<EmbeddingMode>,
             if (await absent(() => handle.get(nativeOptions(signal)), signal))
                 throw notFound('STORE_NOT_FOUND', 'The file store does not exist.');
             for (const at of views) {
-                const fork = at.kind === 'fork' ? at.name : at.kind === 'latest' ? at.fork : undefined;
+                const fork = forkOf(at);
                 if (fork !== undefined && await absent(() => handle.branches.get(forkPrefix + fork, nativeOptions(signal)), signal))
                     throw notFound('BRANCH_NOT_FOUND', `The fork ${fork} does not exist.`);
                 if (at.kind === 'checkpoint' && await absent(() => handle.tags.get(checkpointPrefix + at.name, nativeOptions(signal)), signal))

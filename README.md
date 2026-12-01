@@ -121,8 +121,9 @@ order:
 
 A latest view does not wait either: it reads the branch's latest checkpoint,
 which a checkpointed write moves only after its write, tag and alias move
-succeeded, so it never shows a write in progress (see
-[Read the latest checkpoint](#read-the-latest-checkpoint)).
+succeeded, so under the conditions in
+[Read the latest checkpoint](#read-the-latest-checkpoint) it shows no write in
+progress.
 
 The queues are shared by every drive object of the same store in the process; a
 store recreated under the same name gets new ones. A queue exists only while it
@@ -667,7 +668,7 @@ of:
 | Code | Meaning | Details |
 | --- | --- | --- |
 | `CHECKPOINT_WRITE_FAILED` | Nothing from the call remains. `stage: 'write'`: the write failed; `'checkpoint'` or `'alias'`: the write was applied but its checkpoint could not be recorded. | `stage`, `restored: true`, `restoredTo` (the checkpoint `at`, or `null` when created files were deleted), `cause` (code, message, status, details of the original error), `checkpointCreated` and `checkpointRemoved` when the call created or may have created its tag |
-| `CHECKPOINT_RESTORE_FAILED` | The restore failed or could not undo everything; the branch may hold part of the write. Read the affected files on the branch; its latest checkpoint does not show them. | `stage`, `restored: false`, `cause`, `restoreCause` when a restore request failed, `previousCheckpoint` or `restoredTo: null`, `checkpointCreated` (`true`, `false` or `'unknown'`), `unrestoredFileIds` for existing files a first checkpointed write changed, `createdFileIds` when their deletion failed |
+| `CHECKPOINT_RESTORE_FAILED` | The restore failed or could not undo everything; the branch may hold part of the write. Read the affected files on the branch; its latest checkpoint does not show them, but the next checkpoint of the branch captures whatever was left, so roll the branch back to its latest checkpoint before any further write. | `stage`, `restored: false`, `cause`, `restoreCause` when a restore request failed, `previousCheckpoint` or `restoredTo: null`, `checkpointCreated` (`true`, `false` or `'unknown'`), `unrestoredFileIds` for existing files a first checkpointed write changed, `createdFileIds` when their deletion failed |
 
 A rollback restores the whole branch to the latest checkpoint, so it is safe only
 when every write to that branch goes through checkpointed writes from one
@@ -696,14 +697,31 @@ await drive.list({ at: { kind: 'latest', fork: 'research' } }); // a fork's late
 `{ kind: 'latest' }` selects main's latest checkpoint and
 `{ kind: 'latest', fork: name }` a fork's: the checkpoint the branch's reserved
 alias names. It is a read-only view for `read`, `tree`, `list`, `search` and
-`findText`. A writer that saves every change with a checkpointed write moves
-the alias only after the write, its tag and the alias move succeeded, so a
-reader of this view never sees a batch half applied, a write in progress or
-one that failed and was restored away, in this process or any other. Once a
-checkpointed write returns, the view shows it. Each request reads through the
-alias as its LambdaDB read ref, without a consistent read (LambdaDB rejects
-one through an alias that names a tag), so a read sends as many requests as
-the same read of the branch.
+`findText`. A checkpointed write moves the alias only after the write, its tag
+and the alias move succeeded. Readers of this view, in any process, therefore
+see no batch half applied, no write in progress and no write that failed and
+was restored away, under three conditions:
+
+1. the branch has a checkpoint: before its first one, the view reads the
+   branch itself (below), so a host should take a checkpoint of a new store or
+   fork before its first write, for example `checkpoint({ name: 'setup' })`;
+2. every write to the branch is a checkpointed write made through one copy of
+   the SDK in one process, whose queue keeps each write, tag and alias move
+   together; a checkpointed write or checkpoint in another process, or one
+   taken while another process writes the branch, can capture a write in
+   progress;
+3. no restore has failed since: after `CHECKPOINT_RESTORE_FAILED` the view
+   still shows the last good checkpoint, but the branch may hold part of the
+   failed write, and the next checkpoint of the branch, by any later
+   checkpointed write or `checkpoint` call, captures it and publishes it to the
+   view; later failing writes then restore to that checkpoint. The host must
+   roll the branch back to its latest checkpoint (`rollback({ at, to })` with
+   the checkpoint `describe` reports) before any further write.
+
+Once a checkpointed write returns, the view shows it. Each request reads
+through the alias as its LambdaDB read ref, without a consistent read
+(LambdaDB rejects one through an alias that names a tag), so a read sends as
+many requests as the same read of the branch.
 
 - **A branch without a checkpoint.** A new store or fork has no alias yet, and
   LambdaDB answers a read through it with 404. The SDK then sends the whole
@@ -740,7 +758,10 @@ the same read of the branch.
   continues by position after the alias moved, so files written meanwhile can
   appear, as on a branch. A `findText` scan is live (`consistency: 'live'`):
   it keeps its upper bound and fails with `FIND_TEXT_CURSOR_UNAVAILABLE` when
-  the file it resumes in changed, and it is not bound to a fork's identity. A
+  the file it resumes in changed. A scan of a fork's latest view is bound to
+  the fork's identity like a scan of the fork itself, so it fails with
+  `FIND_TEXT_CURSOR_UNAVAILABLE` once the fork was deleted or created again
+  under its name, and checks it with one more request per page. A
   ranged read's `next` fails with `READ_VERSION_CHANGED` when the file changed.
   A listing begun before the branch's first checkpoint continues through the
   alias from its position.
@@ -750,10 +771,18 @@ the same read of the branch.
   showing the earlier latest checkpoint while the branch holds the rollback
   target, until the host takes a checkpoint of the branch. After
   `CHECKPOINT_RESTORE_FAILED` the branch may hold part of the write and the
-  view does not show it; read the branch to see what is there.
+  view does not show it until the next checkpoint (condition 3 above); read the
+  branch to see what is there.
+- **Forks without their alias.** `deleteFork` deletes the fork's alias before
+  its branch, so a read of `{ kind: 'latest', fork }` in between gets a 404
+  from the alias and reads the fork itself. A fork deleted outside the SDK can
+  leave its alias behind, and the view then keeps reading the checkpoint it
+  names although the fork is gone; `fork` with that name removes it. The SDK
+  does not look the fork up on each read, which would add a request.
 - `search` sends both of its requests through the alias, which can move
   between them: a hit whose original changed in between is left out, as with a
-  racing write on a branch. `describe` reports the checkpoint the view reads.
+  racing write on a branch. `describe` reports the checkpoint the view reads,
+  or `null` while the branch has none and the view reads the branch itself.
 
 ### Delete old checkpoints
 
@@ -1055,12 +1084,15 @@ restarts. Without the hook, `write` is a plain write.
 
 With the hook, `read`, `tree`, `list`, `search` and `findText` also read main's
 [latest checkpoint](#read-the-latest-checkpoint) (`at: { kind: 'latest' }`)
-instead of main itself, so an agent never reads another agent's write in
-progress or a write that was restored away, while it reads its own write as soon
-as the write returns. Every write to main must then be checkpointed, including
-the host's own and those of other processes; a plain write stays invisible to
-the agent, which can then fail with `EDIT_CONFLICT`, `PATH_EXISTS` or
-`FILE_CHANGED` against text it cannot read. A host that offers no `write` tool,
+instead of main itself, so under the conditions given there an agent reads
+neither another agent's write in progress nor a write that was restored away,
+and reads its own write as soon as the write returns. Take a checkpoint of
+main before the first write tool call (for example
+`drive.checkpoint({ name: 'setup' })` on a new store), since before main's first
+checkpoint the tools read main itself. Every write to main must then be a
+checkpointed write through this host's tools or drive, in one process; a plain
+write stays invisible to the agent, which can then fail with `EDIT_CONFLICT`,
+`PATH_EXISTS` or `FILE_CHANGED` against text it cannot read. A host that offers no `write` tool,
 such as a read-only connection to a drive that a hook-configured host writes,
 reads the latest checkpoint with `createFileTools({ drive, tools,
 readLatestCheckpoint: true })`; with `write` but no hook it fails with
@@ -1069,9 +1101,10 @@ read main as before. The setting changes no definition, schema or result shape,
 and a `next` continues on the view that returned it: a continuation taken
 before a host changed the setting fails with `CURSOR_VIEW_MISMATCH`. A write
 that fails with `CHECKPOINT_RESTORE_FAILED` may have left part of itself on
-main, which the agent's reads may not show, so its message tells the agent not
-to retry and to tell the user; the host reads main and restores it, for example
-with `rollback`.
+main, which the agent's reads may not show and which the next checkpointed
+write would publish, so its message tells the agent not to write again and to
+tell the user; the host reads main and rolls it back to its latest checkpoint
+before any further write.
 
 `createFileTools({ drive, tools, checkpoint?, actor?, now? })` also attributes
 the agent's writes (see [File attribution](#file-attribution)): `actor` is passed
