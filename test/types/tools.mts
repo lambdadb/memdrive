@@ -29,6 +29,10 @@ export async function toolConsumer(drive: FileDrive, external: FileDrive<'extern
     createFileTools({ drive, tools: ['read'], readLimit: false });
     // @ts-expect-error The limit is a number of bytes or false.
     createFileTools({ drive, tools: ['read'], readLimit: true });
+    // A read-only host can read the latest checkpoint; a host with the hook always does.
+    createFileTools({ drive, tools: ['read', 'search'], readLatestCheckpoint: true });
+    // @ts-expect-error The opt-in only turns latest reads on.
+    createFileTools({ drive, tools: ['read'], readLatestCheckpoint: false });
     // A paths batch is an object of files; cut pages carry a notice and a next without at.
     const batch = await tools.execute('read', { paths: ['/a.md'] }) as FileToolReadBatch;
     const unread: string[] | undefined = batch.unread;

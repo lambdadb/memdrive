@@ -185,7 +185,14 @@ recorded as main's latest checkpoint, or undone back to the previous one. The
 hook names each checkpoint `turn-<base-36 milliseconds>-<8 hex>`, as the SDK
 README advises, so names stay unique across sessions and across any later
 run or restart on the same store. The model never sees a name; each `write`
-event in `events.jsonl` records it. There is no switch for this. The runner
+event in `events.jsonl` records it. With the hook, `read`, `tree`, `list`,
+`search` and `findText` read main's
+[latest checkpoint](../../README.md#read-the-latest-checkpoint), so the model
+never reads a write in progress or one that was restored away; its own write
+shows as soon as the call returns. Before the first session the runner takes a
+checkpoint named `setup` of the empty store, so the model's reads never fall
+back to main itself and a failed first write restores to that checkpoint.
+There is no switch for this. The runner
 never writes or deletes for the model. Before each session it reads main's
 latest checkpoint with `describe`, and after each session it reads as
 described under the observation below.
@@ -265,8 +272,9 @@ There is no resume: later sessions depend on that drive.
 native-client fixture used by the unit tests and destroys the store at the
 end. For this runner it differs from LambdaDB in two ways: ranked search
 ignores the query and returns the same candidates with a fixed score for every
-query, and there is no latency or cost. `tree`, `list`, `read`, `search` and
-`findText` on main use consistent reads on both backends.
+query, and there is no latency or cost. The model's `tree`, `list`, `read`,
+`search` and `findText` read main's latest checkpoint through its alias on both
+backends; the harness's own observation reads main with consistent reads.
 
 `--backend lambdadb` creates the store in a LambdaDB project. Use a dedicated
 test project: the run makes paid requests (managed embeddings on every write,
@@ -326,7 +334,7 @@ writes: every append chunks and embeds its whole file again, as it did in the
 run.
 
 The run must be a finished LambdaDB replay (`summary.json` reports `cleanup:
-"retained"`) of protocol `memdrive-beam-session-replay-v3` to `-v9`, whose
+"retained"`) of protocol `memdrive-beam-session-replay-v3` to `-v10`, whose
 write events share one format, made with checkpointed writes, with a ledger of
 `memdrive-beam-session-replay-store-v3` (some v3 and v4 runs have `-store-v2`
 ledgers and are refused); other protocols, fixture runs and unfinished runs are
@@ -360,8 +368,9 @@ every other SDK error, such as `PATH_EXISTS`, `EDIT_CONFLICT` or
 the store, so a run with one is refused. A session that failed midway kept
 the writes it made before the failure, and the run ended there; its writes are
 applied and its observation is the final one. Each session's recorded latest
-checkpoint must be that of the last successful write so far (a skipped call
-that kept its write would have moved it), the tool events of each session must
+checkpoint must be that of the last successful write so far, or the one the
+first session started from (the `setup` checkpoint from v10 on, none before),
+since a skipped call that kept its write would have moved it; the tool events of each session must
 be as many as its recorded tool calls, and the run must have no session records
 that its summary does not list.
 
@@ -412,7 +421,10 @@ What an answering model can see:
   `list`, `search` and `findText` results, and a model uses them only to
   address files); checkpoints are not recreated, because the question stage
   only reads and its tools never show them (`describe` reports no latest
-  checkpoint, so the stage's `store.before.latestCheckpoint` is null).
+  checkpoint, so the stage's `store.before.latestCheckpoint` is null). The
+  stage's tools read main itself; a reader of the latest checkpoint, as the
+  replay's tools are since v10, would read main here too, since the SDK reads a
+  branch without a checkpoint at its head.
   `findText` scans originals in file ID order, so when matches span more files
   than one page returns, which files' matches come first can differ;
 - chunks: the store is chunked by the SDK build that restores it, not the one
@@ -574,7 +586,17 @@ tool name, and `perTurn`, the model request time and tool-call time of each
 turn, in milliseconds. Wall time per turn is not recorded. Fixture timings
 show only local overhead.
 
-This is protocol `memdrive-beam-session-replay-v9`: a `read` result that holds
+This is protocol `memdrive-beam-session-replay-v10`: the model's read tools read
+main's latest checkpoint instead of main itself, and the runner takes a `setup`
+checkpoint of the empty store before the first session, so session 1's
+`latestCheckpointBefore` is `setup` instead of null. Every write is
+checkpointed, so main and its latest checkpoint differ only while a write is in
+progress or after a write failed with `CHECKPOINT_RESTORE_FAILED`. Reads through the alias take no consistent read,
+and right after a checkpoint they can be slower than reads of main until
+LambdaDB publishes the checkpoint's writes, so tool timings are not comparable
+with v9. Runs of `memdrive-beam-session-replay-v9` read main and are otherwise
+the same; their stores have the same layout and their write events the same
+format. Since v9, a `read` result that holds
 a whole file carries its `version`, and so does a `write` result of a create or
 full-content update; a full-content update requires that version and fails
 with `VERSION_REQUIRED` without it or `FILE_CHANGED` when the file changed
@@ -649,7 +671,7 @@ node benchmark/beam/replay.mjs --questions --run artifacts/beam-replay/live-1 \
   --output artifacts/beam-replay/live-1-questions --env-file /path/to/evaluation.env
 ```
 
-The run must use replay protocol `memdrive-beam-session-replay-v9`, `-v8`, `-v7`, `-v6`, `-v5`, `-v4` or `-v3`
+The run must use replay protocol `memdrive-beam-session-replay-v10`, `-v9`, `-v8`, `-v7`, `-v6`, `-v5`, `-v4` or `-v3`
 (whose stores have the same layout; the stage offers its own current read
 tools whatever the run offered) and `--backend lambdadb`, have
 finished (`summary.json` reports `cleanup: "retained"`) and still hold its
@@ -697,7 +719,8 @@ conversation. The manifest records that text and that it differs from the
 run's; a deployment has one text for saving and answering. There is no
 "answer only from the drive" instruction, so the model can also answer from
 its general knowledge. The tool catalog is read-only: `guide`, `read`,
-`tree`, `list`, `search` and `findText` on main, from `getFileToolDefinitions` and
+`tree`, `list`, `search` and `findText` on main itself, without the replay's
+checkpoint hook and without `readLatestCheckpoint`, from `getFileToolDefinitions` and
 executed through `createFileTools` with the same allowlist, so any other call,
 `write` included, returns `TOOL_NOT_ALLOWED`. `--guide off` leaves out
 `guide`, with the instruction text unchanged as in the replay. It defaults to

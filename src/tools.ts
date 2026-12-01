@@ -25,9 +25,10 @@ export interface FileToolDefinition {
 export interface FileTools {
     readonly definitions: readonly FileToolDefinition[];
     /**
-     * Runs the matching SDK method on main and returns its result without view
-     * selectors (`at`). A `write` result is the SDK's plain write result as is.
-     * Rejects with SDK or tool errors.
+     * Runs the matching SDK method on main, reading main's latest checkpoint when
+     * so configured, and returns its result without view selectors (`at`). A
+     * `write` result is the SDK's plain write result as is. Rejects with SDK or
+     * tool errors.
      */
     execute(name: string, input: unknown, options?: RequestOptions): Promise<unknown>;
 }
@@ -99,7 +100,7 @@ const writeParts = (external: boolean) => [
             'Name each file outside the journal and /preferences.md for its subject and begin it with a line saying what it is about.',
             'Before adding to such a file, read its first lines to confirm it is the same subject; when it is not, create a file whose name tells the two apart.']),
     'Metadata given on update replaces the whole map.',
-    'On CHECKPOINT_WRITE_FAILED nothing from the call was kept; on WRITE_UNCONFIRMED or CHECKPOINT_RESTORE_FAILED read the affected files before retrying.',
+    'On CHECKPOINT_WRITE_FAILED nothing from the call was kept; on WRITE_UNCONFIRMED read the affected files before retrying.',
     ...(external ? [] : ['The result identifies each file without its content; read the file to see it.']),
 ].join(' ');
 
@@ -153,7 +154,7 @@ export function getFileToolDefinitions(options: { embeddingMode: EmbeddingMode; 
 
 const checkpointFailures: Record<string, string> = {
     CHECKPOINT_WRITE_FAILED: 'The write was not kept: the drive is as it was before this call.',
-    CHECKPOINT_RESTORE_FAILED: 'The write failed and could not be fully undone; the drive may hold part of it. Read the affected files before retrying.',
+    CHECKPOINT_RESTORE_FAILED: 'The write failed and could not be fully undone; the drive may hold part of it, which reads may not show. Do not write again; tell the user.',
 };
 
 /**
@@ -176,7 +177,7 @@ function agentFailure(cause: unknown) {
     return failure;
 }
 
-/** Drop the view selectors of a read page, tree, list or findText result: tools always use main. */
+/** Drop the view selectors of a read page, tree, list or findText result: tools always use main or its latest checkpoint. */
 function withoutAt(result: unknown) {
     if (!isObject(result)) return result;
     const { at: _at, ...rest } = result;
@@ -330,7 +331,13 @@ function writeResult(input: Record<string, unknown>, result: unknown) {
  * drive. Each call forwards its validated input to the SDK method of the same
  * name. With `checkpoint`, every `write` call becomes a checkpointed write named
  * by the hook and returns the plain write result; a failed write then leaves the
- * branch at its latest checkpoint (see the SDK's checkpointed writes). Every
+ * branch at its latest checkpoint (see the SDK's checkpointed writes). With
+ * `checkpoint`, or `readLatestCheckpoint: true` for a host that offers no `write`,
+ * `read`, `tree`, `list`, `search` and `findText` read main's latest checkpoint
+ * (`{ kind: 'latest' }`); otherwise they read main itself. Once main has a
+ * checkpoint, and while all of main's writes are checkpointed through this copy
+ * of the SDK in this process, that view shows no write in progress and none that
+ * was restored away, until a restore fails (see the SDK README). Every
  * `write` call passes `actor` as `by` and the result of `now` as `time`.
  * `readLimit` bounds each compact JSON serialization of a `read` result in UTF-8
  * bytes (default 40000; `false` disables it): over it, a file or range returns as
@@ -340,15 +347,20 @@ function writeResult(input: Record<string, unknown>, result: unknown) {
  * metadata-only entry, exceeds it. `drive.read` is unaffected.
  */
 export function createFileTools(options: { drive: FileDrive<EmbeddingMode>; tools: readonly FileToolName[]; checkpoint?: FileToolCheckpoint | undefined;
-    actor?: FileActor | undefined; now?: (() => Date) | undefined; readLimit?: number | false | undefined }): FileTools {
-    requireInput(keysOnly(options, ['drive', 'tools', 'checkpoint', 'actor', 'now', 'readLimit']) && typeof options.drive === 'object' && options.drive !== null
+    actor?: FileActor | undefined; now?: (() => Date) | undefined; readLimit?: number | false | undefined; readLatestCheckpoint?: true | undefined }): FileTools {
+    requireInput(keysOnly(options, ['drive', 'tools', 'checkpoint', 'actor', 'now', 'readLimit', 'readLatestCheckpoint']) && typeof options.drive === 'object' && options.drive !== null
         && (options.checkpoint === undefined || typeof options.checkpoint === 'function')
         && (options.now === undefined || typeof options.now === 'function')
-        && (options.readLimit === undefined || options.readLimit === false || Number.isSafeInteger(options.readLimit) && options.readLimit > 0),
-    'Provide an authorized drive, an explicit tools allowlist, optional checkpoint and now functions and an optional positive integer readLimit or false.');
+        && (options.readLimit === undefined || options.readLimit === false || Number.isSafeInteger(options.readLimit) && options.readLimit > 0)
+        && (options.readLatestCheckpoint === undefined || options.readLatestCheckpoint === true),
+    'Provide an authorized drive, an explicit tools allowlist, optional checkpoint and now functions, an optional positive integer readLimit or false and an optional readLatestCheckpoint: true.');
     const { drive, tools, checkpoint, now, readLimit = defaultReadLimit } = options;
     const actor = options.actor === undefined ? undefined : requireActor(options.actor, 'actor');
     validateToolNames(tools);
+    // Plain writes do not move the latest checkpoint, so tools that read it would not see them.
+    requireInput(!options.readLatestCheckpoint || checkpoint !== undefined || !tools.includes('write'),
+        'readLatestCheckpoint without a checkpoint hook is for hosts that offer no write tool.');
+    const latest = checkpoint !== undefined || options.readLatestCheckpoint === true;
     const allowed = new Set<FileToolName>(tools);
     const external = drive.findText === undefined;
     const definitions = definitionsFor([...allowed], external);
@@ -389,7 +401,7 @@ export function createFileTools(options: { drive: FileDrive<EmbeddingMode>; tool
             try { return writeResult(input, (await sdk.write({ ...request, checkpoint: await checkpoint() }, requestOptions) as { result: unknown }).result); }
             catch (cause) { throw agentFailure(cause); }
         }
-        const result = await sdk[name as Exclude<FileToolName, 'guide' | 'write'>]!(input, requestOptions);
+        const result = await sdk[name as Exclude<FileToolName, 'guide' | 'write'>]!(latest ? { ...input, at: { kind: 'latest' } } : input, requestOptions);
         if (name === 'read') return limitRead(withoutAt(result), input as ReadFileRangeOptions, readLimit);
         return name === 'search' ? result : withoutAt(result);
     } });

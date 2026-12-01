@@ -127,7 +127,7 @@ export async function runReplay({ manifest: manifestFile, conversation, output, 
         // Which rejected model requests are sent again, and after how long.
         retry: modelRetry,
         // The host makes every write tool call a checkpointed write on main.
-        writes: { checkpointed: true, checkpointNames: 'turn-<base-36 milliseconds>-<8 hex>' },
+        writes: { checkpointed: true, checkpointNames: 'turn-<base-36 milliseconds>-<8 hex>', setupCheckpoint: 'setup' },
         guide, tools, toolDefinitions: definitions, toolDefinitionsSha256: hash(JSON.stringify(definitions)), plan };
     output = path.resolve(output);
     await mkdir(path.dirname(output), { recursive: true });
@@ -143,6 +143,9 @@ export async function runReplay({ manifest: manifestFile, conversation, output, 
         if (ledger) await writeLedger(output, ledger, { create: true });
         const drive = await MemDrive.create({ client, name, labels });
         if (ledger) await writeLedger(output, { ...ledger, status: 'ready' });
+        // A checkpoint of the empty store before the first session, so the model's reads of main's latest
+        // checkpoint never fall back to main itself, and a failed first write restores to it.
+        await drive.checkpoint({ name: 'setup' });
         const call = createToolHost({ drive, resultBytes: budget.resultBytes, tools, checkpoint: checkpointName });
         for (const entry of plan) {
             const directory = path.join(output, `session-${String(entry.index + 1).padStart(3, '0')}-${entry.id}`);
