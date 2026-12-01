@@ -186,6 +186,9 @@ test('runs whose records do not determine the store, or that the restore cannot 
         [events, text => text.replace('First log entry.', 'First log entry, edited.'), /do not leave the inventory the run recorded/],
         [path.join(files.run, 'store.json'), text => JSON.stringify({ ...JSON.parse(text), endpoint: 'https://other.example' }), /another endpoint\/project/],
         [path.join(files.run, 'store.json'), text => JSON.stringify({ ...JSON.parse(text), previous: [] }), /Invalid replay store ledger history/],
+        [path.join(files.run, 'store.json'), text => JSON.stringify({ ...JSON.parse(text), protocol: 'memdrive-beam-session-replay-store-v2' }),
+            /ledger is of memdrive-beam-session-replay-store-v2; restore reads only memdrive-beam-session-replay-store-v3 ledgers/],
+        [path.join(files.run, 'store.json'), text => JSON.stringify({ ...JSON.parse(text), name: `beam-replay-${'0'.repeat(32)}` }), /names another store than the run created/],
     ];
     for (const [file, change, pattern] of cases) {
         const undo = await edit(file, change);
@@ -196,26 +199,83 @@ test('runs whose records do not determine the store, or that the restore cannot 
         } else await rejected(pattern);
         await undo();
     }
+    // Session records the summary does not list: their writes may have reached the store.
+    await mkdir(path.join(files.run, 'session-003-s002'));
+    await rejected(/session records its summary does not list/);
+    await rm(path.join(files.run, 'session-003-s002'), { recursive: true });
     // One restore at a time per run.
     await mkdir(path.join(files.run, '.restore-active'));
-    await rejected({ code: 'EEXIST' });
+    await rejected(/Another restore of this run is running/);
     await rm(path.join(files.run, '.restore-active'), { recursive: true });
     await assert.rejects(runRestore({ run: files.run, connect: undefined, env: {} }), /Missing LambdaDB configuration/);
     assert.equal((await runRestore({ run: files.run, connect: files.connect })).status, 'ready');
 });
 
+test('each operation of a batch keeps its own recorded time', async t => {
+    const files = await lostRun(t);
+    // Shift one operation of the run's last batch by a few milliseconds in its result and in the observation, as when its operations straddle a millisecond.
+    const later = time => new Date(Date.parse(time) + 7).toISOString();
+    const events = path.join(files.run, 'session-002-s001', 'events.jsonl'), observationFile = path.join(files.run, 'session-002-s001', 'observation.json');
+    const lines = (await readFile(events, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
+    const batch = lines.at(-1), log = batch.result.find(file => file.path === '/notes/log.md');
+    assert.deepEqual([batch.args.operations.length, log.createdAt], [2, log.modifiedAt]);
+    const shifted = later(log.modifiedAt);
+    Object.assign(log, { createdAt: shifted, modifiedAt: shifted });
+    await writeFile(events, lines.map(line => JSON.stringify(line)).join('\n') + '\n');
+    const observation = await json(observationFile);
+    observation.inventory.find(file => file.path === '/notes/log.md').modifiedAt = shifted;
+    await writeFile(observationFile, JSON.stringify(observation));
+    await runRestore({ run: files.run, connect: files.connect });
+    const drive = await MemDrive.open({ client: files.fixture.client, name: (await json(path.join(files.run, 'store.json'))).name });
+    const restored = await drive.read({ path: '/notes/log.md' });
+    assert.deepEqual([restored.createdAt, restored.modifiedAt], [shifted, shifted]);
+    assert.notEqual((await drive.read({ path: '/notes/unsearched.md' })).modifiedAt, shifted);
+});
+
+test('a session that failed midway keeps the writes it made before the failure', async t => {
+    const files = await prepared(t);
+    const fixture = fileClient();
+    const connect = () => ({ client: fixture.client, endpoint, project });
+    const reply = (request, output) => ({ model: request.model, status: 'completed', usage: { input_tokens: 3, output_tokens: 2 }, output });
+    const run = path.join(files.root, 'run');
+    const replay = await runReplay({ manifest: files.manifest, conversation: '7', output: run, backend: 'lambdadb', mode: 'model', instructions: 'none', connect,
+        askFactory: () => async (request, { session, turn, round }) => {
+            if (turn > 0) throw new Error('offline');
+            if (round > 0) return reply(request, [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'ok' }] }]);
+            const args = session === 0 ? { op: 'create', path: '/notes.md', content: 'Saved first.\n' } : { op: 'append', path: '/notes.md', content: 'Saved before the failure.\n' };
+            return reply(request, [{ type: 'function_call', call_id: `call-${session}`, name: 'write', arguments: JSON.stringify(args) }]);
+        } });
+    // The first session fails at its second utterance, after its write; the run ends there.
+    assert.deepEqual(replay.summary.sessions.map(session => [session.status, session.metrics.writeCalls]), [['failed', 1]]);
+    fixture.collections.delete(replay.manifest.store.name);
+    assert.equal((await runRestore({ run, connect })).files, 1);
+    const drive = await MemDrive.open({ client: fixture.client, name: (await json(path.join(run, 'store.json'))).name });
+    assert.equal((await drive.read({ path: '/notes.md' })).content, 'Saved first.\n');
+});
+
 test('a store that differs from the run\'s records after the writes is deleted and the ledger marked cleaned', async t => {
     const files = await lostRun(t);
+    // A changed text of the same length passes the inventory and fails the content check.
+    files.fixture.afterUpsert = (request, docs) => {
+        for (const doc of request.docs) if (doc.kind === 'file' && doc.path === '/notes/log.md') docs.set(doc.id, { ...docs.get(doc.id), body: doc.body.toUpperCase() });
+    };
+    await assert.rejects(runRestore({ run: files.run, connect: files.connect }), /rebuilt contents differ from those the run's writes reconstruct/);
+    assert.deepEqual([(await json(path.join(files.run, 'store.json'))).status, files.fixture.collections.size], ['cleaned', 0]);
     // The service keeps a different original for one file than the restore wrote.
+    files.fixture.afterUpsert = (request, docs) => {
+        for (const doc of request.docs) if (doc.kind === 'file' && doc.path === '/notes/log.md') docs.set(doc.id, { ...docs.get(doc.id), body: 'Changed.\n' });
+    };
+    const first = (await json(path.join(files.run, 'store.json'))).name;
+    // A different length fails the inventory check.
     files.fixture.afterUpsert = (request, docs) => {
         for (const doc of request.docs) if (doc.kind === 'file' && doc.path === '/notes/log.md') docs.set(doc.id, { ...docs.get(doc.id), body: 'Changed.\n' });
     };
     await assert.rejects(runRestore({ run: files.run, connect: files.connect }), /differs from the run's final inventory/);
     const ledger = await json(path.join(files.run, 'store.json'));
-    assert.deepEqual([ledger.status, typeof ledger.restore.failedAt, ledger.restore.verifiedAt, ledger.previous.length, files.fixture.collections.size],
-        ['cleaned', 'string', undefined, 1, 0]);
+    assert.deepEqual([ledger.status, typeof ledger.restore.failedAt, ledger.restore.verifiedAt, ledger.previous.map(entry => entry.name), files.fixture.collections.size],
+        ['cleaned', 'string', undefined, [files.ledger.name, first], 0]);
     // The run can be restored again once the service behaves.
     delete files.fixture.afterUpsert;
     const restored = await runRestore({ run: files.run, connect: files.connect });
-    assert.deepEqual(restored.previous, [files.ledger.name, ledger.name]);
+    assert.deepEqual(restored.previous, [files.ledger.name, first, ledger.name]);
 });

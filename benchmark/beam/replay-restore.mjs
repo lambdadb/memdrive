@@ -8,19 +8,20 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rmdir } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 import { MemDrive } from '@functional-systems/memdrive';
 import { fileClient } from '../../test/helpers/file-client.mjs';
-import { hash } from './replay-sessions.mjs';
+import { fingerprint, hash } from './replay-sessions.mjs';
 import { cleanupStore, findStore, lambdadbConnection, ledgerFile, newStoreName, observeStore, readLedger, runStoreName, storeLabels, storeProtocol,
     writeLedger } from './replay-store.mjs';
 
 const restoreProtocol = 'memdrive-beam-session-replay-restore-v1';
 // Their write events share one format: the model's arguments and, per operation in order, a result
 // naming the file with its path and times (v3 results also carry the content, which is not used).
+// Kept apart from the protocols the question stage reads: a later protocol can change that format.
 const restorableProtocols = Object.freeze(['memdrive-beam-session-replay-v3', 'memdrive-beam-session-replay-v4', 'memdrive-beam-session-replay-v5',
     'memdrive-beam-session-replay-v6', 'memdrive-beam-session-replay-v7', 'memdrive-beam-session-replay-v8']);
 // Under the replay's checkpoint hook a write that failed after its first mutation was undone
@@ -45,9 +46,13 @@ async function readRun(directory) {
     assert(summary.protocol === manifest.protocol && summary.cleanup === 'retained' && summary.store?.name === manifest.store.name,
         'The replay run is unfinished or did not retain its store');
     assert(Array.isArray(summary.sessions) && summary.sessions.length > 0 && summary.sessions.length === summary.attempted, 'The run attempted no session');
+    const folders = summary.sessions.map(({ id, index }) => `session-${String(index + 1).padStart(3, '0')}-${id}`);
+    // A session whose writes reached the store but whose records failed is missing from the summary.
+    assert.deepEqual((await readdir(directory)).filter(name => name.startsWith('session-')).sort(), [...folders].sort(),
+        'The run has session records its summary does not list, so its records do not determine what the store held');
     const sessions = [];
-    for (const { id, index, metrics } of summary.sessions) {
-        const folder = path.join(directory, `session-${String(index + 1).padStart(3, '0')}-${id}`);
+    for (const [position, { id, metrics }] of summary.sessions.entries()) {
+        const folder = path.join(directory, folders[position]);
         // A session without tool calls has no events file.
         const events = await readFile(path.join(folder, 'events.jsonl'), 'utf8').then(text => text.split('\n').filter(Boolean).map(line => JSON.parse(line)),
             error => { if (error.code === 'ENOENT') return []; throw error; });
@@ -88,6 +93,7 @@ function writePlan(sessions) {
             operations += batch.length;
             latest = event.checkpoint;
         }
+        // A skipped call that had kept its write would have moved the latest checkpoint.
         if (!observation.errors.some(error => error.step === 'describe'))
             assert.equal(observation.latestCheckpointAfter, latest, `Session ${id} ended at another checkpoint than its last successful write; `
                 + 'the records do not determine what the store held');
@@ -165,8 +171,9 @@ async function rehearse(plan) {
  * exists: the run, its ledger, that the ledger's current store no longer exists, and a rehearsal
  * on the in-memory fixture. The ledger then records the new store as pending before its create,
  * keeping every earlier store's record under `previous`, and marks it ready only after the store
- * equals the run's final inventory and the rehearsal's contents. On any failure after the create
- * request the store is deleted and the ledger marked cleaned.
+ * equals the run's final inventory and the rehearsal's contents. Requests are not retried: on any
+ * failure after the create request the store is deleted and the ledger marked cleaned, and the
+ * restore can be run again.
  */
 export async function runRestore({ run, env = {}, connect = lambdadbConnection, clock = () => performance.now() }) {
     assert(typeof run === 'string' && run, 'Provide --run RUN_DIR');
@@ -175,13 +182,20 @@ export async function runRestore({ run, env = {}, connect = lambdadbConnection, 
     const { client, endpoint, project } = connection;
     const directory = path.resolve(run);
     const { manifest, sessions } = await readRun(directory);
-    const ledger = await readLedger(directory, connection);
-    assert.equal(runStoreName(ledger), manifest.store.name, 'The ledger names another store than the run created');
+    const { protocol } = await readJSON(path.join(directory, ledgerFile));
+    assert.equal(protocol, storeProtocol, `The run's ledger is of ${protocol}; restore reads only ${storeProtocol} ledgers`);
     const plan = writePlan(sessions);
     const guard = path.join(directory, activeGuard);
-    await mkdir(guard);
+    try { await mkdir(guard); } catch (error) {
+        assert(error.code !== 'EEXIST', `Another restore of this run is running; once no restore process remains, remove ${activeGuard} in the run directory`);
+        throw error;
+    }
     try {
-        assert(!await findStore(client, ledger.name), 'The ledger\'s current store still exists; ask against it, or delete it with --cleanup before restoring');
+        // Read inside the guard, so that no other restore can have replaced it since.
+        const ledger = await readLedger(directory, connection);
+        assert.equal(runStoreName(ledger), manifest.store.name, 'The ledger names another store than the run created');
+        assert(!await findStore(client, ledger.name), 'The ledger\'s current store still exists; use it, or delete it with --cleanup before restoring');
+        const absentAt = new Date().toISOString();
         const started = clock();
         const rehearsal = await rehearse(plan);
         const rehearsalMs = clock() - started;
@@ -189,11 +203,13 @@ export async function runRestore({ run, env = {}, connect = lambdadbConnection, 
         const restore = { protocol: restoreProtocol, startedAt: new Date().toISOString(), node: process.version,
             package: (await readJSON(path.join(root, 'package.json'))).version,
             sourceCommit: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(),
+            // The SHA-256 of the built SDK's file hashes, which also tells apart builds of an uncommitted change.
+            buildSha256: hash(JSON.stringify(await fingerprint(path.join(root, 'dist/esm'), root))),
             // The SDK build that made the original store and chunked its files.
             run: { protocol: manifest.protocol, package: manifest.package, sourceCommit: manifest.sourceCommit },
             chunking: rehearsal.chunking, writes: plan.writes, checkpoints: 'none' };
         const pending = { protocol: storeProtocol, name: newStoreName(), endpoint, project, labels: storeLabels(randomUUID()), status: 'pending', restore,
-            previous: [...previous, { ...current, absentAt: new Date().toISOString() }] };
+            previous: [...previous, { ...current, absentAt }] };
         await writeLedger(directory, pending);
         const building = clock();
         try {
@@ -215,5 +231,5 @@ export async function runRestore({ run, env = {}, connect = lambdadbConnection, 
             await cleanupStore({ output: directory, ...connection }).catch(() => {});
             throw error;
         }
-    } finally { await rmdir(guard); }
+    } finally { await rm(guard, { recursive: true, force: true }); }
 }

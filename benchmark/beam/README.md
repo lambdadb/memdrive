@@ -327,8 +327,10 @@ run.
 
 The run must be a finished LambdaDB replay (`summary.json` reports `cleanup:
 "retained"`) of protocol `memdrive-beam-session-replay-v3` to `-v8`, whose
-write events share one format, made with checkpointed writes; other protocols,
-fixture runs and unfinished runs are refused with the reason. The ledger must
+write events share one format, made with checkpointed writes, with a ledger of
+`memdrive-beam-session-replay-store-v3` (some v3 and v4 runs have `-store-v2`
+ledgers and are refused); other protocols, fixture runs and unfinished runs are
+refused with the reason. The ledger must
 belong to the configured endpoint and project, and its current store must no
 longer exist: a restore never replaces a store that is still there (ask
 against it, or delete it with `--cleanup` first). A restore is refused while
@@ -355,9 +357,10 @@ every other SDK error, such as `PATH_EXISTS`, `EDIT_CONFLICT` or
 the store, so a run with one is refused. A session that failed midway kept
 the writes it made before the failure, and the run ended there; its writes are
 applied and its observation is the final one. Each session's recorded latest
-checkpoint must be that of the last successful write so far, which confirms
-that the skipped calls left nothing, and the tool events of each session must
-be as many as its recorded tool calls.
+checkpoint must be that of the last successful write so far (a skipped call
+that kept its write would have moved it), the tool events of each session must
+be as many as its recorded tool calls, and the run must have no session records
+that its summary does not list.
 
 Before anything is written to LambdaDB, the operations are rehearsed on the
 in-memory fixture. After each session the rehearsal must hold the inventory
@@ -369,19 +372,22 @@ observation, and every file (path, times, actors, metadata and the SHA-256 of
 its content) must equal the rehearsal's, which is the drive the run's writes
 reconstruct. If any check or request fails after the create request, the
 store is deleted and the ledger marked `cleaned`; if that deletion fails, the
-ledger stays `pending` for `--cleanup`.
+ledger stays `pending` for `--cleanup`. Requests are not retried and there is
+no resume: a failed request, such as an HTTP 429 or 5xx, deletes the store, and
+the restore can be run again from the start.
 
 The ledger keeps its format and records the restore in place:
 
 - `name`, `labels` and `status` describe the new store: `pending` from before
   its create request until it passes the checks, then `ready`;
 - `previous` lists the records of the earlier stores, oldest first, each as
-  its ledger held it with `absentAt`, the time its absence was confirmed. The
+  its ledger held it with `absentAt`, the time LambdaDB reported it missing. The
   first is the store the run created, which the run's `manifest.json` and
   `summary.json` still name; those files are not changed;
 - `restore` holds the restore protocol (`memdrive-beam-session-replay-restore-v1`),
-  the start time, the Node.js and package version and source commit of the
-  build that rebuilt the store, the run's protocol, package and source commit,
+  the start time, the Node.js and package version, source commit and
+  `buildSha256` (the SHA-256 of the built SDK's file hashes) of the build that
+  rebuilt the store, the run's protocol, package and source commit,
   the chunking the SDK recorded for the rebuilt files, the write counts
   (`calls`, `applied`, `operations`, `skipped` by code), `checkpoints: "none"`
   and, once ready, `verifiedAt`, `files`, `verification` (with the SHA-256 of
@@ -407,11 +413,11 @@ What an answering model can see:
   `findText` scans originals in file ID order, so when matches span more files
   than one page returns, which files' matches come first can differ;
 - chunks: the store is chunked by the SDK build that restores it, not the one
-  that made the original store. Runs made before boundary chunking version 2
-  (#82) and 3 (#83), such as runs with SDK source commits before `8ef58c7`,
-  were chunked with version 1, so their `search` hits, ranges and scores can
-  differ from the original store's even with identical files; ranking and
-  embeddings can also vary between two stores of the same files. Compare
+  that made the original store. Boundary chunking is version 1 before commit
+  `8ef58c7`, version 2 from it and version 3 from `db1a2ac`; the run's
+  `sourceCommit` tells which made the original store. Where the versions
+  differ, `search` hits, ranges and scores can differ even with identical files,
+  and ranking can vary between two stores of the same files. Compare
   question-stage results on a restored store with the original's as separate
   measurements.
 
