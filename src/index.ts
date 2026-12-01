@@ -16,7 +16,7 @@ import type { DoclingChunker } from './types.js';
 import { rangeKeys, readRange, validateReadRange } from './read-range.js';
 import type { DriveFile, FileReadPage, ReadFileRangeRequest } from './types.js';
 import { decodeToken, encodeToken, storeTag } from './cursor-tokens.js';
-import { afterStoreQueues, onBranch } from './branch-queue.js';
+import { afterStoreQueues, onBranch, untilSettled } from './branch-queue.js';
 export type * from './types.js';
 // The LambdaDB client classes at the exact version this SDK pins, so a host
 // constructs its client without depending on @functional-systems/lambdadb itself.
@@ -58,6 +58,16 @@ const validPageToken = (value: unknown): value is string => typeof value === 'st
  * must be unique, which makes that case a name reuse within two seconds.
  */
 const creationTolerance = 2_000;
+/**
+ * LambdaDB's 409 messages for tag creation. It exposes no machine-readable code
+ * for them yet, so the message text is the only way to tell a taken name from a
+ * source branch whose head changed while the tag was being created (LambdaDB has
+ * already retried once inside that request). Either way no tag was created.
+ */
+const tagNameTaken = 'create tag name is occupied';
+const tagSourceMoved = 'create tag conflicted';
+/** Milliseconds before resending a tag creation whose source moved: random in [50, 200). */
+const tagRetryDelay = () => 50 + Math.random() * 150;
 /** A native 4xx other than a timeout: the request was not applied. */
 const rejected = (error: MemDriveError) => error.status !== undefined && error.status >= 400 && error.status < 500 && error.status !== 408;
 const atShape = 'at must be { kind: "main" }, { kind: "fork", name } or { kind: "checkpoint", name }';
@@ -418,10 +428,37 @@ function store(handle: Handle, description: FileStoreDescription<EmbeddingMode>,
     }
 
     /**
+     * Create a checkpoint's tag from a source ref. A 409 for a taken name is
+     * CHECKPOINT_CONFLICT. A 409 because the source branch's head changed during
+     * creation is sent once more after a short random delay, in the caller's
+     * queue turn; an abort during the delay throws ABORTED without resending.
+     * Any other 409, including that conflict again, stays DATABASE_ERROR with
+     * status 409 and LambdaDB's message. Requests without a response are never
+     * resent: the tag may exist.
+     */
+    async function createTag(tagName: string, source: ViewRef, signal?: AbortSignal) {
+        for (let retried = false; ; retried = true) {
+            try { return await nativeRequest(() => handle.tags.create({ tagName, source }, mutationOptions(signal)), signal); }
+            catch (cause) {
+                const error = databaseError(cause, 'Could not create the checkpoint.');
+                // The pinned client keeps the response body's message on data$.
+                const message: unknown = error.status === 409 ? (cause as { data$?: { message?: unknown } }).data$?.message : undefined;
+                if (message === tagSourceMoved && !retried) {
+                    await untilSettled(new Promise<void>(resolve => setTimeout(resolve, tagRetryDelay())), signal);
+                    continue;
+                }
+                if (message === tagNameTaken) error.code = 'CHECKPOINT_CONFLICT';
+                else if (typeof message === 'string') error.message = `Could not create the checkpoint${retried ? ' after one retry' : ''}: ${message}`;
+                throw error;
+            }
+        }
+    }
+
+    /**
      * Apply a write, tag the branch and move its reserved alias to the tag, all in
      * the caller's branch-queue turn. Success sends the write's requests, one tag
-     * creation and one alias retarget (an alias creation instead when the branch
-     * has none). On a failure after the write began, the branch is restored to its
+     * creation (two when the branch's head moved during the first) and one alias
+     * retarget (an alias creation instead when the branch has none). On a failure after the write began, the branch is restored to its
      * latest checkpoint, or, without one, the files this call created are deleted.
      * The restore ignores the caller's abort signal so that it completes.
      */
@@ -495,8 +532,7 @@ function store(handle: Handle, description: FileStoreDescription<EmbeddingMode>,
         let sent = false;
         requested = Date.now();
         try {
-            const response = await remote(() => handle.tags.create({ tagName, source: branchRef(branch) }, mutationOptions(signal)),
-                'Could not create the checkpoint.', signal, { 409: 'CHECKPOINT_CONFLICT' });
+            const response = await createTag(tagName, branchRef(branch), signal);
             sent = true;
             if (response?.tag?.name !== tagName) throw new MemDriveError('INVALID_RESULT', 'Checkpoint creation returned another reference.');
         } catch (cause) {
@@ -523,8 +559,7 @@ function store(handle: Handle, description: FileStoreDescription<EmbeddingMode>,
         const createNative = () => onViews([source], () => kind === 'fork'
             ? remote(() => handle.branches.create({ branchName: nativeName, source: refOf(source) }, mutationOptions(signal)),
                 'Could not create the fork.', signal, { 409: 'BRANCH_CONFLICT' }).then(response => response?.branch?.name)
-            : remote(() => handle.tags.create({ tagName: nativeName, source: refOf(source) }, mutationOptions(signal)),
-                'Could not create the checkpoint.', signal, { 409: 'CHECKPOINT_CONFLICT' }).then(response => response?.tag?.name), signal);
+            : createTag(nativeName, refOf(source), signal).then(response => response?.tag?.name), signal);
         const createAndMove = async () => {
             if (await createNative() !== nativeName) throw new MemDriveError('INVALID_RESULT', `${kind} creation returned another reference.`);
             // A new fork starts without a latest checkpoint. An alias left by an earlier

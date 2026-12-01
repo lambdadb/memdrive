@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { MemDrive } from '@functional-systems/memdrive';
-import { fileClient } from './helpers/file-client.mjs';
+import { fileClient, nativeError } from './helpers/file-client.mjs';
 
 const name = 'checkpointed-store';
 const main = { kind: 'main' };
@@ -447,4 +447,180 @@ test('an abort before the write sends anything leaves the branch untouched witho
     await assert.rejects(drive.write({ ...create('/new.md'), checkpoint: { name: 'two' } }, { signal: controller.signal }), { code: 'ABORTED' });
     fixture.pathLookup = undefined;
     assert(!fixture.calls.slice(start).some(call => [...refKinds, 'upsert', 'update', 'delete'].includes(call.kind)));
+});
+
+// LambdaDB answers 409 `create tag conflicted` when the source branch's head changed while the tag
+// was being created; no tag was created and the SDK sends the creation once more after a delay.
+const sourceMoved = () => nativeError(409, 'create tag conflicted');
+/** Answer the next `count` tag creations with a moved-source 409. */
+const moveSource = (fixture, count) => { fixture.beforeTagCreate = () => { if (count-- > 0) throw sourceMoved(); }; };
+const settle = async () => { for (let turn = 0; turn < 20; turn++) await new Promise(resolve => setImmediate(resolve)); };
+const kindsSince = (fixture, start) => fixture.calls.slice(start).map(call => call.kind).filter(kind => refKinds.includes(kind));
+/** Run a call whose retry delay uses the mocked setTimeout to completion, advancing the clock past the delay. */
+async function settled(t, promise) {
+    const outcome = promise.then(value => ({ value }), error => ({ error }));
+    let done;
+    void outcome.then(() => { done = true; });
+    for (let turn = 0; !done && turn < 10; turn++) {
+        await settle();
+        t.mock.timers.tick(200);
+    }
+    return outcome;
+}
+
+test('a tag creation whose source moved is sent once more after a 50–200 ms delay, and the checkpointed write is kept', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    t.mock.method(Math, 'random', () => 0);
+    const { fixture, drive, docs, tagDocs, state, start } = await withLatest();
+    moveSource(fixture, 1);
+    const pending = drive.write({ ...create('/new.md'), checkpoint: { name: 'two' } });
+    await settle();
+    assert.deepEqual(kindsSince(fixture, start), ['tag-create']);
+    // The shortest delay is 50 ms.
+    t.mock.timers.tick(49);
+    await settle();
+    assert.deepEqual(kindsSince(fixture, start), ['tag-create']);
+    t.mock.timers.tick(1);
+    const written = await pending;
+    assert.deepEqual(written.checkpoint, { at: checkpointAt('two') });
+    assert.deepEqual(kindsSince(fixture, start), ['tag-create', 'tag-create', 'alias-retarget']);
+    const [first, second] = fixture.calls.slice(start).filter(call => call.kind === 'tag-create');
+    assert.deepEqual(second, first);
+    assert.deepEqual(first, { kind: 'tag-create', request: { tagName: 'checkpoint-two', source: { kind: 'branch', name: 'main' } }, retries: { strategy: 'none' } });
+    assert.deepEqual(tagDocs('two'), docs());
+    assert.equal((await drive.read({ path: '/new.md' })).content, 'Text of /new.md.');
+    assert.equal(state().aliases.get('latest-main').targetName, 'checkpoint-two');
+});
+
+test('a source that moves again is restored with a cause that keeps the 409 and LambdaDB\'s message', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { fixture, drive, docs, tagDocs, state, start } = await withLatest();
+    moveSource(fixture, 2);
+    const { error } = await settled(t, drive.write({ ...create('/new.md'), checkpoint: { name: 'two' } }));
+    assert.equal(error.code, 'CHECKPOINT_WRITE_FAILED');
+    assert.equal(error.details.stage, 'checkpoint');
+    assert.equal(error.details.restored, true);
+    assert.deepEqual(error.details.restoredTo, checkpointAt('one'));
+    assert.deepEqual(error.details.cause, { code: 'DATABASE_ERROR', status: 409,
+        message: 'Could not create the checkpoint after one retry: create tag conflicted' });
+    // A 409 created nothing: no tag lookup or deletion follows the rollback.
+    assert.deepEqual(kindsSince(fixture, start), ['tag-create', 'tag-create', 'alias-get', 'branch-rollback']);
+    assert.deepEqual(docs(), tagDocs('one'));
+    assert.equal(state().tags.has('checkpoint-two'), false);
+    assert.equal(state().aliases.get('latest-main').targetName, 'checkpoint-one');
+});
+
+test('other tag creation failures are not resent: a taken name is CHECKPOINT_CONFLICT and unknown outcomes are confirmed as before', async () => {
+    const timeout = Object.assign(new Error('Request timed out'), { name: 'RequestTimeoutError' });
+    const cases = {
+        'name taken': { error: nativeError(409, 'create tag name is occupied'),
+            cause: { code: 'CHECKPOINT_CONFLICT', status: 409, message: 'Could not create the checkpoint.' }, refs: ['tag-create', 'alias-get', 'branch-rollback'] },
+        'other 409': { error: nativeError(409, 'create tag failed for another reason'),
+            cause: { code: 'DATABASE_ERROR', status: 409, message: 'Could not create the checkpoint: create tag failed for another reason' },
+            refs: ['tag-create', 'alias-get', 'branch-rollback'] },
+        '409 without a message': { error: Object.assign(new Error('API error occurred'), { statusCode: 409 }),
+            cause: { code: 'DATABASE_ERROR', status: 409, message: 'Could not create the checkpoint.' }, refs: ['tag-create', 'alias-get', 'branch-rollback'] },
+        // The tag may exist: the restore reads it instead of resending the creation.
+        timeout: { error: timeout, cause: { code: 'DATABASE_ERROR', message: 'Could not create the checkpoint.' },
+            refs: ['tag-create', 'alias-get', 'branch-rollback', 'tag-get'] },
+    };
+    for (const [label, { error: injected, cause, refs }] of Object.entries(cases)) {
+        const { fixture, drive, docs, tagDocs, start } = await withLatest();
+        fixture.beforeTagCreate = () => { throw injected; };
+        const error = await drive.write({ ...create('/new.md'), checkpoint: { name: 'two' } }).catch(failure => failure);
+        fixture.beforeTagCreate = undefined;
+        assert.equal(error.code, 'CHECKPOINT_WRITE_FAILED', label);
+        assert.equal(error.details.stage, 'checkpoint', label);
+        assert.deepEqual(error.details.cause, cause, label);
+        assert.equal(error.cause.cause, injected, label);
+        assert.deepEqual(kindsSince(fixture, start), refs, label);
+        assert.deepEqual(docs(), tagDocs('one'), label);
+    }
+});
+
+test('drive.checkpoint resends a tag creation whose source moved once and reports other 409s like a checkpointed write', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    // The longest delay is just under 200 ms.
+    t.mock.method(Math, 'random', () => 1 - Number.EPSILON);
+    const { fixture, drive, state, start } = await withLatest();
+    moveSource(fixture, 1);
+    const pending = drive.checkpoint({ name: 'manual' });
+    await settle();
+    t.mock.timers.tick(199);
+    await settle();
+    assert.deepEqual(kindsSince(fixture, start), ['tag-create']);
+    t.mock.timers.tick(1);
+    assert.deepEqual(await pending, { at: checkpointAt('manual') });
+    assert.deepEqual(kindsSince(fixture, start), ['tag-create', 'tag-create', 'alias-retarget']);
+    assert.equal(state().aliases.get('latest-main').targetName, 'checkpoint-manual');
+
+    let mark = fixture.calls.length;
+    moveSource(fixture, 2);
+    const { error: again } = await settled(t, drive.checkpoint({ name: 'again' }));
+    assert.equal(again.code, 'DATABASE_ERROR');
+    assert.equal(again.status, 409);
+    assert.equal(again.message, 'Could not create the checkpoint after one retry: create tag conflicted');
+    assert.deepEqual(kindsSince(fixture, mark), ['tag-create', 'tag-create']);
+    assert.equal(state().tags.has('checkpoint-again'), false);
+    assert.equal(state().aliases.get('latest-main').targetName, 'checkpoint-manual');
+
+    mark = fixture.calls.length;
+    fixture.beforeTagCreate = undefined;
+    await assert.rejects(drive.checkpoint({ name: 'manual' }), { code: 'CHECKPOINT_CONFLICT', status: 409 });
+    fixture.beforeTagCreate = () => { throw nativeError(409, 'create tag failed for another reason'); };
+    await assert.rejects(drive.checkpoint({ name: 'other' }), { code: 'DATABASE_ERROR', status: 409,
+        message: 'Could not create the checkpoint: create tag failed for another reason' });
+    fixture.beforeTagCreate = undefined;
+    assert.deepEqual(kindsSince(fixture, mark), ['tag-create', 'tag-create']);
+});
+
+test('an abort during the retry delay sends no second tag creation and restores like any abort after the write', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { fixture, drive, docs, tagDocs, state, start } = await withLatest();
+    moveSource(fixture, 1);
+    const controller = new AbortController();
+    const pending = drive.write({ ...create('/new.md'), checkpoint: { name: 'two' } }, { signal: controller.signal }).catch(cause => cause);
+    await settle();
+    controller.abort();
+    const error = await pending;
+    assert.equal(error.code, 'CHECKPOINT_WRITE_FAILED');
+    assert.equal(error.details.stage, 'checkpoint');
+    assert.equal(error.details.cause.code, 'ABORTED');
+    assert.equal(error.details.restored, true);
+    assert.equal(error.details.checkpointCreated, false);
+    // Without a status the outcome is confirmed by reading the tag, as for an abort during the request.
+    assert.deepEqual(kindsSince(fixture, start), ['tag-create', 'alias-get', 'branch-rollback', 'tag-get']);
+    assert.deepEqual(docs(), tagDocs('one'));
+    assert.equal(state().tags.has('checkpoint-two'), false);
+    // drive.checkpoint throws the abort.
+    const mark = fixture.calls.length;
+    moveSource(fixture, 1);
+    const checkpointAbort = new AbortController();
+    const checkpoint = drive.checkpoint({ name: 'manual' }, { signal: checkpointAbort.signal }).catch(cause => cause);
+    await settle();
+    checkpointAbort.abort();
+    assert.equal((await checkpoint).code, 'ABORTED');
+    assert.deepEqual(kindsSince(fixture, mark), ['tag-create']);
+    assert.equal(state().tags.has('checkpoint-manual'), false);
+});
+
+test('calls queued behind a checkpointed write wait through its retry delay and run after it in order', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { fixture, drive, state, start } = await withLatest();
+    moveSource(fixture, 1);
+    const order = [];
+    const first = drive.write({ ...create('/first.md'), checkpoint: { name: 'two' } }).then(() => order.push('first'));
+    const second = drive.write(create('/second.md')).then(() => order.push('second'));
+    const manual = drive.checkpoint({ name: 'manual' }).then(() => order.push('manual'));
+    await settle();
+    // Only the first write's tag creation has been sent; the others wait in the queue.
+    assert.deepEqual(fixture.calls.slice(start).filter(call => ['upsert', 'tag-create'].includes(call.kind)).map(call => call.kind),
+        ['upsert', 'tag-create']);
+    const { error } = await settled(t, Promise.all([first, second, manual]));
+    assert.equal(error, undefined);
+    assert.deepEqual(order, ['first', 'second', 'manual']);
+    const kinds = fixture.calls.slice(start).map(call => call.kind).filter(kind => ['upsert', ...refKinds].includes(kind));
+    assert.deepEqual(kinds, ['upsert', 'tag-create', 'tag-create', 'alias-retarget', 'upsert', 'tag-create', 'alias-retarget']);
+    assert.deepEqual(state().tags.get('checkpoint-manual').docs, state().branches.get('main').docs);
+    assert.equal(state().aliases.get('latest-main').targetName, 'checkpoint-manual');
 });
