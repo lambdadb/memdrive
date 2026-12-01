@@ -4,6 +4,8 @@ let lastCreated = 0;
 const createdAt = () => new Date(lastCreated = Math.max(Date.now(), lastCreated + 1));
 // Collection creation times are unique in a process, so every fixture store is a separate generation.
 let generation = 0;
+/** An error response as the pinned LambdaDB client throws it: the HTTP status, and the body's message on data$. */
+export const nativeError = (statusCode, message) => Object.assign(new Error(message), { statusCode, data$: { message } });
 // Keyword order of LambdaDB: Unicode code points, so surrogate pairs sort after U+E000–U+FFFF.
 const codePoints = (a, b) => {
     const [x, y] = [a, b].map(value => [...value].map(char => char.codePointAt(0)));
@@ -46,7 +48,7 @@ export function fileClient() {
     const collections = new Map();
     const calls = [];
     const fixture = { collections, calls };
-    const fail = (statusCode, message) => { throw Object.assign(new Error(message), { statusCode }); };
+    const fail = (statusCode, message) => { throw nativeError(statusCode, message); };
     const collectionResult = state => {
         const collection = structuredClone(state.metadata);
         collection.createdAt = new Date(collection.createdAt);
@@ -168,7 +170,7 @@ export function fileClient() {
                     async create({ tagName, source }, options) {
                         calls.push({ kind: 'tag-create', request: { tagName, source }, retries: options?.retries });
                         await fixture.beforeTagCreate?.(tagName, source);
-                        if (state().tags.has(tagName)) fail(409, 'Tag already exists');
+                        if (state().tags.has(tagName)) fail(409, 'create tag name is occupied');
                         const tag = { name: tagName, snapshotId: globalThis.crypto.randomUUID(), snapshotCommittedAt: new Date(), createdAt: createdAt() };
                         state().tags.set(tagName, { tag, docs: copyView(source) });
                         await fixture.afterTagCreate?.(tag);
