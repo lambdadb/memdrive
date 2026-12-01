@@ -391,7 +391,8 @@ export function fileClient() {
             const fileName = parts.pop();
             const ancestorPaths = parts.reduce((list, part) => [...list, `${list.at(-1)}${part}/`], ['/']);
             const createdAt = new Date().toISOString();
-            const doc = { id: `file:${fileId}`, kind: 'file', fileId, path, fileName, ancestorPaths, createdAt, modifiedAt: createdAt, body: '' };
+            const doc = { id: `file:${fileId}`, kind: 'file', fileId, path, fileName, ancestorPaths, createdAt, modifiedAt: createdAt, body: '',
+                revision: globalThis.crypto.randomUUID() };
             docs.set(doc.id, doc);
             return { fileId, path, createdAt, modifiedAt: doc.modifiedAt };
         });

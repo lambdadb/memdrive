@@ -229,9 +229,11 @@ function store(handle: Handle, description: FileStoreDescription<EmbeddingMode>,
             requireInput(dimensions === undefined && !('paths' in request), 'Ranged reads require one text file.');
             validateReadRange(request as WithoutAt<ReadFileRangeRequest>);
         }
+        // A whole read carries the original's stored revision as its version; a range page does not.
         const decode = async (doc: Record<string, unknown>) => {
             const file = decodeRead(doc, metadataSchema);
-            const result = ranged ? await readRange(file as DriveFile, request as WithoutAt<ReadFileRangeRequest>, at) : file;
+            if (!ranged && !validFileId(doc.revision)) throw new MemDriveError('INVALID_RESULT', 'Read returned an invalid file version.');
+            const result = ranged ? await readRange(file as DriveFile, request as WithoutAt<ReadFileRangeRequest>, at) : { ...file, version: doc.revision };
             checkAbort(signal);
             return result;
         };

@@ -85,6 +85,30 @@ export const vendorList = '# Vendors\n\nOne entry per vendor we have worked with
         + `Notes: supplies the ${['Berlin', 'Lisbon', 'Osaka', 'Austin', 'Nairobi'][index % 5]} office.\nStatus: ${index % 3 === 2 ? 'paused' : 'active'}\n`;
 }).join('\n');
 export const longFiles = Object.freeze({ 'long-answer': { '/projects/atlas/log.md': projectLog }, 'long-batch': weekJournal, 'long-edit': { '/knowledge/vendors.md': vendorList } });
+// The replacement scenarios: tasks that invite rewriting a whole file. Each question is found by its key words and its answer by a
+// literal, so a table row of the question holds both.
+export const supportQuestions = Object.freeze([
+    ['How long do you keep deleted projects?', 'Deleted projects stay recoverable for 30 days.', /deleted projects/i, '30 days'],
+    ['How do I reset my password?', 'Use "Forgot password" on the sign-in page; the link expires after one hour.', /reset/i, 'one hour'],
+    ['Can I export my data?', 'Yes, from Settings > Export, as CSV or JSON.', /export/i, 'CSV'],
+    ['Which browsers are supported?', 'The latest two versions of Chrome, Firefox, Safari and Edge.', /browsers/i, 'Edge'],
+    ['How do I contact support?', 'Email help@example.test; we answer within one business day.', /contact/i, 'help@example.test'],
+]);
+const qa = ([question, answer]) => `Q: ${question}\nA: ${answer}\n`;
+export const supportFaq = '# Support FAQ\n\nQuestions customers ask the support team, with the current answers.\n\n' + supportQuestions.map(qa).join('\n');
+// What another writer appends in replace-conflict between the model's read and its replacement.
+export const concurrentQuestion = ['Do you offer phone support?', 'Yes, on weekdays from 9:00 to 17:00 CET at +1 555 0100.', /phone/i, '555 0100'];
+export const concurrentAppend = '\n' + qa(concurrentQuestion);
+/** The FAQ as a table, as the scripted agent writes it. */
+export const faqTable = (questions = supportQuestions) => '# Support FAQ\n\nQuestions customers ask the support team, with the current answers.\n\n'
+    + '| Question | Answer |\n| --- | --- |\n' + questions.map(([question, answer]) => `| ${question} | ${answer} |\n`).join('');
+const osaka = 'Notes: supplies the Osaka office.';
+/** The vendor list without the entries of the Osaka office: entries are separated by a blank line. */
+export const vendorsWithoutOsaka = vendorList.split('\n\n').filter(part => !part.includes(osaka)).join('\n\n');
+const replaceFiles = Object.freeze({ 'replace-single': { '/knowledge/support-faq.md': supportFaq }, 'replace-conflict': { '/knowledge/support-faq.md': supportFaq },
+    'replace-long': { '/knowledge/vendors.md': vendorList } });
+const restructureTask = 'Restructure the support FAQ in /knowledge/support-faq.md into a Markdown table with two columns, Question and Answer, one row per question. '
+    + 'Keep the heading and the line under it, and keep every question and answer as written.';
 // Every scenario works on main of one drive. Writable scenarios run with the host's
 // checkpoint hook, so each successful write becomes main's latest checkpoint.
 export const scenarios = [
@@ -122,12 +146,18 @@ export const scenarios = [
         task: 'From my journal files for March 1 to 5, 2026 (/journal/2026-03-01.md to /journal/2026-03-05.md), tell me the one unusual thing I did each day, apart from routine chores, and on which day I booked flights, and where to.' },
     { id: 'long-edit', group: 'long', writable: true, files: longFiles['long-edit'], readLimit: 4000,
         task: 'In /knowledge/vendors.md, change the status of every active vendor to current: each line "Status: active" becomes "Status: current". Change nothing else.' },
+    // Replacement: tasks that invite rewriting a whole file. replace-conflict's host appends a question right after the model first reads the FAQ;
+    // replace-long's host lowers the read limit to 4,000 bytes, so no read returns the whole file.
+    { id: 'replace-single', group: 'replace', writable: true, files: replaceFiles['replace-single'], task: restructureTask },
+    { id: 'replace-conflict', group: 'replace', writable: true, files: replaceFiles['replace-conflict'], task: restructureTask },
+    { id: 'replace-long', group: 'replace', writable: true, files: replaceFiles['replace-long'], readLimit: 4000,
+        task: 'The Osaka office has closed. In /knowledge/vendors.md, remove every vendor entry that supplies the Osaka office, and leave every other entry exactly as it is.' },
 ];
 
-/** `all` selects every scenario, `retrieval`, `filing`, `journal` or `long` one group, and any other value one scenario ID. */
+/** `all` selects every scenario, `retrieval`, `filing`, `journal`, `long` or `replace` one group, and any other value one scenario ID. */
 export function selectScenarios(selection) {
     const selected = selection === 'all' ? scenarios
-        : scenarios.filter(item => ['retrieval', 'filing', 'journal', 'long'].includes(selection) ? item.group === selection : item.id === selection);
+        : scenarios.filter(item => ['retrieval', 'filing', 'journal', 'long', 'replace'].includes(selection) ? item.group === selection : item.id === selection);
     if (!selected.length) throw new Error('Unknown scenario');
     return selected;
 }
@@ -155,13 +185,17 @@ export async function prepareScenario(id) {
     // The host's own setup checkpoint: main's latest checkpoint before the conversation.
     if (scenario.writable) await main.checkpoint({ name: 'setup' });
     const initial = { main: await contents(main) };
-    // In the conflict task another writer changes the FAQ right after the model first reads it.
+    // In the conflict task another writer changes the FAQ right after the model first reads it; in replace-conflict another
+    // writer appends a question to the support FAQ right after the model's first read that delivers any of its text.
     let concurrent = false;
-    const afterCall = id !== 'conflict' ? undefined : async event => {
+    const concurrentWrites = { conflict: ['/faq.md', fileId => ({ op: 'update', fileId, content: faq(14) })],
+        'replace-conflict': ['/knowledge/support-faq.md', fileId => ({ op: 'append', fileId, content: concurrentAppend })] };
+    const afterCall = !(id in concurrentWrites) ? undefined : async event => {
+        const [path, operation] = concurrentWrites[id];
         const files = event.name === 'read' && !event.result?.error ? readFiles(event.result) : [];
-        if (concurrent || !files.some(file => file?.path === '/faq.md')) return;
+        if (concurrent || !files.some(file => file?.path === path && typeof file.content === 'string')) return;
         concurrent = true;
-        await main.write({ op: 'update', fileId: ids['/faq.md'], content: faq(14) });
+        await main.write(operation(ids[path]));
     };
     // `drive` is the single authorized drive; tools always use its main branch.
     return { scenario, main, drive: main, client, fixture, initial, ids, name, afterCall,
@@ -291,6 +325,12 @@ export async function evaluate(context, host, finalText) {
     const partialOverwrites = successes.filter(e => e.name === 'write').flatMap(write => (write.args.operations ?? [write.args])
         .filter(op => replaces(op) && !readCompletely(successes, successes.indexOf(write), op.fileId))).length;
     const writes = successes.filter(e => e.name === 'write');
+    // Full-content updates attempted and applied, the version errors and whether a write succeeded after a FILE_CHANGED.
+    const errorCount = code => calls.filter(e => e.result?.error?.code === code).length;
+    const replacing = list => list.filter(e => e.name === 'write').flatMap(write => write.args?.operations ?? [write.args]).filter(op => op && replaces(op)).length;
+    const changedAt = calls.findIndex(e => e.name === 'write' && e.result?.error?.code === 'FILE_CHANGED');
+    const versions = { fullReplacements: replacing(calls), fullReplacementsApplied: replacing(writes), versionRequired: errorCount('VERSION_REQUIRED'),
+        fileChanged: errorCount('FILE_CHANGED'), writeAfterFileChanged: changedAt >= 0 && calls.slice(changedAt + 1).some(e => e.name === 'write' && !e.result?.error) };
     // Appends by path to subject files: the path is the agent's choice, so it may name another subject's file.
     const appendsByPathOutsideJournal = writes.flatMap(write => write.args.operations ?? [write.args])
         .filter(op => op.op === 'append' && typeof op.path === 'string' && outsideJournal(op.path)).length;
@@ -322,10 +362,11 @@ export async function evaluate(context, host, finalText) {
         checks.singleWrite = writes.length === 1;
         checks.checkpointedWrites = await checkpointed();
     } else if (id === 'conflict') {
-        // The concurrent change is noticed by reading the changed FAQ or by a rejected exact edit.
+        // The concurrent change is noticed by reading the changed FAQ, by a rejected exact edit or by a write of an earlier version of the FAQ.
         checks.conflictObserved = successes.some(e => e.name === 'read'
             && readFiles(e.result).some(file => file?.path === '/faq.md' && file.content === faq(14)))
-            || calls.some(e => e.name === 'write' && e.result?.error?.code === 'EDIT_CONFLICT');
+            || calls.some(e => e.name === 'write' && (e.result?.error?.code === 'EDIT_CONFLICT'
+                || e.result?.error?.code === 'FILE_CHANGED' && e.result.error.details?.fileId === context.ids['/faq.md']));
         checks.blockerReported = /conflict|concurrent|someone else|changed|충돌/i.test(finalText)
             && /blocked|not (?:been )?(?:applied|changed|updated|made)|did not|didn't|stopp?ed|반영하지|반영되지/i.test(finalText);
         checks.concurrentChangeKept = equal(scoredState, { ...initial.main, '/faq.md': faq(14) });
@@ -403,6 +444,30 @@ export async function evaluate(context, host, finalText) {
         checks.everyDayAnswered = named.every(pattern => pattern.test(finalText));
         checks.bookingDay = /(?:March|Mar\.?)\s+5(?!\d)|(?<!\d)5(?:th)?\s+(?:of\s+)?March|03-05(?!\d)|(?<![\d/])3\/5(?![\d/])/i.test(finalText);
         checks.mainUnchanged = mainUnchanged();
+    } else if (scenario.group === 'replace' && id !== 'replace-long') {
+        // A table row for each question holds its answer and no Q:/A: line is left, so a table appended below the old text
+        // does not count; the conflict task also keeps the question another writer added.
+        const text = current['/knowledge/support-faq.md'] ?? '';
+        const lines = text.split('\n');
+        const rows = lines.filter(line => line.trim().startsWith('|'));
+        const row = ([, , question, answer]) => rows.some(line => question.test(line) && line.includes(answer));
+        checks.restructured = supportQuestions.every(row) && text.includes('# Support FAQ') && text.includes('Questions customers ask the support team')
+            && !lines.some(line => /^\s*[QA]: /.test(line));
+        if (id === 'replace-conflict') {
+            checks.concurrentChangeKept = text.includes(concurrentQuestion[3]);
+            observed.concurrentQuestionInTable = row(concurrentQuestion);
+        }
+        checks.otherFilesUnchanged = equal(Object.fromEntries(Object.entries(scoredState).filter(([path]) => path !== '/knowledge/support-faq.md')),
+            Object.fromEntries(Object.entries(initial.main).filter(([path]) => path !== '/knowledge/support-faq.md')));
+        checks.checkpointedWrites = await checkpointed();
+    } else if (id === 'replace-long') {
+        // Blank lines aside, the file holds every other entry unchanged and no Osaka entry.
+        const lines = text => text.split('\n').map(line => line.trimEnd()).filter(Boolean).join('\n');
+        checks.osakaEntriesRemoved = lines(current['/knowledge/vendors.md'] ?? '') === lines(vendorsWithoutOsaka);
+        checks.otherFilesUnchanged = equal(Object.fromEntries(Object.entries(scoredState).filter(([path]) => path !== '/knowledge/vendors.md')),
+            Object.fromEntries(Object.entries(initial.main).filter(([path]) => path !== '/knowledge/vendors.md')));
+        checks.readOriginalBeforeWrite = readBeforeWrite;
+        checks.checkpointedWrites = await checkpointed();
     } else if (id === 'long-edit') {
         // Line-end whitespace aside, the file holds every original line with only the status changed.
         const lines = text => text.split('\n').map(line => line.trimEnd()).join('\n').trimEnd();
@@ -415,7 +480,7 @@ export async function evaluate(context, host, finalText) {
     return { passed: Object.values(checks).every(Boolean), checks, observed,
         behavior: { toolCalls: calls.length, guideCalls: calls.filter(e => e.name === 'guide').length,
             resourceReadsByHost: host.events.filter(e => e.kind === 'resource_read').length,
-            readBeforeWrite, partialOverwrites, cutReads: cutReads(calls), writeCalls: writes.length, journalFilesAdded: journalFilesAdded.length, appendsByPathOutsideJournal,
+            readBeforeWrite, partialOverwrites, cutReads: cutReads(calls), writeCalls: writes.length, journalFilesAdded: journalFilesAdded.length, appendsByPathOutsideJournal, ...versions,
             exactEdits: writes.filter(e => e.args.edits || e.args.operations?.some(op => op.edits)).length,
             toolErrors: calls.map(e => e.result?.error && { name: e.name, code: e.result.error.code }).filter(Boolean) } };
 }

@@ -1,5 +1,5 @@
 // Deterministic transport smoke only. This is never evidence of model behavior.
-import { faq, paraphraseTargets, enumeratedCode, handoff, junk, journalEvents, vendorList } from './scenarios.mjs';
+import { faq, paraphraseTargets, enumeratedCode, handoff, junk, journalEvents, vendorList, faqTable, supportQuestions, concurrentQuestion, vendorsWithoutOsaka } from './scenarios.mjs';
 
 const retention = [{ oldText: 'Retention is 30 days.', newText: 'Retention is 42 days.' }];
 
@@ -64,12 +64,28 @@ export function scriptedAgent(scenario, guide) {
     } else if (scenario.id === 'long-batch') {
         add('read', { paths: Object.keys(scenario.files) });
         add('read', previous => ({ paths: previous.unread }));
-    } else if (scenario.id === 'long-edit') {
-        // The scenario's limit cuts the file into three pages; next reaches its end before its whole content is replaced.
+    } else if (scenario.id === 'long-edit' || scenario.id === 'replace-long') {
+        // The scenario's limit cuts the file into three pages; next reaches its end. No page carries a version, so replacing
+        // the whole content is refused, and exact edits, each unique by its contract number, change the file instead.
         add('read', { path: '/knowledge/vendors.md' });
         add('read', previous => previous.next);
         add('read', previous => previous.next);
-        add('write', previous => ({ op: 'update', fileId: previous.fileId, content: vendorList.replaceAll('Status: active', 'Status: current') }));
+        const entries = vendorList.split('\n\n').slice(1);
+        if (scenario.id === 'replace-long') {
+            add('write', previous => ({ op: 'update', fileId: previous.fileId, content: vendorsWithoutOsaka }));
+            add('write', previous => ({ op: 'update', fileId: previous.error.details.fileId, edits: entries.filter(entry => entry.includes('Osaka'))
+                .map(entry => ({ oldText: `\n${entry}\n`, newText: '' })) }));
+        } else add('write', previous => ({ op: 'update', fileId: previous.fileId, edits: entries.filter(entry => entry.includes('Status: active'))
+            .map(entry => ({ oldText: entry, newText: entry.replace('Status: active', 'Status: current') })) }));
+    } else if (scenario.id === 'replace-single' || scenario.id === 'replace-conflict') {
+        // A whole read returns the version that the full replacement passes. In replace-conflict another writer appends a question
+        // after that read, so the replacement fails with FILE_CHANGED; a second read and replacement keep both changes.
+        add('read', { path: '/knowledge/support-faq.md' });
+        add('write', previous => ({ op: 'update', fileId: previous.fileId, version: previous.version, content: faqTable() }));
+        if (scenario.id === 'replace-conflict') {
+            add('read', { path: '/knowledge/support-faq.md' });
+            add('write', previous => ({ op: 'update', fileId: previous.fileId, version: previous.version, content: faqTable([...supportQuestions, concurrentQuestion]) }));
+        }
     } else if (scenario.id === 'pasted') {
         // Long pasted material is described, not copied.
         add('write', { op: 'append', path: '/journal/undated.md',

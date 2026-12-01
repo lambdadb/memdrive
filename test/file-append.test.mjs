@@ -29,12 +29,14 @@ test('append by fileId or by path adds content after one line break, and by path
     const created = await drive.write({ ...append({ path: '/log.md' }, 'First.'), by, time });
     const reference = await drive.write({ op: 'create', path: '/reference.md', content: 'First.', by, time });
     // The same result and record fields as a create, with default chunking.
-    assert.deepEqual({ ...created, fileId: 'id' }, { ...reference, fileId: 'id', path: '/log.md' });
+    assert.deepEqual({ ...created, fileId: 'id', version: 'v' }, { ...reference, fileId: 'id', path: '/log.md', version: 'v' });
     assert.deepEqual(created, { fileId: created.fileId, path: '/log.md', createdAt: time.toISOString(), createdBy: by,
-        modifiedAt: time.toISOString(), modifiedBy: by });
+        modifiedAt: time.toISOString(), modifiedBy: by, version: created.version });
     assert.deepEqual(await drive.read({ fileId: created.fileId }), { ...created, content: 'First.' });
     const byPath = await drive.write({ ...append({ path: '/log.md' }, 'Second.\n'), by: { agent: 'scribe' }, time: later });
-    assert.deepEqual(byPath, { ...created, modifiedAt: later.toISOString(), modifiedBy: { agent: 'scribe' } });
+    // Every append stores a new version.
+    assert.notEqual(byPath.version, created.version);
+    assert.deepEqual(byPath, { ...created, modifiedAt: later.toISOString(), modifiedBy: { agent: 'scribe' }, version: byPath.version });
     assert.deepEqual(await drive.read({ fileId: created.fileId }), { ...byPath, content: 'First.\nSecond.\n' });
     const byId = await drive.write(append({ fileId: created.fileId }, 'Third.'));
     assert.deepEqual(await drive.read({ fileId: created.fileId }), { ...byId, content: 'First.\nSecond.\nThird.' });

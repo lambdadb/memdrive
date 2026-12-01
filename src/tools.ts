@@ -3,10 +3,11 @@ import { checkAbort, errorSummary, MemDriveError, operationOptions, requireInput
 import { fileToolGuide, fileToolGuideTopics } from './tool-guide.js';
 import type { FileToolGuideTopic } from './tool-guide.js';
 import { fileToolSchemas } from './tool-schemas.js';
+import { editRequest } from './edits.js';
 import { treeBucketLimit } from './tree.js';
 import { requireActor } from './records.js';
 import { defaultMaxChars, largestMaxChars, lineCounter, readRange } from './read-range.js';
-import type { DriveFile, EmbeddingMode, FileActor, FileDrive, FileListEntry, ReadFileRangeOptions, RequestOptions } from './types.js';
+import type { DriveFile, EmbeddingMode, FileActor, FileDrive, FileListEntry, FileVersion, ReadFileRangeOptions, RequestOptions } from './types.js';
 
 export { fileToolGuide, fileToolGuideTopics } from './tool-guide.js';
 export type { FileToolGuideTopic } from './tool-guide.js';
@@ -40,8 +41,9 @@ export interface FileTools {
 export type FileToolCheckpoint = () => { name: string } | Promise<{ name: string }>;
 
 /**
- * A read page as the `read` tool returns it: on main, so without `at`. A page the
- * read limit cut carries `notice`; forwarding `next` continues it.
+ * A read page as the `read` tool returns it: on main, so without `at`, and
+ * without `version`, so a page never authorizes replacing a file's whole content.
+ * A page the read limit cut carries `notice`; forwarding `next` continues it.
  */
 export interface FileToolReadPage extends DriveFile {
     revision: string;
@@ -53,13 +55,13 @@ export interface FileToolReadPage extends DriveFile {
 
 /**
  * The `read` tool's result for `paths`: whole files in request order, without
- * missing ones. When the read limit cuts it, `unread` lists the paths of the
- * remaining files in request order while that list stays within half the limit,
- * and `notice` says so and counts the later paths left out; a first file that
- * does not fit alone comes back as a page.
+ * missing ones, each with its `version`. When the read limit cuts it, `unread`
+ * lists the paths of the remaining files in request order while that list stays
+ * within half the limit, and `notice` says so and counts the later paths left
+ * out; a first file that does not fit alone comes back as a page.
  */
 export interface FileToolReadBatch {
-    files: (DriveFile | FileListEntry | FileToolReadPage)[];
+    files: ((DriveFile & FileVersion) | (FileListEntry & FileVersion) | FileToolReadPage)[];
     unread?: string[] | undefined;
     notice?: string | undefined;
 }
@@ -83,8 +85,8 @@ const writeParts = (external: boolean) => [
     'Nothing persists unless it is written, so do not wait to be asked.',
     'Put all of a turn\'s changes in one call: one operation, or { operations: [...] } with 1–100 operations.',
     external ? 'Create by path; update, move or delete by fileId after reading the original.'
-        : 'Create by path; update, move or delete by fileId after reading the original. Append adds content at the end of a file by path or fileId without reading it, and creates the file when the path has none.',
-    ...(external ? [] : ['Prefer exact oldText/newText edits for partial changes; reread on EDIT_CONFLICT.']),
+        : 'Create by path; update, move or delete by fileId after reading the original; to replace its whole content, pass the version from a read that returned all of it. Append adds content at the end of a file by path or fileId without reading it, and creates the file when the path has none.',
+    ...(external ? [] : ['Prefer exact oldText/newText edits for partial changes; reread on EDIT_CONFLICT, or on FILE_CHANGED, which means the file changed after that read.']),
     ...(external ? [] : ['Keep the user\'s wording for what they said.']),
     ...(external ? [] : ['Save what the user says they want in your answers always or from now on, and what they say they prefer, in /preferences.md, one per line, replacing the line when the user changes one, and nothing else in that file.']),
     ...(external
@@ -216,7 +218,7 @@ function escapedAt(text: string, index: number): [bytes: number, units: number] 
 const pageNotice = (startLine: number, endLine: number, totalLines: number, partial: boolean) =>
     `Only ${startLine === endLine ? `${partial ? 'part of ' : ''}line ${startLine} of ${totalLines} is`
         : `lines ${startLine}–${endLine} of ${totalLines}${partial ? `, line ${endLine} in part,` : ''} are`} in this result. `
-    + 'Call read with next for the rest, and read the whole file before replacing all its content.';
+    + 'Call read with next for the rest; change this file with edits or append, not by replacing all its content.';
 /** `listed` paths in unread and `omitted` later requested paths that the result does not list. */
 function batchNotice(listed: number, omitted: number) {
     const count = listed + omitted, files = `${count} file${count === 1 ? '' : 's'} did not fit the size limit.`;
@@ -256,8 +258,8 @@ function cutPage(page: FileToolReadPage, limit: number, request: ReadFileRangeOp
     return shape(range.start + cut, lineCounter(content, range.startLine)(cut - 1), !/[\r\n]/.test(content[cut - 1]!));
 }
 
-/** A whole file over the limit as a page of the largest ranged-read size, then cut to the limit. */
-async function filePage(file: DriveFile, limit: number) {
+/** A whole file over the limit as a page of the largest ranged-read size, then cut to the limit; like every page, without its version. */
+async function filePage({ version: _version, ...file }: DriveFile & Partial<FileVersion>, limit: number) {
     const page = withoutAt(await readRange(file, { maxChars: largestMaxChars }, { kind: 'main' })) as FileToolReadPage;
     return cutPage(page, limit, { maxChars: largestMaxChars });
 }
@@ -305,6 +307,24 @@ async function limitRead(result: unknown, request: ReadFileRangeOptions, limit: 
     return 'range' in result ? cutPage(result as unknown as FileToolReadPage, limit, request) : filePage(result as unknown as DriveFile, limit);
 }
 
+/** A full-content update: it needs the version of a whole read in the tools of a text-mode drive. */
+const replaces = (operation: unknown): operation is Record<string, unknown> => isObject(operation) && operation.op === 'update' && operation.content !== undefined;
+
+/**
+ * Keep `version` only on the results of operations that fully determine the stored
+ * content, a create or a full-content update, so a blind append, edit, move or
+ * metadata change cannot yield a version for replacing content the agent has not seen.
+ */
+function writeResult(input: Record<string, unknown>, result: unknown) {
+    const operations: unknown[] = Array.isArray(input.operations) ? input.operations : [input];
+    const own = (operation: unknown, file: unknown) => {
+        if (!isObject(file) || !Object.hasOwn(file, 'version') || replaces(operation) || isObject(operation) && operation.op === 'create') return file;
+        const { version: _version, ...rest } = file;
+        return rest;
+    };
+    return Array.isArray(result) ? result.map((file, index) => own(operations[index], file)) : own(operations[0], result);
+}
+
 /**
  * Execute a deliberately selected tool subset against main of one host-authorized
  * drive. Each call forwards its validated input to the SDK method of the same
@@ -330,7 +350,8 @@ export function createFileTools(options: { drive: FileDrive<EmbeddingMode>; tool
     const actor = options.actor === undefined ? undefined : requireActor(options.actor, 'actor');
     validateToolNames(tools);
     const allowed = new Set<FileToolName>(tools);
-    const definitions = definitionsFor([...allowed], drive.findText === undefined);
+    const external = drive.findText === undefined;
+    const definitions = definitionsFor([...allowed], external);
     // Bridge validated JSON objects to the SDK's typed signatures. The SDK
     // validates each request, including unknown keys and mode-specific input.
     const sdk = drive as unknown as Record<Exclude<FileToolName, 'guide'>, (input: unknown, options?: RequestOptions) => Promise<unknown>>;
@@ -352,9 +373,20 @@ export function createFileTools(options: { drive: FileDrive<EmbeddingMode>; tool
         if (name === 'write') {
             requireInput(!Object.hasOwn(input, 'checkpoint'), 'The host decides checkpoints; omit checkpoint.');
             requireInput(!Object.hasOwn(input, 'by') && !Object.hasOwn(input, 'time'), 'The host supplies by and time; omit them.');
+            const operations: unknown[] = Array.isArray(input.operations) ? input.operations : [input];
+            // The SDK also accepts a version on delete; the tools offer it only on update.
+            requireInput(operations.every(operation => !isObject(operation) || operation.op === 'update' || !Object.hasOwn(operation, 'version')),
+                'Only update takes a version; omit version from other operations.');
+            if (!external) for (const operation of operations) {
+                if (!replaces(operation) || operation.version !== undefined) continue;
+                // Invalid input reports INVALID_INPUT as the SDK would, without a storage request; the SDK checks metadata later.
+                editRequest({ ...operation, metadata: undefined }, {});
+                throw new MemDriveError('VERSION_REQUIRED', 'Replacing a file\'s whole content requires the version from a read that returned all of it. Read the whole file first, or change it with exact edits or append.',
+                    typeof operation.fileId === 'string' ? { details: { fileId: operation.fileId } } : {});
+            }
             const request = { ...input, ...(actor === undefined ? {} : { by: actor }), ...(now === undefined ? {} : { time: now() }) };
-            if (checkpoint === undefined) return sdk.write(request, requestOptions);
-            try { return (await sdk.write({ ...request, checkpoint: await checkpoint() }, requestOptions) as { result: unknown }).result; }
+            if (checkpoint === undefined) return writeResult(input, await sdk.write(request, requestOptions));
+            try { return writeResult(input, (await sdk.write({ ...request, checkpoint: await checkpoint() }, requestOptions) as { result: unknown }).result); }
             catch (cause) { throw agentFailure(cause); }
         }
         const result = await sdk[name as Exclude<FileToolName, 'guide' | 'write'>]!(input, requestOptions);

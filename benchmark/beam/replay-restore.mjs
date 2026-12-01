@@ -20,10 +20,11 @@ import { cleanupStore, findStore, lambdadbConnection, ledgerFile, newStoreName, 
 
 const restoreProtocol = 'memdrive-beam-session-replay-restore-v1';
 // Their write events share one format: the model's arguments and, per operation in order, a result
-// naming the file with its path and times (v3 results also carry the content, which is not used).
-// Kept apart from the protocols the question stage reads: a later protocol can change that format.
+// naming the file with its path and times (v3 results also carry the content, and v9 arguments and
+// results a file version, which are not used). Kept apart from the protocols the question stage
+// reads: a later protocol can change that format.
 const restorableProtocols = Object.freeze(['memdrive-beam-session-replay-v3', 'memdrive-beam-session-replay-v4', 'memdrive-beam-session-replay-v5',
-    'memdrive-beam-session-replay-v6', 'memdrive-beam-session-replay-v7', 'memdrive-beam-session-replay-v8']);
+    'memdrive-beam-session-replay-v6', 'memdrive-beam-session-replay-v7', 'memdrive-beam-session-replay-v8', 'memdrive-beam-session-replay-v9']);
 // Under the replay's checkpoint hook a write that failed after its first mutation was undone
 // (CHECKPOINT_WRITE_FAILED) or could not be fully undone (CHECKPOINT_RESTORE_FAILED), and every other
 // SDK error is raised before any mutation. These codes leave unknown what the write left behind.
@@ -116,7 +117,10 @@ async function apply(drive, sessions, afterSession = async () => {}) {
         for (const { operation, result } of session.steps) {
             const mapped = operation?.fileId === undefined ? {} : { fileId: ids.get(operation.fileId) };
             assert(operation?.fileId === undefined || mapped.fileId, `A write of session ${session.id} names a file the run did not create`);
-            const written = await drive.write({ ...operation, ...mapped, ...(result.modifiedAt === undefined ? {} : { time: new Date(result.modifiedAt) }) });
+            // A recorded version names a revision of the original store; the operations run in their recorded order instead.
+            const replayed = { ...operation };
+            delete replayed.version;
+            const written = await drive.write({ ...replayed, ...mapped, ...(result.modifiedAt === undefined ? {} : { time: new Date(result.modifiedAt) }) });
             const same = attributes(written) === attributes(result) && (ids.has(result.fileId) ? written.fileId === ids.get(result.fileId) : !assigned.has(written.fileId));
             assert(same, `A write of session ${session.id}, applied again, returned another file than the run recorded`);
             ids.set(result.fileId, written.fileId);
@@ -137,7 +141,9 @@ async function fileStates(drive, files) {
     const states = [];
     for (const { fileId } of files) {
         const { content, ...file } = await drive.read({ fileId });
+        // A version is new in every store, like a file ID.
         delete file.fileId;
+        delete file.version;
         states.push({ ...file, contentSha256: hash(content) });
     }
     return states;

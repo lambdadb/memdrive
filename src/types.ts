@@ -64,6 +64,16 @@ export interface DriveFile extends FileListEntry {
     content: string;
 }
 
+/**
+ * The stored version of a file's original, returned by whole reads and by
+ * writes. It is opaque and new for every write of the file, including appends,
+ * moves and updates that change nothing. Pass it as `version` on `update` or
+ * `delete` to apply them only while the file is still that version.
+ */
+export interface FileVersion {
+    version: string;
+}
+
 export type ListFilesRequest = FileAtRequest & ({
     prefix?: string | undefined;
     nameContains?: string | undefined;
@@ -166,6 +176,13 @@ export interface TextEdit {
 export type UpdateFileRequest = {
     op: 'update';
     fileId: string;
+    /**
+     * Apply the update only while the file is still this version, from a whole
+     * read or a write result. The SDK compares it in the branch's queue turn and
+     * otherwise fails with `FILE_CHANGED` before any change. Only writes through
+     * this copy of the SDK in this process are covered, not other processes or SDK copies.
+     */
+    version?: string | undefined;
     newPath?: string | undefined;
     metadata?: Metadata | undefined;
 } & (
@@ -191,17 +208,23 @@ export type AppendFileRequest = {
 export interface DeleteFileRequest {
     op: 'delete';
     fileId: string;
+    /** Delete only while the file is still this version; see `UpdateFileRequest`. An absent file is deleted already. */
+    version?: string | undefined;
 }
 export interface DeleteFileResult {
     fileId: string;
 }
 export type WriteFileRequest = CreateFileRequest | UpdateFileRequest | AppendFileRequest | DeleteFileRequest;
 /**
- * The result of one write operation in either embedding mode: a created, updated,
- * moved or appended file as a `list` entry identifies it, without content, or a
- * deletion's `{ fileId }`. Read the file for its stored text.
+ * A created, updated, moved or appended file as a write returns it: its `list`
+ * entry, without content, and the version the write stored.
  */
-export type WriteFileResult = FileListEntry | DeleteFileResult;
+export type WrittenFile = FileListEntry & FileVersion;
+/**
+ * The result of one write operation in either embedding mode: a written file, or
+ * a deletion's `{ fileId }`. Read the file for its stored text.
+ */
+export type WriteFileResult = WrittenFile | DeleteFileResult;
 
 export interface CreateExternalFileRequest {
     op: 'create';
@@ -213,6 +236,8 @@ export interface CreateExternalFileRequest {
 export interface UpdateExternalFileRequest {
     op: 'update';
     fileId: string;
+    /** Update only while the file is still this version; see `UpdateFileRequest`. */
+    version?: string | undefined;
     newPath?: string | undefined;
     metadata?: Metadata | undefined;
     content?: readonly number[] | undefined;
@@ -222,7 +247,7 @@ export interface UpdateExternalFileRequest {
 type FileMutation<Mode extends EmbeddingMode> = Mode extends 'external'
     ? CreateExternalFileRequest | UpdateExternalFileRequest
     : CreateFileRequest | UpdateFileRequest | AppendFileRequest;
-type ViewFile<Mode extends EmbeddingMode> = Mode extends 'external' ? FileListEntry : DriveFile;
+type ViewFile<Mode extends EmbeddingMode> = (Mode extends 'external' ? FileListEntry : DriveFile) & FileVersion;
 type ViewSearch<Mode extends EmbeddingMode> = Mode extends 'external' ? SearchExternalFilesRequest : SearchFilesRequest;
 type ViewSearchResult<Mode extends EmbeddingMode> = Mode extends 'external' ? SearchExternalFilesResult : SearchFilesResult;
 
@@ -334,15 +359,15 @@ export interface FileDrive<Mode extends EmbeddingMode = 'managed'> {
     listCheckpoints(request?: ListFileRefsRequest, options?: RequestOptions): Promise<CheckpointList>;
     deleteFork(request: { at: ForkAt }, options?: RequestOptions): Promise<FileRef<ForkAt>>;
     deleteCheckpoint(request: { at: CheckpointAt }, options?: RequestOptions): Promise<FileRef<CheckpointAt>>;
-    write(request: WriteTargetRequest & FileMutation<Mode> & CheckpointedWriteRequest, options?: RequestOptions): Promise<CheckpointedWriteResult<FileListEntry>>;
+    write(request: WriteTargetRequest & FileMutation<Mode> & CheckpointedWriteRequest, options?: RequestOptions): Promise<CheckpointedWriteResult<WrittenFile>>;
     write(request: WriteTargetRequest & DeleteFileRequest & CheckpointedWriteRequest, options?: RequestOptions): Promise<CheckpointedWriteResult<DeleteFileResult>>;
     write(request: WriteTargetRequest & WriteFileOperation<Mode> & CheckpointedWriteRequest, options?: RequestOptions): Promise<CheckpointedWriteResult<WriteFileResult>>;
-    write(request: WriteFilesRequest<FileMutation<Mode>> & CheckpointedWriteRequest, options?: RequestOptions): Promise<CheckpointedWriteResult<FileListEntry[]>>;
+    write(request: WriteFilesRequest<FileMutation<Mode>> & CheckpointedWriteRequest, options?: RequestOptions): Promise<CheckpointedWriteResult<WrittenFile[]>>;
     write(request: WriteFilesRequest<WriteFileOperation<Mode>> & CheckpointedWriteRequest, options?: RequestOptions): Promise<CheckpointedWriteResult<WriteFileResult[]>>;
-    write(request: WriteTargetRequest & FileMutation<Mode> & PlainWriteRequest, options?: RequestOptions): Promise<FileListEntry>;
+    write(request: WriteTargetRequest & FileMutation<Mode> & PlainWriteRequest, options?: RequestOptions): Promise<WrittenFile>;
     write(request: WriteTargetRequest & DeleteFileRequest & PlainWriteRequest, options?: RequestOptions): Promise<DeleteFileResult>;
     write(request: WriteTargetRequest & WriteFileOperation<Mode> & PlainWriteRequest, options?: RequestOptions): Promise<WriteFileResult>;
-    write(request: WriteFilesRequest<FileMutation<Mode>> & PlainWriteRequest, options?: RequestOptions): Promise<FileListEntry[]>;
+    write(request: WriteFilesRequest<FileMutation<Mode>> & PlainWriteRequest, options?: RequestOptions): Promise<WrittenFile[]>;
     write(request: WriteFilesRequest<WriteFileOperation<Mode>> & PlainWriteRequest, options?: RequestOptions): Promise<WriteFileResult[]>;
     rollback(request: RollbackRequest, options?: RequestOptions): Promise<RollbackResult>;
 }

@@ -129,10 +129,17 @@ collection. It first reads the collection to identify the store; calls made afte
 that read run after the deletion and fail with `STORE_NOT_FOUND`, while a call made
 during the read can still run, succeed and then be deleted with the store.
 
+Because a write runs in its branch's turn, an `update` or `delete` that passes
+the `version` of the file it read (see [File versions](#file-versions)) fails
+with `FILE_CHANGED` when a write queued through the same copy of the SDK in this
+process changed the file after that read, instead of overwriting the change.
+
 Separate processes, and separate copies of the SDK in one process (for example
 its ESM and CommonJS builds loaded side by side), are not coordinated. Ordering
 their writers is the caller's job until LambdaDB offers conditional writes; the
 repair paths in [Edit files](#edit-files) cover what racing writers leave behind.
+A `version` does not protect against them: another process or SDK copy can
+write between the version check and the write.
 
 ## What the SDK does not do
 
@@ -149,7 +156,8 @@ LambdaDB lacks; callers build them when they need them.
   original written last decides a file's path, content and metadata, and exact
   `edits` apply to the original read at the start of that write call, so a
   concurrent replacement in between is overwritten; so is an append, which
-  reads the original the same way. Racing writers to one file
+  reads the original the same way. A `version` is compared with that same read,
+  so it does not detect such a replacement either. Racing writers to one file
   can remove each other's chunks: the file stays readable but search may miss it
   until another update of that file (even with unchanged content or only a new
   path) chunks it again. Racing creates, including appends by a path without a
@@ -432,9 +440,9 @@ checkpoint `at` fails with `INVALID_INPUT` before any storage request. A write t
 main changes main directly; use a fork when changes should stay separate.
 
 `write` returns each created, updated, moved or appended file as a
-`FileListEntry`, the fields of a `list` entry without `content`, and each
-deletion as `{ fileId }`, in both embedding modes. A caller that needs the
-stored text reads the file.
+`WrittenFile`: the fields of a `list` entry without `content`, plus the
+`version` the write stored. Each deletion is `{ fileId }`. This holds in both
+embedding modes. A caller that needs the stored text reads the file.
 
 A file keeps its ID across moves and replacements. Pass `content` to replace the entire original, including with an empty string. Exact edits each require a distinct nonempty `oldText` that occurs exactly once in the current original. Their spans must be disjoint and all are resolved before applying replacements; a mismatch fails with `EDIT_CONFLICT`. Passing `metadata` replaces the user metadata object, and `{}` clears it. Files without metadata omit the field. A move with only `newPath` preserves both content and metadata and updates the existing chunk metadata without submitting document text for re-embedding. A content or metadata replacement creates a new chunk generation and can re-embed unchanged text.
 
@@ -472,6 +480,42 @@ checked against other files. Reading that path fails with `PATH_AMBIGUOUS`,
 whose details list `{ path, fileIds }`; move or delete the extra files by
 `fileId`. A create or move to a path that another file holds fails with
 `PATH_EXISTS`.
+
+### File versions
+
+```ts
+const current = await drive.read({ at: work, path: '/notes/plan.md' });
+const saved = await drive.write({ at: work, op: 'update', fileId: current.fileId, version: current.version,
+    content: current.content.replace('Friday', 'Monday') });
+// saved.version is the new version: pass it to the next update without reading again.
+```
+
+Every original stores a revision, an opaque random ID that each write of the
+file replaces: a create, an update of any kind (including a move and an update
+that changes nothing) and an append. A read without range options returns it
+as `version`, by `fileId`, by path and in a `paths` batch, and every write
+result carries the version it stored. Range pages, `list` entries, `search`
+hits and `findText` hits carry none; the `revision` of a range page is a
+content fingerprint for its continuation, not a version. Reading the version
+adds no request.
+
+`update` and `delete` accept an optional `version`, which must be a version
+returned by a read or write (`INVALID_INPUT` otherwise). The SDK compares it
+with the stored revision of the original it reads in the branch's queue turn,
+before planning any change. When they differ, the call fails with
+`FILE_CHANGED` and `details: { fileId, path }`, and nothing is written: a batch
+fails as a whole and a checkpointed write fails before its checkpoint, like
+`EDIT_CONFLICT`. The error does not return the current version: read the file
+again and apply the change to its current content. A version is also checked
+alongside exact `edits`. An update of an absent file fails with
+`FILE_NOT_FOUND`, as without a version, and a delete of an absent file
+succeeds, since the file is gone either way. `append` and `create` take no
+version: an append does not depend on the existing text, and a create checks
+its path with `PATH_EXISTS`. After a rollback, a file holds the revision it had
+at the checkpoint, so a version read before the rolled-back writes matches
+again. A fork copies the revisions of its source. The comparison covers only
+writes through the same copy of the SDK in this process (see
+[Concurrent calls](#concurrent-calls)).
 
 ## File attribution
 
@@ -591,7 +635,7 @@ second tag creation after a moved head). The alias is not read beforehand. A
 plain `write` sends no tag, alias or rollback requests.
 
 Errors raised before the write sends its first mutation, such as
-`INVALID_INPUT`, `PATH_EXISTS`, `EDIT_CONFLICT`, `FILE_NOT_FOUND` or an abort, are
+`INVALID_INPUT`, `PATH_EXISTS`, `EDIT_CONFLICT`, `FILE_CHANGED`, `FILE_NOT_FOUND` or an abort, are
 thrown unchanged and the branch is untouched. Any later failure (a rejected or partial write,
 `WRITE_UNCONFIRMED`, a failed tag creation including `CHECKPOINT_CONFLICT`, or a
 failed alias move) restores the branch, then throws:
@@ -836,9 +880,32 @@ view selector either: `read` range pages and their `next`, and the `next` of
 `list` and `findText`, omit `at`, so a model forwards `next` unchanged. Other
 results are the SDK's, except that `read` limits their size, as described next. `write` accepts one SDK operation or
 `{ operations: [...] }` (text mode adds `append`) and returns the SDK's plain
-write result as is: one result or an array in operation order, in which each
+write result: one result or an array in operation order, in which each
 written file is a `FileListEntry` without `content` and each deletion is
-`{ fileId }`. A model reads a file to see its text.
+`{ fileId }`. A written file keeps its `version` only when its operation fully
+determined the stored content, a `create` or an `update` with `content`, so a
+model gets no version from an append, exact edits, a move or a metadata change
+to a file it has not read. A model reads a file to see its text.
+
+In text mode the `write` tool requires a `version` for an `update` with
+`content`: without one the call fails with `VERSION_REQUIRED` before any storage
+request, and a batch writes nothing; invalid input still fails with
+`INVALID_INPUT` first. A model gets the version from a `read`
+result that holds the whole file, or from the result of its own create or
+full-content update, so it can chain replacements without reading again. A
+`read` page never carries a version, whether the model asked for a range or the
+size limit cut the file, so a model cannot replace a file it has seen only in
+part. A file longer than the limit can be replaced only with the version from
+the result of the create or full-content update that last wrote it; otherwise
+it is changed with exact edits or appends. With `readLimit: false` every
+unranged read is a whole read and carries the version.
+The tools offer `version` on `update` only: it is optional for exact edits,
+moves and metadata updates and checked when given (`FILE_CHANGED`), and any
+other operation with a `version` fails with `INVALID_INPUT`, although
+`drive.write` also accepts one on `delete`. The `write` schema says once where a
+version comes from, so the definition stays short. The tools keep no state: an
+agent that read the file holds the version, and two agents of one host each pass
+their own. External-vector tools keep `version` optional on `update`.
 `findText` requires text mode; selecting it for an external-vector drive fails
 with `TOOL_UNAVAILABLE`. External-vector definitions advertise vector inputs for
 `search` and `write` and return the SDK's file references. No embeddings or local
@@ -851,7 +918,8 @@ change it and `false` to disable it. A single file or range over the limit
 comes back in the range-page shape (`revision`, `totalLines`, `range` and
 `next`) with a
 `notice` saying which lines it holds, to call `read` with `next` for the rest
-and to read the whole file before replacing its full content. The page ends
+and to change the file with exact edits or append rather than by replacing all
+its content. The page ends
 after the last whole line that fits, or inside a line only when that line alone
 does not fit, so `startLine: range.endLine + 1` also continues after a whole
 line. The `next` of an unranged read asks for pages of up to 64,000 UTF-16
@@ -904,7 +972,9 @@ Tool names, descriptions and schemas are the only text every client delivers to
 a model, so the descriptions carry everything ordinary use needs, including when
 to use each tool: `write`, for example, says what to save and not to wait to be
 asked. In text mode, `write` offers `append`, says it adds content at the end
-of a file without reading it, says its results identify files without their
+of a file without reading it, says that replacing a file's whole content needs
+the version from a read that returned all of it and to reread on
+`FILE_CHANGED`, says its results identify files without their
 content, and says to record each user message that says, asks or requests
 something as an entry appended to `/journal/YYYY-MM-DD.md` for the day it was
 said, or to `/journal/undated.md` when the date is unknown. An entry is in the

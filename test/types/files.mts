@@ -1,4 +1,4 @@
-import type { AppendFileRequest, CheckpointedWriteResult, LambdaDBClient, RollbackResult, WritableAt } from '@functional-systems/memdrive';
+import type { AppendFileRequest, CheckpointedWriteResult, FileReadPage, FileVersion, LambdaDBClient, RollbackResult, WritableAt, WrittenFile } from '@functional-systems/memdrive';
 import { create, open, type DriveFile, type FileListEntry, type WriteFileResult, type FileActor, type FileAt, type ForkAt, type CheckpointAt, type FileFilter, type FindTextResult, type DeleteFileResult,
     type SearchFilesResult, type ListFilesResult, type TreeFolder, type TreeRequest, type TreeResult, type FileDrive, type EmbeddingMode, type OpenFileStoreOptions, type FileRef } from '@functional-systems/memdrive';
 
@@ -57,6 +57,24 @@ export async function fileConsumer(client: LambdaDBClient, options: OpenFileStor
     await reopened.write({ op: 'append', content: 'Entry.' });
     // @ts-expect-error Append does not move files or change metadata.
     await reopened.write({ op: 'append', fileId: appended.fileId, content: 'Entry.', newPath: '/moved.md' });
+    // Whole reads and write results carry the stored version; update and delete accept it, append and create do not.
+    const version: string = created.version;
+    const read: (DriveFile & FileVersion) | null = await reopened.read({ at, fileId: created.fileId });
+    const readVersions: string[] = (await reopened.read({ at, paths: ['/a.md'] })).map(item => item.version);
+    const range = await reopened.read({ at, fileId: created.fileId, maxChars: 100 });
+    // @ts-expect-error A range page carries no version.
+    void range?.version;
+    const rangePage: FileReadPage | null = range;
+    const rewritten: WrittenFile = await reopened.write({ at, op: 'update', fileId: created.fileId, version, content: 'x' });
+    await reopened.write({ at, operations: [{ op: 'update', fileId: rewritten.fileId, version: rewritten.version, edits: [{ oldText: 'x', newText: 'y' }] },
+        { op: 'delete', fileId: created.fileId, version }] });
+    // @ts-expect-error Append is read-free and takes no version.
+    await reopened.write({ op: 'append', fileId: created.fileId, version, content: 'Entry.' });
+    // @ts-expect-error Create takes no version.
+    await reopened.write({ op: 'create', path: '/v.md', version, content: '' });
+    // @ts-expect-error Listings carry no version.
+    void (await reopened.list({ at })).files[0]?.version;
+    void read; void readVersions; void rangePage;
     // Omitted at writes to main.
     const onMain: FileListEntry = await reopened.write({ op: 'create', path: '/main.md', content: '' });
     await reopened.write({ at: { kind: 'main' }, operations: [{ op: 'delete', fileId: onMain.fileId }] });
@@ -207,7 +225,7 @@ export async function externalFileConsumer(client: LambdaDBClient, options: Open
     await reopened.write({ at, op: 'update', fileId: file!.fileId, newPath: '/moved', by: { agent: 'indexer' }, time: new Date() });
     const vectorTree: TreeResult = await reopened.tree({ at });
     void vectorTree;
-    const replaced = await reopened.write({ at, op: 'update', fileId: file!.fileId, content: vector, newPath: '/updated' });
+    const replaced = await reopened.write({ at, op: 'update', fileId: file!.fileId, version: reference!.version, content: vector, newPath: '/updated' });
     // @ts-expect-error External write results omit content and vectors.
     void replaced.content;
     const hits = await drive.search({ query: vector, filter: topicFilter });
