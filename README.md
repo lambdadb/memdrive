@@ -578,15 +578,17 @@ One turn of the branch's queue (see [Concurrent calls](#concurrent-calls)) runs
 the whole sequence:
 
 1. Apply the write exactly as `write` without `checkpoint` does.
-2. Create the tag `checkpoint-<name>` from the branch (`tags.create`).
+2. Create the tag `checkpoint-<name>` from the branch (`tags.create`), sending it
+   once more when LambdaDB reports that the branch's head moved meanwhile (see
+   [Tag creation conflicts](#tag-creation-conflicts)).
 3. Move the alias to it (`aliases.retarget`). The branch's first checkpoint gets
    a 404 there and creates the alias instead (`aliases.create`).
 4. Return the write result and the checkpoint.
 
-On success this adds exactly two requests to the write's own requests: one tag
-creation and one alias retarget (plus one alias creation the first time). The
-alias is not read beforehand. A plain `write` sends no tag, alias or rollback
-requests.
+On success this adds two requests to the write's own requests: one tag
+creation and one alias retarget (plus one alias creation the first time, and a
+second tag creation after a moved head). The alias is not read beforehand. A
+plain `write` sends no tag, alias or rollback requests.
 
 Errors raised before the write sends its first mutation, such as
 `INVALID_INPUT`, `PATH_EXISTS`, `EDIT_CONFLICT`, `FILE_NOT_FOUND` or an abort, are
@@ -664,8 +666,9 @@ files changed; take another checkpoint to retry the move.
 Creating a fork also deletes any alias left under the new fork's name, one more
 request; see [Checkpointed writes](#checkpointed-writes).
 
-Each call sends one native creation request, plus the alias move for a
-checkpoint of a branch. A name already in use fails with
+Each call sends one native creation request (two for a checkpoint whose source
+moved; see [Tag creation conflicts](#tag-creation-conflicts)), plus the alias
+move for a checkpoint of a branch. A name already in use fails with
 `BRANCH_CONFLICT` or `CHECKPOINT_CONFLICT`, and a missing source with
 `BRANCH_NOT_FOUND` or `CHECKPOINT_NOT_FOUND`. Other rejections preserve the
 LambdaDB error and HTTP status. If the outcome is unknown, check with
@@ -673,6 +676,26 @@ LambdaDB error and HTTP status. If the outcome is unknown, check with
 source holds when LambdaDB creates it. A fork or checkpoint of
 main or a fork waits for that branch's pending writes in this process; with
 writers in other processes, compare its contents with the state you expect.
+
+### Tag creation conflicts
+
+LambdaDB answers a tag creation with HTTP 409 both when the name is taken and
+when the source branch's head changed while it created the tag, for example
+while it published a snapshot of that branch; in the second case it has already
+tried twice and no tag exists. `checkpoint` and checkpointed writes then send the
+same creation once more after a random 50–200 ms delay, still in the branch's
+queue turn. An abort during the delay sends nothing more and ends the call like
+an abort during the request. Only a taken name is `CHECKPOINT_CONFLICT`. A head
+change that persists through that second request, and any other 409, fail with
+`DATABASE_ERROR` and status 409. The error's `message` (in `details.cause` for
+a checkpointed write) ends with LambdaDB's message and says when the failure
+followed the second request. Responses without a status, such as timeouts and
+lost connections, are never resent. Fork and alias creation are not retried.
+
+LambdaDB does not yet return a machine-readable code for these 409s, so the SDK
+compares the response message with `create tag name is occupied` and
+`create tag conflicted`. If that text changes, both cases fail as
+`DATABASE_ERROR` 409 without a retry.
 
 ## Roll back to a checkpoint
 
