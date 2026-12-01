@@ -687,10 +687,10 @@ same creation once more after a random 50–200 ms delay, still in the branch's
 queue turn. An abort during the delay sends nothing more and ends the call like
 an abort during the request. Only a taken name is `CHECKPOINT_CONFLICT`. A head
 change that persists through that second request, and any other 409, fail with
-`DATABASE_ERROR`, status 409 and LambdaDB's message appended to `message`
-(`details.cause` of a checkpointed write). Responses without a status, such as
-timeouts and lost connections, are never resent. Fork and alias creation are not
-retried.
+`DATABASE_ERROR` and status 409. The error's `message` (in `details.cause` for
+a checkpointed write) ends with LambdaDB's message and says when the failure
+followed the second request. Responses without a status, such as timeouts and
+lost connections, are never resent. Fork and alias creation are not retried.
 
 LambdaDB does not yet return a machine-readable code for these 409s, so the SDK
 compares the response message with `create tag name is occupied` and

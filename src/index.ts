@@ -16,7 +16,7 @@ import type { DoclingChunker } from './types.js';
 import { rangeKeys, readRange, validateReadRange } from './read-range.js';
 import type { DriveFile, FileReadPage, ReadFileRangeRequest } from './types.js';
 import { decodeToken, encodeToken, storeTag } from './cursor-tokens.js';
-import { afterStoreQueues, onBranch, untilSettled } from './branch-queue.js';
+import { afterStoreQueues, onBranch } from './branch-queue.js';
 export type * from './types.js';
 // The LambdaDB client classes at the exact version this SDK pins, so a host
 // constructs its client without depending on @functional-systems/lambdadb itself.
@@ -68,6 +68,22 @@ const tagNameTaken = 'create tag name is occupied';
 const tagSourceMoved = 'create tag conflicted';
 /** Milliseconds before resending a tag creation whose source moved: random in [50, 200). */
 const tagRetryDelay = () => 50 + Math.random() * 150;
+
+/** Wait the given time, or reject with ABORTED and clear the timer when the signal aborts first. */
+function pause(milliseconds: number, signal?: AbortSignal) {
+    checkAbort(signal);
+    return new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => {
+            signal?.removeEventListener('abort', stop);
+            resolve();
+        }, milliseconds);
+        const stop = () => {
+            clearTimeout(timer);
+            reject(new MemDriveError('ABORTED', 'Operation aborted.'));
+        };
+        signal?.addEventListener('abort', stop, { once: true });
+    });
+}
 /** A native 4xx other than a timeout: the request was not applied. */
 const rejected = (error: MemDriveError) => error.status !== undefined && error.status >= 400 && error.status < 500 && error.status !== 408;
 const atShape = 'at must be { kind: "main" }, { kind: "fork", name } or { kind: "checkpoint", name }';
@@ -433,7 +449,8 @@ function store(handle: Handle, description: FileStoreDescription<EmbeddingMode>,
      * creation is sent once more after a short random delay, in the caller's
      * queue turn; an abort during the delay throws ABORTED without resending.
      * Any other 409, including that conflict again, stays DATABASE_ERROR with
-     * status 409 and LambdaDB's message. Requests without a response are never
+     * status 409. The error's message includes LambdaDB's message and says when
+     * the failure followed the retry. Requests without a response are never
      * resent: the tag may exist.
      */
     async function createTag(tagName: string, source: ViewRef, signal?: AbortSignal) {
@@ -444,11 +461,13 @@ function store(handle: Handle, description: FileStoreDescription<EmbeddingMode>,
                 // The pinned client keeps the response body's message on data$.
                 const message: unknown = error.status === 409 ? (cause as { data$?: { message?: unknown } }).data$?.message : undefined;
                 if (message === tagSourceMoved && !retried) {
-                    await untilSettled(new Promise<void>(resolve => setTimeout(resolve, tagRetryDelay())), signal);
+                    await pause(tagRetryDelay(), signal);
                     continue;
                 }
                 if (message === tagNameTaken) error.code = 'CHECKPOINT_CONFLICT';
-                else if (typeof message === 'string') error.message = `Could not create the checkpoint${retried ? ' after one retry' : ''}: ${message}`;
+                // An abort or other SDK error passes through with its own message.
+                if (error !== cause && (retried || typeof message === 'string'))
+                    error.message = `Could not create the checkpoint${retried ? ' after one retry' : ''}${typeof message === 'string' ? `: ${message}` : '.'}`;
                 throw error;
             }
         }
@@ -458,9 +477,10 @@ function store(handle: Handle, description: FileStoreDescription<EmbeddingMode>,
      * Apply a write, tag the branch and move its reserved alias to the tag, all in
      * the caller's branch-queue turn. Success sends the write's requests, one tag
      * creation (two when the branch's head moved during the first) and one alias
-     * retarget (an alias creation instead when the branch has none). On a failure after the write began, the branch is restored to its
-     * latest checkpoint, or, without one, the files this call created are deleted.
-     * The restore ignores the caller's abort signal so that it completes.
+     * retarget (an alias creation instead when the branch has none). On a failure
+     * after the write began, the branch is restored to its latest checkpoint, or,
+     * without one, the files this call created are deleted. The restore ignores
+     * the caller's abort signal so that it completes.
      */
     async function checkpointedWrite(branch: string, operations: WriteOperation | WriteOperation[], change: WriteChange, name: string, signal?: AbortSignal) {
         const tagName = checkpointPrefix + name;

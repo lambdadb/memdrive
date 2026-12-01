@@ -17,8 +17,8 @@ const queues = new Map<string, Queue>();
  */
 const queueKey = (store: string, branch: string) => `${store}/${branch}`;
 
-/** Wait for a promise that never rejects, or reject with ABORTED when the caller aborts first. */
-export function untilSettled(previous: Promise<void>, signal?: AbortSignal) {
+/** Wait for the previous operations, or reject when the caller aborts first. */
+function untilSettled(previous: Promise<void>, signal?: AbortSignal) {
     if (!signal) return previous;
     return new Promise<void>((resolve, reject) => {
         const onAbort = () => reject(new MemDriveError('ABORTED', 'Operation aborted.'));

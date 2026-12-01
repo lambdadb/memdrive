@@ -492,29 +492,61 @@ test('a tag creation whose source moved is sent once more after a 50–200 ms de
     assert.equal(state().aliases.get('latest-main').targetName, 'checkpoint-two');
 });
 
-test('a source that moves again is restored with a cause that keeps the 409 and LambdaDB\'s message', async t => {
+test('a resent tag creation that fails again is restored and reported by what LambdaDB answered the second time', async t => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
-    const { fixture, drive, docs, tagDocs, state, start } = await withLatest();
-    moveSource(fixture, 2);
-    const { error } = await settled(t, drive.write({ ...create('/new.md'), checkpoint: { name: 'two' } }));
-    assert.equal(error.code, 'CHECKPOINT_WRITE_FAILED');
-    assert.equal(error.details.stage, 'checkpoint');
-    assert.equal(error.details.restored, true);
-    assert.deepEqual(error.details.restoredTo, checkpointAt('one'));
-    assert.deepEqual(error.details.cause, { code: 'DATABASE_ERROR', status: 409,
-        message: 'Could not create the checkpoint after one retry: create tag conflicted' });
-    // A 409 created nothing: no tag lookup or deletion follows the rollback.
-    assert.deepEqual(kindsSince(fixture, start), ['tag-create', 'tag-create', 'alias-get', 'branch-rollback']);
-    assert.deepEqual(docs(), tagDocs('one'));
-    assert.equal(state().tags.has('checkpoint-two'), false);
-    assert.equal(state().aliases.get('latest-main').targetName, 'checkpoint-one');
+    const timeout = () => Object.assign(new Error('Request timed out'), { name: 'RequestTimeoutError' });
+    const lost = () => Object.assign(new Error('Unable to make request'), { name: 'ConnectionError' });
+    const restoredRefs = ['tag-create', 'tag-create', 'alias-get', 'branch-rollback'];
+    // Each case answers the second tag creation; the first is always a moved-source 409.
+    const cases = {
+        'source moved again': { before: () => { throw sourceMoved(); }, refs: restoredRefs, tag: false,
+            cause: { code: 'DATABASE_ERROR', status: 409, message: 'Could not create the checkpoint after one retry: create tag conflicted' } },
+        // Another call took the name meanwhile; its checkpoint stays.
+        'name taken meanwhile': { before: state => state().tags.set('checkpoint-two', { tag: { name: 'checkpoint-two', createdAt: new Date(Date.now() - 60_000) }, docs: new Map() }),
+            refs: restoredRefs, tag: true,
+            cause: { code: 'CHECKPOINT_CONFLICT', status: 409, message: 'Could not create the checkpoint after one retry: create tag name is occupied' } },
+        // A 409 whose body is not JSON carries no message; the pinned client throws a status-only error.
+        'text/plain 409': { before: () => { throw Object.assign(new Error('API error occurred: Status 409 Content-Type text/plain'), { statusCode: 409 }); },
+            refs: restoredRefs, tag: false, cause: { code: 'DATABASE_ERROR', status: 409, message: 'Could not create the checkpoint after one retry.' } },
+        // Without a response the tag may exist: the restore reads it and removes it only when this call created it.
+        'timeout, not committed': { before: () => { throw timeout(); }, refs: [...restoredRefs, 'tag-get'], tag: false,
+            cause: { code: 'DATABASE_ERROR', message: 'Could not create the checkpoint after one retry.' }, details: { checkpointCreated: false } },
+        'lost connection, committed': { after: () => { throw lost(); }, refs: [...restoredRefs, 'tag-get', 'tag-delete'], tag: false,
+            cause: { code: 'DATABASE_ERROR', message: 'Could not create the checkpoint after one retry.' }, details: { checkpointCreated: true, checkpointRemoved: true } },
+    };
+    for (const [label, { before, after, refs, tag, cause, details = {} }] of Object.entries(cases)) {
+        const { fixture, drive, docs, tagDocs, state, start } = await withLatest();
+        let sent = 0;
+        fixture.beforeTagCreate = () => { if (++sent === 1) throw sourceMoved(); return before?.(state); };
+        fixture.afterTagCreate = () => after?.();
+        const { error } = await settled(t, drive.write({ ...create('/new.md'), checkpoint: { name: 'two' } }));
+        fixture.beforeTagCreate = fixture.afterTagCreate = undefined;
+        assert.equal(error.code, 'CHECKPOINT_WRITE_FAILED', label);
+        assert.equal(error.details.stage, 'checkpoint', label);
+        assert.equal(error.details.restored, true, label);
+        assert.deepEqual(error.details.restoredTo, checkpointAt('one'), label);
+        assert.deepEqual(error.details.cause, cause, label);
+        for (const [key, value] of Object.entries(details)) assert.equal(error.details[key], value, `${label}: ${key}`);
+        assert.deepEqual(kindsSince(fixture, start), refs, label);
+        assert.deepEqual(docs(), tagDocs('one'), label);
+        assert.equal(state().tags.has('checkpoint-two'), tag, label);
+        assert.equal(state().aliases.get('latest-main').targetName, 'checkpoint-one', label);
+    }
 });
 
 test('other tag creation failures are not resent: a taken name is CHECKPOINT_CONFLICT and unknown outcomes are confirmed as before', async () => {
     const timeout = Object.assign(new Error('Request timed out'), { name: 'RequestTimeoutError' });
     const cases = {
         'name taken': { error: nativeError(409, 'create tag name is occupied'),
-            cause: { code: 'CHECKPOINT_CONFLICT', status: 409, message: 'Could not create the checkpoint.' }, refs: ['tag-create', 'alias-get', 'branch-rollback'] },
+            cause: { code: 'CHECKPOINT_CONFLICT', status: 409, message: 'Could not create the checkpoint: create tag name is occupied' },
+            refs: ['tag-create', 'alias-get', 'branch-rollback'] },
+        // Only the exact message is a moved source.
+        'moved-source message with a period': { error: nativeError(409, 'create tag conflicted.'),
+            cause: { code: 'DATABASE_ERROR', status: 409, message: 'Could not create the checkpoint: create tag conflicted.' },
+            refs: ['tag-create', 'alias-get', 'branch-rollback'] },
+        'moved-source message capitalized': { error: nativeError(409, 'Create tag conflicted'),
+            cause: { code: 'DATABASE_ERROR', status: 409, message: 'Could not create the checkpoint: Create tag conflicted' },
+            refs: ['tag-create', 'alias-get', 'branch-rollback'] },
         'other 409': { error: nativeError(409, 'create tag failed for another reason'),
             cause: { code: 'DATABASE_ERROR', status: 409, message: 'Could not create the checkpoint: create tag failed for another reason' },
             refs: ['tag-create', 'alias-get', 'branch-rollback'] },
@@ -574,8 +606,10 @@ test('drive.checkpoint resends a tag creation whose source moved once and report
     assert.deepEqual(kindsSince(fixture, mark), ['tag-create', 'tag-create']);
 });
 
-test('an abort during the retry delay sends no second tag creation and restores like any abort after the write', async t => {
-    t.mock.timers.enable({ apis: ['setTimeout'] });
+test('an abort during the retry delay clears its timer, sends no second tag creation and restores like any abort after the write', { timeout: 5_000 }, async t => {
+    // Real timers: the delay is at least 50 ms and the abort comes first.
+    const setTimer = t.mock.method(globalThis, 'setTimeout');
+    const clearTimer = t.mock.method(globalThis, 'clearTimeout');
     const { fixture, drive, docs, tagDocs, state, start } = await withLatest();
     moveSource(fixture, 1);
     const controller = new AbortController();
@@ -592,6 +626,8 @@ test('an abort during the retry delay sends no second tag creation and restores 
     assert.deepEqual(kindsSince(fixture, start), ['tag-create', 'alias-get', 'branch-rollback', 'tag-get']);
     assert.deepEqual(docs(), tagDocs('one'));
     assert.equal(state().tags.has('checkpoint-two'), false);
+    assert.equal(setTimer.mock.callCount(), 1);
+    assert.deepEqual(clearTimer.mock.calls.map(call => call.arguments[0]), [setTimer.mock.calls[0].result]);
     // drive.checkpoint throws the abort.
     const mark = fixture.calls.length;
     moveSource(fixture, 1);
@@ -600,6 +636,7 @@ test('an abort during the retry delay sends no second tag creation and restores 
     await settle();
     checkpointAbort.abort();
     assert.equal((await checkpoint).code, 'ABORTED');
+    assert.equal(clearTimer.mock.callCount(), 2);
     assert.deepEqual(kindsSince(fixture, mark), ['tag-create']);
     assert.equal(state().tags.has('checkpoint-manual'), false);
 });
