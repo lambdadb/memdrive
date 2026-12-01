@@ -373,7 +373,11 @@ export function createFileTools(options: { drive: FileDrive<EmbeddingMode>; tool
         if (name === 'write') {
             requireInput(!Object.hasOwn(input, 'checkpoint'), 'The host decides checkpoints; omit checkpoint.');
             requireInput(!Object.hasOwn(input, 'by') && !Object.hasOwn(input, 'time'), 'The host supplies by and time; omit them.');
-            if (!external) for (const operation of Array.isArray(input.operations) ? input.operations : [input]) {
+            const operations: unknown[] = Array.isArray(input.operations) ? input.operations : [input];
+            // The SDK also accepts a version on delete; the tools offer it only on update.
+            requireInput(operations.every(operation => !isObject(operation) || operation.op === 'update' || !Object.hasOwn(operation, 'version')),
+                'Only update takes a version; omit version from other operations.');
+            if (!external) for (const operation of operations) {
                 if (!replaces(operation) || operation.version !== undefined) continue;
                 // Invalid input reports INVALID_INPUT as the SDK would, without a storage request; the SDK checks metadata later.
                 editRequest({ ...operation, metadata: undefined }, {});

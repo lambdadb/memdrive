@@ -876,10 +876,13 @@ part. A file longer than the limit can be replaced only with the version from
 the result of the create or full-content update that last wrote it; otherwise
 it is changed with exact edits or appends. With `readLimit: false` every
 unranged read is a whole read and carries the version.
-The `version` is optional for exact edits, moves, metadata updates and deletes,
-and checked when given (`FILE_CHANGED`). The tools keep no state: an agent that
-read the file holds the version, and two agents of one host each pass their
-own. External-vector tools keep `version` optional for every operation.
+The tools offer `version` on `update` only: it is optional for exact edits,
+moves and metadata updates and checked when given (`FILE_CHANGED`), and any
+other operation with a `version` fails with `INVALID_INPUT`, although
+`drive.write` also accepts one on `delete`. The `write` schema says once where a
+version comes from, so the definition stays short. The tools keep no state: an
+agent that read the file holds the version, and two agents of one host each pass
+their own. External-vector tools keep `version` optional on `update`.
 `findText` requires text mode; selecting it for an external-vector drive fails
 with `TOOL_UNAVAILABLE`. External-vector definitions advertise vector inputs for
 `search` and `write` and return the SDK's file references. No embeddings or local

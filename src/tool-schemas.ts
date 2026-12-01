@@ -35,15 +35,18 @@ export function fileToolSchemas(external: boolean) {
     const content = external
         ? described(array({ type: 'number' }), 'Finite vector with the dimensions and embedding identity configured for this drive.')
         : described(string, 'Original text to store. On update, replaces the full content; prefer exact edits for partial changes. On append, the text to add at the end, after a line break when the file does not end with one.');
-    const version = described(string, external ? 'From a read or the result of your create or replacement.'
-        : 'From a whole read or the result of your create or replacement. Required with content.');
+    // Only update takes a version in the tools. The property list of a single operation says where it comes from;
+    // the update schemas of the single and batch forms, which repeat it, say only when it is required.
+    const version = described(string, external ? 'Update only: from a read or the result of your create or replacement.'
+        : 'Update only: from a whole read or the result of your create or replacement. Required with content.');
+    const updateVersion = described(string, external ? 'Optional.' : 'Required with content.');
     const create = object({ op: { type: 'string', const: 'create', description: 'Create a new file by path.' }, path, content, metadata }, ['op', 'path', 'content']);
-    const updateProperties = { op: { type: 'string', const: 'update', description: 'Update, move or edit an existing file by stable fileId.' }, fileId, version, newPath: described(path, 'New absolute path for an existing file; its fileId remains stable.'), content, metadata,
+    const updateProperties = { op: { type: 'string', const: 'update', description: 'Update, move or edit an existing file by stable fileId.' }, fileId, version: updateVersion, newPath: described(path, 'New absolute path for an existing file; its fileId remains stable.'), content, metadata,
         ...(external ? {} : { edits: described(array(object({ oldText: { type: 'string', minLength: 1, description: 'Exact nonempty text that must occur once in the current original.' }, newText: described(string, 'Replacement text; use an empty string to remove the match.') }, ['oldText', 'newText'])), 'Exact nonoverlapping text replacements. Cannot accompany content; reread on EDIT_CONFLICT.') }) };
     const update = { ...object(updateProperties, ['op', 'fileId']),
         anyOf: ['newPath', 'content', 'metadata', ...(external ? [] : ['edits'])].map(key => ({ required: [key] })),
         ...(external ? {} : { not: { required: ['content', 'edits'] } }) };
-    const remove = object({ op: { type: 'string', const: 'delete', description: 'Delete a file and its chunks by stable fileId.' }, fileId, version }, ['op', 'fileId']);
+    const remove = object({ op: { type: 'string', const: 'delete', description: 'Delete a file and its chunks by stable fileId.' }, fileId }, ['op', 'fileId']);
     // Text mode only: external-vector files have no text to append to.
     const append = external ? [] : [{ ...object({ op: { type: 'string', const: 'append', description: 'Add content at the end of a file by exactly one of path or stable fileId, without reading it. By path, creates the file when the path has none.' },
         fileId, path, content: { ...content, minLength: 1 } }, ['op', 'content']), oneOf: [{ required: ['fileId'] }, { required: ['path'] }] }];
@@ -81,7 +84,7 @@ export function fileToolSchemas(external: boolean) {
         }) }),
         findText: withFilter(continuation({ query: { type: 'string', minLength: 1, description: 'Nonempty literal string to find case-insensitively in originals.', examples: ['E-4172'] }, prefix: described(string, 'Absolute path prefix to narrow the literal scan.', ['/notes/']),
             filter: { type: 'object', $ref: '#/$defs/filter', description: 'Optional declared-metadata filter; use metadata.<field> names.' }, limit: { ...limit(100), description: 'Maximum literal matches per page, 1–100; defaults to 20. An empty page may still return next.' } }, ['query'])),
-        write: { ...object({ ...create.properties, ...updateProperties, op: { type: 'string', enum: ['create', 'update', ...(external ? [] : ['append']), 'delete'], description: 'Single write operation. Omit when using operations for a batch.' },
+        write: { ...object({ ...create.properties, ...updateProperties, version, op: { type: 'string', enum: ['create', 'update', ...(external ? [] : ['append']), 'delete'], description: 'Single write operation. Omit when using operations for a batch.' },
             fileId, operations }),
         oneOf: [create, update, ...append, remove, object({ operations }, ['operations'])] },
     };

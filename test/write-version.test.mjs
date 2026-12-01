@@ -272,12 +272,16 @@ test('two agents in one process: a full replacement after another agent changed 
         assert.deepEqual(final.metadata, theirs.metadata, kind);
         if (kind === 'append') assert.equal(final.content, `${seed.replace('30', '42')}Contact: help@example.test`);
     }
-    // A delete with an earlier version keeps the other agent's change; after the other agent deleted the file, a replacement reports it missing.
+    // Another agent's change is kept; after the other agent deleted the file, a replacement reports it missing.
     const { a, b, drive } = await agents();
     const created = await drive.write({ op: 'create', path: '/faq.md', content: seed });
     const read = await a.execute('read', { path: '/faq.md' });
     await b.execute('write', { op: 'append', path: '/faq.md', content: 'Kept.' });
-    await assert.rejects(a.execute('write', { op: 'delete', fileId: created.fileId, version: read.version }), changed);
+    // The tools take a version only on update; exact edits with an earlier version are still refused.
+    for (const input of [{ op: 'delete', fileId: created.fileId, version: read.version }, { op: 'append', path: '/faq.md', version: read.version, content: 'x' },
+        { operations: [{ op: 'create', path: '/new.md', content: 'x', version: read.version }] }])
+        await assert.rejects(a.execute('write', input), { code: 'INVALID_INPUT', message: 'Only update takes a version; omit version from other operations.' });
+    await assert.rejects(a.execute('write', { op: 'update', fileId: created.fileId, version: read.version, edits: [{ oldText: 'Kept.', newText: 'Gone.' }] }), changed);
     assert.equal((await drive.read({ path: '/faq.md' })).content, `${seed}Kept.`);
     await b.execute('write', { op: 'delete', fileId: created.fileId });
     await assert.rejects(a.execute('write', { op: 'update', fileId: created.fileId, version: read.version, content: 'x' }), { code: 'FILE_NOT_FOUND' });
@@ -309,15 +313,19 @@ test('the tool texts state the version rule; external texts and other descriptio
     for (const [mode, tools] of [['managed', managed], ['external', external]]) {
         const { properties, oneOf } = tools.write.inputSchema;
         const [, update, ...rest] = oneOf;
+        // Only update takes a version in the tools, and only the single-operation property list says where it comes from.
         const remove = rest.find(schema => schema.properties?.op?.const === 'delete');
-        assert.deepEqual([properties.version, update.properties.version, remove.properties.version].map(schema => schema.type), ['string', 'string', 'string'], mode);
-        assert.equal(update.required.includes('version') || remove.required.includes('version'), false, mode);
+        assert.deepEqual([properties.version, update.properties.version].map(schema => schema.type), ['string', 'string'], mode);
+        assert.equal(update.required.includes('version'), false, mode);
+        assert.equal(Object.hasOwn(remove.properties, 'version'), false, `${mode} delete has no version`);
         assert.equal(Object.hasOwn(oneOf[0].properties, 'version'), false, `${mode} create has no version`);
+        assert.equal(JSON.stringify(tools.write.inputSchema).split('the result of your create').length, 2, `${mode} one source description`);
         for (const tool of Object.values(tools).filter(tool => tool.name !== 'write'))
             assert.doesNotMatch(tool.description, /version|FILE_CHANGED/, `${mode} ${tool.name}`);
     }
-    assert.equal(managed.write.inputSchema.properties.version.description, 'From a whole read or the result of your create or replacement. Required with content.');
-    assert.equal(external.write.inputSchema.properties.version.description, 'From a read or the result of your create or replacement.');
+    assert.equal(managed.write.inputSchema.properties.version.description, 'Update only: from a whole read or the result of your create or replacement. Required with content.');
+    assert.equal(external.write.inputSchema.properties.version.description, 'Update only: from a read or the result of your create or replacement.');
+    assert.equal(managed.write.inputSchema.oneOf[1].properties.version.description, 'Required with content.');
     assert.doesNotMatch(external.write.description, /version|FILE_CHANGED/);
     assert.equal(managed.write.inputSchema.oneOf.find(schema => schema.properties?.op?.const === 'append').properties.version, undefined);
     assert.match(fileToolGuideTopics.editing.content, /Replacing a file's whole content in text mode requires the version/);
