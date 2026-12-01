@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -46,11 +46,11 @@ async function prepared(t) {
     return { root, manifest, amendments: path.join(root, 'amendments') };
 }
 
-/** Everything the read tools can show about each file except its ID and revision, in path order. */
+/** Everything the read tools can show about each file except its ID and version, in path order. */
 async function observable(drive) {
     const { files } = await drive.list({ limit: 1000 });
     const read = await Promise.all(files.map(async ({ fileId }) => {
-        const { fileId: _fileId, ...file } = await drive.read({ fileId });
+        const { fileId: _fileId, version: _version, ...file } = await drive.read({ fileId });
         return file;
     }));
     const hits = (await drive.findText({ query: 'e' })).hits.map(({ fileId: _fileId, ...hit }) => hit);
@@ -113,6 +113,26 @@ test('a restored store holds what the original store held, from the recorded wri
     assert.deepEqual(await json(path.join(files.run, 'manifest.json')), files.replay.manifest);
 });
 
+test('a version recorded on an update names the original store\'s revision and is not sent again', async t => {
+    const files = await lostRun(t);
+    // The run's exact edit, as a model that passed the version of its read would have recorded it.
+    let edited = 0;
+    for (const folder of (await readdir(files.run)).filter(name => name.startsWith('session-'))) {
+        const file = path.join(files.run, folder, 'events.jsonl');
+        const lines = (await readFile(file, 'utf8')).split('\n').filter(Boolean).map(line => JSON.parse(line));
+        for (const event of lines) if (event.name === 'write' && event.ok && event.args?.op === 'update') {
+            event.args.version = '00000000-0000-4000-8000-000000000000';
+            edited++;
+        }
+        await writeFile(file, lines.map(line => JSON.stringify(line)).join('\n') + '\n');
+    }
+    assert.equal(edited, 1);
+    const result = await runRestore({ run: files.run, connect: files.connect });
+    assert.equal(result.status, 'ready');
+    const ledger = await json(path.join(files.run, 'store.json'));
+    assert.deepEqual(await observable(await MemDrive.open({ client: files.fixture.client, name: ledger.name })), files.original);
+});
+
 test('the question stage, cleanup and a second restore work on a restored run with ownership checks intact', async t => {
     const files = await lostRun(t);
     const stage = (name, options = {}) => runQuestions({ run: files.run, manifest: files.manifest, output: path.join(files.root, name), connect: files.connect,
@@ -168,7 +188,7 @@ test('runs whose records do not determine the store, or that the restore cannot 
     const events = path.join(files.run, 'session-002-s001', 'events.jsonl');
     const cases = [
         [manifestFile, text => JSON.stringify({ ...JSON.parse(text), protocol: 'memdrive-beam-session-replay-v2' }),
-            /used memdrive-beam-session-replay-v2; restore reads only memdrive-beam-session-replay-v3, .* and memdrive-beam-session-replay-v8 runs/],
+            /used memdrive-beam-session-replay-v2; restore reads only memdrive-beam-session-replay-v3, .* and memdrive-beam-session-replay-v9 runs/],
         [manifestFile, text => JSON.stringify({ ...JSON.parse(text), protocol: 'memdrive-beam-session-replay-v99' }), /used memdrive-beam-session-replay-v99/],
         [manifestFile, text => JSON.stringify({ ...JSON.parse(text), backend: 'native-client-fixture' }), /fixture run keeps no store/],
         [manifestFile, text => JSON.stringify({ ...JSON.parse(text), writes: undefined }), /did not checkpoint its writes/],

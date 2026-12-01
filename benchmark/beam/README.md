@@ -326,7 +326,7 @@ writes: every append chunks and embeds its whole file again, as it did in the
 run.
 
 The run must be a finished LambdaDB replay (`summary.json` reports `cleanup:
-"retained"`) of protocol `memdrive-beam-session-replay-v3` to `-v8`, whose
+"retained"`) of protocol `memdrive-beam-session-replay-v3` to `-v9`, whose
 write events share one format, made with checkpointed writes, with a ledger of
 `memdrive-beam-session-replay-store-v3` (some v3 and v4 runs have `-store-v2`
 ledgers and are refused); other protocols, fixture runs and unfinished runs are
@@ -343,6 +343,9 @@ harness passed neither `by` nor `time` to the original writes, so files have
 no actors, and their times were the SDK's clock at each operation; each
 recorded result carries the file's `createdAt` and `modifiedAt`, and the
 restore passes that `modifiedAt` as the write's `time`, which reproduces both.
+A `version` a v9 run recorded on an update names a revision of the original
+store; the restore leaves it out and relies on the recorded order instead, and
+compares files without their version, which every store assigns anew.
 A batch is applied one operation at a time because its operations can carry
 times a millisecond apart. File IDs in updates, appends and deletions are
 mapped to the new store's IDs, and each write must return the recorded file:
