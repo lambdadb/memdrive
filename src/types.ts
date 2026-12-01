@@ -22,10 +22,17 @@ export type MainAt = { kind: 'main' };
 export type ForkAt = { kind: 'fork'; name: string };
 /** A named read-only checkpoint: a tag of a view at the time it was created. */
 export type CheckpointAt = { kind: 'checkpoint'; name: string };
+/**
+ * The latest checkpoint of main, or of the fork named by `fork`: a read-only view
+ * read through the branch's reserved alias, so it moves when a checkpointed write,
+ * a checkpoint of the branch or a rollback moves that alias. While the branch has
+ * no checkpoint it reads the branch itself.
+ */
+export type LatestAt = { kind: 'latest'; fork?: string | undefined };
 /** A writable view: main or a fork. */
 export type WritableAt = MainAt | ForkAt;
 /** One serializable view identity shared by requests, results and continuations. */
-export type FileAt = MainAt | ForkAt | CheckpointAt;
+export type FileAt = MainAt | ForkAt | CheckpointAt | LatestAt;
 
 /** Select a source view; omission selects main. */
 export interface FileAtRequest {
@@ -261,7 +268,7 @@ type ViewSearchResult<Mode extends EmbeddingMode> = Mode extends 'external' ? Se
 
 /** Create a named fork or checkpoint from a source view; omission selects main. */
 export interface CreateFileRefRequest {
-    at?: FileAt | undefined;
+    at?: WritableAt | CheckpointAt | undefined;
     name: string;
 }
 

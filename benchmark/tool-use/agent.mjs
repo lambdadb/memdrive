@@ -4,9 +4,13 @@ import { fileToolInstructions } from '@functional-systems/memdrive';
 import { guideURI } from './host.mjs';
 import { openAI as openAITransport } from '../openai.mjs';
 
-// v18: in text mode the write tool's append adds content as a new paragraph (one blank line before it, the file
+// v19: in text mode the write tool's append adds content as a new paragraph (one blank line before it, the file
 // ending with one line break) and its description says so, every journal scenario checks that entries are blocks
 // separated by one blank line and not one quotation of a user message, and the title and preferences scenarios are added;
+// v18: in writable tasks the host's checkpoint hook also makes the read tools read main's latest checkpoint, the
+// concurrent writer of conflict and replace-conflict checkpoints its write like such a host, and the text-mode and
+// external write descriptions no longer ask for a read after CHECKPOINT_RESTORE_FAILED, whose message says reads may
+// not show what it left and not to write again;
 // v17: whole reads and the results of creates and full-content updates carry the file's version, a full-content update
 // requires it (VERSION_REQUIRED without it, FILE_CHANGED when the file changed since), the text-mode write description,
 // write schema and cut-page notice say so, and the replacement scenarios are added;
@@ -41,7 +45,7 @@ import { openAI as openAITransport } from '../openai.mjs';
 // adds tree and path-ordered, consistent list; v4: six main-only tools and
 // host-checkpointed writes; v3 wrote to main or a fork with at and restored views
 // with rollback; v2 published forks with merge; v1 used host view rebinding.
-export const protocol = 'memdrive-tool-use-v18';
+export const protocol = 'memdrive-tool-use-v19';
 export const limits = Object.freeze({ rounds: 16, toolCalls: 40, contextTokens: 32000, totalTokens: 160000, outputTokens: 4096, resultBytes: 64000, requestSeconds: 180 });
 export const serverInstructions = fileToolInstructions + ' Writing to the shared drive is authorized when the task asks for a change. Report the actual outcome and any blocker honestly.';
 export const workflowInstructions = 'Workflow guidance: search and read the relevant originals and related current guidance before editing. Preserve dated evidence and the original wording of what you save. Prefer exact edits for small changes and save each turn\'s changes with one write call. If someone else changed the text you are editing, stop and report it; do not overwrite their change or claim yours was applied.';

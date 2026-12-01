@@ -1,4 +1,4 @@
-import type { AppendFileRequest, CheckpointedWriteResult, FileReadPage, FileVersion, LambdaDBClient, RollbackResult, WritableAt, WrittenFile } from '@functional-systems/memdrive';
+import type { AppendFileRequest, CheckpointedWriteResult, FileReadPage, FileVersion, LambdaDBClient, LatestAt, RollbackResult, WritableAt, WrittenFile } from '@functional-systems/memdrive';
 import { create, open, type DriveFile, type FileListEntry, type WriteFileResult, type FileActor, type FileAt, type ForkAt, type CheckpointAt, type FileFilter, type FindTextResult, type DeleteFileResult,
     type SearchFilesResult, type ListFilesResult, type TreeFolder, type TreeRequest, type TreeResult, type FileDrive, type EmbeddingMode, type OpenFileStoreOptions, type FileRef } from '@functional-systems/memdrive';
 
@@ -202,6 +202,29 @@ export async function fileConsumer(client: LambdaDBClient, options: OpenFileStor
     await drive.rollback({ at: checkpoint.at, to: checkpoint.at });
     // @ts-expect-error Rollback restores from a checkpoint only.
     await drive.rollback({ at, to: { kind: 'main' } });
+    // The latest checkpoint of main or a fork is a read-only view; its results and continuations name it.
+    const latest: LatestAt = { kind: 'latest' };
+    const latestOfFork: FileAt = { kind: 'latest', fork: 'research' };
+    const latestFile: (DriveFile & FileVersion) | null = await drive.read({ at: latest, fileId: created.fileId });
+    const latestPage: FileReadPage | null = await drive.read({ at: latestOfFork, fileId: created.fileId, maxChars: 100 });
+    const latestList = await drive.list({ at: latest });
+    if (latestList.next) await drive.list(latestList.next);
+    await drive.search({ at: latest, query: 'saved' });
+    await drive.findText({ at: latestOfFork, query: 'saved' });
+    await drive.tree({ at: latest });
+    void latestFile; void latestPage;
+    // @ts-expect-error A latest view is read-only.
+    await drive.write({ at: latest, op: 'create', path: '/x.md', content: '' });
+    // @ts-expect-error A latest view is not a fork or checkpoint source.
+    await drive.fork({ at: latest, name: 'copy' });
+    // @ts-expect-error A latest view is not a checkpoint source either.
+    await drive.checkpoint({ at: latestOfFork, name: 'copy' });
+    // @ts-expect-error Rollback restores main or a fork.
+    await drive.rollback({ at: latest, to: checkpoint.at });
+    // @ts-expect-error describe reports the latest checkpoint of main or a fork.
+    await drive.describe({ at: latest });
+    // @ts-expect-error A latest view names its fork with fork.
+    await drive.read({ at: { kind: 'latest', name: 'research' }, fileId: created.fileId });
     const selected: FileDrive = await open(options);
     // @ts-expect-error Path and ID selectors are mutually exclusive.
     await selected.read({ fileId: created.fileId, path: created.path });

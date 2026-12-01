@@ -53,7 +53,8 @@ main, without `at` in schemas, inputs or results, one fixed schema set per
 embedding mode and an explicit allowlist. Each tool except `guide` calls the
 public SDK method of the same name; refs, rollback and checkpoint retention stay
 host operations. The optional host `checkpoint` hook makes every `write` call a
-checkpointed write without exposing the checkpoint to the agent. Schemas describe JSON input while SDK validation enforces semantic
+checkpointed write without exposing the checkpoint to the agent, and makes the
+read tools read main's latest checkpoint. Schemas describe JSON input while SDK validation enforces semantic
 constraints. Schema tests use Ajv only as a development dependency. Keep guide
 text independent of host authentication, product policy and provider adapters.
 Change the shared guide `version` only in release pull requests, not for each
@@ -87,7 +88,11 @@ Opt-in flags extend it, each cleaning up what it creates:
 forking from checkpoints and forks, and another fork rollback to the basic store,
 plus a separate store with checkpointed writes on main. It injects an alias
 failure into the second checkpointed write immediately after the first and
-verifies the restore uses one rollback, then pages `listCheckpoints`.
+verifies the restore uses one rollback, then pages `listCheckpoints`. A third
+store reads the latest checkpoint view before its first checkpoint (one 404
+from the alias, then main), right after checkpointed writes, and during and
+after checkpointed writes whose tag creation and alias move are observed and
+the last alias move fails.
 `MEMDRIVE_RUN_LIVE_EXTERNAL_VECTOR_TESTS=1` exercises external-vector writes,
 filters and checkpoints in an isolated collection;
 `MEMDRIVE_RUN_LIVE_FIND_TEXT_TESTS=1` verifies literal matching, live and

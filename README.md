@@ -52,7 +52,9 @@ const { hits, reranked } = await reopened.search({ at: work, query: 'Task contex
 
 `MemDrive.create` and `MemDrive.open` return a drive object for the store. Each
 request selects its view with `at`: `{ kind: 'main' }`, `{ kind: 'fork', name }`
-or `{ kind: 'checkpoint', name }`. Omitting `at` selects main. Main and forks are
+or `{ kind: 'checkpoint', name }`, and for reads also `{ kind: 'latest' }` or
+`{ kind: 'latest', fork: name }`, the latest checkpoint of main or a fork (see
+[Read the latest checkpoint](#read-the-latest-checkpoint)). Omitting `at` selects main. Main and forks are
 writable LambdaDB branches; a checkpoint is a read-only LambdaDB tag. `tree`,
 `list`, `read`, `search` and `findText` on main and forks use consistent branch
 reads, so they see a write as soon as it succeeds. Results that identify a view, such as range pages, created forks and
@@ -116,6 +118,12 @@ order:
   checkpoint never captures a half-applied write; a checkpoint also becomes the
   branch's latest checkpoint in the same turn;
 - `deleteFork` of that fork.
+
+A latest view does not wait either: it reads the branch's latest checkpoint,
+which a checkpointed write moves only after its write, tag and alias move
+succeeded, so under the conditions in
+[Read the latest checkpoint](#read-the-latest-checkpoint) it shows no write in
+progress.
 
 The queues are shared by every drive object of the same store in the process; a
 store recreated under the same name gets new ones. A queue exists only while it
@@ -370,7 +378,7 @@ Each hit carries the file reference, the original matching text in `content`, an
 
 Use a nonempty literal of up to 8192 UTF-8 bytes, including whitespace if needed. The optional prefix is a case-sensitive absolute path prefix. Metadata filters use the same `FileFilter` as `search`. The page limit is 1–100 hits and defaults to 20. The SDK scans the original file records in the selected view in file ID order, reading up to 16 originals per page in batches, and emits each file's matches in offset order. Original text has no text index, so the cost scales with the number of originals in scope rather than with the number of matches; `prefix` and metadata `filter` narrow the originals the scan reads. A page can contain fewer hits than requested, including zero. Forward `next` unchanged until it is absent. It contains the scan's `at` and cursor. Passing a cursor with another `at` (omitted means main) fails with `CURSOR_VIEW_MISMATCH` and leaves the cursor usable. The cursor is a self-contained opaque token: it holds no SDK memory, does not expire by time, and continues on any client of the same store. The SDK revalidates every field and derives the read from the request's `at`. The cursor is bound to the store's generation, and for a fork or checkpoint to that ref's identity, which it rereads on each page. It becomes unavailable when the store is replaced, the fork or checkpoint was deleted or recreated under the same name, or a resumed live file changed or disappeared. Restart a search if the SDK returns `FIND_TEXT_CURSOR_UNAVAILABLE`.
 
-Checkpoint scans return `consistency: 'snapshot'` and read the same tag on every page. Main and fork scans return `consistency: 'live'`: they read the branch directly, and the scan excludes file IDs above the upper bound observed on its first page. An edit or insertion ahead of the cursor can appear in later pages and a change behind it may be missed. A resumed file that changes or disappears invalidates the cursor. Pages are not serialized with writes.
+Checkpoint scans return `consistency: 'snapshot'` and read the same tag on every page. Main, fork and latest-view scans return `consistency: 'live'`: they read the branch directly, or the checkpoint the alias names at each page, and the scan excludes file IDs above the upper bound observed on its first page. An edit or insertion ahead of the cursor can appear in later pages and a change behind it may be missed. A resumed file that changes or disappears invalidates the cursor. Pages are not serialized with writes.
 
 ## Filter search by metadata
 
@@ -660,13 +668,14 @@ of:
 | Code | Meaning | Details |
 | --- | --- | --- |
 | `CHECKPOINT_WRITE_FAILED` | Nothing from the call remains. `stage: 'write'`: the write failed; `'checkpoint'` or `'alias'`: the write was applied but its checkpoint could not be recorded. | `stage`, `restored: true`, `restoredTo` (the checkpoint `at`, or `null` when created files were deleted), `cause` (code, message, status, details of the original error), `checkpointCreated` and `checkpointRemoved` when the call created or may have created its tag |
-| `CHECKPOINT_RESTORE_FAILED` | The restore failed or could not undo everything; the branch may hold part of the write. Read the affected files. | `stage`, `restored: false`, `cause`, `restoreCause` when a restore request failed, `previousCheckpoint` or `restoredTo: null`, `checkpointCreated` (`true`, `false` or `'unknown'`), `unrestoredFileIds` for existing files a first checkpointed write changed, `createdFileIds` when their deletion failed |
+| `CHECKPOINT_RESTORE_FAILED` | The restore failed or could not undo everything; the branch may hold part of the write. Read the affected files on the branch; its latest checkpoint does not show them, but the next checkpoint of the branch captures whatever was left, so roll the branch back to its latest checkpoint before any further write. | `stage`, `restored: false`, `cause`, `restoreCause` when a restore request failed, `previousCheckpoint` or `restoredTo: null`, `checkpointCreated` (`true`, `false` or `'unknown'`), `unrestoredFileIds` for existing files a first checkpointed write changed, `createdFileIds` when their deletion failed |
 
 A rollback restores the whole branch to the latest checkpoint, so it is safe only
 when every write to that branch goes through checkpointed writes from one
 process: the queue keeps write, tag and alias move together within the process.
 A plain `write` made after the latest checkpoint is undone too when a later
-checkpointed write fails. Writers in other processes are the host's job, and a
+checkpointed write fails, and readers of the latest checkpoint never see it.
+Writers in other processes are the host's job, and a
 request whose response was lost can still be applied after the rollback.
 
 There is no option to change this behavior. A checkpointed write is all or
@@ -674,7 +683,120 @@ nothing, restored to the latest checkpoint. To write without a restore, call
 `write` without `checkpoint` and then `checkpoint({ at, name })`. To restore
 another checkpoint, call `rollback({ at, to })`. Checkpoint retention, for
 example deleting checkpoints older than a plan's 7 or 30 days, belongs to the
-host.
+host; see [Delete old checkpoints](#delete-old-checkpoints).
+
+### Read the latest checkpoint
+
+```ts
+const latest = { kind: 'latest' } as const;           // main's latest checkpoint
+const notes = await drive.read({ at: latest, path: '/notes/handoff.md' });
+await drive.search({ at: latest, query: 'on-call handoff' });
+await drive.list({ at: { kind: 'latest', fork: 'research' } }); // a fork's latest checkpoint
+```
+
+`{ kind: 'latest' }` selects main's latest checkpoint and
+`{ kind: 'latest', fork: name }` a fork's: the checkpoint the branch's reserved
+alias names. It is a read-only view for `read`, `tree`, `list`, `search` and
+`findText`. A checkpointed write moves the alias only after the write, its tag
+and the alias move succeeded. Readers of this view, in any process, therefore
+see no batch half applied, no write in progress and no write that failed and
+was restored away, under three conditions:
+
+1. the branch has a checkpoint: before its first one, the view reads the
+   branch itself (below), so a host should take a checkpoint of a new store or
+   fork before its first write, for example `checkpoint({ name: 'setup' })`;
+2. every write to the branch is a checkpointed write made through one copy of
+   the SDK in one process, whose queue keeps each write, tag and alias move
+   together; a checkpointed write or checkpoint in another process, or one
+   taken while another process writes the branch, can capture a write in
+   progress;
+3. no restore has failed since: after `CHECKPOINT_RESTORE_FAILED` the view
+   still shows the last good checkpoint, but the branch may hold part of the
+   failed write, and the next checkpoint of the branch, by any later
+   checkpointed write or `checkpoint` call, captures it and publishes it to the
+   view; later failing writes then restore to that checkpoint. The host must
+   roll the branch back to its latest checkpoint (`rollback({ at, to })` with
+   the checkpoint `describe` reports) before any further write.
+
+Once a checkpointed write returns, the view shows it. Each request reads
+through the alias as its LambdaDB read ref, without a consistent read
+(LambdaDB rejects one through an alias that names a tag), so a read sends as
+many requests as the same read of the branch.
+
+- **A branch without a checkpoint.** A new store or fork has no alias yet, and
+  LambdaDB answers a read through it with 404. The SDK then sends the whole
+  request once more to the branch itself, one more request, and before the
+  first checkpoint a reader can see a write in progress. A 404 there too is
+  `STORE_NOT_FOUND` or `BRANCH_NOT_FOUND`.
+- **Other failures are not answered from the branch.** A 503 or any other
+  error of a read through the alias is reported as other read errors are, for
+  example `DATABASE_ERROR` with its status, so a reader of this view never
+  silently gets the branch's state instead.
+- **Every write must be checkpointed.** A plain `write` to the branch does not
+  move the alias, so readers of the view do not see it until a later
+  checkpoint captures it, and a later failing checkpointed write undoes it. A
+  writer that reads this view and writes the branch can then conflict with
+  text it cannot see: an exact edit fails with `EDIT_CONFLICT`, a create with
+  `PATH_EXISTS`, and an update with a version read here with `FILE_CHANGED`
+  on every retry. A host whose readers use this view writes the branch only
+  with checkpointed writes, or with plain writes each followed by
+  `checkpoint({ at, name })`, which readers see only from that checkpoint.
+- **Writes, refs and versions stay on the branch.** `write`, `fork` and
+  `checkpoint` (as a source), `rollback` and `describe` reject a latest view
+  with `INVALID_INPUT` before any request; `deleteFork` and `deleteCheckpoint`
+  take only their own kinds. A write plans and checks against the branch
+  itself, including `PATH_EXISTS`, append lookups and the `version` comparison.
+  A version read at the latest view equals the branch's while the branch has
+  not moved past that checkpoint; when another writer's checkpointed write
+  changed the file in between, the update fails with `FILE_CHANGED`, and a
+  reread of the view, which then shows that checkpoint, returns the version
+  the retry needs.
+- **Continuations.** A latest view's cursors and `next` requests name
+  `{ kind: 'latest' }` (with its `fork`), and passing them with another `at`
+  fails with `CURSOR_VIEW_MISMATCH`. None is bound to the checkpoint it read:
+  each page reads whatever checkpoint the alias names then. A `list` cursor
+  continues by position after the alias moved, so files written meanwhile can
+  appear, as on a branch. A `findText` scan is live (`consistency: 'live'`):
+  it keeps its upper bound and fails with `FIND_TEXT_CURSOR_UNAVAILABLE` when
+  the file it resumes in changed. A scan of a fork's latest view is bound to
+  the fork's identity like a scan of the fork itself, so it fails with
+  `FIND_TEXT_CURSOR_UNAVAILABLE` once the fork was deleted or created again
+  under its name, and checks it with one more request per page. A
+  ranged read's `next` fails with `READ_VERSION_CHANGED` when the file changed.
+  A listing begun before the branch's first checkpoint continues through the
+  alias from its position.
+- **Rollback and failed restores.** A rollback moves the alias to its target,
+  so the view goes back with the branch. When that move fails
+  (`LATEST_CHECKPOINT_NOT_MOVED` with `rolledBack: true`), the view keeps
+  showing the earlier latest checkpoint while the branch holds the rollback
+  target, until the host takes a checkpoint of the branch. After
+  `CHECKPOINT_RESTORE_FAILED` the branch may hold part of the write and the
+  view does not show it until the next checkpoint (condition 3 above); read the
+  branch to see what is there.
+- **Forks without their alias.** `deleteFork` deletes the fork's alias before
+  its branch, so a read of `{ kind: 'latest', fork }` in between gets a 404
+  from the alias and reads the fork itself. A fork deleted outside the SDK can
+  leave its alias behind, and the view then keeps reading the checkpoint it
+  names although the fork is gone; `fork` with that name removes it. The SDK
+  does not look the fork up on each read, which would add a request.
+- `search` sends both of its requests through the alias, which can move
+  between them: a hit whose original changed in between is left out, as with a
+  racing write on a branch. `describe` reports the checkpoint the view reads,
+  or `null` while the branch has none and the view reads the branch itself.
+
+### Delete old checkpoints
+
+Every checkpointed write and every `checkpoint` call leaves a checkpoint, a
+LambdaDB tag, which stays until it is deleted: a host that checkpoints each
+turn accumulates one per turn. A tag keeps the snapshot it references beyond
+the store's one-day `snapshotRetentionInDays`, so file versions that later
+writes replaced keep using storage while any checkpoint holds them. Delete
+checkpoints the host no longer needs with `deleteCheckpoint({ at })`, for
+example those older than a plan's 7 or 30 days. The latest checkpoint of any
+branch cannot be deleted (`CHECKPOINT_IN_USE`), so the view above and a
+failing checkpointed write always have one to read and restore. `listCheckpoints` pages in name order;
+names such as `turn-<base-36 milliseconds>-<random>` sort by time, so the
+oldest come first, and each entry carries its `createdAt`.
 
 ## Save a checkpoint
 
@@ -873,7 +995,8 @@ try {
 
 The catalog has exactly seven tools: `guide`, `read`, `tree`, `list`, `search`,
 `findText` and `write`. Each tool except `guide` calls the public SDK method of the same
-name on main: `execute(name, input, options?)` passes the input object to the
+name on main, the read tools on main's latest checkpoint when so configured (below):
+`execute(name, input, options?)` passes the input object to the
 drive method and rejects with SDK errors. No schema has an `at`, and an input
 with `at` fails with `INVALID_INPUT` before any storage request. Results carry no
 view selector either: `read` range pages and their `next`, and the `next` of
@@ -972,6 +1095,30 @@ status (plus the writer's file details for stage `write`) and
 once per `write` call, before validation. Its names must be unique for the
 store's lifetime, including across host restarts, so do not use a counter that
 restarts. Without the hook, `write` is a plain write.
+
+With the hook, `read`, `tree`, `list`, `search` and `findText` also read main's
+[latest checkpoint](#read-the-latest-checkpoint) (`at: { kind: 'latest' }`)
+instead of main itself, so under the conditions given there an agent reads
+neither another agent's write in progress nor a write that was restored away,
+and reads its own write as soon as the write returns. Take a checkpoint of
+main before the first write tool call (for example
+`drive.checkpoint({ name: 'setup' })` on a new store), since before main's first
+checkpoint the tools read main itself. Every write to main must then be a
+checkpointed write through this host's tools or drive, in one process; a plain
+write stays invisible to the agent, which can then fail with `EDIT_CONFLICT`,
+`PATH_EXISTS` or `FILE_CHANGED` against text it cannot read. A host that offers no `write` tool,
+such as a read-only connection to a drive that a hook-configured host writes,
+reads the latest checkpoint with `createFileTools({ drive, tools,
+readLatestCheckpoint: true })`; with `write` but no hook it fails with
+`INVALID_INPUT`, since plain writes would not show. Without either, the tools
+read main as before. The setting changes no definition, schema or result shape,
+and a `next` continues on the view that returned it: a continuation taken
+before a host changed the setting fails with `CURSOR_VIEW_MISMATCH`. A write
+that fails with `CHECKPOINT_RESTORE_FAILED` may have left part of itself on
+main, which the agent's reads may not show and which the next checkpointed
+write would publish, so its message tells the agent not to write again and to
+tell the user; the host reads main and rolls it back to its latest checkpoint
+before any further write.
 
 `createFileTools({ drive, tools, checkpoint?, actor?, now? })` also attributes
 the agent's writes (see [File attribution](#file-attribution)): `actor` is passed
@@ -1186,7 +1333,7 @@ order, without `prefix` itself or its ancestors.
 
 Each call is one LambdaDB query with facets on the `ancestorPaths` and `kind`
 fields of file records (`size: 0`, so no file record or content is read), with a
-consistent read on main and forks. It works in managed and external embedding
+consistent read on main and forks and through the alias for a latest view. It works in managed and external embedding
 modes. The `kind` facet counts the files under `prefix` exactly. LambdaDB returns
 at most 100 `ancestorPaths` buckets, the most populated first, and the prefix and
 its ancestors use buckets too. `truncated` is `true` when all 100 were used, so
@@ -1219,7 +1366,8 @@ for (;;) {
 
 `list` reads the projected file fields through ordered LambdaDB document pages.
 It reads main and forks consistently, including files written just before the
-call, and reads checkpoints through their tags. The SDK applies the exact path
+call, checkpoints through their tags and latest views through the branch's
+alias. The SDK applies the exact path
 prefix and filename substring and gathers enough matches to fill the requested
 page and discover whether another entry follows. A delimiter or a filter with
 few matches can require reading several document pages.

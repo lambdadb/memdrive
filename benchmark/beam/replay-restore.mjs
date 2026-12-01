@@ -25,9 +25,10 @@ const restoreProtocol = 'memdrive-beam-session-replay-restore-v1';
 // reads: a later protocol can change that format.
 const restorableProtocols = Object.freeze(['memdrive-beam-session-replay-v3', 'memdrive-beam-session-replay-v4', 'memdrive-beam-session-replay-v5',
     'memdrive-beam-session-replay-v6', 'memdrive-beam-session-replay-v7', 'memdrive-beam-session-replay-v8', 'memdrive-beam-session-replay-v9',
-    'memdrive-beam-session-replay-v10']);
-// In these runs the write tool sent every append with join: 'paragraph', which the recorded arguments do not hold.
-const paragraphAppendProtocols = Object.freeze(['memdrive-beam-session-replay-v10']);
+    'memdrive-beam-session-replay-v10', 'memdrive-beam-session-replay-v11']);
+// From v11 on, appends added their content as a new paragraph, the SDK's default join. Earlier runs appended by line,
+// so their appends are applied with join: 'line'. The recorded arguments of either never hold a join.
+const paragraphAppendProtocols = Object.freeze(['memdrive-beam-session-replay-v11']);
 // Under the replay's checkpoint hook a write that failed after its first mutation was undone
 // (CHECKPOINT_WRITE_FAILED) or could not be fully undone (CHECKPOINT_RESTORE_FAILED), and every other
 // SDK error is raised before any mutation. These codes leave unknown what the write left behind.
@@ -76,7 +77,8 @@ async function readRun(directory) {
  */
 function writePlan(sessions) {
     const skipped = {};
-    let calls = 0, applied = 0, operations = 0, latest = null;
+    // Runs from v10 on take a setup checkpoint before the first session; earlier runs start without one.
+    let calls = 0, applied = 0, operations = 0, latest = sessions[0]?.observation.latestCheckpointBefore ?? null;
     const planned = sessions.map(({ id, events, observation }) => {
         const steps = [];
         for (const event of events.filter(event => event.name === 'write')) {
@@ -112,10 +114,10 @@ const attributes = file => JSON.stringify(['path', 'createdAt', 'createdBy', 'mo
 /**
  * Apply the planned operations in order, each as its own write with the time of its recorded
  * result, and check that each result names the recorded file. Returns the map from the run's
- * file IDs to the new store's. With `paragraphAppends`, appends join their files as the run's write
- * tool joined them. `afterSession` runs after each session's operations.
+ * file IDs to the new store's. Each append joins its file as the run's appends did: `appendJoin`.
+ * `afterSession` runs after each session's operations.
  */
-async function apply(drive, { sessions, paragraphAppends }, afterSession = async () => {}) {
+async function apply(drive, { sessions, appendJoin }, afterSession = async () => {}) {
     const ids = new Map(), assigned = new Set();
     for (const session of sessions) {
         for (const { operation, result } of session.steps) {
@@ -124,7 +126,7 @@ async function apply(drive, { sessions, paragraphAppends }, afterSession = async
             // A recorded version names a revision of the original store; the operations run in their recorded order instead.
             const replayed = { ...operation };
             delete replayed.version;
-            if (paragraphAppends && replayed.op === 'append') replayed.join = 'paragraph';
+            if (replayed.op === 'append') replayed.join = appendJoin;
             const written = await drive.write({ ...replayed, ...mapped, ...(result.modifiedAt === undefined ? {} : { time: new Date(result.modifiedAt) }) });
             const same = attributes(written) === attributes(result) && (ids.has(result.fileId) ? written.fileId === ids.get(result.fileId) : !assigned.has(written.fileId));
             assert(same, `A write of session ${session.id}, applied again, returned another file than the run recorded`);
@@ -195,7 +197,7 @@ export async function runRestore({ run, env = {}, connect = lambdadbConnection, 
     const { manifest, sessions } = await readRun(directory);
     const { protocol } = await readJSON(path.join(directory, ledgerFile));
     assert.equal(protocol, storeProtocol, `The run's ledger is of ${protocol}; restore reads only ${storeProtocol} ledgers`);
-    const plan = { ...writePlan(sessions), paragraphAppends: paragraphAppendProtocols.includes(manifest.protocol) };
+    const plan = { ...writePlan(sessions), appendJoin: paragraphAppendProtocols.includes(manifest.protocol) ? 'paragraph' : 'line' };
     const guard = path.join(directory, activeGuard);
     try { await mkdir(guard); } catch (error) {
         assert(error.code !== 'EEXIST', `Another restore of this run is running; once no restore process remains, remove ${activeGuard} in the run directory`);

@@ -461,3 +461,103 @@ test('live checkpointed writes record the latest checkpoint and restore it after
     }
     if (failure) throw failure;
 });
+
+test('live latest checkpoint view reads the head before a checkpoint, then only completed checkpointed writes', {
+    skip: !enabled ? 'Set MEMDRIVE_RUN_LIVE_TESTS=1 to permit live resources.'
+        : !verifyCheckpoints ? 'Checkpointed writes are opt-in through MEMDRIVE_RUN_LIVE_CHECKPOINT_TESTS=1.' : false,
+    timeout: 600_000,
+}, async t => {
+    for (const key of required) assert(process.env[key]?.trim(), `Missing live configuration: ${key}`);
+    // The ref kind and status of each read, without hostname, headers or bodies.
+    const reads = [];
+    const httpClient = new HTTPClient({ async fetcher(request) {
+        const { pathname } = new URL(request.url);
+        const read = request.method === 'POST' && /\/(query|docs\/fetch|docs\/list)$/.test(pathname);
+        const ref = read ? JSON.parse(await request.clone().text()).ref?.kind : undefined;
+        const response = await fetch(request);
+        if (read) reads.push({ ref, status: response.status });
+        if (!response.ok && response.status !== 404) t.diagnostic(`${request.method} ${pathname} -> HTTP ${response.status}`);
+        return response;
+    } });
+    const client = new LambdaDBClient({ httpClient, baseUrl: process.env.LAMBDADB_BASE_URL,
+        projectName: process.env.LAMBDADB_PROJECT_NAME, projectApiKey: process.env.LAMBDADB_PROJECT_API_KEY,
+        timeoutMs: 60_000, retryConfig: { strategy: 'none' }, debugLogger: { log() {}, group() {}, groupEnd() {} } });
+    const name = `memdrive-smoke-view-${randomUUID().replaceAll('-', '').slice(0, 16)}`;
+    const latest = { kind: 'latest' };
+    const both = async (drive, at) => (await drive.read({ at, paths: ['/a.md', '/b.md'] }, options())).map(file => file.content);
+    let failure, collision = false, phase = 'create the store';
+    try {
+        const drive = await MemDrive.create({ client, name }, options());
+
+        phase = 'read the view before the first checkpoint';
+        await drive.write({ operations: [{ op: 'create', path: '/a.md', content: 'a plain' }, { op: 'create', path: '/b.md', content: 'b plain' }] }, options());
+        reads.length = 0;
+        assert.deepEqual(await both(drive, latest), ['a plain', 'b plain']);
+        assert.deepEqual(reads, [{ ref: 'alias', status: 404 }, { ref: 'branch', status: 200 }]);
+
+        phase = 'read your writes through the view';
+        const token = `zq${randomUUID().replaceAll('-', '').slice(0, 10)}`;
+        const ids = (await drive.read({ paths: ['/a.md', '/b.md'] }, options())).map(file => file.fileId);
+        await drive.write({ operations: [{ op: 'update', fileId: ids[0], content: `a one ${token}` }, { op: 'update', fileId: ids[1], content: `b one ${token}` }],
+            checkpoint: { name: 'one' } }, options());
+        reads.length = 0;
+        assert.deepEqual(await both(drive, latest), [`a one ${token}`, `b one ${token}`]);
+        assert((await drive.search({ at: latest, query: token, mode: 'keyword' }, options())).hits.some(hit => hit.fileId === ids[0]));
+        assert.equal((await drive.findText({ at: latest, query: token }, options())).hits.length, 2);
+        assert.deepEqual((await drive.list({ at: latest }, options())).files.map(file => file.path), ['/a.md', '/b.md']);
+        assert(reads.every(read => read.ref === 'alias' && read.status === 200), JSON.stringify(reads));
+
+        phase = 'read during a checkpointed write and after its restore';
+        // The same client, except that each tag creation and alias move first reads the view and main, and the third alias move fails.
+        const seen = [], head = [];
+        let moves = 0;
+        const observe = async () => { seen.push(await both(drive, latest)); head.push(await both(drive, { kind: 'main' })); };
+        const observed = { collection(collection) {
+            const handle = client.collection(collection);
+            return Object.assign(Object.create(handle), {
+                tags: Object.assign(Object.create(handle.tags), { create: async (...args) => { await observe(); return handle.tags.create(...args); } }),
+                aliases: Object.assign(Object.create(handle.aliases), { retarget: async (...args) => {
+                    await observe();
+                    if (++moves === 2) throw Object.assign(new Error('Injected alias failure'), { statusCode: 503 });
+                    return handle.aliases.retarget(...args);
+                } }),
+            });
+        } };
+        const writer = await MemDrive.open({ client: observed, name }, options());
+        await writer.write({ operations: [{ op: 'update', fileId: ids[0], content: 'a two' }, { op: 'update', fileId: ids[1], content: 'b two' }],
+            checkpoint: { name: 'two' } }, options());
+        assert.deepEqual(await both(drive, latest), ['a two', 'b two']);
+        const error = await writer.write({ operations: [{ op: 'update', fileId: ids[0], content: 'a lost' }, { op: 'update', fileId: ids[1], content: 'b lost' }],
+            checkpoint: { name: 'three' } }, options()).catch(cause => cause);
+        assert.deepEqual([error?.code, error?.details?.stage, error?.details?.restored], ['CHECKPOINT_WRITE_FAILED', 'alias', true]);
+        seen.push(await both(drive, latest));
+        // Main held each write before its checkpoint; the view showed only completed checkpoints.
+        assert.deepEqual(head, [['a two', 'b two'], ['a two', 'b two'], ['a lost', 'b lost'], ['a lost', 'b lost']]);
+        assert.deepEqual(seen, [[`a one ${token}`, `b one ${token}`], [`a one ${token}`, `b one ${token}`], ['a two', 'b two'], ['a two', 'b two'], ['a two', 'b two']]);
+
+        phase = 'destroy the store';
+        await MemDrive.destroy({ client, name }, options());
+        await assert.rejects(client.collection(name).get(options()), cause => statusOf(cause) === 404);
+    } catch (error) {
+        collision = error?.code === 'STORE_EXISTS';
+        failure = safeFailure(`Latest checkpoint view smoke (${phase})`, error);
+    } finally {
+        if (!collision) {
+            try { await client.collection(name).delete(options()); }
+            catch (error) {
+                if (statusOf(error) !== 404) {
+                    const cleanup = safeFailure(`Cleanup of ${name}`, error);
+                    failure = failure ? new AggregateError([failure, cleanup], 'Smoke and cleanup failed.') : cleanup;
+                }
+            }
+            try {
+                await assert.rejects(client.collection(name).get(options()), error => statusOf(error) === 404);
+                t.diagnostic(`Temporary collection ${name} deletion verified with HTTP 404.`);
+            } catch (error) {
+                const cleanup = safeFailure(`Deletion verification for ${name}`, error);
+                failure = failure ? new AggregateError([failure, cleanup], 'Smoke or cleanup verification failed.') : cleanup;
+            }
+        }
+    }
+    if (failure) throw failure;
+});

@@ -6,15 +6,19 @@ export type Handle = ReturnType<ConnectionOptions['client']['collection']>;
 /** A view-local request after the store has resolved its `at`. */
 export type WithoutAt<T> = T extends unknown ? Omit<T, 'at'> : never;
 
-/** A native read ref: main and forks are branches, checkpoints are tags. */
-export type ViewRef = { kind: 'branch'; name: string } | { kind: 'tag'; name: string };
+/** A native read ref: main and forks are branches, checkpoints are tags, and a latest view is the branch's reserved alias. */
+export type ViewRef = { kind: 'branch'; name: string } | { kind: 'tag'; name: string } | { kind: 'alias'; name: string };
 export const branchRef = (name: string) => ({ kind: 'branch' as const, name });
 
-/** Branch reads are consistent; a tag is an immutable snapshot. */
+/**
+ * Branch reads are consistent. A tag is an immutable snapshot that already
+ * includes the writes it captured, and so is the tag an alias names; LambdaDB
+ * rejects consistent reads of both.
+ */
 export function viewRead(ref: ViewRef, includeVectors = false) {
-    return ref.kind === 'branch'
-        ? { ref, consistentRead: true as const, includeVectors }
-        : { ref, consistentRead: false as const, includeVectors };
+    // One object per ref kind, so each matches the client's request type for that kind.
+    if (ref.kind === 'branch') return { ref, consistentRead: true as const, includeVectors };
+    return ref.kind === 'tag' ? { ref, consistentRead: false as const, includeVectors } : { ref, consistentRead: false as const, includeVectors };
 }
 export const branchRead = (branch: string) => viewRead(branchRef(branch));
 
