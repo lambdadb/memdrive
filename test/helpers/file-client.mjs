@@ -60,13 +60,16 @@ export function fileClient() {
             collections.set(request.collectionName, {
                 metadata: structuredClone({ ...request, defaultBranchName: 'main', projectName: 'fixture',
                     createdAt: new Date(++generation) }),
-                branches: new Map([['main', { docs: new Map() }]]), tags: new Map(), aliases: new Map(),
+                branches: new Map([['main', { docs: new Map(), written: false }]]), tags: new Map(), aliases: new Map(),
             });
             return collectionResult(collections.get(request.collectionName));
         },
         collection(name) {
             const state = () => collections.get(name) ?? fail(404, 'Collection missing');
             const docsAt = branch => (state().branches.get(branch) ?? fail(404, 'Branch missing')).docs;
+            // A branch that has received a write. Like LambdaDB, a tag cannot be created from a branch
+            // without a snapshot or pending write, such as main of a new store before its first write.
+            const writtenDocs = branch => Object.assign(state().branches.get(branch) ?? fail(404, 'Branch missing'), { written: true }).docs;
             // Like LambdaDB, an alias reads its target: a missing alias is 404, a missing target
             // 400, and a consistent read through an alias that names a tag 400.
             const sourceDocs = (ref, consistentRead) => {
@@ -119,7 +122,8 @@ export function fileClient() {
                         calls.push({ kind: 'branch-create', request: { branchName, source }, retries: options?.retries });
                         await fixture.beforeBranchCreate?.(branchName, source);
                         if (state().branches.has(branchName)) fail(409, 'Branch already exists');
-                        state().branches.set(branchName, { docs: copyView(source), createdAt: createdAt() });
+                        state().branches.set(branchName, { docs: copyView(source), createdAt: createdAt(),
+                            written: source.kind === 'tag' || state().branches.get(source.name)?.written === true });
                         return { branch: { name: branchName } };
                     },
                     async get(branchName) {
@@ -142,7 +146,7 @@ export function fileClient() {
                         await fixture.beforeRollback?.(branchName, tag);
                         const source = state().tags.get(tag) ?? fail(404, `Reference not found: ${tag}`);
                         const branch = state().branches.get(branchName) ?? fail(404, 'Branch missing');
-                        branch.docs = new Map(structuredClone([...source.docs]));
+                        Object.assign(branch, { docs: new Map(structuredClone([...source.docs])), written: true });
                         return { branchId: branchName, headSnapshot: { snapshotId: globalThis.crypto.randomUUID() } };
                     },
                     async delete(branchName, options) {
@@ -179,6 +183,7 @@ export function fileClient() {
                         calls.push({ kind: 'tag-create', request: { tagName, source }, retries: options?.retries });
                         await fixture.beforeTagCreate?.(tagName, source);
                         if (state().tags.has(tagName)) fail(409, 'create tag name is occupied');
+                        if (source.kind === 'branch' && state().branches.get(source.name)?.written === false) fail(400, 'Source must have a snapshot or pending WAL');
                         const tag = { name: tagName, snapshotId: globalThis.crypto.randomUUID(), snapshotCommittedAt: new Date(), createdAt: createdAt() };
                         state().tags.set(tagName, { tag, docs: copyView(source) });
                         await fixture.afterTagCreate?.(tag);
@@ -373,19 +378,19 @@ export function fileClient() {
                     async upsert(request, options) {
                         calls.push({ kind: 'upsert', collection: name, request: structuredClone(request), retries: options?.retries });
                         await fixture.beforeUpsert?.(request);
-                        const docs = docsAt(request.branch);
+                        const docs = writtenDocs(request.branch);
                         for (const doc of request.docs) docs.set(doc.id, structuredClone(doc));
                         await fixture.afterUpsert?.(request, docs);
                     },
                     async update(request, options) {
                         calls.push({ kind: 'update', request: structuredClone(request), retries: options?.retries });
-                        const docs = docsAt(request.branch);
+                        const docs = writtenDocs(request.branch);
                         if (request.docs.some(doc => !docs.has(doc.id))) fail(400, 'Update target missing');
                         for (const doc of request.docs) docs.set(doc.id, deepMerge(structuredClone(docs.get(doc.id)), structuredClone(doc)));
                     },
                     async delete(request, options) {
                         calls.push({ kind: 'delete', collection: name, request: structuredClone(request), retries: options?.retries });
-                        const docs = docsAt(request.branch);
+                        const docs = writtenDocs(request.branch);
                         await fixture.beforeDelete?.(request, docs);
                         for (const id of request.ids) docs.delete(id);
                         await fixture.afterDelete?.(request, docs);
@@ -396,7 +401,7 @@ export function fileClient() {
     };
     // Store file originals directly, without chunks or SDK calls: for listings of many files.
     fixture.seedFiles = (collection, branch, paths) => {
-        const docs = collections.get(collection).branches.get(branch).docs;
+        const docs = Object.assign(collections.get(collection).branches.get(branch), { written: true }).docs;
         return paths.map(path => {
             const fileId = globalThis.crypto.randomUUID();
             const parts = path.slice(1).split('/');

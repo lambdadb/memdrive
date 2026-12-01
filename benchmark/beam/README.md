@@ -189,9 +189,10 @@ event in `events.jsonl` records it. With the hook, `read`, `tree`, `list`,
 `search` and `findText` read main's
 [latest checkpoint](../../README.md#read-the-latest-checkpoint), so the model
 never reads a write in progress or one that was restored away; its own write
-shows as soon as the call returns. Before the first session the runner takes a
-checkpoint named `setup` of the empty store, so the model's reads never fall
-back to main itself and a failed first write restores to that checkpoint.
+shows as soon as the call returns. LambdaDB checkpoints a branch only once it
+holds a write, so the empty store has no checkpoint until the model's first
+successful `write`: until then the read tools read main itself, which holds
+nothing yet, at one more request each (the alias answers 404 first).
 There is no switch for this. The runner
 never writes or deletes for the model. Before each session it reads main's
 latest checkpoint with `describe`, and after each session it reads as
@@ -334,7 +335,7 @@ writes: every append chunks and embeds its whole file again, as it did in the
 run.
 
 The run must be a finished LambdaDB replay (`summary.json` reports `cleanup:
-"retained"`) of protocol `memdrive-beam-session-replay-v3` to `-v10`, whose
+"retained"`) of protocol `memdrive-beam-session-replay-v3` to `-v9` or `-v11`, whose
 write events share one format, made with checkpointed writes, with a ledger of
 `memdrive-beam-session-replay-store-v3` (some v3 and v4 runs have `-store-v2`
 ledgers and are refused); other protocols, fixture runs and unfinished runs are
@@ -368,9 +369,8 @@ every other SDK error, such as `PATH_EXISTS`, `EDIT_CONFLICT` or
 the store, so a run with one is refused. A session that failed midway kept
 the writes it made before the failure, and the run ended there; its writes are
 applied and its observation is the final one. Each session's recorded latest
-checkpoint must be that of the last successful write so far, or the one the
-first session started from (the `setup` checkpoint from v10 on, none before),
-since a skipped call that kept its write would have moved it; the tool events of each session must
+checkpoint must be that of the last successful write so far (a skipped call
+that kept its write would have moved it), the tool events of each session must
 be as many as its recorded tool calls, and the run must have no session records
 that its summary does not list.
 
@@ -423,7 +423,7 @@ What an answering model can see:
   only reads and its tools never show them (`describe` reports no latest
   checkpoint, so the stage's `store.before.latestCheckpoint` is null). The
   stage's tools read main itself; a reader of the latest checkpoint, as the
-  replay's tools are since v10, would read main here too, since the SDK reads a
+  replay's tools are since v11, would read main here too, since the SDK reads a
   branch without a checkpoint at its head.
   `findText` scans originals in file ID order, so when matches span more files
   than one page returns, which files' matches come first can differ;
@@ -586,10 +586,12 @@ tool name, and `perTurn`, the model request time and tool-call time of each
 turn, in milliseconds. Wall time per turn is not recorded. Fixture timings
 show only local overhead.
 
-This is protocol `memdrive-beam-session-replay-v10`: the model's read tools read
-main's latest checkpoint instead of main itself, and the runner takes a `setup`
-checkpoint of the empty store before the first session, so session 1's
-`latestCheckpointBefore` is `setup` instead of null. Every write is
+This is protocol `memdrive-beam-session-replay-v11`: the model's read tools read
+main's latest checkpoint instead of main itself, and main itself before the
+model's first successful write. Runs of `memdrive-beam-session-replay-v10` also
+took a checkpoint of the empty store before the first session, which LambdaDB
+rejects with HTTP 400, so no live v10 run reached its first session; v10 runs
+are neither asked nor restored. Every write is
 checkpointed, so main and its latest checkpoint differ only while a write is in
 progress or after a write failed with `CHECKPOINT_RESTORE_FAILED`. Reads through the alias take no consistent read,
 and right after a checkpoint they can be slower than reads of main until
@@ -671,7 +673,7 @@ node benchmark/beam/replay.mjs --questions --run artifacts/beam-replay/live-1 \
   --output artifacts/beam-replay/live-1-questions --env-file /path/to/evaluation.env
 ```
 
-The run must use replay protocol `memdrive-beam-session-replay-v10`, `-v9`, `-v8`, `-v7`, `-v6`, `-v5`, `-v4` or `-v3`
+The run must use replay protocol `memdrive-beam-session-replay-v11`, `-v9`, `-v8`, `-v7`, `-v6`, `-v5`, `-v4` or `-v3`
 (whose stores have the same layout; the stage offers its own current read
 tools whatever the run offered) and `--backend lambdadb`, have
 finished (`summary.json` reports `cleanup: "retained"`) and still hold its
