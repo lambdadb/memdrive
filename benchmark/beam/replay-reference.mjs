@@ -52,9 +52,9 @@ const readJSON = async file => JSON.parse(await readFile(file, 'utf8'));
 const sum = (items, value) => items.reduce((total, item) => total + value(item), 0);
 
 /** One session of the record: its number, the date the replay told its model, then its turns. */
-const sessionBlock = (session, turns) => `<session number="${session.index + 1}">\nCurrent date: ${dateOf(session.timestamp)}\n\n${turns.join('\n')}\n</session>`;
-const turnText = (role, content) => `<${role}>\n${content}\n</${role}>`;
-const developerText = (frame, blocks) => `${frame} ${answerRules}\n\n<conversation_history>\n${blocks.map(block => `${block}\n`).join('\n')}</conversation_history>`;
+export const sessionBlock = (session, turns) => `<session number="${session.index + 1}">\nCurrent date: ${dateOf(session.timestamp)}\n\n${turns.join('\n')}\n</session>`;
+export const turnText = (role, content) => `<${role}>\n${content}\n</${role}>`;
+export const developerText = (frame, blocks) => `${frame} ${answerRules}\n\n<conversation_history>\n${blocks.map(block => `${block}\n`).join('\n')}</conversation_history>`;
 
 /**
  * The developer message of the `user` variant: every session in order, each with its date and
@@ -143,7 +143,7 @@ async function questionSet({ run, manifestFile, conversation, scope, limit }) {
 }
 
 /** The answer request has no tools: the transport gets the request without its empty tool list and tool-call setting. */
-const withoutTools = ask => (request, options) => {
+export const withoutTools = ask => (request, options) => {
     assert(Array.isArray(request.tools) && request.tools.length === 0, 'The reference answer request offers no tools');
     const rest = { ...request };
     delete rest.tools;

@@ -234,3 +234,76 @@ cleanup, failure accounting and offline replay after deletion. Installed-package
 consumer checks remain offline. Benchmark code, datasets and receipts stay
 outside the published npm package; no live answer-quality claim follows from
 unit or package tests.
+
+## Memory arm: answering from a journal store with the file tools
+
+`memory-arm.mjs` answers LongMemEval-S questions from a MemDrive store with the
+SDK's read-only file tools, beside reference arms that put the history in the
+prompt, and judges every answer with LongMemEval's own per-type prompts. It is
+independent of the `single_pass`/`agentic` runner above and shares only its
+pinned dataset (`setup` downloads it; the runner checks its size and SHA-256).
+
+- **Store.** Each question gets its own store, built by code through the public
+  SDK in the journal layout the `write` description prescribes. Sessions are
+  sorted by timestamp, since many haystacks list them out of date order (equal
+  timestamps keep dataset order). Each session with a user turn is one `write`
+  call: an append by path to `/journal/YYYY-MM-DD.md` of its date holding its
+  user turns as consecutive paragraphs (the same file as one paragraph append
+  per turn), with the session's time as the write `time`. Managed embeddings,
+  default chunking. Stores are named `lme-journal-<32 hex>`, recorded in
+  `questions/<id>/store-N.json` before creation, and deleted, with a not-found
+  response confirming it, after the question's answers are judged unless
+  `--keep` lists the question. LambdaDB requests rejected with HTTP 429 are
+  sent again after a backoff; a store build that fails is deleted and built
+  once more under a new name.
+- **Memory arm.** `fileToolInstructions` as the developer message,
+  `Current date: <question date>`, the question, and `guide`, `read`, `tree`,
+  `list`, `search` and `findText` from `createFileTools`, with the request
+  (low reasoning) and host budgets of the BEAM question stage
+  (`benchmark/beam/replay-agent.mjs`).
+- **Reference arms**, no store and no tools, in the BEAM reference format and
+  frame with its two answer rules (`benchmark/beam/replay-reference.mjs`):
+  `full-user` (every user turn), `full-both` (user and assistant turns) and
+  `oracle-user` (the user turns of the answer sessions).
+- **Judge.** Upstream `get_anscheck_prompt` templates, verbatim, in
+  [original-judge-prompts.json](original-judge-prompts.json) with their source
+  revision; abstention variants (`_abs`) use the abstention template; the label
+  is `'yes' in reply.strip().lower()`. The default judge is `gpt-6.2-sol` at
+  high reasoning effort.
+
+What it measures and what it does not:
+
+- The stores are built by code, not by a model recording the conversation, so
+  they hold no `/preferences.md`, documents or notes about earlier differing
+  statements. In one experiment on 192 questions (all preference,
+  knowledge-update and abstention questions, 30 multi-session and 30
+  temporal-reasoning), replacing the code-built answer sessions with sessions
+  recorded by `gpt-6.1-sol` through the `write` tool changed `gpt-6.1-sol`
+  accuracy by −0.3 pp (95% bootstrap interval −2.3 to +1.8), two rounds each.
+- `single-session-assistant` questions ask about the assistant's replies, which
+  neither a user-only store nor `full-user` holds. Report them separately.
+- The judge model differs from the paper's, so scores are not comparable with
+  published LongMemEval numbers. Reference arms run once per model; compare
+  arms with paired differences per question, not single scores.
+
+```sh
+node benchmark/longmemeval/run.mjs setup --root artifacts/lme-corpus
+node benchmark/longmemeval/memory-arm.mjs prepare --dataset-root artifacts/lme-corpus --output artifacts/lme-memory/run-1 \
+  [--scope all|N] [--rounds 2] [--model gpt-6.1-sol] [--subset-model gpt-6-luna --subset-per-type 30] [--seed 20261202]
+node benchmark/longmemeval/memory-arm.mjs memory --run artifacts/lme-memory/run-1 --concurrency 8 --env-file /path/to/evaluation.env
+node benchmark/longmemeval/memory-arm.mjs reference --run artifacts/lme-memory/run-1 --arm full-user --model gpt-6.1-sol --env-file /path/to/evaluation.env
+node benchmark/longmemeval/memory-arm.mjs cleanup --run artifacts/lme-memory/run-1 --env-file /path/to/evaluation.env
+```
+
+`--scope N` selects N questions per type plus every abstention variant instead
+of all 500. `memory` and `reference` take `--ids A,B` or `--limit N`: the run's
+order is a seeded shuffle, so the first N are a random sample. `--subset-model`
+answers the memory arm and `full-user` on a stratified subset. Both commands
+skip finished work and resume. A run directory holds the manifest (texts the
+model reads, tool definitions, judge prompts and their source), and per question
+the store ledger, ingestion metrics and each answer's transcript, request
+receipts, tool events and `result.json` with the raw judgment. `memory` and
+`cleanup` need `LAMBDADB_BASE_URL`, `LAMBDADB_PROJECT_NAME` and
+`LAMBDADB_PROJECT_API_KEY`; `memory` and `reference` need `LLM_API_KEY`.
+Unit tests use the native-client fixture and injected transports; they do not
+establish live behavior.
