@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
-import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { MemDrive, fileToolInstructions } from '@functional-systems/memdrive';
 import { answerRules, referenceFrames } from '../benchmark/beam/replay-reference.mjs';
 import { readToolNames } from '../benchmark/beam/replay-questions.mjs';
-import { answerQuestion, buildStore, countingFetcher, fullBothFrame, judgeAnswer, judgePrompt, judgeSource, judgeTemplateKey, journalWrites, normalizeQuestion,
+import { answerQuestion, buildStore, countingFetcher, databaseRetryDelaysMs, fullBothFrame, judgeAnswer, judgePrompt, judgeSource, judgeTemplateKey, journalWrites, normalizeQuestion,
     paragraphBlock, prepareRun, referenceRecord, runMemoryArm, runReferenceArm, storeLabels, stratifiedSample } from '../benchmark/longmemeval/memory-arm.mjs';
 import { hash } from '../benchmark/longmemeval/protocol.mjs';
 import { fileClient } from './helpers/file-client.mjs';
@@ -225,4 +225,68 @@ test('database requests rejected with HTTP 429 are sent again with their body; o
     statuses.push(429, 429, 429);
     assert.equal((await fetcher(request())).status, 429);
     assert.equal(counts.rateLimited, 4);
+    // The default waits fit in the connection's 30-second deadline, and a deadline that fires during a wait ends the request.
+    assert(databaseRetryDelaysMs.reduce((total, ms) => total + ms, 0) < 20000);
+    const deadline = new AbortController();
+    const limited = countingFetcher({ requests: 0, rateLimited: 0 }, { fetcher: async () => { deadline.abort(new Error('deadline')); return new Response('{}', { status: 429 }); } });
+    await assert.rejects(limited(request(), { signal: deadline.signal }), /deadline/);
+});
+
+test('a failed judge request keeps its own status and code and records the HTTP status apart', async () => {
+    const question = normalizeQuestion(row());
+    const failed = await judgeAnswer({ judge: async () => { throw Object.assign(new Error('x'), { code: 'MODEL_HTTP_ERROR', status: 500 }); },
+        model: 'judge-x', effort: 'high', question, answer: 'Lisbon' });
+    assert.deepEqual([failed.status, failed.code, failed.httpStatus], ['failed', 'JUDGE_REQUEST_FAILED', 500]);
+    const unmetered = await judgeAnswer({ judge: async request => ({ ...verdict(request, 'yes'), usage: {} }), model: 'judge-x', effort: 'high', question, answer: 'x' });
+    assert.deepEqual([unmetered.status, unmetered.code], ['failed', 'JUDGE_USAGE_INVALID']);
+});
+
+test('an answer that fails twice for want of a response is recorded as failed with both attempts', async t => {
+    const root = await mkdtemp(path.join(tmpdir(), 'lme-memory-arm-fail-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const failed = await answerQuestion({ arm: 'full-user', question: normalizeQuestion(row()), model: 'model-x', output: root,
+        ask: async () => { throw Object.assign(new Error('x'), { code: 'MODEL_HTTP_ERROR', status: 503 }); } });
+    assert.deepEqual([failed.status, failed.error, failed.attempts.length], ['failed', 'MODEL_REQUEST_FAILED', 2]);
+    assert(await exists(path.join(root, 'attempt-1', 'requests.jsonl')) && await exists(path.join(root, 'attempt-2', 'requests.jsonl')));
+});
+
+test('store ownership: leftovers are deleted on resume, a failed build is rebuilt, a foreign store and a held lease are refused', async t => {
+    const root = await mkdtemp(path.join(tmpdir(), 'lme-memory-arm-own-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const bytes = JSON.stringify([row(), row({ question_id: 'q2' })]);
+    await writeFile(path.join(root, 'dataset.json'), bytes);
+    const profile = { bytes: Buffer.byteLength(bytes), sha256: hash(bytes), questions: 2 };
+    const run = path.join(root, 'run');
+    await prepareRun({ datasetRoot: root, output: run, rounds: 1, model: 'sol-x', judgeModel: 'judge-x', profile });
+    const fixture = fileClient(), endpoint = 'https://lambdadb.example', project = 'memory-arm-test';
+    const ask = async request => message(request, 'Lisbon.'), judge = async request => verdict(request, 'yes');
+    // A store an interrupted invocation left ready, and the first create of q1's next build fails.
+    const owner = '2b0a6a4e-8c38-4b8c-9d5e-3f6f0c2a1b7d', leftover = { protocol: 'memdrive-longmemeval-journal-store-v1', questionId: 'q1',
+        name: 'lme-journal-0123456789abcdef0123456789abcdef', endpoint, project, labels: storeLabels(owner), status: 'ready' };
+    await MemDrive.create({ client: fixture.client, name: leftover.name, labels: leftover.labels });
+    await mkdir(path.join(run, 'questions', 'q1'), { recursive: true });
+    await writeFile(path.join(run, 'questions', 'q1', 'store-1.json'), JSON.stringify(leftover));
+    let creates = 0;
+    const client = { ...fixture.client, createCollection: async request => {
+        if (creates++ === 0) throw Object.assign(new Error('unavailable'), { statusCode: 503 });
+        return fixture.client.createCollection(request);
+    } };
+    const connect = () => ({ client, endpoint, project });
+    await mkdir(path.join(run, '.corpus-active'));
+    await assert.rejects(runMemoryArm({ run, connect, ask, judge, profile, ids: ['q1'] }), /EEXIST/);
+    await rm(path.join(run, '.corpus-active'), { recursive: true });
+    assert.deepEqual(await runMemoryArm({ run, connect, ask, judge, profile, ids: ['q1'] }), { selected: 1, errors: [] });
+    const ledgers = await Promise.all([1, 2, 3].map(n => json(path.join(run, 'questions', 'q1', `store-${n}.json`))));
+    assert.deepEqual(ledgers.map(ledger => [ledger.status, ledger.existedAtCleanup]), [['cleaned', true], ['cleaned', false], ['cleaned', true]]);
+    const ingest = await json(path.join(run, 'questions', 'q1', 'ingest.json'));
+    assert.deepEqual(ingest.map(build => [build.attempt, build.status]), [[2, 'failed'], [3, 'ready']]);
+    assert.equal(fixture.collections.size, 0);
+    // A ledger whose owner differs from the store's labels is refused, and the store is left alone.
+    const foreign = { ...leftover, questionId: 'q2', name: 'lme-journal-fedcba9876543210fedcba9876543210', labels: storeLabels(owner) };
+    await MemDrive.create({ client: fixture.client, name: foreign.name, labels: storeLabels('7c9e6679-7425-40de-944b-e07fc1f90ae7') });
+    await mkdir(path.join(run, 'questions', 'q2'), { recursive: true });
+    await writeFile(path.join(run, 'questions', 'q2', 'store-1.json'), JSON.stringify(foreign));
+    const refused = await runMemoryArm({ run, connect, ask, judge, profile, ids: ['q2'] });
+    assert.equal(refused.errors.length, 1);
+    assert(fixture.collections.has(foreign.name));
 });

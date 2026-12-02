@@ -15,11 +15,11 @@ import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs, parseEnv } from 'node:util';
-import { MemDrive, fileToolInstructions, getFileToolDefinitions } from '@functional-systems/memdrive';
-import { dataset } from './corpus.mjs';
+import { MemDrive, fileToolInstructions } from '@functional-systems/memdrive';
+import { dataset, lease } from './corpus.mjs';
 import { hash, timestamp } from './protocol.mjs';
 import { atomic, exists, readJSON } from './runtime.mjs';
-import { createToolHost, failureCodes, limits, openAI, ReplayFailure, runSession } from '../beam/replay-agent.mjs';
+import { createToolHost, failureCodes, limits, openAI, ReplayFailure, runSession, toolDefinitions } from '../beam/replay-agent.mjs';
 import { answerMetrics, finalText, judgeSettings, readToolNames } from '../beam/replay-questions.mjs';
 import { answerRules, developerText, referenceFrames, sessionBlock, turnText, withoutTools } from '../beam/replay-reference.mjs';
 import { assertOwner, findStore, lambdadbConnection } from '../beam/replay-store.mjs';
@@ -182,6 +182,7 @@ export async function buildStore({ client, name, labels, question, clock = () =>
 // Store ownership: a ledger written before create; deletion confirmed by a not-found response.
 
 const storeNamePattern = /^lme-journal-[0-9a-f]{32}$/;
+const ownerPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 /** A new store name within the SDK's 3–52 character limit (44 characters). */
 const newStoreName = () => `lme-journal-${randomUUID().replaceAll('-', '')}`;
 export const storeLabels = owner => ({ 'lme.application': storeProtocol, 'lme.owner': owner });
@@ -190,7 +191,8 @@ async function readStoreLedger(file, { endpoint, project }) {
     const ledger = await readJSON(file);
     assert.equal(ledger.protocol, storeProtocol, 'Unexpected store ledger format');
     assert(ledger.endpoint === endpoint && ledger.project === project, 'Ledger belongs to another endpoint/project');
-    assert(storeNamePattern.test(ledger.name) && JSON.stringify(ledger.labels) === JSON.stringify(storeLabels(ledger.labels?.['lme.owner'])),
+    assert(storeNamePattern.test(ledger.name) && ownerPattern.test(ledger.labels?.['lme.owner'] ?? '')
+        && JSON.stringify(ledger.labels) === JSON.stringify(storeLabels(ledger.labels['lme.owner'])),
         'Invalid store ownership receipt');
     assert(['pending', 'ready', 'cleaned'].includes(ledger.status), 'Unexpected store ledger state');
     return ledger;
@@ -214,14 +216,26 @@ async function deleteLedgerStore({ file, client, endpoint, project, wait = ms =>
     return cleaned;
 }
 
-/** Waits before each resend of a LambdaDB request the service rejected with HTTP 429. */
-const databaseRetryDelaysMs = Object.freeze([1000, 2000, 4000, 8000, 16000, 32000]);
+/**
+ * Waits before each resend of a LambdaDB request the service rejected with HTTP 429. They total
+ * 15.5 seconds, so the resends fit within the 30-second deadline `lambdadbConnection` gives each
+ * SDK request, which covers all of its attempts.
+ */
+export const databaseRetryDelaysMs = Object.freeze([500, 1000, 2000, 4000, 8000]);
+/** Resolve after `ms`, or reject with the signal's reason once it aborts. */
+const delay = (ms, signal) => new Promise((resolve, reject) => {
+    signal?.throwIfAborted();
+    const abort = () => { clearTimeout(timer); reject(signal.reason); };
+    const timer = setTimeout(() => { signal?.removeEventListener('abort', abort); resolve(); }, ms);
+    signal?.addEventListener('abort', abort, { once: true });
+});
 /**
  * A fetcher for the LambdaDB client that counts requests and sends a request again after HTTP
  * 429, which rejects it unprocessed, so writes and reads alike are safe to resend. Without it a
- * rate-limited read would reach the answering model as a tool error. Other statuses pass through.
+ * rate-limited read would reach the answering model as a tool error. Other statuses pass through;
+ * the request's deadline still applies to all attempts and the waits between them.
  */
-export function countingFetcher(counts, { fetcher = fetch, delays = databaseRetryDelaysMs, wait = ms => new Promise(resolve => setTimeout(resolve, ms)) } = {}) {
+export function countingFetcher(counts, { fetcher = fetch, delays = databaseRetryDelaysMs, wait = delay } = {}) {
     return async (request, init) => {
         for (let attempt = 0; ; attempt++) {
             counts.requests++;
@@ -229,7 +243,7 @@ export function countingFetcher(counts, { fetcher = fetch, delays = databaseRetr
             if (response.status !== 429 || attempt === delays.length) return response;
             counts.rateLimited++;
             await response.body?.cancel();
-            await wait(delays[attempt]);
+            await wait(delays[attempt], init?.signal);
         }
     };
 }
@@ -276,11 +290,14 @@ export async function judgeAnswer({ judge, model, effort, question, answer, cloc
     const request = { model, ...judgeSettings(effort), messages: [{ role: 'user', content: judgePrompt(question, answer) }] };
     let response;
     try { response = await judge(request, { onRetry: status => retries.push(status) }); } catch (error) {
-        return { status: 'failed', code: 'JUDGE_REQUEST_FAILED', template, retries, elapsedMs: clock() - started, ...requestFailure(error) };
+        const { status, cause } = requestFailure(error);
+        return { status: 'failed', code: 'JUDGE_REQUEST_FAILED', template, retries, elapsedMs: clock() - started,
+            ...(status === undefined ? {} : { httpStatus: status }), ...(cause === undefined ? {} : { cause }) };
     }
     const content = response?.choices?.[0]?.message?.content, usage = response?.usage ?? null;
     const outcome = { template, model: response?.model ?? null, content: typeof content === 'string' ? content : null, usage, retries, elapsedMs: clock() - started };
     if (response?.model !== model) return { status: 'failed', code: 'JUDGE_IDENTITY_MISMATCH', ...outcome };
+    if (!['prompt_tokens', 'completion_tokens'].every(key => Number.isSafeInteger(usage?.[key]) && usage[key] >= 0)) return { status: 'failed', code: 'JUDGE_USAGE_INVALID', ...outcome };
     if (!Array.isArray(response.choices) || response.choices.length !== 1 || response.choices[0].finish_reason !== 'stop' || typeof content !== 'string')
         return { status: 'failed', code: 'JUDGE_RESPONSE_INVALID', ...outcome };
     return { status: 'judged', correct: content.trim().toLowerCase().includes('yes'), ...outcome };
@@ -289,7 +306,6 @@ export async function judgeAnswer({ judge, model, effort, question, answer, cloc
 // ---------------------------------------------------------------------------------------------
 // Answering
 
-const memoryDefinitions = () => getFileToolDefinitions({ embeddingMode: 'managed', tools: readToolNames });
 const retryableFailures = new Set(['MODEL_REQUEST_FAILED', 'REPLAY_ERROR']);
 
 /**
@@ -305,7 +321,7 @@ export async function answerQuestion({ arm, question, model, ask, drive, output,
     assert(arm !== 'memory' || drive, 'The memory arm needs a drive');
     const record = arm === 'memory' ? null : referenceRecord(question, arm);
     const instructions = record ?? fileToolInstructions;
-    const definitions = arm === 'memory' ? memoryDefinitions() : [];
+    const definitions = arm === 'memory' ? toolDefinitions(readToolNames) : [];
     budget ??= arm === 'memory' ? limits : { ...limits, contextTokens: referenceContextTokens };
     const recordSha256 = record === null ? null : hash(record), attempts = [];
     for (let attempt = 1; attempt <= 2; attempt++) {
@@ -383,7 +399,7 @@ export async function prepareRun({ datasetRoot, output, seed = 20261202, scope =
     const root = path.resolve(datasetRoot), loaded = await loadQuestions(root, profile);
     const ids = scope === 'all' ? loaded.questions.map(question => question.id).sort() : stratifiedSample(loaded.questions, { perType: scope, seed, abstention: 'all' });
     const subset = subsetModel === undefined ? null : stratifiedSample(loaded.questions.filter(question => ids.includes(question.id)), { perType: subsetPerType, seed: seed + 100 });
-    const definitions = memoryDefinitions();
+    const definitions = toolDefinitions(readToolNames);
     const manifest = { protocol: runProtocol, createdAt: new Date().toISOString(), node: process.version,
         sourceCommit: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repository, encoding: 'utf8' }).trim(),
         package: (await readJSON(path.join(repository, 'package.json'))).version,
@@ -412,18 +428,25 @@ async function loadRun(run, profile) {
 }
 
 /** The selected IDs: `ids` or the run's order, kept to those `inPlan`, then the first `limit`. */
-const selection = (manifest, inPlan, ids, limit) => (ids ?? manifest.order).filter(id => inPlan.has(id)).slice(0, limit);
+function selection(manifest, inPlan, ids, limit, concurrency) {
+    assert(limit === undefined || (Number.isSafeInteger(limit) && limit >= 1), 'limit must be a positive integer');
+    assert(Number.isSafeInteger(concurrency) && concurrency >= 1, 'concurrency must be a positive integer');
+    return (ids ?? manifest.order).filter(id => inPlan.has(id)).slice(0, limit);
+}
 
 /**
  * The memory arm for the selected questions, `concurrency` questions at a time: build the store
  * (once more under a new name after a failure, the failed store deleted first), answer and judge
  * every memory job of every model, then delete the store unless its question is in `keep`.
- * Finished questions are skipped, so the command resumes after an interruption.
+ * Finished questions and recorded jobs, failed ones included, are skipped, so the command resumes
+ * after an interruption. The run's exclusive lease keeps a second `memory` or a `cleanup` from
+ * deleting stores in use.
  */
-export async function runMemoryArm({ run, env, ids, limit, concurrency = 8, keep = [], connect = options => lambdadbConnection(env, options), ask, judge,
+export const runMemoryArm = options => lease(options.run, () => memoryArm(options));
+async function memoryArm({ run, env, ids, limit, concurrency = 8, keep = [], connect = options => lambdadbConnection(env, options), ask, judge,
     profile, log = () => {} }) {
     const { manifest, questions } = await loadRun(run, profile);
-    const selected = selection(manifest, new Set(Object.values(manifest.jobs).flatMap(plan => plan.ids)), ids, limit);
+    const selected = selection(manifest, new Set(Object.values(manifest.jobs).flatMap(plan => plan.ids)), ids, limit, concurrency);
     const errors = await pool(selected, concurrency, async id => {
         const dir = questionDirectory(run, id), done = path.join(dir, 'memory.json');
         if (await exists(done)) return;
@@ -452,7 +475,9 @@ export async function runMemoryArm({ run, env, ids, limit, concurrency = 8, keep
                 await deleteLedgerStore({ file, client, endpoint, project });
             }
         }
-        await writeFile(path.join(dir, 'ingest.json'), json(builds), privateFile);
+        // Builds of earlier, interrupted invocations stay in the record before this one's.
+        const ingest = path.join(dir, 'ingest.json');
+        await atomic(ingest, [...(await exists(ingest) ? await readJSON(ingest) : []), ...builds]);
         if (!built) {
             await writeFile(done, json({ status: 'store_failed', builds }), privateFile);
             log(`${id}: store build failed twice`);
@@ -489,7 +514,7 @@ export async function runReferenceArm({ run, arm, model, ids, limit, concurrency
     const { manifest, questions } = await loadRun(run, profile);
     const plan = manifest.jobs[model];
     assert(plan?.references.includes(arm), `The run does not plan ${arm} for ${model}`);
-    const selected = selection(manifest, new Set(plan.ids), ids, limit);
+    const selected = selection(manifest, new Set(plan.ids), ids, limit, concurrency);
     const job = { arm, model, round: 1 };
     const errors = await pool(selected, concurrency, async id => {
         const output = path.join(questionDirectory(run, id), jobName(job));
@@ -503,15 +528,22 @@ export async function runReferenceArm({ run, arm, model, ids, limit, concurrency
     return { selected: selected.length, errors: errors.map(({ item, error }) => ({ id: item, message: String(error?.message ?? error) })) };
 }
 
-/** Delete every store a ledger of the run names that is not yet cleaned, and report each. */
-async function cleanupRun({ run, connection }) {
+/**
+ * Under the run's lease, delete every store a ledger of the run names that is not yet cleaned, and
+ * report each ledger's outcome; a failure is reported and the next ledger is tried.
+ */
+const cleanupRun = ({ run, connection }) => lease(run, async () => {
     const root = path.join(run, 'questions'), report = [];
     for (const id of await readdir(root).catch(() => [])) for (const name of (await readdir(path.join(root, id))).filter(file => /^store-\d+\.json$/.test(file))) {
-        const ledger = await deleteLedgerStore({ file: path.join(root, id, name), ...connection });
-        report.push({ id, name: ledger.name, status: ledger.status });
+        try {
+            const ledger = await deleteLedgerStore({ file: path.join(root, id, name), ...connection });
+            report.push({ id, name: ledger.name, status: ledger.status });
+        } catch (error) {
+            report.push({ id, ledger: name, status: 'failed', error: String(error?.message ?? error) });
+        }
     }
     return report;
-}
+});
 
 const usage = `Usage:
   node benchmark/longmemeval/memory-arm.mjs prepare --dataset-root DIR --output RUN_DIR [--scope all|N] [--rounds N] [--model ID]
@@ -536,11 +568,17 @@ async function main() {
             subsetModel: values['subset-model'], subsetPerType: integer(values['subset-per-type']) });
         console.log(json({ order: manifest.order.length, jobs: Object.fromEntries(Object.entries(manifest.jobs).map(([model, plan]) => [model, plan.ids.length])) }));
     } else if (command === 'memory') {
-        console.log(json(await runMemoryArm({ run: values.run, env, keep: list(values.keep) ?? [], ...transports(), ...selected })));
+        const result = await runMemoryArm({ run: values.run, env, keep: list(values.keep) ?? [], ...transports(), ...selected });
+        console.log(json(result));
+        if (result.errors.length) process.exitCode = 1;
     } else if (command === 'reference') {
-        console.log(json(await runReferenceArm({ run: values.run, arm: values.arm, model: values.model, ...transports(), ...selected })));
+        const result = await runReferenceArm({ run: values.run, arm: values.arm, model: values.model, ...transports(), ...selected });
+        console.log(json(result));
+        if (result.errors.length) process.exitCode = 1;
     } else if (command === 'cleanup') {
-        console.log(json(await cleanupRun({ run: values.run, connection: lambdadbConnection(env) })));
+        const report = await cleanupRun({ run: values.run, connection: lambdadbConnection(env, { fetcher: countingFetcher({ requests: 0, rateLimited: 0 }) }) });
+        console.log(json(report));
+        if (report.some(entry => entry.status === 'failed')) process.exitCode = 1;
     } else {
         console.error(usage);
         process.exitCode = 2;

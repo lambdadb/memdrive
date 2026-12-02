@@ -299,7 +299,12 @@ node benchmark/longmemeval/memory-arm.mjs cleanup --run artifacts/lme-memory/run
 of all 500. `memory` and `reference` take `--ids A,B` or `--limit N`: the run's
 order is a seeded shuffle, so the first N are a random sample. `--subset-model`
 answers the memory arm and `full-user` on a stratified subset. Both commands
-skip finished work and resume. A run directory holds the manifest (texts the
+skip recorded work and resume after an interruption; a recorded failure (an
+answer or judgment that failed, or a question whose store failed to build twice)
+stays recorded, so delete its directory or `memory.json` to ask it again.
+`memory` and `cleanup` hold the run's exclusive lease (`.corpus-active`), so
+neither can delete stores the other is using; `reference` needs no store and
+can run beside them. A run directory holds the manifest (texts the
 model reads, tool definitions, judge prompts and their source), and per question
 the store ledger, ingestion metrics and each answer's transcript, request
 receipts, tool events and `result.json` with the raw judgment. `memory` and
