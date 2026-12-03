@@ -51,7 +51,7 @@ test('whole reads and writes return the stored revision as version; pages, listi
     await assert.rejects(drive.read({ fileId: file.fileId }), { code: 'INVALID_RESULT' });
 });
 
-test('beforeWrite receives exact originals in publication order with the revisions the write stores', async () => {
+test('beforeWrite receives exact originals in the order of the request\'s operations with the revisions the write stores', async () => {
     const { fixture, drive, mutations, original } = await setup();
     const [edited, appended, moved, rechunked, deleted] = await drive.write({ operations: [
         { op: 'create', path: '/edit.md', content: 'a  \r\nb\r\n' },
@@ -95,7 +95,37 @@ test('beforeWrite receives exact originals in publication order with the revisio
         const actual = await drive.read({ fileId });
         assert.deepEqual(actual && { content: actual.content, version: actual.version }, planned);
     }
-    await drive.write({ op: 'delete', fileId: absentId }, { beforeWrite: files => assert.deepEqual(files, []) });
+    const empty = [];
+    await drive.write({ op: 'delete', fileId: absentId }, { beforeWrite: files => { empty.push(files); } });
+    assert.deepEqual(empty, [[]]);
+});
+
+test('a write stores the plan beforeWrite was given, even when the original changes during the callback', async () => {
+    const { drive, original } = await setup();
+    const file = await drive.write({ op: 'create', path: '/plan.md', content: 'one' });
+    let shown;
+    const result = await drive.write({ op: 'append', fileId: file.fileId, content: 'two' }, { beforeWrite: ([planned]) => {
+        shown = planned.after;
+        // Another process replaces the original while the host checks the plan.
+        Object.assign(original(file.fileId), { body: 'other', revision: globalThis.crypto.randomUUID() });
+    } });
+    assert.deepEqual(shown, { content: 'one\n\ntwo\n', version: result.version });
+    const stored = await drive.read({ fileId: file.fileId });
+    assert.deepEqual({ content: stored.content, version: stored.version }, shown);
+});
+
+test('beforeWrite reaches a file tool write only through the drive the host passes; rollback takes only signal', async () => {
+    const { drive, fixture } = await setup();
+    const planned = [];
+    const beforeWrite = files => { planned.push(files.map(file => file.after.content)); };
+    const start = fixture.calls.length;
+    await assert.rejects(createFileTools({ drive, tools: ['write'] }).execute('write', { op: 'create', path: '/a.md', content: 'a' }, { beforeWrite }),
+        { code: 'INVALID_INPUT' });
+    await assert.rejects(drive.rollback({ at: { kind: 'main' }, to: { kind: 'checkpoint', name: 'saved' } }, { beforeWrite }), { code: 'INVALID_INPUT' });
+    assert.equal(fixture.calls.length, start);
+    const tools = createFileTools({ drive: { ...drive, write: (request, options) => drive.write(request, { ...options, beforeWrite }) }, tools: ['write'] });
+    await tools.execute('write', { op: 'create', path: '/b.md', content: 'b' });
+    assert.deepEqual(planned, [['b']]);
 });
 
 test('a rejecting beforeWrite aborts a checkpointed write before any mutation and preserves the host error', async () => {

@@ -9,21 +9,43 @@ export interface RequestOptions {
     signal?: AbortSignal | undefined;
 }
 
-/** The exact text of a file original and its stored revision, if recorded. */
+/**
+ * A file's exact whole original text and its version: the stored revision, or
+ * the revision the write will store. `version` is null only for a stored
+ * original that has no revision.
+ */
 export interface PlannedFileContent {
     readonly content: string;
     readonly version: string | null;
 }
 
-/** A managed-text original to be created, updated, or deleted. */
+/**
+ * One file a managed-text `write` will create, change or delete, as passed to
+ * `beforeWrite`: `before` is the stored original (null for a new file), `after`
+ * the original the write will store (null for a deletion).
+ */
 export interface PlannedFileWrite {
     readonly fileId: string;
     readonly before: PlannedFileContent | null;
     readonly after: PlannedFileContent | null;
 }
 
+/** Options of `write`: the request signal and, on managed-text drives, `beforeWrite`. */
 export interface WriteOptions extends RequestOptions {
-    /** Managed-text drives only. Runs once after planning, before any storage mutation. */
+    /**
+     * Managed-text drives only; external-vector drives reject it with
+     * `INVALID_INPUT`. Awaited once per `write` call, in the branch's queue
+     * turn after validation and planning and before the first storage
+     * mutation, with one entry per file in the order of the request's
+     * operations; a deletion of a file that does not exist has no entry. The
+     * call then stores exactly that plan, and its result reports the planned
+     * versions. If the callback throws or rejects, no file is changed and its
+     * error is thrown unchanged. Returning does not mean the write will
+     * succeed: it can still fail, for example with `WRITE_UNCONFIRMED` or
+     * `CHECKPOINT_WRITE_FAILED`. The callback holds the branch's queue turn
+     * until it settles, also after an abort; `rollback` and the restore after a
+     * failed checkpointed write do not invoke it.
+     */
     beforeWrite?: ((files: readonly PlannedFileWrite[]) => void | Promise<void>) | undefined;
 }
 
@@ -375,16 +397,17 @@ export type FileDriveDescription<Mode extends EmbeddingMode = 'managed'> = FileS
     latestCheckpoint: FileRef<CheckpointAt> | null;
 };
 
+/** The options `write` accepts: external-vector drives take no `beforeWrite`. */
+type WriteOptionsFor<Mode extends EmbeddingMode> = Mode extends 'external'
+    ? RequestOptions & { beforeWrite?: never }
+    : WriteOptions;
+
 /**
  * One store object. Each request selects its view with `at`; omission selects main.
  * State-changing calls on one branch run one at a time within this process (see
  * README "Concurrent calls"); ordering across processes and SDK copies belongs to
  * the caller.
  */
-type WriteOptionsFor<Mode extends EmbeddingMode> = Mode extends 'external'
-    ? RequestOptions & { beforeWrite?: never }
-    : WriteOptions;
-
 export interface FileDrive<Mode extends EmbeddingMode = 'managed'> {
     readonly name: string;
     describe(request?: DescribeRequest, options?: RequestOptions): Promise<FileDriveDescription<Mode>>;

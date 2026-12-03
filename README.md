@@ -528,20 +528,41 @@ await drive.write({ op: 'append', path: '/logs/import.jsonl', content: '{"rows":
 A batch can mix up to 100 `create`, `update`, `append` and `delete` operations and returns results in input order. Duplicate file targets and destination paths fail before any write. An append by path claims its path before the path lookup, so two appends by one path, or an append and a create with the same path, fail with `INVALID_INPUT` ("Destination paths must be distinct within one write.") before any read, whether or not a file exists there. An append by `fileId`, and an append by path that resolves to an existing file, target that file, so another operation on the same file in the batch fails with `INVALID_INPUT` before any write. Destinations must be free or already belong to the same file when checked, so a batch cannot reuse a path vacated by another operation in that batch. Updates to missing files fail with `FILE_NOT_FOUND`. A delete removes the original, which makes the file disappear, and then its chunks; deleting an absent file ID succeeds and removes any chunks an interrupted write left behind.
 
 On managed-text drives, an application can pass `{ beforeWrite }` as the
-second argument to `drive.write` to check the planned file changes. The SDK
-awaits the callback once, after validation and planning and before the first
-storage mutation. Each entry has a stable `fileId` and `before` and `after`
-originals in publication order. An original is `{ content, version }`, with
-the exact original text and its stored or planned revision. A missing revision
-is `null`. A create has `before: null`, a delete has `after: null`, and deletes
-of missing originals contribute no entry. The SDK passes an empty array when
-there are no file changes to show. If the callback throws or rejects, its error
-is propagated and the write sends no mutations, including for checkpointed
-writes. The callback holds the branch queue until it settles, including when the
-request is aborted. Observe the request signal during async I/O and await queued
-operations that need its queue outside the callback. This includes destroying
-the store. Applications coordinate writes across processes. External-vector
-drives reject this option with `INVALID_INPUT`.
+second argument to `drive.write` (`WriteOptions`) to check the planned file
+changes before any of them is stored. The SDK awaits the callback once per
+`write` call, after validation and planning and before the first storage
+mutation, with one `PlannedFileWrite`, `{ fileId, before, after }`, per file
+the call creates, changes or deletes, in the order of the request's operations,
+each file once. `before` and `after` are `{ content, version }` with the file's
+exact whole original text: `before` is the stored original, `null` for a new
+file (including one an append by path creates), and `after` is the original the
+write will store, `null` for a deletion. `version` is the stored revision, or
+the one the write will store; it is `null` only for a stored original without a
+revision. A deletion of a file that does not exist contributes no entry, so a
+call that changes no file passes an empty array.
+
+The call stores exactly the plan the callback was given: it does not plan again
+after the callback returns, each file it writes gets the `after` content and
+`version` it was shown, and the write result reports that `version`. No file is
+changed by the call unless the callback returns without throwing: if it throws
+or rejects, the write sends no mutation, also when checkpointed, and rejects
+with the callback's error unchanged. Returning does not mean the write
+succeeds. It can still fail with `WRITE_UNCONFIRMED` or apply in part (see
+below), and a checkpointed write can fail with `CHECKPOINT_WRITE_FAILED` after
+restoring the branch or with `CHECKPOINT_RESTORE_FAILED` (see
+[Checkpointed writes](#checkpointed-writes)); a host that records the planned
+versions in the callback reconciles them on such errors by reading the files.
+`rollback`, which takes only `signal`, and the restore after a failed
+checkpointed write do not invoke the callback.
+
+The callback holds the branch's queue turn until it settles, also when the
+request is aborted: it is not interrupted, and once it returns the write
+rejects with `ABORTED` without sending a mutation. Inside it, do not await a
+queued call on the same branch or `MemDrive.destroy` of the store; they wait
+for the callback. The file tools' `execute` accepts only `signal`, so a host
+using `createFileTools` passes a drive whose `write` adds `beforeWrite`.
+External-vector drives reject the option with `INVALID_INPUT`. Coordinating
+writes across processes stays with the application.
 
 Within one call, a file becomes visible only after its chunks are written: chunks
 go first and the original last, and each request is confirmed with a consistent
