@@ -146,7 +146,7 @@ test('each question is a fresh read-only conversation with the run instructions 
         // The first question searches once before answering.
         return context.session === 0 && context.round === 0 ? toolCall(request, 'search-1', 'search', { query: 'note' }) : message(request, `Answer ${context.session}`);
     } });
-    const definitions = getFileToolDefinitions({ embeddingMode: 'managed', tools: readToolNames });
+    const definitions = getFileToolDefinitions({ tools: readToolNames });
     assert.deepEqual([[...readToolNames], manifest.protocol], [['guide', 'read', 'tree', 'list', 'search', 'findText'], 'memdrive-beam-replay-questions-v14']);
     assert.deepEqual([manifest.tools, manifest.toolDefinitions, manifest.model, manifest.judgeModel], [readToolNames, definitions, 'gpt-6.1-sol', defaultJudgeModel]);
     assert.deepEqual([manifest.guide, manifest.run.guide, summary.guide], ['on', 'on', 'on']);
@@ -194,7 +194,7 @@ test('each question is a fresh read-only conversation with the run instructions 
     const unguidedRequests = [];
     const unguided = await files.stage('unguided', { limit: 1, guide: 'off', ask: async request => { unguidedRequests.push(request); return message(request, 'a'); } });
     assert.deepEqual([unguided.manifest.tools, unguided.manifest.toolDefinitions, unguided.manifest.guide],
-        [['read', 'tree', 'list', 'search', 'findText'], getFileToolDefinitions({ embeddingMode: 'managed', tools: ['read', 'tree', 'list', 'search', 'findText'] }), 'off']);
+        [['read', 'tree', 'list', 'search', 'findText'], getFileToolDefinitions({ tools: ['read', 'tree', 'list', 'search', 'findText'] }), 'off']);
     assert.deepEqual([unguidedRequests[0].tools.map(tool => tool.name), unguidedRequests[0].input[0]],
         [['read', 'tree', 'list', 'search', 'findText'], { role: 'developer', content: fileToolInstructions }]);
     assert(unguided.summary.limitations.some(text => text.includes('guide tool off while the run saved with it on')));

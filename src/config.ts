@@ -1,5 +1,5 @@
 import { Analyzer, type IndexConfigsUnion } from '@functional-systems/lambdadb/models/indexconfigsunion.js';
-import type { ChunkingOptions, CreateExternalFileStoreOptions, CreateFileStoreOptions, EmbeddingMode, ExternalEmbedding, FileStoreDescription, Metadata, MetadataSchema } from './types.js';
+import type { ChunkingOptions, CreateFileStoreOptions, FileStoreDescription, Metadata, MetadataSchema } from './types.js';
 import { MemDriveError, requireInput } from './errors.js';
 import { chunkingOptions } from './text-chunks.js';
 
@@ -10,7 +10,6 @@ export const keysOnly = (value: unknown, keys: string[]): value is Record<string
 
 const formatTag = 'memdrive.format';
 export const format = 'files-v2';
-const embeddingTag = 'memdrive.embedding';
 export const managedEmbedding = { mode: 'managed', provider: 'openai', model: 'text-embedding-3-small',
     dimensions: 1536, similarity: 'cosine' } as const;
 /**
@@ -34,7 +33,7 @@ const supportedAnalyzers: ReadonlySet<unknown> = new Set(Object.values(Analyzer)
 export const snapshotRetentionInDays = 1;
 const configurationPrefix = 'memdrive-config-v1:';
 /** Serialize SDK store settings into the native collection description. */
-const settingsDescription = (chunking?: ChunkingOptions) => configurationPrefix + JSON.stringify(chunking ? { chunking } : {});
+const settingsDescription = (chunking: ChunkingOptions) => configurationPrefix + JSON.stringify({ chunking });
 
 export const validDate = (value: unknown): value is string => typeof value === 'string'
     && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)
@@ -46,30 +45,11 @@ const blankTag = /^[\u0009-\u000d\u001c-\u0020\u1680\u2000-\u2006\u2008-\u200a\u
 const validTagValue = (value: unknown): value is string => typeof value === 'string'
     && value.length <= 127 && !/[:#,]/.test(value) && !blankTag.test(value);
 
-function labelEntries(value: unknown = {}, limit = 4): Record<string, string> {
-    requireInput(isObject(value) && Object.keys(value).length <= limit && Object.entries(value).every(([key, item]) =>
+function labelEntries(value: unknown = {}): Record<string, string> {
+    requireInput(isObject(value) && Object.keys(value).length <= 4 && Object.entries(value).every(([key, item]) =>
         /^[A-Za-z0-9_.-]{1,63}$/.test(key) && !key.startsWith('memdrive.') && validTagValue(item)),
     'Labels must use native-safe names and values. memdrive.* names are reserved.');
     return { ...value } as Record<string, string>;
-}
-
-function externalEmbedding(value: unknown): ExternalEmbedding {
-    requireInput(keysOnly(value, ['mode', 'dimensions', 'similarity', 'identity']) && value.mode === 'external'
-        && typeof value.dimensions === 'number' && Number.isInteger(value.dimensions) && value.dimensions >= 64 && value.dimensions <= 4096
-        && value.similarity === 'cosine' && validTagValue(value.identity) && value.identity.trim().length > 0 && !/\p{Surrogate}/u.test(value.identity),
-    'External embedding requires dimensions 64–4096, cosine similarity and a native-safe nonblank identity of at most 127 characters.');
-    return { mode: 'external', dimensions: value.dimensions, similarity: 'cosine', identity: value.identity };
-}
-
-export function vectorValues(value: unknown, dimensions: number): number[] {
-    requireInput(Array.isArray(value) && value.length === dimensions && [...value].every(item => typeof item === 'number'),
-        'Embedding must be a dense, finite, nonzero vector with the configured dimensions.');
-    // The native vector index stores float32. Canonicalize before fingerprinting so
-    // input values and the server's shortest decimal representations agree.
-    const vector = value.map(item => Math.fround(item));
-    requireInput(vector.every(Number.isFinite) && vector.some(item => item !== 0),
-        'Embedding must be a dense, finite, nonzero vector with the configured dimensions.');
-    return vector;
 }
 
 function schemaEntries(value: unknown = {}): MetadataSchema {
@@ -102,50 +82,36 @@ export function metadataValues(value: unknown, schema: MetadataSchema): Metadata
     return Object.keys(value).length ? { ...value } as Metadata : undefined;
 }
 
-export function storeConfiguration(options: CreateFileStoreOptions | CreateExternalFileStoreOptions) {
+export function storeConfiguration(options: CreateFileStoreOptions) {
     const { name } = options;
     const metadataSchema = schemaEntries(options.metadataSchema);
-    const external = options.embedding?.mode === 'external';
-    const labels = labelEntries(options.labels, external ? 3 : 4);
+    const labels = labelEntries(options.labels);
     const tags: Record<string, string> = { ...labels, [formatTag]: format };
-    const indexConfigs: Record<string, IndexConfigsUnion> = { ...fileIndexes };
-    let description: FileStoreDescription<EmbeddingMode>;
-    let chunking: ChunkingOptions | undefined;
-    if (external) {
-        const embedding = externalEmbedding(options.embedding);
-        requireInput(options.textSearch === undefined && options.chunking === undefined && options.chunker === undefined, 'External embedding does not support text indexes or chunking.');
-        indexConfigs.embedding = { type: 'vector', dimensions: embedding.dimensions, similarity: embedding.similarity };
-        tags[embeddingTag] = embedding.identity;
-        description = { name, labels, metadataSchema, embedding };
-    } else {
-        requireInput(options.embedding === undefined || keysOnly(options.embedding, ['mode']) && options.embedding.mode === 'managed',
-            'Managed embedding accepts only mode.');
-        const analyzers = textAnalyzers(options.textSearch);
-        chunking = chunkingOptions(options.chunking ?? { strategy: 'auto' });
-        // The embedded chunk text is the only analyzed text: keyword search matches
-        // it, so heading words reach both search sides. Original `body` and chunk
-        // `content` are stored without an index, as returned fields: findText scans
-        // `body`, and search results and reranking read `content`. A future
-        // server-side substring index on `body` would be set when the collection is
-        // created.
-        indexConfigs[embeddingTextField] = { type: 'text', analyzers };
-        indexConfigs.embedding = { type: 'vector', managedEmbedding: true, embedding: {
+    const analyzers = textAnalyzers(options.textSearch);
+    const chunking = chunkingOptions(options.chunking ?? { strategy: 'auto' });
+    // The embedded chunk text is the only analyzed text: keyword search matches
+    // it, so heading words reach both search sides. Original `body` and chunk
+    // `content` are stored without an index, as returned fields: findText scans
+    // `body`, and search results and reranking read `content`. A future
+    // server-side substring index on `body` would be set when the collection is
+    // created.
+    const indexConfigs: Record<string, IndexConfigsUnion> = { ...fileIndexes,
+        [embeddingTextField]: { type: 'text', analyzers },
+        embedding: { type: 'vector', managedEmbedding: true, embedding: {
             provider: managedEmbedding.provider, model: managedEmbedding.model, dimensions: managedEmbedding.dimensions,
             similarity: managedEmbedding.similarity, sources: [{ ...embeddingSource }],
-        } };
-        description = { name, labels, metadataSchema, textSearch: { analyzers }, embedding: { ...managedEmbedding }, chunking };
-    }
+        } } };
+    const description: FileStoreDescription = { name, labels, metadataSchema, textSearch: { analyzers }, embedding: { ...managedEmbedding }, chunking };
     if (Object.keys(metadataSchema).length) indexConfigs.metadata = { type: 'object', objectIndexConfigs:
         Object.fromEntries(Object.entries(metadataSchema).map(([key, value]) => [key, { ...value, type: indexTypes[value.type] }])) };
     return { indexConfigs, tags, description, collectionDescription: settingsDescription(chunking) };
 }
 
 /** Read the SDK settings stored in the native collection description. */
-function storeSettings(collection: { tags?: unknown; description?: unknown }) {
-    const external = isObject(collection.tags) && Object.hasOwn(collection.tags, embeddingTag);
+function storeSettings(collection: { description?: unknown }) {
     const configuration = typeof collection.description === 'string' && collection.description.startsWith(configurationPrefix)
         ? JSON.parse(collection.description.slice(configurationPrefix.length)) as unknown : undefined;
-    requireInput(keysOnly(configuration, external ? [] : ['chunking']), 'Invalid file store configuration.');
+    requireInput(keysOnly(configuration, ['chunking']), 'Invalid file store configuration.');
     return { chunking: configuration.chunking === undefined ? undefined : chunkingOptions(configuration.chunking) };
 }
 
@@ -163,7 +129,7 @@ const textIndexAnalyzers = (config: unknown) => isObject(config) && config.type 
  * `forDestroy` so that a managed store of the earlier chunk index layout, which otherwise
  * matches the current one, can still be deleted.
  */
-export function parseStore(collection: unknown, name: string, { forDestroy = false } = {}): FileStoreDescription<EmbeddingMode> {
+export function parseStore(collection: unknown, name: string, { forDestroy = false } = {}): FileStoreDescription {
     let earlier = false;
     try {
         requireInput(isObject(collection) && collection.collectionName === name && collection.defaultBranchName === 'main'
@@ -171,9 +137,7 @@ export function parseStore(collection: unknown, name: string, { forDestroy = fal
         'Collection format or main branch is incompatible.');
         const { tags, indexConfigs } = collection;
         const { chunking } = storeSettings(collection);
-        const external = Object.hasOwn(tags, embeddingTag);
-        const labels = labelEntries(Object.fromEntries(Object.entries(tags).filter(([key]) => key !== formatTag && key !== embeddingTag)),
-            external ? 3 : 4);
+        const labels = labelEntries(Object.fromEntries(Object.entries(tags).filter(([key]) => key !== formatTag)));
         requireInput(Object.entries(fileIndexes).every(([field, config]) => isObject(indexConfigs[field])
             && indexConfigs[field].type === config.type), 'Required file indexes are missing.');
         const { embedding, content, body, embeddingText, metadata } = indexConfigs;
@@ -186,13 +150,6 @@ export function parseStore(collection: unknown, name: string, { forDestroy = fal
                 return [key, { type: Object.entries(indexTypes).find(([, native]) => native === value.type)?.[0],
                     ...(value.description === undefined ? {} : { description: value.description }) }];
             })));
-        }
-        if (external) {
-            requireInput(isObject(embedding) && embedding.type === 'vector' && embedding.managedEmbedding !== true
-                && embedding.embedding === undefined && content === undefined && body === undefined,
-            'External file embedding index is incompatible.');
-            return { name, labels, metadataSchema, embedding: externalEmbedding({ mode: 'external',
-                dimensions: embedding.dimensions, similarity: embedding.similarity, identity: tags[embeddingTag] }) };
         }
         requireInput(chunking !== undefined, 'Managed file stores require a chunking configuration.');
         requireInput(isObject(embedding) && embedding.type === 'vector' && embedding.managedEmbedding !== false && isObject(embedding.embedding)

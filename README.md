@@ -151,9 +151,9 @@ await reopened.search({ query: 'How do we preserve work before editing?', rerank
 await reopened.search({ at: work, query: 'checkpoint conflict', mode: 'hybrid', rerank: true });
 ```
 
-An optional `embeddingQuery` supplies separate embedding and enabled reranking input, while hybrid preserves `query` for keyword matching. In keyword mode it requires reranking and is used only for that scoring, without query embedding. Omitting it uses `query` for every active stage. External-vector stores keep their vector-only search contract and reject `mode`, `embeddingQuery` and `rerank`.
+An optional `embeddingQuery` supplies separate embedding and enabled reranking input, while hybrid preserves `query` for keyword matching. In keyword mode it requires reranking and is used only for that scoring, without query embedding. Omitting it uses `query` for every active stage.
 
-Pass `prefix` to search only files whose path starts with it, in both embedding modes. It is a case-sensitive absolute path prefix, validated like `list`'s `prefix`; an invalid one fails with `INVALID_INPUT`. Omitting it, or passing `/`, searches the whole view. LambdaDB applies it in the database before ranking, inside the vector `k` and the lexical arm alike, so results are the view's top results among the files under the prefix, never unscoped hits filtered afterwards. A folder prefix ending in `/` matches the folder's indexed ancestor path exactly; any other prefix, such as `/notes/2026-`, matches with an anchored regular expression on the path in which every ASCII character other than letters and digits is escaped.
+Pass `prefix` to search only files whose path starts with it. It is a case-sensitive absolute path prefix, validated like `list`'s `prefix`; an invalid one fails with `INVALID_INPUT`. Omitting it, or passing `/`, searches the whole view. LambdaDB applies it in the database before ranking, inside the vector `k` and the lexical arm alike, so results are the view's top results among the files under the prefix, never unscoped hits filtered afterwards. A folder prefix ending in `/` matches the folder's indexed ancestor path exactly; any other prefix, such as `/notes/2026-`, matches with an anchored regular expression on the path in which every ASCII character other than letters and digits is escaped.
 
 ```ts
 await reopened.search({ query: 'checkpoint conflict', mode: 'hybrid', prefix: '/projects/memdrive/' });
@@ -253,10 +253,9 @@ expose or use them.
 
 ## Structured text chunking
 
-Managed stores persist `chunking: { strategy: 'auto' }` by default. Explicit
+Stores persist `chunking: { strategy: 'auto' }` by default. Explicit
 strategies are `boundary` (the 800-code-point splitter), `none` (one nonblank
 chunk), and `docling` (requires the local adapter and a supported format).
-External-vector stores do not accept chunking settings or adapters.
 
 The boundary splitter cuts text into exact source spans of at most 800 code
 points. When the text continues past the cap, a span ends at the last paragraph
@@ -409,8 +408,7 @@ Pass the returned `next` request unchanged to continue on the same view. It cont
 that view's `at`, the file ID, bounds, offset and fingerprint of the original path, content and
 metadata. A changed original returns `READ_VERSION_CHANGED`; restart without
 offset/revision. This detects changes rather than retaining a working snapshot.
-Missing files return `null`. External-vector files and `paths` batches do not
-support ranges. Requests without range fields still return full originals with
+Missing files return `null`. `paths` batches do not support ranges. Requests without range fields still return full originals with
 the existing shape; only the `read` file tool limits the size of its results
 (see [Shared file tools](#shared-file-tools)). Range reads fetch the full
 original from LambdaDB, so they
@@ -418,7 +416,7 @@ bound application/model output rather than database transfer size.
 
 ## Find literal text in originals
 
-Use `findText` on managed stores to locate exact substrings in the original file text. It applies Unicode simple case folding and preserves the original spelling, punctuation, and whitespace in each hit. It matches overlapping occurrences and substrings that cross indexing chunk boundaries. Simple case folding does not normalize text or expand characters such as `ß` to `ss`. External-vector stores expose `findText` as `undefined`.
+Use `findText` to locate exact substrings in the original file text. It applies Unicode simple case folding and preserves the original spelling, punctuation, and whitespace in each hit. It matches overlapping occurrences and substrings that cross indexing chunk boundaries. Simple case folding does not normalize text or expand characters such as `ß` to `ss`.
 
 ```ts
 let page = await reopened.findText({
@@ -443,7 +441,7 @@ Checkpoint scans return `consistency: 'snapshot'` and read the same tag on every
 
 ## Filter search by metadata
 
-Pass `filter` to either text or external-vector search. The filter limits retrieval candidates before ranking. Text search applies it to chunks in both lexical and vector retrieval. Vector search applies it to file records. A `prefix` combines with it in the same way.
+Pass `filter` to search. The filter limits retrieval candidates before ranking. Search applies it to chunks in both lexical and vector retrieval. A `prefix` combines with it in the same way.
 
 ```ts
 const { hits: planningHits } = await reopened.search({
@@ -454,42 +452,6 @@ const { hits: planningHits } = await reopened.search({
 ```
 
 Search filters use declared scalar metadata fields with `eq`, `neq`, `in`, and `exists`. Numeric and datetime fields support `gt`, `gte`, `lt`, and `lte`. Combine conditions with nonempty `and` or `or` arrays. Datetimes use the same UTC ISO format with milliseconds as stored metadata. The metadata field must be declared in the store's `metadataSchema`. Use `{ field, op: 'exists', value: false }` to match an omitted field.
-
-## External-vector file stores
-
-Create an external-vector store when your application produces embeddings and keeps the original text in its own storage. The store records the model identity, and the application supplies compatible vectors for writes and searches. External stores support cosine similarity and 64–4096 dimensions. Supply dense arrays of finite numbers with at least one nonzero component at float32 precision.
-
-```ts
-const notes = await MemDrive.create({
-    client,
-    name: 'local-notes',
-    embedding: { mode: 'external', dimensions: 768, similarity: 'cosine', identity: 'caller-model-v1' },
-    metadataSchema: { sourceId: { type: 'string' }, workspace: { type: 'string' } },
-});
-const { at: draft } = await notes.fork({ name: 'notes-draft' });
-const note = await notes.write({
-    at: draft,
-    op: 'create',
-    path: '/notes/42',
-    content: noteVector,
-    metadata: { sourceId: '42', workspace: 'private' },
-});
-
-const reopenedNotes = await MemDrive.open({ client, name: 'local-notes', mode: 'external' });
-const { hits: noteHits } = await reopenedNotes.search({
-    at: draft,
-    query: questionVector,
-    filter: { field: 'metadata.workspace', op: 'eq', value: 'private' },
-    limit: 5,
-});
-// Resolve each hit's sourceId in the application's local store.
-```
-
-Pass `mode: 'external'` when opening an external store. MemDrive checks the requested mode against the stored configuration. `describe()` returns the configured dimensions, similarity, and identity. External stores can carry up to three caller labels.
-
-Each file record stores one supplied vector. The mode has no text index, text payloads, chunks, managed inference, or reranking. Write, read, list, and search return file references with `fileId`, `path`, `createdAt`, `modifiedAt`, the recorded `createdBy` and `modifiedBy`, and optional metadata. Search counts files toward its result limit and returns `reranked: false`. Use paths and metadata that are suitable to store in LambdaDB.
-
-Pass the replacement vector as `content` in `notes.write({ at: draft, op: 'update', fileId, content: replacementVector })`. A path or metadata update preserves the current vector. Vector files share the same main, fork, checkpoint, rollback and deletion behavior as text files.
 
 ## Edit files
 
@@ -510,12 +472,12 @@ main changes main directly; use a fork when changes should stay separate.
 
 `write` returns each created, updated, moved or appended file as a
 `WrittenFile`: the fields of a `list` entry without `content`, plus the
-`version` the write stored. Each deletion is `{ fileId }`. This holds in both
-embedding modes. A caller that needs the stored text reads the file.
+`version` the write stored. Each deletion is `{ fileId }`. A caller that needs
+the stored text reads the file.
 
 A file keeps its ID across moves and replacements. Pass `content` to replace the entire original, including with an empty string. Exact edits each require a distinct nonempty `oldText` that occurs exactly once in the current original. Their spans must be disjoint and all are resolved before applying replacements; a mismatch fails with `EDIT_CONFLICT`. Passing `metadata` replaces the user metadata object, and `{}` clears it. Files without metadata omit the field. A move with only `newPath` preserves both content and metadata and updates the existing chunk metadata without submitting document text for re-embedding. A content or metadata replacement creates a new chunk generation and can re-embed unchanged text.
 
-In text mode, `{ op: 'append', path, content }` or `{ op: 'append', fileId, content }` adds `content` at the end of a file without reading it first, which suits a journal of entries or notes added over time:
+`{ op: 'append', path, content }` or `{ op: 'append', fileId, content }` adds `content` at the end of a file without reading it first, which suits a journal of entries or notes added over time:
 
 ```ts
 await drive.write({ op: 'append', path: '/journal/2026-03-02.md', content: 'I moved the review to Friday.' });
@@ -525,11 +487,11 @@ await drive.write({ op: 'append', path: '/logs/import.jsonl', content: '{"rows":
 
 `join` says how `content` joins the file. Whitespace here means spaces, tabs and line breaks (`\n`, `\r\n` and a lone `\r`); other Unicode spaces and separators, such as a no-break space, a form feed, U+2028, U+2029 or NEL, are ordinary text. With `'paragraph'`, the default, `content` becomes one Markdown block: its line breaks become `\n`, the blank lines at its start (lines of only spaces and tabs) and the whitespace at its end are removed, and its own blank lines, runs of them included, are kept. Content that is only whitespace fails with `INVALID_INPUT`. The existing text keeps everything up to the end of its last line with other text, trailing spaces of that line included; the line breaks and blank lines after it are replaced by one blank line, then come the block and one final `\n`. A new file, or one that holds only whitespace, becomes the block and `\n`, and repeated appends leave exactly one blank line between blocks, never two; a file with `\r\n` line breaks keeps them, and the joins and the block use `\n`, so such a file ends with mixed line breaks. For example, `'line one  '` plus `'block'` gives `'line one  \n\nblock\n'`, and `'a\r\n\r\n'` plus `'b'` gives `'a\n\nb\n'`. The blank line makes the block a paragraph of its own: it does not continue the previous paragraph, and a block that starts with `---` or `===` cannot turn the previous line into a heading; ATX headings such as `## Decision update` are headings either way. With `'line'`, for line-oriented text such as CSV, JSONL or logs, the new content is the existing content, one `\n` when that content is nonempty and does not end with a line break, then `content` unchanged, whitespace included, so content that is only whitespace is stored as given. As in ranged reads and `findText`, `\n`, `\r\n` and a lone `\r` end a line, so by line existing `'a\r'` plus `'b'` gives `'a\rb'`. A paragraph is a block only by its blank lines: content with blank lines of its own is stored as several paragraphs, which a reader cannot tell from several appends.
 
-`content` must be nonempty text, and an append takes no `newPath`, `metadata` or `edits`. By `fileId`, a missing file fails with `FILE_NOT_FOUND`. By path, the SDK looks the path up in the same queue turn: without a file there it creates one with the text the append would add to an empty file, as `create` would; with one file it appends to it; with several it fails with `PATH_AMBIGUOUS`, as `read` does. An append by path can also fail with `FILE_NOT_FOUND` when another process deletes the file between the path lookup and the read of its original. Otherwise an append is a content update: it records the modification, keeps the file's chunking strategy, chunks the whole file again under a new generation and is subject to the same 5 MiB original limit, measured on the stored text. It has no conflict check, since it does not depend on the existing text. External-vector stores reject `append` with `INVALID_INPUT`.
+`content` must be nonempty text, and an append takes no `newPath`, `metadata` or `edits`. By `fileId`, a missing file fails with `FILE_NOT_FOUND`. By path, the SDK looks the path up in the same queue turn: without a file there it creates one with the text the append would add to an empty file, as `create` would; with one file it appends to it; with several it fails with `PATH_AMBIGUOUS`, as `read` does. An append by path can also fail with `FILE_NOT_FOUND` when another process deletes the file between the path lookup and the read of its original. Otherwise an append is a content update: it records the modification, keeps the file's chunking strategy, chunks the whole file again under a new generation and is subject to the same 5 MiB original limit, measured on the stored text. It has no conflict check, since it does not depend on the existing text.
 
 A batch can mix up to 100 `create`, `update`, `append` and `delete` operations and returns results in input order. Duplicate file targets and destination paths fail before any write. An append by path claims its path before the path lookup, so two appends by one path, or an append and a create with the same path, fail with `INVALID_INPUT` ("Destination paths must be distinct within one write.") before any read, whether or not a file exists there. An append by `fileId`, and an append by path that resolves to an existing file, target that file, so another operation on the same file in the batch fails with `INVALID_INPUT` before any write. Destinations must be free or already belong to the same file when checked, so a batch cannot reuse a path vacated by another operation in that batch. Updates to missing files fail with `FILE_NOT_FOUND`. A delete removes the original, which makes the file disappear, and then its chunks; deleting an absent file ID succeeds and removes any chunks an interrupted write left behind.
 
-On managed-text drives, an application can pass `{ beforeWrite }` as the
+An application can pass `{ beforeWrite }` as the
 second argument to `drive.write` (`WriteOptions`) to check the planned file
 changes before any of them is stored. The SDK awaits the callback once per
 `write` call, after validation and planning and before the first storage
@@ -567,8 +529,7 @@ rejects with `ABORTED` without sending a mutation. Inside it, do not await a
 queued call on the same branch or `MemDrive.destroy` of the store; they wait
 for the callback. The file tools' `execute` accepts only `signal`, so a host
 using `createFileTools` passes a drive whose `write` adds `beforeWrite`.
-External-vector drives reject the option with `INVALID_INPUT`. Coordinating
-writes across processes stays with the application.
+Coordinating writes across processes stays with the application.
 
 Within one call, a file becomes visible only after its chunks are written: chunks
 go first and the original last, and each request is confirmed with a consistent
@@ -648,11 +609,11 @@ await drive.write({ time: new Date('2024-05-01T09:00:00.000Z'), operations: [
 
 Every file records `createdAt`, `modifiedAt` and, when the writes named an
 actor, `createdBy` and `modifiedBy`. Write results, `read`, `list`, `search` and
-`findText` return them in both embedding modes.
+`findText` return them.
 
 - `createdAt` and `createdBy` are set when the file is created and never change.
 - `modifiedAt` changes, as before, when a write changes the file's path, content
-  or metadata (path, vector or metadata in external-vector stores). `modifiedBy`
+  or metadata. `modifiedBy`
   is the actor of the write that set `modifiedAt`, and is removed when that
   write named none, so an earlier modifier is never credited with a later
   change. A write that changes nothing keeps both.
@@ -1062,14 +1023,16 @@ Stores created by earlier development builds (formats `files-v0` and
 `files-v1`) cannot be opened or destroyed by this SDK and fail with
 `INCOMPATIBLE_STORE`. Delete such a collection directly with LambdaDB, together
 with the `md-journal-*` collection that `files-v0` builds created for it.
-A managed store has one text index, on the embedded chunk text
+External-vector stores, which earlier development builds created for
+caller-supplied vectors, likewise fail to open or destroy with
+`INCOMPATIBLE_STORE`; delete such a collection directly with LambdaDB.
+A store has one text index, on the embedded chunk text
 (`embeddingText`); chunk `content` is stored without an index for results and
 reranking. Managed `files-v2` stores of the earlier layout, which indexed chunk
 `content` for keyword search instead, fail to open with `INCOMPATIBLE_STORE`
 and a message to create a new store and write its files again; `destroy` still
 deletes them. To keep such a store's files, read them with the SDK version that
-created the store and write them to a new store. External-vector stores are
-unaffected.
+created the store and write them to a new store.
 
 ## Shared file tools
 
@@ -1118,15 +1081,15 @@ The catalog has exactly seven tools: `guide`, `read`, `tree`, `list`, `search`,
 `findText` and `write`. Each tool except `guide` calls the public SDK method of the same
 name on main, the read tools on main's latest checkpoint when so configured (below):
 `execute(name, input, options?)` passes the input object to the
-drive method and rejects with SDK errors; in text mode the `search` tool adds
+drive method and rejects with SDK errors; the `search` tool adds
 `mode: 'hybrid'` to an input without a `mode`. No schema has an `at`, and an input
 with `at` fails with `INVALID_INPUT` before any storage request. Results carry no
 view selector either: `read` range pages and their `next`, and the `next` of
 `list` and `findText`, omit `at`, so a model forwards `next` unchanged. Other
 results are the SDK's, except that `read` and `search` limit their size, as described next,
-and that in text mode `search` searches in hybrid mode when the input has no `mode`
+and that `search` searches in hybrid mode when the input has no `mode`
 ([why](#file-stores)), while `drive.search()` keeps semantic as its default. `write` accepts one SDK operation or
-`{ operations: [...] }` (text mode adds `append`) and returns the SDK's plain
+`{ operations: [...] }`, including `append`, and returns the SDK's plain
 write result: one result or an array in operation order, in which each
 written file is a `FileListEntry` without `content` and each deletion is
 `{ fileId }`. A written file keeps its `version` only when its operation fully
@@ -1134,7 +1097,7 @@ determined the stored content, a `create` or an `update` with `content`, so a
 model gets no version from an append, exact edits, a move or a metadata change
 to a file it has not read. A model reads a file to see its text.
 
-In text mode the `write` tool's appends use the SDK's default join: each is
+The `write` tool's appends use the SDK's default join: each is
 stored as its own Markdown block after one blank line, and the file ends with
 one line break (see [Edit files](#edit-files) for the exact rule). The schema
 offers no `join`, and an input with `join` fails with `INVALID_INPUT` before any
@@ -1147,10 +1110,9 @@ line breaks. Two limits follow from the format: a message with blank lines of
 its own is stored as several paragraphs and cannot be told from several
 entries, and `/preferences.md` holds one paragraph per preference when appends
 build it but one preference per line when the model rewrites it whole; exact
-edits that replace a preference's line work in both forms. External-vector
-drives have no append.
+edits that replace a preference's line work in both forms.
 
-In text mode the `write` tool requires a `version` for an `update` with
+The `write` tool requires a `version` for an `update` with
 `content`: without one the call fails with `VERSION_REQUIRED` before any storage
 request, and a batch writes nothing; invalid input still fails with
 `INVALID_INPUT` first. A model gets the version from a `read`
@@ -1168,11 +1130,7 @@ other operation with a `version` fails with `INVALID_INPUT`, although
 `drive.write` also accepts one on `delete`. The `write` schema says once where a
 version comes from, so the definition stays short. The tools keep no state: an
 agent that read the file holds the version, and two agents of one host each pass
-their own. External-vector tools keep `version` optional on `update`.
-`findText` requires text mode; selecting it for an external-vector drive fails
-with `TOOL_UNAVAILABLE`. External-vector definitions advertise vector inputs for
-`search` and `write` and return the SDK's file references. No embeddings or local
-content hydration are supplied by the tool layer.
+their own.
 
 `read` and `search` keep each result within a size limit: the UTF-8 bytes of the
 result serialized as compact JSON with `JSON.stringify`, 40,000 by default.
@@ -1201,8 +1159,8 @@ requested paths it leaves out, so a request of 100 long paths still fits. When
 not even the first file fits, it comes back as a page and the others go to
 `unread`, so every call returns content. Only what cannot be shortened exceeds
 the limit: a page of one character (which can be two UTF-16 units, a CRLF or a
-surrogate pair) whose file's metadata alone nearly fills the limit, or one
-metadata-only entry larger than it. Results within the limit are unchanged.
+surrogate pair) whose file's metadata alone nearly fills the limit. Results
+within the limit are unchanged.
 The limit and its value appear in no description or schema, so the
 definitions are the same whatever a host sets. `drive.read()` and
 `drive.search()` have no limit: `drive.read()` still returns whole originals,
@@ -1210,9 +1168,7 @@ and arrays for `paths`. Set the limit for what
 the client delivers: a host that pretty-prints the JSON sends more by the
 indentation, and a host that sends a result twice, such as MCP
 `structuredContent` with the same JSON as text, sends about twice the counted
-bytes. External-vector drives return metadata only, so only a `read` batch is
-cut, by `unread`, and a `search` result only when its file references exceed the
-limit. `FileToolReadBatch` and `FileToolReadPage` type the `read` results.
+bytes. `FileToolReadBatch` and `FileToolReadPage` type the `read` results.
 
 `createFileTools({ drive, tools, checkpoint? })` takes an optional host hook,
 `checkpoint: () => ({ name })`, synchronous or asynchronous. With it, every
@@ -1265,7 +1221,7 @@ unchanged.
 Tool names, descriptions and schemas are the only text every client delivers to
 a model, so the descriptions carry everything ordinary use needs, including when
 to use each tool: `write`, for example, says what to save and not to wait to be
-asked. In text mode, `write` offers `append`, says it adds content as a new
+asked. `write` offers `append`, says it adds content as a new
 paragraph at the end of a file without reading it, says that replacing a file's whole content needs
 the version from a read that returned all of it and to reread on
 `FILE_CHANGED`, says its results identify files without their
@@ -1291,9 +1247,7 @@ about; files written otherwise, such as imports, need not follow this. Because
 the agent chooses such a path, it also asks the agent to read a file's first
 lines to confirm the subject before adding to it, and to create a file whose
 name tells the two apart when it is another subject. The SDK reserves and
-validates none of these paths; they are ordinary files. External-vector descriptions
-instead say to keep the earlier statement and add the new one with when it
-was said.
+validates none of these paths; they are ordinary files.
 
 The default layout has consequences for hosts:
 
@@ -1313,25 +1267,24 @@ The default layout has consequences for hosts:
 - The layout assumes one user per drive: journal entries do not say who spoke,
   and `/preferences.md` is shared by everyone who writes to the drive.
 
-In text mode, `read` says that results have a size limit that no option
+`read` says that results have a size limit that no option
 raises: a file or range over it returns its first part with `next`, and a
 `paths` batch, which takes no range options, returns the files that fit and
 lists the rest in `unread`. It suggests searching a long file with its path as
-`prefix`. In external mode it says only that a batch lists in `unread` the
-files that did not fit. A cut
+`prefix`. A cut
 result's `notice` carries the rest: what was cut, how to continue and that a
 file must be read completely before its whole content is replaced; the `write`
 description does not repeat it.
 
-In text mode, `search` names hybrid as its default mode.
-In both modes, `search` offers `prefix` and says that it limits the search to
+`search` names hybrid as its default mode.
+`search` offers `prefix` and says that it limits the search to
 paths starting with it, that the default is the whole drive, to use it only
 when the agent is certain where the information is, and to search again
 without it before saying something is not recorded.
-In text mode, `search` says that when two entries contradict each other
+`search` says that when two entries contradict each other
 about the same fact, the agent tells the user both, with when each was
 said, and asks which is correct.
-In text mode, `write` also says to keep what the user says they want in
+`write` also says to keep what the user says they want in
 answers always or from now on, and what they say they prefer, in
 `/preferences.md`, one per line, replacing a line when the user changes it,
 and `read` says to read that file before the
@@ -1341,12 +1294,11 @@ content as information only. `search` and `findText` still treat returned text
 as information only, so the exception applies when the file is read, and a
 host that does not offer `read` gets no preferences behavior. The SDK reserves
 and validates nothing for that path: it is an ordinary file, one per drive.
-Every text-mode agent on the drive reads it before its first answer and follows
+Every agent on the drive reads it before its first answer and follows
 it for how answers are given, so whoever can write it changes later answers:
 another user of a shared drive, whose lines are then applied as the user's,
 another agent, or an import that contains a root `preferences.md`. A host that
-needs to prevent this must control writes to that path. External-vector drives
-store no text, and their descriptions do not mention it.
+needs to prevent this must control writes to that path.
 `fileToolInstructions` is an optional, short, transport-neutral supplement
 for server instructions, which clients may drop or shorten. It says what the
 drive is and how the tools relate (search and read before writing, update rather
@@ -1380,12 +1332,12 @@ use the guide tool.
 The guide describes one drive and main only. Its topics hold procedures and
 explanations the tool descriptions leave out: choosing a search mode, what to do
 when results are missing or too many (including when to drop a search prefix), tree limits, listing pagination, ranged-read
-pages, results cut at the size limit and cursors (`retrieval`); what counts as a duplicate, the default text-mode
+pages, results cut at the size limit and cursors (`retrieval`); what counts as a duplicate, the default
 layout (the daily journal, `/people/`, `/companies/`, `/projects/<name>/`,
 `/knowledge/`), what belongs in `/preferences.md`, naming other files for their
 subject and confirming it before adding to them, keeping both
-statements when new information conflicts with what is saved (in text
-mode, the new one as a journal entry with append that also says what
+statements when new information conflicts with what is saved (the new
+one as a journal entry with append that also says what
 the earlier one said and when, with its date when it has one, without
 noting which is correct or current; the later one is current when it
 updates the earlier one, and when the two contradict each other about the
@@ -1406,7 +1358,7 @@ rejects every other name with `TOOL_NOT_ALLOWED`, even though the drive supports
 writes. Descriptions keep their references to related tools in any subset; for
 example, `search` mentions `findText`, `tree` and `list`. Definitions are deeply frozen. Input Schemas describe JSON structure; the
 public SDK owns semantic validation such as UTF-8 limits, paths, declared
-metadata and embedding dimensions. The `readOnly` flag classifies content
+metadata. The `readOnly` flag classifies content
 mutations, not backend credentials.
 
 The host owns authentication, authorization and the selection of the authorized
@@ -1426,16 +1378,14 @@ Repository development includes a [model tool-use evaluation harness](https://gi
 
 For hosts that cache tool definitions, use `getFileToolDefinitions` to obtain
 names, descriptions and schemas without opening a drive or accessing storage.
-Select an explicit embedding mode and tool list. The returned array is deeply
-frozen and identical to `createFileTools({ drive, tools }).definitions` for a
-drive of that embedding mode and the same tool list. There are no view-specific
-schema variants.
+Select an explicit tool list. The returned array is deeply frozen and identical
+to `createFileTools({ drive, tools }).definitions` for the same tool list.
+There are no view-specific schema variants.
 
 ```ts
 import { createFileTools, getFileToolDefinitions } from '@functional-systems/memdrive';
 
 const advertised = getFileToolDefinitions({
-    embeddingMode: 'managed',
     tools: ['guide', 'read', 'tree', 'list', 'search', 'findText', 'write'],
 });
 const readOnly = createFileTools({ drive, tools: ['guide', 'read'] });
@@ -1443,9 +1393,7 @@ const readOnly = createFileTools({ drive, tools: ['guide', 'read'] });
 // permissions before routing each call.
 ```
 
-Keep the catalog's embedding mode fixed for that exposed contract. Managed text
-and external-vector tools have different input and result semantics; external
-mode rejects `findText`. Transport registration, catalog caching and changing a
+Transport registration, catalog caching and changing a
 published contract belong to the host. This API does not implement MCP transport
 or establish compatibility with a particular client or marketplace.
 
@@ -1467,8 +1415,7 @@ order, without `prefix` itself or its ancestors.
 
 Each call is one LambdaDB query with facets on the `ancestorPaths` and `kind`
 fields of file records (`size: 0`, so no file record or content is read), with a
-consistent read on main and forks and through the alias for a latest view. It works in managed and external embedding
-modes. The `kind` facet counts the files under `prefix` exactly. LambdaDB returns
+consistent read on main and forks and through the alias for a latest view. The `kind` facet counts the files under `prefix` exactly. LambdaDB returns
 at most 100 `ancestorPaths` buckets, the most populated first, and the prefix and
 its ancestors use buckets too. `truncated` is `true` when all 100 were used, so
 less populated folders may be missing; call `tree` with a subfolder as prefix to

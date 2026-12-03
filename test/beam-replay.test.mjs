@@ -222,7 +222,7 @@ test('the model request holds only utterances, SDK tool definitions and the sele
     const files = await prepared(t);
     const policyFile = path.join(files.root, 'policy.txt'), policy = 'Synthetic save policy for this test.\n';
     await writeFile(policyFile, policy);
-    const definitions = getFileToolDefinitions({ embeddingMode: 'managed', tools: toolNames });
+    const definitions = getFileToolDefinitions({ tools: toolNames });
     const run = async (name, options) => {
         const requests = [];
         const result = await runReplay({ manifest: files.manifest, conversation: '7', output: path.join(files.root, name), mode: 'model', sessions: 2,
@@ -282,7 +282,7 @@ test('the model request holds only utterances, SDK tool definitions and the sele
     // Without the guide tool the catalog drops it and the SDK instruction text stays as it is:
     // that text does not mention the guide.
     const unguided = await run('unguided', { instructions: 'sdk', guide: 'off', sessions: 1, turns: 1 });
-    const withoutGuide = getFileToolDefinitions({ embeddingMode: 'managed', tools: ['read', 'tree', 'list', 'search', 'findText', 'write'] });
+    const withoutGuide = getFileToolDefinitions({ tools: ['read', 'tree', 'list', 'search', 'findText', 'write'] });
     assert.deepEqual([unguided.manifest.guide, unguided.manifest.tools, unguided.manifest.toolDefinitions, unguided.summary.guide],
         ['off', ['read', 'tree', 'list', 'search', 'findText', 'write'], withoutGuide, 'off']);
     assert.deepEqual(unguided.requests[0].request.tools.map(tool => tool.name), ['read', 'tree', 'list', 'search', 'findText', 'write']);

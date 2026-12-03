@@ -49,8 +49,8 @@ chunks and vectors when moving files.
 
 The shared file-tool catalog also lives at the package root. It is deliberately
 minimal: seven tools (`guide`, `read`, `tree`, `list`, `search`, `findText`, `write`) on
-main, without `at` in schemas, inputs or results, one fixed schema set per
-embedding mode and an explicit allowlist. Each tool except `guide` calls the
+main, without `at` in schemas, inputs or results, one fixed schema set and an
+explicit allowlist. Each tool except `guide` calls the
 public SDK method of the same name; refs, rollback and checkpoint retention stay
 host operations. The optional host `checkpoint` hook makes every `write` call a
 checkpointed write without exposing the checkpoint to the agent, and makes the
@@ -116,8 +116,6 @@ store reads the latest checkpoint view before its first checkpoint (one 404
 from the alias, then main), right after checkpointed writes, and during and
 after checkpointed writes whose tag creation and alias move are observed and
 the last alias move fails.
-`MEMDRIVE_RUN_LIVE_EXTERNAL_VECTOR_TESTS=1` exercises external-vector writes,
-filters and checkpoints in an isolated collection;
 `MEMDRIVE_RUN_LIVE_FIND_TEXT_TESTS=1` verifies literal matching, live and
 checkpoint cursors and continued scans across multiple native query pages in an
 isolated collection. Document unperformed checks accurately.

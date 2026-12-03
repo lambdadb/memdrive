@@ -36,16 +36,35 @@ test('create makes one collection with one-day native snapshot retention and no 
     assert.equal(Object.hasOwn(description, 'retentionInDays'), false);
     assert.deepEqual(await (await open({ client, name })).describe(), description);
     for (const removed of ['configure', 'status', 'history', 'diff', 'merge']) assert.equal(drive[removed], undefined);
-    await assert.rejects(create({ client, name: 'other-store', retentionInDays: 7 }), { code: 'INVALID_INPUT' });
+    // Options the SDK does not take, such as the embedding mode selectors of earlier versions, fail alike.
+    const unknownOption = { code: 'INVALID_INPUT', message: 'Provide a LambdaDB client and documented file store options.' };
+    await assert.rejects(create({ client, name: 'other-store', retentionInDays: 7 }), unknownOption);
     await assert.rejects(create({ client, name }), { code: 'STORE_EXISTS', status: 409 });
+    for (const embedding of [{ mode: 'managed' }, { mode: 'external', dimensions: 64, similarity: 'cosine', identity: 'fixture' }])
+        await assert.rejects(create({ client, name: 'other-store', embedding }), unknownOption);
+    for (const mode of ['managed', 'external']) await assert.rejects(open({ client, name, mode }), unknownOption);
+    assert.deepEqual([...collections.keys()], [name]);
+});
+test('a store takes at most four labels', async () => {
+    const { client, collections } = fileClient();
+    const labels = { a: '1', b: '2', c: '3', d: '4' };
+    await assert.rejects(create({ client, name, labels: { ...labels, e: '5' } }), { code: 'INVALID_INPUT' });
+    assert.equal(collections.size, 0);
+    assert.deepEqual((await (await create({ client, name, labels })).describe()).labels, labels);
+});
 
-    const external = await create({ client, name: 'external-store',
-        embedding: { mode: 'external', dimensions: 64, similarity: 'cosine', identity: 'fixture' } });
-    assert.equal(collections.get('external-store').metadata.snapshotRetentionInDays, 1);
-    assert.equal(collections.get('external-store').metadata.description, 'memdrive-config-v1:{}');
-    assert.equal(Object.hasOwn(await external.describe(), 'retentionInDays'), false);
-    await assert.rejects(open({ client, name: 'external-store' }), { code: 'INCOMPATIBLE_STORE' });
-    await assert.rejects(open({ client, name, mode: 'external' }), { code: 'INCOMPATIBLE_STORE' });
+test('a collection laid out as an external-vector store neither opens nor is destroyed', async () => {
+    const { client, collections } = fileClient();
+    // The layout earlier SDK versions created for caller-supplied vectors: an identity
+    // tag, a plain vector index without managed embedding, and no chunking settings.
+    await client.createCollection({ collectionName: 'vectors', snapshotRetentionInDays: 1, description: 'memdrive-config-v1:{}',
+        tags: { 'memdrive.format': 'files-v2', 'memdrive.embedding': 'fixture' },
+        indexConfigs: { kind: { type: 'keyword' }, path: { type: 'keyword' }, fileName: { type: 'keyword' }, ancestorPaths: { type: 'keyword' },
+            createdAt: { type: 'datetime' }, modifiedAt: { type: 'datetime' }, embedding: { type: 'vector', dimensions: 64, similarity: 'cosine' } } });
+    const incompatible = { code: 'INCOMPATIBLE_STORE', message: 'The collection is not a compatible MemDrive file store.' };
+    await assert.rejects(open({ client, name: 'vectors' }), incompatible);
+    await assert.rejects(destroy({ client, name: 'vectors' }), incompatible);
+    assert(collections.has('vectors'));
 });
 
 const ats = list => (list.forks ?? list.checkpoints).map(entry => entry.at);

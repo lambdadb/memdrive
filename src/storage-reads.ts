@@ -15,10 +15,10 @@ export const branchRef = (name: string) => ({ kind: 'branch' as const, name });
  * includes the writes it captured, and so is the tag an alias names; LambdaDB
  * rejects consistent reads of both.
  */
-export function viewRead(ref: ViewRef, includeVectors = false) {
+export function viewRead(ref: ViewRef) {
     // One object per ref kind, so each matches the client's request type for that kind.
-    if (ref.kind === 'branch') return { ref, consistentRead: true as const, includeVectors };
-    return ref.kind === 'tag' ? { ref, consistentRead: false as const, includeVectors } : { ref, consistentRead: false as const, includeVectors };
+    if (ref.kind === 'branch') return { ref, consistentRead: true as const, includeVectors: false };
+    return ref.kind === 'tag' ? { ref, consistentRead: false as const, includeVectors: false } : { ref, consistentRead: false as const, includeVectors: false };
 }
 export const branchRead = (branch: string) => viewRead(branchRef(branch));
 
@@ -66,11 +66,11 @@ export const afterId = (id: string | undefined) => id === undefined ? [] : [
     { queryString: { query: `{${id} TO *}`, defaultField: 'id' }, occur: 'filter' },
 ];
 
-export async function fetchOriginals(handle: Handle, name: string, ref: ViewRef, fileIds: string[], signal?: AbortSignal, includeVectors = false) {
+export async function fetchOriginals(handle: Handle, name: string, ref: ViewRef, fileIds: string[], signal?: AbortSignal) {
     if (!fileIds.length) return new Map<string, Record<string, unknown>>();
     let response;
     try {
-        response = await nativeRequest(() => handle.docs.fetch({ ids: fileIds.map(originalId), ...viewRead(ref, includeVectors) }, nativeOptions(signal)), signal);
+        response = await nativeRequest(() => handle.docs.fetch({ ids: fileIds.map(originalId), ...viewRead(ref) }, nativeOptions(signal)), signal);
     } catch (cause) {
         throw databaseError(cause, 'Could not read file originals.');
     }

@@ -293,11 +293,6 @@ export function fileClient() {
                         };
                         return native;
                     }
-                    if (request.query.knn) {
-                        const candidates = source.filter(doc => doc.kind === 'file' && inSearchPrefix(doc, request));
-                        const docs = fixture.rank?.(candidates, request) ?? candidates;
-                        return response(docs.slice(0, request.size), request.fields);
-                    }
                     const direct = request.query.queryString;
                     if (direct?.defaultField === 'id' && direct.query === '/.*/')
                         return response(source.slice(0, request.size), request.fields);

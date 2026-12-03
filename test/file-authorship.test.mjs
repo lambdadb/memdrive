@@ -17,9 +17,9 @@ const stamp = (created, createdBy, modified = created, modifiedBy = createdBy) =
     createdAt: iso(created), ...(createdBy ? { createdBy } : {}), modifiedAt: iso(modified), ...(modifiedBy ? { modifiedBy } : {}),
 });
 
-async function setup(options = {}) {
+async function setup() {
     const fixture = fileClient();
-    const drive = await MemDrive.create({ client: fixture.client, name, metadataSchema: { topic: { type: 'string' } }, ...options });
+    const drive = await MemDrive.create({ client: fixture.client, name, metadataSchema: { topic: { type: 'string' } } });
     const docs = (branch = 'main') => fixture.collections.get(name).branches.get(branch).docs;
     const stored = (fileId, branch) => docs(branch).get(`file:${fileId}`);
     const chunks = (fileId, branch) => [...docs(branch).values()].filter(doc => doc.kind === 'chunk' && doc.fileId === fileId);
@@ -203,26 +203,6 @@ test('read, list, search and findText return the stored attribution and reject i
     assert.deepEqual(attribution(await drive.read({ fileId: authored.fileId })), stamp(t1, { agent: 'planner' }, t1, null));
     delete stored(plain.fileId).createdAt;
     await assert.rejects(drive.list(), { code: 'INVALID_RESULT' });
-});
-
-test('external-vector files record and return attribution', async () => {
-    const embedding = { mode: 'external', dimensions: 64, similarity: 'cosine', identity: 'fixture' };
-    const { drive, stored, mutations, fixture } = await setup({ embedding });
-    const vector = value => Array.from({ length: 64 }, (_, index) => index === 0 ? value : 0.5);
-    const file = await drive.write({ op: 'create', path: '/a', content: vector(1), metadata: { topic: 't' }, by: alice, time: t1 });
-    assert.deepEqual(attribution(file), stamp(t1, alice));
-    const unchanged = await drive.write({ op: 'update', fileId: file.fileId, metadata: { topic: 't' }, by: bob, time: t2 });
-    assert.deepEqual(attribution(unchanged), stamp(t1, alice));
-    const updated = await drive.write({ op: 'update', fileId: file.fileId, content: vector(2), by: bob, time: t2 });
-    assert.deepEqual(attribution(updated), stamp(t1, alice, t2, bob));
-    const since = fixture.calls.length;
-    const moved = await drive.write({ op: 'update', fileId: file.fileId, newPath: '/b', time: t3 });
-    assert.deepEqual(mutations(since), [['upsert', 'file']]);
-    assert.deepEqual(attribution(moved), stamp(t1, alice, t3, null));
-    assert.deepEqual(attribution(stored(file.fileId)), stamp(t1, alice, t3, null));
-    const other = await drive.write({ op: 'create', path: '/c', content: vector(3), by: bob, time: t4 });
-    for (const entries of [await drive.read({ paths: ['/b', '/c'] }), (await drive.list()).files, (await drive.search({ query: vector(1) })).hits])
-        assert.deepEqual(entries.map(attribution), [attribution(moved), attribution(other)]);
 });
 
 test('file tools pass the host actor and time on every write and reject them from the model', async () => {

@@ -82,7 +82,7 @@ const session = (number, date, turns) => `<session number="${number}">\nCurrent 
 const developer = (frame, sessions) => `${frame} ${answerRules}\n\n<conversation_history>\n${sessions.map(block => `${block}\n`).join('\n')}</conversation_history>`;
 
 test('the answer rules are the SDK search description\'s, reworded for a record', () => {
-    const [search] = getFileToolDefinitions({ embeddingMode: 'managed', tools: ['search'] });
+    const [search] = getFileToolDefinitions({ tools: ['search'] });
     // When this fails, the SDK changed how its answerer is told to treat missing and contradicting
     // entries: review answerRules in replay-reference.mjs and the protocol with it.
     for (const sentence of answerRuleSources) assert(search.description.includes(sentence), sentence);

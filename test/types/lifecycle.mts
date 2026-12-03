@@ -1,11 +1,11 @@
 import { create, destroy, MemDrive } from '@functional-systems/memdrive';
 import type { CheckpointAt, CheckpointList, ConnectionOptions, FileDrive, FileDriveDescription, FileRef, FileRefEntry, ForkAt, ForkList } from '@functional-systems/memdrive';
 
-export async function lifecycleConsumer(connection: ConnectionOptions, external: FileDrive<'external'>) {
+export async function lifecycleConsumer(connection: ConnectionOptions) {
     const drive = await create(connection);
     const forks: ForkList = await drive.listForks();
     const forkAt: ForkAt | undefined = forks.forks[0]?.at;
-    const checkpoints: CheckpointList = await external.listCheckpoints({}, { signal: new AbortController().signal });
+    const checkpoints: CheckpointList = await drive.listCheckpoints({}, { signal: new AbortController().signal });
     const checkpointAt: CheckpointAt | undefined = checkpoints.checkpoints[0]?.at;
     const entry: FileRefEntry<CheckpointAt> | undefined = checkpoints.checkpoints[0];
     const createdAt: string | undefined = entry?.createdAt;

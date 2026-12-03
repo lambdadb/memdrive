@@ -3,8 +3,7 @@ import { appended, editRequest, planEdit } from './edits.js';
 import { checkAbort, databaseError, MemDriveError, mutationOptions, nativeOptions, nativeRequest, requireInput } from './errors.js';
 import { bytes, createRecords, fileOriginal, fileRecords, originalId, resultDocs, validFileId, type WriteChange } from './records.js';
 import { afterId, branchRead, branchRef, fetchOriginals, pathQuery, viewRead, type Handle, type ViewRef } from './storage-reads.js';
-import type { CreateExternalFileRequest, FileListEntry, MetadataSchema, PlannedFileContent, PlannedFileWrite, UpdateExternalFileRequest,
-    WriteFileRequest, WriteOptions, WrittenFile } from './types.js';
+import type { DriveFile, MetadataSchema, PlannedFileContent, PlannedFileWrite, WriteFileRequest, WriteOptions, WrittenFile } from './types.js';
 
 const requestMaxBytes = 6_029_312;
 const maximumInputBytes = 300_000;
@@ -16,7 +15,6 @@ const knownRejected = new Set([400, 401, 403, 404, 413, 422, 429]);
 type Identity = { fileId: string; path?: string | undefined };
 type NativeRecord = Identity & { id: string; kind: 'file' | 'chunk'; revision?: string | undefined } & Record<string, unknown>;
 type WriteRecord = { doc: NativeRecord; inputBytes: number; wireBytes: number };
-type Mutation = WriteFileRequest | CreateExternalFileRequest | UpdateExternalFileRequest;
 type FileRecords = Awaited<ReturnType<typeof createRecords>>;
 type Input = { op: 'create'; records: FileRecords } | ReturnType<typeof editRequest>;
 /** An input after appends by path are resolved to a create or an append by fileId. */
@@ -27,7 +25,7 @@ type Stage = 'write-chunks' | 'write-original' | 'delete-original' | 'cleanup-ch
 export type WriteTrack = { created: string[]; changed: string[]; dispatched?: boolean };
 type Expected = { present: Pick<NativeRecord, 'id' | 'kind' | 'fileId' | 'revision'>[] } | { absent: string[] };
 /** A written file as its result identifies it: the fields of a listing entry, without the text, and the version written. */
-const entry = ({ content: _content, ...file }: FileListEntry & { content?: string }, original: NativeRecord): WrittenFile =>
+const entry = ({ content: _content, ...file }: DriveFile, original: NativeRecord): WrittenFile =>
     ({ ...file, version: original.revision! });
 
 function plannedContent(original: Record<string, unknown>, content = original.body): PlannedFileContent {
@@ -138,7 +136,7 @@ export async function listChunkIds(handle: Handle, name: string, ref: ViewRef, f
  * in one process do not interleave; writers in other processes or SDK copies can,
  * and the last native write then wins.
  */
-export function fileWriter(handle: Handle, name: string, schema: MetadataSchema, dimensions?: number, chunker?: TextChunker) {
+export function fileWriter(handle: Handle, name: string, schema: MetadataSchema, chunker: TextChunker) {
     async function confirm(branch: string, expected: Expected, signal?: AbortSignal) {
         const ids = 'present' in expected ? expected.present.map(doc => doc.id) : expected.absent;
         const originals = 'present' in expected ? new Map(expected.present.map(doc => [doc.id, doc])) : undefined;
@@ -197,7 +195,7 @@ export function fileWriter(handle: Handle, name: string, schema: MetadataSchema,
             const [fileId] = found.get(input.path)!;
             return fileId === undefined
                 ? { op: 'create', records: await createRecords({ op: 'create', path: input.path,
-                    content: appended('', input.content, input.join) }, change, schema, dimensions, chunker, { signal }) }
+                    content: appended('', input.content, input.join) }, change, schema, chunker, { signal }) }
                 : { op: 'append', fileId, content: input.content, join: input.join };
         }));
     }
@@ -206,15 +204,15 @@ export function fileWriter(handle: Handle, name: string, schema: MetadataSchema,
      * `track`, when given, receives the file IDs this call creates and the
      * existing file IDs it targets, before the first native mutation.
      */
-    async function write(branch: string, request: Mutation | Mutation[], change: WriteChange, options: WriteOptions = {}, track?: WriteTrack) {
+    async function write(branch: string, request: WriteFileRequest | WriteFileRequest[], change: WriteChange, options: WriteOptions = {}, track?: WriteTrack) {
         const { signal, beforeWrite } = options;
         checkAbort(signal);
         const multi = Array.isArray(request);
         const operations = multi ? [...request] : [request];
         requireInput(operations.length >= 1 && operations.length <= writeBatchLimit, 'Submit 1–100 file operations.');
         const parsed: Input[] = await Promise.all(operations.map(async operation => operation?.op === 'create'
-            ? { op: 'create' as const, records: await createRecords(operation, change, schema, dimensions, chunker, { signal }) }
-            : editRequest(operation, schema, dimensions)));
+            ? { op: 'create' as const, records: await createRecords(operation, change, schema, chunker, { signal }) }
+            : editRequest(operation, schema)));
         checkAbort(signal);
         const branchSettings = branchRead(branch);
         const inputs = await resolveAppends(parsed, branchSettings, change, signal);
@@ -225,9 +223,9 @@ export function fileWriter(handle: Handle, name: string, schema: MetadataSchema,
             track.changed.push(...targetIds);
         }
 
-        const originals = await fetchOriginals(handle, name, branchRef(branch), targetIds, signal, dimensions !== undefined);
+        const originals = await fetchOriginals(handle, name, branchRef(branch), targetIds, signal);
         const plans: Plan[] = await Promise.all(inputs.map(input =>
-            input.op === 'create' ? input : planEdit(input, originals.get(input.fileId), change, schema, dimensions, chunker, { signal })));
+            input.op === 'create' ? input : planEdit(input, originals.get(input.fileId), change, schema, chunker, { signal })));
         // Only new paths are checked: creates and moves. An update that keeps its
         // path never fails on it, even when a concurrent create shares that path.
         const destinations = new Map<string, string>();
@@ -419,12 +417,12 @@ export function fileWriter(handle: Handle, name: string, schema: MetadataSchema,
                 for (const batch of step.batches) await put(batch.map(record => record.doc), step.patch);
                 // Every update writes its original, the last document of its last batch.
                 completed.push(entry(edit.file, step.batches.at(-1)!.at(-1)!.doc));
-                if (dimensions === undefined) await cleanup({ fileId: edit.file.fileId, path: edit.file.path });
+                await cleanup({ fileId: edit.file.fileId, path: edit.file.path });
             } else {
                 const { fileId, path, removeOriginal } = edit;
                 if (removeOriginal) await remove([originalId(fileId)], { fileId, path }, 'delete-original');
                 completed.push({ fileId });
-                if (dimensions === undefined) await cleanup({ fileId, path });
+                await cleanup({ fileId, path });
             }
         }
         return multi ? completed : completed[0]!;
