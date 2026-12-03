@@ -25,6 +25,15 @@ async function managed() {
 const storedDocs = (calls, fileId) => calls.filter(call => call.kind === 'upsert').flatMap(call => call.request.docs)
     .filter(doc => doc.fileId === fileId);
 
+/** Rewrite a stored file's original and chunks as an earlier version stored a path it was sent unnormalized. */
+function storeAs(fixture, fileId, path) {
+    const parts = path.slice(1).split('/');
+    const fileName = parts.pop();
+    const ancestorPaths = parts.reduce((list, part) => [...list, `${list.at(-1)}${part}/`], ['/']);
+    for (const doc of fixture.collections.get('nfc-paths').branches.get('main').docs.values())
+        if (doc.fileId === fileId) Object.assign(doc, { path, fileName, ancestorPaths });
+}
+
 test('a decomposed path is stored, derived and returned in NFC, and a read by either form finds the file', async () => {
     const { fixture, drive } = await managed();
     const file = await drive.write({ op: 'create', path: nfd(meeting), content: 'Agenda.' });
@@ -41,17 +50,35 @@ test('a decomposed path is stored, derived and returned in NFC, and a read by ei
     }
 });
 
-test('validation applies to the normalized path: its byte limit can admit or reject what the given form would not', async () => {
+test('validation applies to the normalized value: the byte limit can admit or reject what the given form would not', async () => {
     const { drive } = await managed();
-    // Each decomposed Hangul syllable takes 6 or 9 UTF-8 bytes, and 3 once composed.
-    const long = `/${'한'.repeat(1365)}`;
-    assert(new TextEncoder().encode(nfd(long)).length > 4096 && new TextEncoder().encode(nfc(long)).length <= 4096);
-    assert.equal((await drive.write({ op: 'create', path: nfd(long), content: '' })).path, nfc(long));
+    const bytes = text => new TextEncoder().encode(text).length;
+    // Decomposed, each Hangul syllable here takes 9 UTF-8 bytes; composed, 3.
+    const shrunk = nfd(`/${String.fromCodePoint(0xD55C).repeat(1365)}`);
     // U+0958 is excluded from composition: NFC turns its 3 UTF-8 bytes into 6.
-    const grown = `/${'क़'.repeat(1365)}`;
-    assert(new TextEncoder().encode(grown).length <= 4096 && new TextEncoder().encode(nfc(grown)).length > 4096);
-    await assert.rejects(drive.write({ op: 'create', path: grown, content: '' }), { code: 'INVALID_INPUT' });
-    await assert.rejects(drive.read({ path: grown }), { code: 'INVALID_INPUT' });
+    const grown = `/${String.fromCodePoint(0x958).repeat(1365)}`;
+    assert(bytes(shrunk) > 4096 && bytes(nfc(shrunk)) <= 4096 && bytes(grown) <= 4096 && bytes(nfc(grown)) > 4096);
+    const invalid = { code: 'INVALID_INPUT' };
+    // File paths: create, append, move and read.
+    const file = await drive.write({ op: 'create', path: shrunk, content: '' });
+    assert.equal(file.path, nfc(shrunk));
+    assert.equal((await drive.write({ op: 'append', path: shrunk, content: 'x' })).fileId, file.fileId);
+    const moved = await drive.write({ op: 'update', fileId: file.fileId, newPath: shrunk });
+    assert.equal(moved.path, nfc(shrunk));
+    for (const operation of [{ op: 'create', path: grown, content: '' }, { op: 'append', path: grown, content: 'x' },
+        { op: 'update', fileId: file.fileId, newPath: grown }]) await assert.rejects(drive.write(operation), invalid, operation.op);
+    await assert.rejects(drive.read({ path: grown }), invalid);
+    // Prefixes and the filename substring.
+    const { version: _version, ...entry } = moved;
+    assert.deepEqual(await drive.list({ prefix: shrunk }), { files: [entry], prefixes: [] });
+    assert.deepEqual(await drive.list({ nameContains: shrunk.slice(1) }), { files: [entry], prefixes: [] });
+    assert.equal((await drive.tree({ prefix: `${shrunk}/` })).fileCount, 0);
+    assert.deepEqual((await drive.search({ query: 'x', prefix: shrunk })).hits.map(hit => hit.fileId), [file.fileId]);
+    assert.deepEqual((await drive.findText({ query: 'x', prefix: shrunk })).hits.map(hit => hit.fileId), [file.fileId]);
+    for (const request of [{ prefix: grown }, { nameContains: grown.slice(1) }]) await assert.rejects(drive.list(request), invalid);
+    await assert.rejects(drive.tree({ prefix: `${grown}/` }), invalid);
+    await assert.rejects(drive.search({ query: 'x', prefix: grown }), invalid);
+    await assert.rejects(drive.findText({ query: 'x', prefix: grown }), invalid);
 });
 
 test('within one request the NFC and NFD forms of a name are one path', async () => {
@@ -132,6 +159,11 @@ test('list, tree, search and findText prefixes and list name substrings match ac
         assert.deepEqual((await drive.findText({ query: 'marker', prefix: form('/회의/café') })).hits.map(hit => hit.fileId), [first.fileId]);
     }
     assert.deepEqual((await drive.tree()).folders, [{ path: nfc('/회의/'), fileCount: 2 }]);
+    // Prefixes and substrings match the NFC form: a fragment that ends inside the decomposed
+    // spelling of a name, or holds only a combining mark that the name composes, does not match it.
+    assert.deepEqual((await drive.list({ prefix: '/회의/cafe' })).files, []);
+    assert.deepEqual((await drive.list({ nameContains: String.fromCodePoint(0x301) })).files, []);
+    assert.deepEqual((await drive.search({ query: 'shared marker', prefix: '/회의/cafe' })).hits, []);
     // Cursors carry the normalized criteria and continue the listing and the scan.
     const page = await drive.list({ prefix: nfd('/회의/'), nameContains: nfd('.md'), limit: 1 });
     assert.deepEqual([paths(page), decoded(page.next.cursor).p], [[nfc(meeting)], nfc('/회의/')]);
@@ -152,8 +184,7 @@ test('a file an earlier version stored under a decomposed path keeps it until a 
     // Stored as an earlier version stored what it was sent: the original and its chunks
     // carry the decomposed path, file name and ancestors.
     const legacy = await drive.write({ op: 'create', path: meeting, content: 'Legacy marker.' });
-    for (const doc of fixture.collections.get('nfc-paths').branches.get('main').docs.values())
-        Object.assign(doc, { path: nfd(meeting), fileName: nfd('café.md'), ancestorPaths: ['/', nfd('/회의/')] });
+    storeAs(fixture, legacy.fileId, nfd(meeting));
     assert.deepEqual((await drive.list({ prefix: '/' })).files.map(file => file.path), [nfd(meeting)]);
     assert.deepEqual((await drive.tree()).folders, [{ path: nfd('/회의/'), fileCount: 1 }]);
     assert.deepEqual((await drive.search({ query: 'legacy marker' })).hits.map(hit => hit.path), [nfd(meeting)]);
@@ -168,6 +199,49 @@ test('a file an earlier version stored under a decomposed path keeps it until a 
     assert.deepEqual((await drive.tree()).folders, [{ path: nfc('/회의/'), fileCount: 1 }]);
     // Search returns a hit only when its chunk's path matches the original's, so the chunks moved too.
     assert.deepEqual((await drive.search({ query: 'legacy marker' })).hits.map(hit => hit.path), [nfc(meeting)]);
+});
+
+test('a create or append at the NFC spelling of a legacy decomposed path makes a second file, which then blocks its move', async () => {
+    const { fixture, drive } = await managed();
+    const legacy = await drive.write({ op: 'create', path: meeting, content: 'Legacy.' });
+    storeAs(fixture, legacy.fileId, nfd(meeting));
+    // An append by the path a listing shows does not find the legacy file and creates a second one.
+    const listed = (await drive.list()).files[0].path;
+    assert.equal(listed, nfd(meeting));
+    const second = await drive.write({ op: 'append', path: listed, content: 'New.' });
+    assert.notEqual(second.fileId, legacy.fileId);
+    assert.equal(second.path, nfc(meeting));
+    assert.equal((await drive.read({ path: listed })).fileId, second.fileId);
+    await assert.rejects(drive.write({ op: 'create', path: nfc(meeting), content: '' }), { code: 'PATH_EXISTS', details: { paths: [nfc(meeting)] } });
+    await assert.rejects(drive.write({ op: 'update', fileId: legacy.fileId, newPath: listed }), { code: 'PATH_EXISTS', details: { paths: [nfc(meeting)] } });
+    assert.deepEqual((await drive.list()).files.map(file => file.fileId), [legacy.fileId, second.fileId]);
+});
+
+test('list walks one entry per page over composed names and legacy decomposed files and folders, each entry once in listing order', async () => {
+    const { fixture, drive } = await managed();
+    // Code point order: e.md, the legacy decomposed é.md, z.md, the composed é.md, then the legacy
+    // decomposed folder before the composed one. A cursor that normalized its position would skip entries.
+    const created = await drive.write({ operations: ['/w/e.md', '/w/legacy.md', '/w/z.md', nfc('/w/é.md'), '/w/legacy/a.md', nfc('/w/회의/b.md')]
+        .map(path => ({ op: 'create', path, content: '' })) });
+    storeAs(fixture, created[1].fileId, nfd('/w/é.md'));
+    storeAs(fixture, created[4].fileId, nfd('/w/회의/a.md'));
+    for (const delimiter of [undefined, '/']) {
+        const whole = await drive.list({ prefix: '/w/', ...(delimiter ? { delimiter } : {}) });
+        assert.equal(whole.files.length + whole.prefixes.length, 6);
+        const walked = { files: [], prefixes: [] };
+        let page = await drive.list({ prefix: '/w/', limit: 1, ...(delimiter ? { delimiter } : {}) });
+        for (;;) {
+            assert.equal(page.files.length + page.prefixes.length, 1);
+            walked.files.push(...page.files);
+            walked.prefixes.push(...page.prefixes);
+            if (!page.next) break;
+            page = await drive.list(page.next);
+        }
+        assert.deepEqual(walked, whole, String(delimiter));
+    }
+    assert.deepEqual((await drive.list({ prefix: '/w/', delimiter: '/' })).prefixes, [nfd('/w/회의/'), nfc('/w/회의/')]);
+    assert.deepEqual((await drive.list({ prefix: '/w/' })).files.map(file => file.path),
+        ['/w/e.md', nfd('/w/é.md'), '/w/z.md', nfc('/w/é.md'), nfd('/w/회의/a.md'), nfc('/w/회의/b.md')]);
 });
 
 test('external-vector stores normalize paths on write, read, list, tree, search prefix and move', async () => {
