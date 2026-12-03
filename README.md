@@ -125,6 +125,18 @@ the embedded text), hybrid search placed the answer in the top 5 hits for 73.5%
 of 68 questions about the content of tables, against 69.1% for semantic search
 and 54.4% for hybrid search when keyword search matched the chunk text alone;
 for the 143 other questions it did so for 76.9%, against 65.0% and 69.9%.
+A follow-up analysis of the same questions (recorded in the pull request that
+added this caveat) found that these figures flatter keyword and hybrid search:
+all 211 questions were written by a model that was shown each passage together
+with its heading path, which favors keyword matching, and hybrid search's lead
+over semantic search in the top 5 hits depended on shared wording, with 0 points
+for the third of the questions sharing the fewest words with their passage, 10
+points for the middle third and 20 points for the third sharing the most. When
+other chunks that also answer a question were counted as hits (206 questions
+after removing 5 that their passage does not answer), the lead in the top 5 fell
+from 9.7 to 5.3 points. The figures are therefore best read as an upper bound on
+what hybrid search adds; on questions reworded to avoid a passage's terms the
+comparison was inconclusive at this size (69 questions).
 
 Reranking defaults to `false`, independently of the search mode. Set `rerank: true` or an options object to add native model scoring of retrieved candidates, with additional inference cost and latency. It cannot recover evidence outside the retrieved candidate pool. Enabled reranking fails on provider errors unless you pass `rerank: { onFailure: 'returnOriginal' }`; that fallback returns the selected mode's original ranking. The result's `reranked` flag reports whether reranking was applied.
 
