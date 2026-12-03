@@ -99,7 +99,7 @@ and deletes isolated test collections, including a structured-text store. Use a
 dedicated test project; missing settings fail rather than silently skipping. The
 publication workflow runs the live suite against the exact installed tarball.
 The default suite creates stores, forks them, writes on forks and on main,
-reads, lists files and counts folders with `tree` right after writing, searches and matches text, appends by path to a new file and to that file, checkpoints a fork and rolls it back to
+reads, lists files and counts folders with `tree` right after writing, searches and matches text, appends by path to a new file and to that file, checks that a batch stores nothing before its `beforeWrite` callback returns, then stores exactly the plan it was shown, and nothing when the callback throws, checkpoints a fork and rolls it back to
 that checkpoint, deletes the refs it created (deleting a fork before its latest
 checkpoint), and destroys every store, confirming each collection's deletion
 with a native not-found response.
@@ -109,7 +109,9 @@ Opt-in flags extend it, each cleaning up what it creates:
 forking from checkpoints and forks, and another fork rollback to the basic store,
 plus a separate store with checkpointed writes on main. It injects an alias
 failure into the second checkpointed write immediately after the first and
-verifies the restore uses one rollback, then pages `listCheckpoints`. A third
+verifies the restore uses one rollback, then pages `listCheckpoints` and
+checks that a checkpointed write rejected by `beforeWrite` creates no
+checkpoint and stores nothing, while an accepted one shows its plan first. A third
 store reads the latest checkpoint view before its first checkpoint (one 404
 from the alias, then main), right after checkpointed writes, and during and
 after checkpointed writes whose tag creation and alias move are observed and

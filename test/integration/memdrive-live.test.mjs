@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
-import { HTTPClient, LambdaDBClient, MemDrive } from '@functional-systems/memdrive';
+import { HTTPClient, LambdaDBClient, MemDrive, MemDriveError } from '@functional-systems/memdrive';
 
 const enabled = process.env.MEMDRIVE_RUN_LIVE_TESTS === '1';
 const verifyCheckpoints = process.env.MEMDRIVE_RUN_LIVE_CHECKPOINT_TESTS === '1';
@@ -318,6 +318,65 @@ test('live file store writes main and forks, searches, lists, checkpoints and ro
         assert.deepEqual((await main.findText({ query: 'zephyrine' }, options())).hits.map(hit => [hit.fileId, hit.range.startLine]), [[log.fileId, 3]]);
         t.diagnostic('Appends by path created a file, extended it and were found by search and findText.');
 
+        // beforeWrite receives the plan before anything is stored, and the write stores that plan. Reads do not
+        // wait on the branch queue, so the callback reads the branch as it still is.
+        const guardPaths = ['/guard/edit.md', '/guard/append.md', '/guard/move.md', '/guard/delete.md'];
+        await main.write({ operations: guardPaths.map(path => ({ op: 'create', path, content: `Guarded text in ${path}` })) }, options());
+        const prior = await main.read({ paths: guardPaths }, options());
+        const [editPrior, appendPrior, movePrior, deletePrior] = prior;
+        const planOf = file => ({ content: file.content, version: file.version });
+        const plans = [];
+        const written = await main.write({ operations: [
+            { op: 'create', path: '/guard/new.md', content: 'A file the guarded batch creates.' },
+            { op: 'update', fileId: editPrior.fileId, edits: [{ oldText: 'Guarded text', newText: 'Edited text' }] },
+            { op: 'append', path: '/guard/append.md', content: 'An appended guarded paragraph.' },
+            { op: 'update', fileId: movePrior.fileId, newPath: '/guard/moved.md' },
+            { op: 'delete', fileId: deletePrior.fileId },
+        ] }, { ...options(), beforeWrite: async files => {
+            plans.push(files);
+            // Every target keeps its content and version, the file to delete is present and neither new path exists.
+            assert.deepEqual(await main.read({ paths: [...guardPaths, '/guard/new.md', '/guard/moved.md'] }, options()), prior);
+        } });
+        assert.equal(plans.length, 1);
+        const [planned] = plans;
+        assert.deepEqual(planned.map(file => file.fileId), [written[0].fileId, ...prior.map(file => file.fileId)]);
+        assert.deepEqual(planned.map(file => file.before), [null, ...prior.map(planOf)]);
+        assert.deepEqual(planned.map(file => file.after?.content ?? null), ['A file the guarded batch creates.',
+            'Edited text in /guard/edit.md', 'Guarded text in /guard/append.md\n\nAn appended guarded paragraph.\n', movePrior.content, null]);
+        // The stored files and the versions the write reports are the plan's after; the deleted file is gone.
+        const afterPaths = ['/guard/new.md', '/guard/edit.md', '/guard/append.md', '/guard/move.md', '/guard/moved.md', '/guard/delete.md'];
+        const guarded = await main.read({ paths: afterPaths }, options());
+        assert.deepEqual(guarded.map(file => file.fileId), planned.slice(0, 4).map(file => file.fileId));
+        assert.deepEqual(guarded.map(planOf), planned.slice(0, 4).map(file => file.after));
+        assert.deepEqual(written.slice(0, 4).map(file => file.version), planned.slice(0, 4).map(file => file.after.version));
+        assert.deepEqual(written[4], { fileId: deletePrior.fileId });
+        assert.equal(await main.read({ fileId: deletePrior.fileId }, options()), null);
+
+        // A throwing callback rejects the write with its own error object, and no targeted file changes.
+        const hostError = new Error('Synthetic host rejection.');
+        const rejection = await main.write({ operations: [
+            { op: 'create', path: '/guard/rejected.md', content: 'Never stored.' },
+            { op: 'update', fileId: guarded[1].fileId, edits: [{ oldText: 'Edited text', newText: 'Never stored' }] },
+            { op: 'append', fileId: guarded[2].fileId, content: 'Never appended.' },
+            { op: 'update', fileId: guarded[3].fileId, newPath: '/guard/never.md' },
+            { op: 'delete', fileId: guarded[0].fileId },
+        ] }, { ...options(), beforeWrite: async () => { throw hostError; } }).catch(cause => cause);
+        assert.equal(rejection, hostError);
+        assert.deepEqual(await main.read({ paths: [...afterPaths, '/guard/rejected.md', '/guard/never.md'] }, options()), guarded);
+        // A host MemDriveError with status 404 comes back as it is, not as a missing store or file.
+        const hostNotFound = Object.assign(new MemDriveError('FILE_NOT_FOUND', 'Synthetic host not-found.'), { status: 404 });
+        assert.equal(await main.write({ op: 'delete', fileId: guarded[0].fileId },
+            { ...options(), beforeWrite: () => { throw hostNotFound; } }).catch(cause => cause), hostNotFound);
+        assert.deepEqual(await main.read({ fileId: guarded[0].fileId }, options()), guarded[0]);
+        // Deleting a file that does not exist changes no file, so the callback receives an empty plan.
+        const absentPlans = [];
+        assert.deepEqual(await main.write({ op: 'delete', fileId: deletePrior.fileId },
+            { ...options(), beforeWrite: files => { absentPlans.push(files); } }), { fileId: deletePrior.fileId });
+        assert.deepEqual(absentPlans, [[]]);
+        await main.write({ operations: guarded.map(file => ({ op: 'delete', fileId: file.fileId })) }, options());
+        assert.deepEqual(await main.list({ prefix: '/guard/' }, options()), { files: [], prefixes: [] });
+        t.diagnostic('beforeWrite saw the unchanged branch and the plan that was stored; rejections stored nothing.');
+
         // A search prefix is a case-sensitive path prefix applied by LambdaDB in every mode: the
         // ancestor term for a folder, an escaped anchored regular expression otherwise.
         const scoped = ['/scope/notes/a.md', '/scope/notes/b.md', '/scope/notesx.md', '/scope/Notes/c.md', '/scope/q"x y/회의.md'];
@@ -463,6 +522,38 @@ test('live checkpointed writes record the latest checkpoint and restore it after
         assert(listed[0].createdAt <= listed[1].createdAt);
         await assert.rejects(drive.deleteCheckpoint({ at: turn('turn-3') }, options()), { code: 'CHECKPOINT_IN_USE' });
         assert.deepEqual(await drive.deleteCheckpoint({ at: turn('turn-1') }, options()), { at: turn('turn-1') });
+
+        phase = 'checkpointed write rejected by beforeWrite';
+        const thirdFile = await drive.read({ fileId: third.result.fileId }, options());
+        const hostError = new Error('Synthetic host rejection.');
+        const refused = await drive.write({ operations: [{ op: 'create', path: '/refused.md', content: 'Never stored.' },
+            { op: 'update', fileId: thirdFile.fileId, content: 'Never stored.' }], checkpoint: { name: 'refused' } },
+        { ...options(), beforeWrite: async () => { throw hostError; } }).catch(cause => cause);
+        assert.equal(refused, hostError);
+        // No checkpoint, no file change and no restore: the write sent no mutation.
+        await assert.rejects(native.tags.get('checkpoint-refused', options()), cause => statusOf(cause) === 404);
+        assert.deepEqual((await drive.describe({}, options())).latestCheckpoint, third.checkpoint);
+        assert.deepEqual(await drive.read({ fileId: thirdFile.fileId }, options()), thirdFile);
+        assert.equal(await drive.read({ path: '/refused.md' }, options()), null);
+        assert.equal(rollbacks.length, 1);
+
+        phase = 'checkpointed write accepted by beforeWrite';
+        const plans = [];
+        const accepted = await drive.write({ op: 'update', fileId: thirdFile.fileId, content: 'Guarded turn wording.', checkpoint: { name: 'accepted' } },
+            { ...options(), beforeWrite: async files => {
+                plans.push(files);
+                // Before the mutation: the file is unchanged, the checkpoint does not exist and the latest one is unmoved.
+                assert.deepEqual(await drive.read({ fileId: thirdFile.fileId }, options()), thirdFile);
+                await assert.rejects(native.tags.get('checkpoint-accepted', options()), cause => statusOf(cause) === 404);
+                assert.deepEqual((await drive.describe({}, options())).latestCheckpoint, third.checkpoint);
+            } });
+        assert.deepEqual(accepted.checkpoint, { at: turn('accepted') });
+        assert.deepEqual(plans, [[{ fileId: thirdFile.fileId, before: { content: thirdFile.content, version: thirdFile.version },
+            after: { content: 'Guarded turn wording.', version: accepted.result.version } }]]);
+        const acceptedFile = stored(accepted.result, 'Guarded turn wording.');
+        assert.deepEqual(await drive.read({ fileId: thirdFile.fileId }, options()), acceptedFile);
+        assert.deepEqual(await drive.read({ at: turn('accepted'), fileId: thirdFile.fileId }, options()), acceptedFile);
+        assert.deepEqual((await drive.describe({}, options())).latestCheckpoint, accepted.checkpoint);
 
         phase = 'destroy the store';
         await MemDrive.destroy({ client, name }, options());
