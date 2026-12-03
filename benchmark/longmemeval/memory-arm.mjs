@@ -25,7 +25,7 @@ import { answerRules, developerText, referenceFrames, sessionBlock, turnText, wi
 import { assertOwner, findStore, lambdadbConnection } from '../beam/replay-store.mjs';
 import { modelRetry, requestFailure } from '../openai.mjs';
 
-const runProtocol = 'memdrive-longmemeval-memory-arm-v1';
+const runProtocol = 'memdrive-longmemeval-memory-arm-v2';
 const storeProtocol = 'memdrive-longmemeval-journal-store-v1';
 const questionTypes = Object.freeze(['single-session-user', 'single-session-assistant', 'single-session-preference', 'multi-session',
     'temporal-reasoning', 'knowledge-update']);

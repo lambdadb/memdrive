@@ -22,10 +22,11 @@ import { openAI as openAITransport, requestFailure } from '../openai.mjs';
 // `list`, and returned each written file's content; v2 offered six tools without
 // `tree` and an unordered, eventual `list`; v1 used 16 tools with an `at` view
 // selector and published forks with merge. Their runs are not comparable.
-export const protocol = 'memdrive-beam-session-replay-v12';
+export const protocol = 'memdrive-beam-session-replay-v13';
 /** Replay protocols whose retained stores the question stage reads: from v3 on, stores have the same layout. */
 export const readableProtocols = Object.freeze(['memdrive-beam-session-replay-v3', 'memdrive-beam-session-replay-v4', 'memdrive-beam-session-replay-v5',
-    'memdrive-beam-session-replay-v6', 'memdrive-beam-session-replay-v7', 'memdrive-beam-session-replay-v8', 'memdrive-beam-session-replay-v9', 'memdrive-beam-session-replay-v11', protocol]);
+    'memdrive-beam-session-replay-v6', 'memdrive-beam-session-replay-v7', 'memdrive-beam-session-replay-v8', 'memdrive-beam-session-replay-v9', 'memdrive-beam-session-replay-v11',
+    'memdrive-beam-session-replay-v12', protocol]);
 /** The SDK's whole agent catalog, in its documented order. `--guide off` leaves out `guide`. */
 export const toolNames = Object.freeze(['guide', 'read', 'tree', 'list', 'search', 'findText', 'write']);
 export const guideSettings = Object.freeze(['on', 'off']);

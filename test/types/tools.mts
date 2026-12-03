@@ -25,10 +25,10 @@ export async function toolConsumer(drive: FileDrive, external: FileDrive<'extern
     // @ts-expect-error An actor names at least one of a user and an agent.
     createFileTools({ drive, tools: ['write'], actor: {} });
     // The host can change or disable the limit of a read result.
-    createFileTools({ drive, tools: ['read'], readLimit: 25000 });
-    createFileTools({ drive, tools: ['read'], readLimit: false });
+    createFileTools({ drive, tools: ['read'], resultLimit: 25000 });
+    createFileTools({ drive, tools: ['read'], resultLimit: false });
     // @ts-expect-error The limit is a number of bytes or false.
-    createFileTools({ drive, tools: ['read'], readLimit: true });
+    createFileTools({ drive, tools: ['read'], resultLimit: true });
     // A read-only host can read the latest checkpoint; a host with the hook always does.
     createFileTools({ drive, tools: ['read', 'search'], readLatestCheckpoint: true });
     // @ts-expect-error The opt-in only turns latest reads on.

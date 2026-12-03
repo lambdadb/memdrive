@@ -79,7 +79,23 @@ one-day minimum; there is no retention option. Forks and checkpoints never
 expire; they stay until you delete them. Untagged snapshots are not a history
 the SDK exposes: keep a version by creating a checkpoint.
 
-Search ranks file chunks with semantic retrieval by default. Choose `mode: 'keyword'` for analyzed terms or `mode: 'hybrid'` for Bayesian lexical and vector fusion. Retrieval never switches modes automatically. The store defaults to LambdaDB's `standard` analyzer and OpenAI's managed `text-embedding-3-small` embeddings. Set `textSearch.analyzers` when creating a store to select other supported analyzers. The default boundary splitter uses paragraph, line, sentence or whitespace boundaries with an 800-code-point cap and embeds Markdown chunks with their heading path; an optional local Docling adapter supports structured text as described below. Each hit carries the stable file ID, path, metadata and a chunk preview. When the chunk's location is verified against the exact original, the hit also includes a UTF-16 `range` that can be passed to JavaScript's `slice`.
+Search ranks file chunks with semantic retrieval by default. Choose `mode: 'keyword'` for analyzed terms or `mode: 'hybrid'` for Bayesian lexical and vector fusion. Retrieval never switches modes automatically. The store defaults to LambdaDB's `standard` analyzer and OpenAI's managed `text-embedding-3-small` embeddings. Set `textSearch.analyzers` when creating a store to select other supported analyzers (see below). The default boundary splitter uses paragraph, line, sentence or whitespace boundaries with an 800-code-point cap and embeds Markdown chunks with their heading path; an optional local Docling adapter supports structured text as described below. Each hit carries the stable file ID, path, metadata and a chunk preview. When the chunk's location is verified against the exact original, the hit also includes a UTF-16 `range` that can be passed to JavaScript's `slice`.
+
+Keyword and hybrid search match terms through the store's text analyzers;
+semantic search does not use them. `textSearch.analyzers` chooses them when the
+store is created, and they cannot be changed afterwards: to use others, create a
+new store and write the files again. The default, `['standard']`, suits
+languages that separate words with spaces, such as English. For another language
+give its LambdaDB analyzer, for example `textSearch: { analyzers: ['korean'] }`
+(LambdaDB also offers `english`, `japanese`, `chinese`, `cjk` and other language
+analyzers); for mixed-language content give several, such as
+`['standard', 'korean']`, which LambdaDB applies independently, since it does
+not detect languages. In one measurement on the public MIRACL Korean dev set
+(213 questions over a pool of 10,000 Korean Wikipedia passages, limit 10),
+keyword search returned a relevant passage in the top 10 for 67.6% of
+questions with `standard` and 92.0% with `korean`; hybrid search did so for
+1.9 points fewer questions than semantic search with `standard`, 1.4 points
+more with `korean` and 2.3 points more with both.
 
 Reranking defaults to `false`, independently of the search mode. Set `rerank: true` or an options object to add native model scoring of retrieved candidates, with additional inference cost and latency. It cannot recover evidence outside the retrieved candidate pool. Enabled reranking fails on provider errors unless you pass `rerank: { onFailure: 'returnOriginal' }`; that fallback returns the selected mode's original ranking. The result's `reranked` flag reports whether reranking was applied.
 
@@ -1012,7 +1028,7 @@ drive method and rejects with SDK errors. No schema has an `at`, and an input
 with `at` fails with `INVALID_INPUT` before any storage request. Results carry no
 view selector either: `read` range pages and their `next`, and the `next` of
 `list` and `findText`, omit `at`, so a model forwards `next` unchanged. Other
-results are the SDK's, except that `read` limits their size, as described next. `write` accepts one SDK operation or
+results are the SDK's, except that `read` and `search` limit their size, as described next. `write` accepts one SDK operation or
 `{ operations: [...] }` (text mode adds `append`) and returns the SDK's plain
 write result: one result or an array in operation order, in which each
 written file is a `FileListEntry` without `content` and each deletion is
@@ -1047,7 +1063,7 @@ full-content update, so it can chain replacements without reading again. A
 size limit cut the file, so a model cannot replace a file it has seen only in
 part. A file longer than the limit can be replaced only with the version from
 the result of the create or full-content update that last wrote it; otherwise
-it is changed with exact edits or appends. With `readLimit: false` every
+it is changed with exact edits or appends. With `resultLimit: false` every
 unranged read is a whole read and carries the version.
 The tools offer `version` on `update` only: it is optional for exact edits,
 moves and metadata updates and checked when given (`FILE_CHANGED`), and any
@@ -1061,10 +1077,15 @@ with `TOOL_UNAVAILABLE`. External-vector definitions advertise vector inputs for
 `search` and `write` and return the SDK's file references. No embeddings or local
 content hydration are supplied by the tool layer.
 
-`read` keeps each result within a size limit: the UTF-8 bytes of the result
-serialized as compact JSON with `JSON.stringify`, 40,000 by default.
-`createFileTools({ drive, tools, readLimit? })` takes a positive integer to
-change it and `false` to disable it. A single file or range over the limit
+`read` and `search` keep each result within a size limit: the UTF-8 bytes of the
+result serialized as compact JSON with `JSON.stringify`, 40,000 by default.
+`createFileTools({ drive, tools, resultLimit? })` takes a positive integer to
+change it and `false` to disable it. A `search` result over the limit keeps its
+ranked hits in order while the result fits, with a `notice` saying how many of
+the lowest-ranked hits it left out and that a narrower query or a path prefix
+can reach them. Its first hit is always kept, so a result whose first hit alone
+is over the limit comes back with that hit and the notice; a result of one hit
+is returned as it is. A `read` result is cut as follows. A single file or range over the limit
 comes back in the range-page shape (`revision`, `totalLines`, `range` and
 `next`) with a
 `notice` saying which lines it holds, to call `read` with `next` for the rest
@@ -1086,13 +1107,15 @@ the limit: a page of one character (which can be two UTF-16 units, a CRLF or a
 surrogate pair) whose file's metadata alone nearly fills the limit, or one
 metadata-only entry larger than it. Results within the limit are unchanged.
 The limit and its value appear in no description or schema, so the
-definitions are the same whatever a host sets. `drive.read()` has no limit and
-still returns whole originals, and arrays for `paths`. Set the limit for what
+definitions are the same whatever a host sets. `drive.read()` and
+`drive.search()` have no limit: `drive.read()` still returns whole originals,
+and arrays for `paths`. Set the limit for what
 the client delivers: a host that pretty-prints the JSON sends more by the
 indentation, and a host that sends a result twice, such as MCP
 `structuredContent` with the same JSON as text, sends about twice the counted
-bytes. External-vector drives return metadata only, so only a batch is cut, by
-`unread`. `FileToolReadBatch` and `FileToolReadPage` type these results.
+bytes. External-vector drives return metadata only, so only a `read` batch is
+cut, by `unread`, and a `search` result only when its file references exceed the
+limit. `FileToolReadBatch` and `FileToolReadPage` type the `read` results.
 
 `createFileTools({ drive, tools, checkpoint? })` takes an optional host hook,
 `checkpoint: () => ({ name })`, synchronous or asynchronous. With it, every

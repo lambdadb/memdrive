@@ -207,6 +207,47 @@ test('search offers prefix in both embedding modes and its description says when
     assert.deepEqual(scoped.hits.map(hit => hit.path), ['/notes/a.md']);
 });
 
+test('search results keep ranked hits in order within the result limit and count the hits left out', async () => {
+    // The limit changes no definition: search keeps semantic as its default mode and 10 as its default limit.
+    const [definition] = getFileToolDefinitions({ embeddingMode: 'managed', tools: ['search'] });
+    assert.deepEqual([definition.inputSchema.properties.mode.default, definition.inputSchema.properties.limit.default], ['semantic', 10]);
+    assert(definition.description.includes('mode semantic (default) finds meaning and paraphrases'));
+    const { fixture, drive } = await setup();
+    // 30 files of about 1,000 bytes each: one hit each.
+    await drive.write({ operations: Array.from({ length: 30 }, (_, index) => ({ op: 'create', path: `/notes/${String(index).padStart(2, '0')}.md`, content: `Monday ${index} ${'x'.repeat(700)}` })) });
+    const bytes = value => Buffer.byteLength(JSON.stringify(value));
+    const whole = await drive.search({ query: 'Monday', limit: 30 });
+    assert(bytes(whole) > 20000 && bytes(whole) < 40000);
+    const notice = left => `The size limit left out the ${left === 1 ? 'lowest-ranked hit' : `${left} lowest-ranked hits`} of 30; a narrower query or a path prefix can reach ${left === 1 ? 'it' : 'them'}.`;
+    // Within the default limit of 40,000 bytes the result is unchanged.
+    assert.deepEqual(await createFileTools({ drive, tools: ['search'] }).execute('search', { query: 'Monday', limit: 30 }), whole);
+    for (const resultLimit of [10000, 5000]) {
+        const tools = createFileTools({ drive, tools: ['search'], resultLimit });
+        const before = fixture.calls.length;
+        const result = await tools.execute('search', { query: 'Monday', limit: 30 });
+        assert.deepEqual(fixture.calls.slice(before).map(call => call.kind), ['query', 'fetch'], 'one query and one fetch, as without the limit');
+        const kept = result.hits.length, left = 30 - kept;
+        assert.deepEqual(result, { ...whole, hits: whole.hits.slice(0, kept), notice: notice(left) }, 'ranking order and notice');
+        assert(bytes(result) <= resultLimit, String(resultLimit));
+        assert(bytes({ ...whole, hits: whole.hits.slice(0, kept + 1), notice: notice(left - 1) }) > resultLimit, `one more hit would not fit ${resultLimit}`);
+    }
+    // A first hit over the limit comes back alone, over the limit, with the notice; a result of one hit is unchanged.
+    const tiny = createFileTools({ drive, tools: ['search'], resultLimit: 100 });
+    assert.deepEqual(await tiny.execute('search', { query: 'Monday', limit: 30 }), { ...whole, hits: whole.hits.slice(0, 1), notice: notice(29) });
+    assert.deepEqual(await tiny.execute('search', { query: 'Monday', limit: 2 }), { ...whole, hits: whole.hits.slice(0, 1), notice: 'The size limit left out the lowest-ranked hit of 2; a narrower query or a path prefix can reach it.' });
+    assert.deepEqual(await tiny.execute('search', { query: 'Monday', limit: 1 }), await drive.search({ query: 'Monday', limit: 1 }));
+    // resultLimit: false disables it, and the definitions are the same whatever the option.
+    assert.deepEqual(await createFileTools({ drive, tools: ['search'], resultLimit: false }).execute('search', { query: 'Monday', limit: 30 }), whole);
+    assert.deepEqual(tiny.definitions, createFileTools({ drive, tools: ['search'] }).definitions);
+    assert.deepEqual(createFileTools({ drive, tools: ['search'], resultLimit: false }).definitions, getFileToolDefinitions({ embeddingMode: 'managed', tools: ['search'] }));
+    // External-vector hits are file references; the same limit applies to them.
+    const { drive: vectors } = await setup({ embedding: { mode: 'external', dimensions: 64, similarity: 'cosine', identity: 'fixture-v1' } });
+    const vector = [1, ...Array(63).fill(0)];
+    await vectors.write({ operations: Array.from({ length: 5 }, (_, index) => ({ op: 'create', path: `/v/${index}`, content: vector })) });
+    const references = await createFileTools({ drive: vectors, tools: ['search'], resultLimit: 300 }).execute('search', { query: vector });
+    assert(references.hits.length >= 1 && references.hits.length < 5 && references.notice.startsWith('The size limit left out'));
+});
+
 test('the text-mode write schema offers append by exactly one of path or fileId with nonempty content; the external schema has no append', () => {
     const [managed] = getFileToolDefinitions({ embeddingMode: 'managed', tools: ['write'] });
     const [external] = getFileToolDefinitions({ embeddingMode: 'external', tools: ['write'] });

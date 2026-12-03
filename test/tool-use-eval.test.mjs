@@ -20,7 +20,7 @@ const response = (model, output) => ({ ...final(model), output });
 const call = (name, args, id = 'call-1') => ({ type: 'function_call', name, arguments: JSON.stringify(args), call_id: id });
 async function usingScenario(id, guide, run) {
     const context = await prepareScenario(id);
-    const host = createHost({ drive: context.drive, writable: context.scenario.writable, guide, afterCall: context.afterCall, readLimit: context.scenario.readLimit });
+    const host = createHost({ drive: context.drive, writable: context.scenario.writable, guide, afterCall: context.afterCall, resultLimit: context.scenario.resultLimit });
     try { await run(context, host); } finally { await context.cleanup(); }
 }
 

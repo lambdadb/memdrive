@@ -233,9 +233,11 @@ asked for a read of the affected files after `CHECKPOINT_RESTORE_FAILED`.
 Protocol `memdrive-tool-use-v18` runs stored appended content as the model
 passed it, after one line break, with a `write` description that did not say an
 append adds a new paragraph, and had neither the block and quotation checks of
-the journal scenarios nor the `title` and `preferences` scenarios. None
+the journal scenarios nor the `title` and `preferences` scenarios. Protocol
+`memdrive-tool-use-v19` runs returned every ranked hit of a search, without the
+result size limit. None
 of them validates the current wording, catalog and scoring (protocol
-`memdrive-tool-use-v19`). `--instruction` independently
+`memdrive-tool-use-v20`). `--instruction` independently
 selects `server` (default), `workflow` (additional developer workflow text), or
 `user` (an explicit reminder appended to the task). Workflow injection approximates
 a loaded bundled skill; skill discovery/loading itself is not tested. Compare

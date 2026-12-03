@@ -103,10 +103,10 @@ test('the common tool returns SDK range pages on main without view selectors and
 });
 
 const bytes = value => Buffer.byteLength(JSON.stringify(value));
-async function limited(files, readLimit) {
+async function limited(files, resultLimit) {
     const { drive } = await setup('');
     const written = await drive.write({ operations: Object.entries(files).map(([path, content]) => ({ op: 'create', path, content })) });
-    return { drive, written, tools: createFileTools({ drive, tools: ['read'], ...(readLimit === undefined ? {} : { readLimit }) }) };
+    return { drive, written, tools: createFileTools({ drive, tools: ['read'], ...(resultLimit === undefined ? {} : { resultLimit }) }) };
 }
 /** Follow next from a first page to the end, checking that each page fits and starts where the previous one stopped. */
 async function rest(tools, page, limit) {
@@ -147,7 +147,7 @@ test('a batch over the limit returns whole files in request order and lists the 
     assert.deepEqual(await tools.execute('read', { paths: result.unread }), { files: await Promise.all(result.unread.map(path => drive.read({ path }))) });
     // A batch exactly at the limit is whole.
     const all = { files: await Promise.all(['/1.md', '/2.md'].map(path => drive.read({ path }))) };
-    const exact = createFileTools({ drive, tools: ['read'], readLimit: bytes(all) });
+    const exact = createFileTools({ drive, tools: ['read'], resultLimit: bytes(all) });
     assert.deepEqual(await exact.execute('read', { paths: ['/1.md', '/2.md'] }), all);
     assert.deepEqual((await exact.execute('read', { paths: ['/1.md', '/2.md', '/3.md'] })).unread, ['/2.md', '/3.md']);
 });
@@ -249,25 +249,25 @@ test('a line longer than the limit is cut inside the line and continues there', 
     assert.equal(await rest(tools, first, 3000), content);
 });
 
-test('readLimit changes or disables the limit without changing the tool definitions', async () => {
+test('resultLimit changes or disables the limit without changing the tool definitions', async () => {
     const content = 'word '.repeat(20000);
     const { drive, written: [file], tools } = await limited({ '/big.txt': content }, false);
     const whole = await drive.read({ fileId: file.fileId });
     assert.deepEqual(await tools.execute('read', { fileId: file.fileId }), whole);
     assert.deepEqual(await tools.execute('read', { paths: ['/big.txt'] }), { files: [whole] });
-    const large = createFileTools({ drive, tools: ['read'], readLimit: 150000 });
+    const large = createFileTools({ drive, tools: ['read'], resultLimit: 150000 });
     assert.deepEqual(await large.execute('read', { fileId: file.fileId }), whole);
     // A larger limit still pages a longer file by the largest ranged-read size.
-    const wide = createFileTools({ drive, tools: ['read'], readLimit: 90000 });
+    const wide = createFileTools({ drive, tools: ['read'], resultLimit: 90000 });
     const widePage = await wide.execute('read', { fileId: file.fileId });
     assert.deepEqual([widePage.content.length, widePage.notice.startsWith('Only part of line 1 of 1 is in this result.')], [64000, true]);
     assert.equal(await rest(wide, widePage, 90000), content);
-    const small = createFileTools({ drive, tools: ['read'], readLimit: 1000 });
+    const small = createFileTools({ drive, tools: ['read'], resultLimit: 1000 });
     const page = await small.execute('read', { fileId: file.fileId });
     assert(bytes(page) <= 1000);
     assert.equal(await rest(small, page, 1000), content);
-    for (const readLimit of [0, -1, 1.5, '40000', true, null, Infinity])
-        assert.throws(() => createFileTools({ drive, tools: ['read'], readLimit }), { code: 'INVALID_INPUT' });
+    for (const resultLimit of [0, -1, 1.5, '40000', true, null, Infinity])
+        assert.throws(() => createFileTools({ drive, tools: ['read'], resultLimit }), { code: 'INVALID_INPUT' });
     assert.deepEqual(large.definitions, small.definitions);
     assert.deepEqual(tools.definitions, getFileToolDefinitions({ embeddingMode: 'managed', tools: ['read'] }));
 });
