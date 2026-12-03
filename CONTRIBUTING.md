@@ -83,7 +83,14 @@ The test fixture must reject what LambdaDB rejects. When a change relies on
 service behavior, including a part added after review or after the
 measurements, run it against the service before merging; when a test waits for
 the SDK to reach a point, wait on an observable event, never on a number of
-event-loop turns or on elapsed time.
+event-loop turns or on elapsed time. Pull-request CI does not run the live
+suite. Before merging a change to stored text or to anything else the tests
+under `test/integration` assert, run them on the final head as the publication
+workflow does, `npm run check:package -- --live`, against the installed archive;
+export the LambdaDB settings, which this command does not read from
+`.env.local`, and set the opt-in flags below, which the workflow leaves unset.
+After every merge, check every workflow run the push to `main` started, not only
+**CI**: **Publish to npm** is the only workflow that runs the live suite.
 
 A passing local suite establishes unit and package behavior only. `npm run test:live`
 requires Node.js 24 and `LAMBDADB_BASE_URL`, `LAMBDADB_PROJECT_NAME` and
