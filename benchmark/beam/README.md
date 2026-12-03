@@ -313,7 +313,7 @@ It deletes nothing else, can be repeated, and also handles a `pending` ledger
 whose create outcome is unknown. Ledgers record the protocol
 `memdrive-beam-session-replay-store-v3`, whose stores use the SDK's `files-v2`
 layout. A v3 store created before keyword search matched the embedded chunk
-text lacks that text index: the SDK no longer opens it, so the question stage
+text has the earlier chunk index layout: the SDK no longer opens it, so the question stage
 fails on it with `INCOMPATIBLE_STORE`, but cleanup still deletes it and a
 [restore](#restoring-a-runs-store) rebuilds it in the current layout. A ledger from an earlier protocol names a store in an earlier SDK layout
 that this SDK cannot open or destroy: `-v2` a `files-v1` store, `-v1` a

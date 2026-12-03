@@ -339,7 +339,9 @@ test('live file store writes main and forks, searches, lists, checkpoints and ro
 
         // Keyword and hybrid search match the embedded text: a heading word that a Markdown chunk's text does not
         // contain finds it on main, on a fork and on a checkpoint, which share the store's index configuration.
-        assert.deepEqual((await client.collection(name).get(options())).collection.indexConfigs.embeddingText, { type: 'text', analyzers: ['standard'] });
+        // The embedded text holds the store's only text index; chunk content is stored unindexed for results and reranking.
+        const { indexConfigs } = (await client.collection(name).get(options())).collection;
+        assert.deepEqual([indexConfigs.embeddingText, Object.hasOwn(indexConfigs, 'content')], [{ type: 'text', analyzers: ['standard'] }, false]);
         const tableText = `| month | tally |\n|---|---|\n${'| May | 12 |\n'.repeat(30)}`;
         const headed = `# Brimstone ledger\n\n${'Opening synthetic remarks. '.repeat(20)}\n\n${tableText}`;
         const ledger = await main.write({ op: 'create', path: '/headings/ledger.md', content: headed }, options());

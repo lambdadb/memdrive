@@ -1007,11 +1007,12 @@ Stores created by earlier development builds (formats `files-v0` and
 `files-v1`) cannot be opened or destroyed by this SDK and fail with
 `INCOMPATIBLE_STORE`. Delete such a collection directly with LambdaDB, together
 with the `md-journal-*` collection that `files-v0` builds created for it.
-Managed `files-v2` stores created before keyword search matched the embedded
-text have no text index on the chunk field `embeddingText`. Opening one fails
-with `INCOMPATIBLE_STORE` and a message that the store predates that index and
-must be created again; `destroy` still deletes it. External-vector stores are
-unaffected.
+A managed store has one text index, on the embedded chunk text
+(`embeddingText`); chunk `content` is stored without an index for results and
+reranking. Managed `files-v2` stores of the earlier layout, which indexed chunk
+`content` for keyword search instead, fail to open with `INCOMPATIBLE_STORE`
+and a message to create a new store and write its files again; `destroy` still
+deletes them. External-vector stores are unaffected.
 
 ## Shared file tools
 

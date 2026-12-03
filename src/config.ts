@@ -122,11 +122,12 @@ export function storeConfiguration(options: CreateFileStoreOptions | CreateExter
             'Managed embedding accepts only mode.');
         const analyzers = textAnalyzers(options.textSearch);
         chunking = chunkingOptions(options.chunking ?? { strategy: 'auto' });
-        // Originals stay unindexed: findText reads `body` as a returned field, and
-        // search queries chunk fields. A future server-side substring index on
-        // `body` would be set when the collection is created. Keyword search
-        // matches the embedded text, so heading words reach both search sides.
-        indexConfigs.content = { type: 'text', analyzers };
+        // The embedded chunk text is the only analyzed text: keyword search matches
+        // it, so heading words reach both search sides. Original `body` and chunk
+        // `content` are stored without an index, as returned fields: findText scans
+        // `body`, and search results and reranking read `content`. A future
+        // server-side substring index on `body` would be set when the collection is
+        // created.
         indexConfigs[embeddingTextField] = { type: 'text', analyzers };
         indexConfigs.embedding = { type: 'vector', managedEmbedding: true, embedding: {
             provider: managedEmbedding.provider, model: managedEmbedding.model, dimensions: managedEmbedding.dimensions,
@@ -148,16 +149,22 @@ function storeSettings(collection: { tags?: unknown; description?: unknown }) {
     return { chunking: configuration.chunking === undefined ? undefined : chunkingOptions(configuration.chunking) };
 }
 
-/** Opening a managed store that predates the keyword index on embedded text fails with this message. */
-const predatesKeywordIndex = 'The file store predates the keyword index on chunk embedding text and must be created again.';
+/**
+ * Opening a managed store of the earlier chunk index layout fails with this message: chunk
+ * `content` text-indexed for keyword search and the embedded text unindexed.
+ */
+const earlierLayout = 'The file store uses an earlier chunk index layout; create a new store and write its files again.';
+/** The analyzers of a text index, or undefined when the field has no text index. */
+const textIndexAnalyzers = (config: unknown) => isObject(config) && config.type === 'text'
+    ? textAnalyzers({ analyzers: config.analyzers ?? ['standard'] }) : undefined;
 
 /**
  * Validate a native collection as a file store and read its description. `destroy` passes
- * `forDestroy` so that a managed store created before embedded text had a keyword index,
- * which otherwise matches the current layout, can still be deleted.
+ * `forDestroy` so that a managed store of the earlier chunk index layout, which otherwise
+ * matches the current one, can still be deleted.
  */
 export function parseStore(collection: unknown, name: string, { forDestroy = false } = {}): FileStoreDescription<EmbeddingMode> {
-    let predates = false;
+    let earlier = false;
     try {
         requireInput(isObject(collection) && collection.collectionName === name && collection.defaultBranchName === 'main'
             && isObject(collection.tags) && collection.tags[formatTag] === format && isObject(collection.indexConfigs),
@@ -195,18 +202,15 @@ export function parseStore(collection: unknown, name: string, { forDestroy = fal
             && embedding.embedding.sources.length === 1 && keysOnly(embedding.embedding.sources[0], ['field', 'type'])
             && embedding.embedding.sources[0].field === embeddingSource.field && embedding.embedding.sources[0].type === embeddingSource.type,
         'Managed chunk embedding index is incompatible.');
-        requireInput(isObject(content) && content.type === 'text', 'Chunk text index is missing.');
         requireInput(body === undefined, 'File originals must not have a text index.');
-        const analyzers = textAnalyzers({ analyzers: content.analyzers ?? ['standard'] });
-        predates = embeddingText === undefined;
-        if (!predates || !forDestroy) {
-            requireInput(!predates, predatesKeywordIndex);
-            requireInput(isObject(embeddingText) && embeddingText.type === 'text'
-                && JSON.stringify(textAnalyzers({ analyzers: embeddingText.analyzers ?? ['standard'] })) === JSON.stringify(analyzers),
-            'Chunk embedding text needs a text index with the chunk text analyzers.');
-        }
+        const keywordAnalyzers = textIndexAnalyzers(embeddingText), earlierAnalyzers = textIndexAnalyzers(content);
+        earlier = embeddingText === undefined && earlierAnalyzers !== undefined;
+        requireInput(!earlier || forDestroy, earlierLayout);
+        requireInput(earlier || keywordAnalyzers !== undefined && content === undefined,
+            'Chunk embedding text needs the only text index; chunk content must be unindexed.');
+        const analyzers = (keywordAnalyzers ?? earlierAnalyzers)!;
         return { name, labels, metadataSchema, textSearch: { analyzers }, embedding: { ...managedEmbedding }, chunking };
     } catch (cause) {
-        throw new MemDriveError('INCOMPATIBLE_STORE', predates ? predatesKeywordIndex : 'The collection is not a compatible MemDrive file store.', { cause });
+        throw new MemDriveError('INCOMPATIBLE_STORE', earlier ? earlierLayout : 'The collection is not a compatible MemDrive file store.', { cause });
     }
 }

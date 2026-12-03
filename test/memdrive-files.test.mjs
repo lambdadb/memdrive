@@ -275,12 +275,12 @@ test('write results are the list entries of the written files with their stored 
     await listed(await external.write({ operations: [{ op: 'update', fileId: file.fileId, content: vector, newPath: '/w' }] }), undefined, external);
 });
 
-test('managed stores index the embedded chunk text for keyword search, leave original bodies unindexed and reject other index shapes', async () => {
+test('managed stores index only the embedded chunk text, leave chunk content and original bodies unindexed and reject other index shapes', async () => {
     const fixture = fileClient();
     const drive = await create({ client: fixture.client, name: 'workspace', textSearch: { analyzers: ['english'] } });
     const configs = () => fixture.collections.get('workspace').metadata.indexConfigs;
     assert.equal(Object.hasOwn(configs(), 'body'), false);
-    assert.deepEqual(configs().content, { type: 'text', analyzers: ['english'] });
+    assert.equal(Object.hasOwn(configs(), 'content'), false);
     assert.deepEqual(configs().embeddingText, { type: 'text', analyzers: ['english'] });
     // Unindexed originals still round-trip and serve literal scans, including Korean text.
     await drive.fork({ name: 'research' });
@@ -292,9 +292,10 @@ test('managed stores index the embedded chunk text for keyword search, leave ori
     for (const change of [
         indexes => { indexes.body = { type: 'text', analyzers: ['english'] }; },
         indexes => { indexes.body = { type: 'keyword' }; },
+        indexes => { indexes.content = { type: 'text', analyzers: ['english'] }; },
+        indexes => { indexes.content = { type: 'keyword' }; },
         indexes => { indexes.embeddingText = { type: 'keyword' }; },
-        indexes => { indexes.embeddingText = { type: 'text', analyzers: ['standard'] }; },
-        indexes => { indexes.embeddingText = { type: 'text' }; },
+        indexes => { delete indexes.embeddingText; },
     ]) {
         change(configs());
         await assert.rejects(open({ client: { ...fixture.client }, name: 'workspace' }),
@@ -304,24 +305,30 @@ test('managed stores index the embedded chunk text for keyword search, leave ori
     assert.deepEqual((await open({ client: { ...fixture.client }, name: 'workspace' }).then(store => store.describe())).textSearch, { analyzers: ['english'] });
 });
 
-test('a managed store created before embedded text had a keyword index fails to open, and destroy still deletes it', async () => {
+test('a managed store of the earlier chunk index layout fails to open, and destroy still deletes it', async () => {
     const fixture = fileClient();
     const { client } = fixture;
     await create({ client, name: 'current' });
-    const { embeddingText, ...earlierIndexes } = fixture.collections.get('current').metadata.indexConfigs;
+    const { embeddingText, ...unindexed } = fixture.collections.get('current').metadata.indexConfigs;
     assert.deepEqual(embeddingText, { type: 'text', analyzers: ['standard'] });
-    await client.createCollection({ ...fixture.collections.get('current').metadata, collectionName: 'earlier', indexConfigs: earlierIndexes });
-    const predates = { code: 'INCOMPATIBLE_STORE', message: 'The file store predates the keyword index on chunk embedding text and must be created again.' };
-    await assert.rejects(open({ client, name: 'earlier' }), predates);
-    await assert.rejects(separateCopy.open({ client, name: 'earlier' }), predates);
-    // Destroy accepts only that missing index; any other difference is still refused.
-    await client.createCollection({ ...fixture.collections.get('current').metadata, collectionName: 'foreign',
-        indexConfigs: { ...earlierIndexes, body: { type: 'keyword' } } });
-    await assert.rejects(destroy({ client, name: 'foreign' }),
-        { code: 'INCOMPATIBLE_STORE', message: 'The collection is not a compatible MemDrive file store.' });
+    const layout = (collectionName, indexConfigs) => client.createCollection({ ...fixture.collections.get('current').metadata, collectionName, indexConfigs });
+    // Earlier stores indexed chunk content for keyword search and left the embedded text unindexed.
+    await layout('earlier', { ...unindexed, content: { type: 'text', analyzers: ['standard'] } });
+    const earlier = { code: 'INCOMPATIBLE_STORE', message: 'The file store uses an earlier chunk index layout; create a new store and write its files again.' };
+    await assert.rejects(open({ client, name: 'earlier' }), earlier);
+    await assert.rejects(separateCopy.open({ client, name: 'earlier' }), earlier);
+    // Destroy accepts only that layout; both indexes, neither, or any other difference is still refused.
+    const generic = { code: 'INCOMPATIBLE_STORE', message: 'The collection is not a compatible MemDrive file store.' };
+    await layout('both', { ...unindexed, embeddingText, content: { type: 'text', analyzers: ['standard'] } });
+    await layout('neither', unindexed);
+    await layout('foreign', { ...unindexed, content: { type: 'text', analyzers: ['standard'] }, body: { type: 'keyword' } });
+    for (const name of ['both', 'neither', 'foreign']) {
+        await assert.rejects(open({ client, name }), generic);
+        await assert.rejects(destroy({ client, name }), generic);
+        assert(fixture.collections.has(name));
+    }
     await destroy({ client, name: 'earlier' });
     assert.equal(fixture.collections.has('earlier'), false);
-    assert(fixture.collections.has('foreign'));
 });
 
 test('keyword and hybrid search match the embedded text: heading words find a Markdown chunk on main, forks and checkpoints, through the drive and the tool', async () => {
