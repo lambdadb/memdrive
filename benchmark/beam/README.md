@@ -285,8 +285,9 @@ backends; the harness's own observation reads main with consistent reads.
 `--backend lambdadb` creates the store in a LambdaDB project. Use a dedicated
 test project: the run makes paid requests (managed embeddings on every write,
 searches) on top of any model requests. The LambdaDB deployment must support
-the versioned reference API of LambdaDB client `0.15.0`, including tags,
-aliases and branch rollback before a tag's first snapshot is published. The
+the versioned reference API of LambdaDB client `0.16.0`, including tags,
+aliases, branch rollback before a tag's first snapshot is published, and
+substring indexes and filters. The
 environment or an untracked `--env-file`
 must supply `LAMBDADB_BASE_URL` (an HTTPS origin), `LAMBDADB_PROJECT_NAME` and
 `LAMBDADB_PROJECT_API_KEY`; missing or malformed settings fail before the run

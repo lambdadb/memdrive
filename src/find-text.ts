@@ -269,7 +269,9 @@ export function fileTextFinder(handle: Handle, name: string, schema: MetadataSch
                 const bound = boundRef(at);
                 const scan = { ...criteria, ref, ...(bound === undefined ? {} : { incarnation: await incarnation(bound, signal) }) };
                 if (isSnapshot(ref)) return page(scan, signal);
-                const [last] = await originals(ref, criteria.clauses, 1, signal, { upperBound: true, literal: criteria.query });
+                // The bound is the last original in scope, whether or not it contains the
+                // literal, so a file that gains it during the scan is found up to the bound.
+                const [last] = await originals(ref, criteria.clauses, 1, signal, { upperBound: true });
                 if (!last) return { result: { hits: [], consistency: 'live' } };
                 const upper = originalId(decodeFileEntry(last, schema).fileId);
                 return page({ ...scan, upper }, signal);

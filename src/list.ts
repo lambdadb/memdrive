@@ -77,10 +77,11 @@ export function fileLister(handle: Handle, name: string, schema: MetadataSchema,
         let criteria: Criteria;
         let position: Position | undefined;
         let pageToken: string | undefined;
+        let fellBack = false;
         if ('cursor' in request) {
             requireInput(Object.keys(request).length === 1 && typeof request.cursor === 'string', 'Pass only cursor when continuing a listing.');
             const value = decodeToken(token, request.cursor);
-            if (!value || !keysOnly(value, ['d', 'a', 'p', 'n', 'dl', 'l', 'k', 'i', 't']) || value.d !== store || !validAt(value.a))
+            if (!value || !keysOnly(value, ['d', 'a', 'p', 'n', 'dl', 'l', 'k', 'i', 't', 'w']) || value.d !== store || !validAt(value.a))
                 throw cursorUnavailable();
             if (!sameAt(value.a, at))
                 throw new MemDriveError('CURSOR_VIEW_MISMATCH', 'This cursor belongs to another view. Forward the returned next request unchanged, including its at.');
@@ -89,9 +90,11 @@ export function fileLister(handle: Handle, name: string, schema: MetadataSchema,
                     ...(value.dl === undefined ? {} : { delimiter: value.dl as '/' }) });
             } catch (cause) { throw cursorUnavailable(cause); }
             // A file position has a path and an original ID; a folder position, only with a delimiter, ends in '/'.
-            const { k: key, i: id, t: anchor } = value;
+            const { k: key, i: id, t: anchor, w: without } = value;
             if (anchor !== undefined && (!validNativeToken(anchor) || anchor.length > maximumAnchorLength)) throw cursorUnavailable();
+            if (without !== undefined && (without !== true || !criteria.nameContains)) throw cursorUnavailable();
             pageToken = anchor;
+            fellBack = without === true;
             if (id === undefined ? criteria.delimiter === undefined || typeof key !== 'string' || !key.endsWith('/') || !validPath(key.slice(0, -1))
                 : typeof id !== 'string' || !originalPattern.test(id) || !validPath(key)) throw cursorUnavailable();
             position = { key: key as string, ...(id === undefined ? {} : { id: id as string }) };
@@ -118,7 +121,11 @@ export function fileLister(handle: Handle, name: string, schema: MetadataSchema,
         // bypassed from the same exact public position, including after upgrades.
         let resume = pageToken !== undefined;
         // Whether requests carry the substring clause, and whether a native page was read.
-        let narrowed = nameContains !== '';
+        // A listing whose clause LambdaDB refused for a server budget continues without
+        // it in every later call: its cursor records that, so a continuation sends no
+        // request that would be refused again, and its anchor, a token issued for
+        // requests without the clause, stays usable.
+        let narrowed = nameContains !== '' && !fellBack;
         let started = false;
         for (;;) {
             let response;
@@ -178,7 +185,8 @@ export function fileLister(handle: Handle, name: string, schema: MetadataSchema,
                     result.next = { at: { ...at }, cursor: encodeToken(token, { d: store, a: at, p: prefix, n: nameContains,
                         ...(delimiter === undefined ? {} : { dl: delimiter }), l: limit, k: last.key,
                         ...(last.id === undefined ? {} : { i: last.id }),
-                        ...(anchor === undefined || anchor.length > maximumAnchorLength ? {} : { t: anchor }) }) };
+                        ...(anchor === undefined || anchor.length > maximumAnchorLength ? {} : { t: anchor }),
+                        ...(nameContains && !narrowed ? { w: true } : {}) }) };
                     return result;
                 }
                 if (entry.id === undefined) result.prefixes.push(entry.key);
@@ -188,16 +196,14 @@ export function fileLister(handle: Handle, name: string, schema: MetadataSchema,
                     result.files.push(file);
                 }
                 last = entry;
-                // A token is bound to its request, and the next call sends the clause
-                // first, so a listing that fell back records no anchor.
-                if (narrowed || !nameContains) anchor = pageToken;
+                anchor = pageToken;
             }
             if (next === undefined) return result;
             // Advance the anchor when this native page ends at the last visible
             // file or inside its folder. No new visible entries can fall in between.
             // A substring page's token can lie past originals checked after its last
             // document, so such pages keep the anchor of the page they were read from.
-            if (!nameContains && last && previous && (last.id === undefined ? previous.key.startsWith(last.key)
+            if (!narrowed && last && previous && (last.id === undefined ? previous.key.startsWith(last.key)
                 : previous.key === last.key && previous.id === last.id)) anchor = next;
             pageToken = next;
         }

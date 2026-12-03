@@ -75,23 +75,23 @@ test('findText bounds each scan page and continues through files after an empty 
         }) };
     };
     const id = index => `file:11111111-1111-4111-8111-${String(index).padStart(12, '0')}`;
-    // LambdaDB selects only the matching original, as upper bound and batch; resuming inside it
-    // needs only its exact read, without the substring clause.
+    // The upper bound is the last original in scope, read without the substring clause; the batch
+    // selects only the matching original, and resuming inside it needs only its exact read.
     const { result: selected, queries: selectedQueries } = await queries({ at, query: 'match', limit: 1 });
     assert.deepEqual(selected.hits.map(hit => [hit.path, hit.range.start]), [['/file-18', 0]]);
-    assert.deepEqual(selectedQueries, [['desc', 1, false, 'match'], ['asc', 16, true, 'match']]);
+    assert.deepEqual(selectedQueries, [['desc', 1, false, '"file"'], ['asc', 16, true, 'match']]);
     const { result: rest, queries: restQueries } = await queries(selected.next);
     assert.deepEqual([rest.hits.map(hit => [hit.path, hit.range.start]), rest.next], [[['/file-18', 6]], undefined]);
     assert.deepEqual(restQueries, [['asc', 1, true, id(18)]]);
 
-    // When LambdaDB refuses the clause for a budget, each request is sent again without it.
+    // When LambdaDB refuses the clause for a budget, the batch is sent again without it.
     // One upper-bound query and one batch of 16 originals, instead of one query per original.
     fixture.substringBudget = () => 'documents';
     const effective = list => list.filter(([, , , last]) => last !== 'match');
     const { result: first, queries: firstQueries } = await queries({ at, query: 'match', limit: 1 });
     assert.deepEqual(first.hits, []);
     assert.deepEqual(first.next.at, at);
-    assert.deepEqual(firstQueries, [['desc', 1, false, 'match'], ['desc', 1, false, '"file"'], ['asc', 16, true, 'match'], ['asc', 16, true, '"file"']]);
+    assert.deepEqual(firstQueries, [['desc', 1, false, '"file"'], ['asc', 16, true, 'match'], ['asc', 16, true, '"file"']]);
     const addedId = '11111111-1111-4111-8111-999999999999';
     originals.set(`file:${addedId}`, { id: `file:${addedId}`, kind: 'file', fileId: addedId, path: '/late', createdAt: modifiedAt, modifiedAt, body: 'Match' });
 
@@ -175,6 +175,10 @@ test('batched findText pages equal the one-original-per-query reference over the
                 { scope: filtered, request: { prefix: '/in/', filter: { field: 'metadata.topic', op: 'eq', value: 'keep' } }, prefix: '/in/' },
             ]) {
                 const selected = budget ? scope : scope.filter(file => matchesOf(prefix)(file).length);
+                // A live scan ends at its upper bound, the last original in scope, without next. When
+                // that original is not selected, the scan ends like a snapshot scan, with a short batch
+                // or an empty page.
+                const endsAtBound = live && selected.at(-1) === scope.at(-1);
                 for (const limit of [1, 3, 7, 100]) {
                     const pages = [];
                     let request_ = { at: view, query: 'aB', limit, ...request };
@@ -190,7 +194,7 @@ test('batched findText pages equal the one-original-per-query reference over the
                         if (!page.next) break;
                         request_ = page.next;
                     }
-                    assert.deepEqual(pages, referencePages(selected, matchesOf(prefix), limit, live), `${budget} ${view.kind} ${prefix} ${limit}`);
+                    assert.deepEqual(pages, referencePages(selected, matchesOf(prefix), limit, endsAtBound), `${budget} ${view.kind} ${prefix} ${limit}`);
                     assert.deepEqual(pages.flat(), scope.flatMap(matchesOf(prefix)), `${budget} ${view.kind} ${prefix} ${limit}`);
                 }
             }
@@ -218,16 +222,14 @@ test('findText reads without the substring clause, request by request, only when
     };
     const request = { at, query: 'needle', limit: 100 };
     const reference = await reads(request);
-    assert.deepEqual(reference.reads, [['desc', 'substring'], ['asc', 'substring']]);
+    // The upper bound never carries the clause.
+    assert.deepEqual(reference.reads, [['desc', 'all'], ['asc', 'substring']]);
     assert.deepEqual(reference.result.hits.map(hit => [hit.fileId, hit.range.start]).sort(), [
         [files[0].fileId, 0], [files[0].fileId, 7], [files[2].fileId, 0]].sort());
-    // Each budget message is recognized for the upper bound and for the batch, separately.
+    // Each budget message is recognized.
     for (const budget of ['terms', 'documents']) {
-        const upper = await reads(request, native => native.sort[0].id === 'desc' ? budget : undefined);
-        assert.deepEqual(upper.reads, [['desc', 'substring'], ['desc', 'all'], ['asc', 'substring']], budget);
-        assert.deepEqual(upper.result, reference.result, budget);
-        const batch = await reads(request, native => native.sort[0].id === 'asc' ? budget : undefined);
-        assert.deepEqual(batch.reads, [['desc', 'substring'], ['asc', 'substring'], ['asc', 'all']], budget);
+        const batch = await reads(request, () => budget);
+        assert.deepEqual(batch.reads, [['desc', 'all'], ['asc', 'substring'], ['asc', 'all']], budget);
         assert.deepEqual(batch.result, reference.result, budget);
     }
     // A checkpoint scan has no upper bound; its batch falls back alike.
@@ -291,6 +293,82 @@ test('a batched findText page validates its native batch and never resumes a del
     const scoped = await drive.findText({ at, query: 'hit', prefix: '/', limit: 1 });
     branch.set(a.id, { ...a, kind: 'tombstone' });
     await assert.rejects(drive.findText(scoped.next), { code: 'FIND_TEXT_CURSOR_UNAVAILABLE' });
+});
+
+/** Store originals with deterministic, ascending IDs on the draft fork, as a write would. */
+function seed(fixture, name, bodies, group = '44444444-4444-4444-8444') {
+    const fork = fixture.collections.get(name).branches.get('fork-draft');
+    fork.written = true;
+    const modifiedAt = '2026-01-01T00:00:00.000Z';
+    return bodies.map((body, index) => {
+        const fileId = `${group}-${String(index + 1).padStart(12, '0')}`;
+        const doc = { id: `file:${fileId}`, kind: 'file', fileId, path: `/f/${String(index + 1).padStart(2, '0')}`, ancestorPaths: ['/', '/f/'],
+            createdAt: modifiedAt, modifiedAt, body };
+        fork.docs.set(doc.id, doc);
+        return doc;
+    });
+}
+const pathsAndStarts = pages => pages.flatMap(page => page.hits.map(hit => [hit.path, hit.range.start]));
+async function scanAll(drive, request, between = () => {}) {
+    const pages = [];
+    for (let page = await drive.findText(request); ; page = await drive.findText(page.next)) {
+        pages.push(page);
+        if (!page.next) return pages;
+        await between(pages.length);
+    }
+}
+
+test('a live findText scan finds a file that gains the literal during the scan, up to the last original in scope', async () => {
+    const { fixture, name, drive } = await setup();
+    // Only the third of 20 originals contains the literal when the scan starts.
+    const docs = seed(fixture, name, Array.from({ length: 20 }, (_, index) => index === 2 ? 'match match' : 'hay'));
+    const before = fixture.calls.length;
+    const pages = await scanAll(drive, { at, query: 'match', limit: 1 }, count => {
+        // After the first page, originals above the last initially matching one gain the literal, the last one in scope
+        // included; an original created now with a higher ID is above the scan's bound and is not read.
+        if (count !== 1) return;
+        docs[9].body = 'a match';
+        docs[19].body = 'match';
+        seed(fixture, name, ['match'], '99999999-9999-4999-8999');
+    });
+    assert.deepEqual(pathsAndStarts(pages), [['/f/03', 0], ['/f/03', 6], ['/f/10', 2], ['/f/20', 0]]);
+    // The bound was read without the substring clause.
+    const upper = fixture.calls.slice(before).find(call => call.kind === 'query' && call.request.sort[0].id === 'desc');
+    assert.equal(upper.request.query.bool.some(clause => clause.substring), false);
+    assert.equal(upper.request.size, 1);
+});
+
+test('a live findText scan that starts without a match finds one that appears before its batch read', async () => {
+    const { fixture, name, drive } = await setup();
+    const docs = seed(fixture, name, Array.from({ length: 5 }, () => 'hay'));
+    // The bound is read first, then the literal appears in the second original before the batch is read.
+    fixture.beforeRead = request => { if (request.sort?.[0]?.id === 'asc' && request.fields?.include?.includes('body')) docs[1].body = 'new match'; };
+    const pages = await scanAll(drive, { at, query: 'match' });
+    fixture.beforeRead = undefined;
+    assert.deepEqual(pathsAndStarts(pages), [['/f/02', 4]]);
+    // With no match at all, a scan reads its bound and one batch and ends.
+    docs[1].body = 'hay';
+    assert.deepEqual(await scanAll(drive, { at, query: 'match' }).then(pathsAndStarts), []);
+});
+
+test('a findText scan continues across pages read with and without the substring clause with the hits of an unfiltered scan', async () => {
+    const { fixture, name, drive } = await setup();
+    // 40 originals, 1 to 4 occurrences in every third one, so pages stop inside and between files.
+    seed(fixture, name, Array.from({ length: 40 }, (_, index) => index % 3 ? 'hay' : Array.from({ length: 1 + index % 4 }, () => 'Needle').join(' ')));
+    const { at: saved } = await drive.checkpoint({ at, name: 'mixed' });
+    for (const view of [at, saved]) {
+        fixture.substringBudget = () => 'terms';
+        const reference = pathsAndStarts(await scanAll(drive, { at: view, query: 'needle', limit: 2 }));
+        assert.equal(reference.length, 35);
+        // Alternate the pages that LambdaDB refuses the clause for, starting either way.
+        for (const first of [0, 1]) {
+            let page = 0;
+            fixture.substringBudget = () => (page + first) % 2 ? 'terms' : undefined;
+            const pages = await scanAll(drive, { at: view, query: 'needle', limit: 2 }, count => { page = count; });
+            assert.deepEqual(pathsAndStarts(pages), reference, `${view.kind} ${first}`);
+        }
+    }
+    fixture.substringBudget = undefined;
 });
 
 test('findText line numbers select ranged reads containing each match across LF, CRLF, lone CR and surrogate pairs', async () => {

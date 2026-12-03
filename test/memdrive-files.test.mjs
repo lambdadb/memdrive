@@ -850,6 +850,9 @@ test('list reads without the substring clause when LambdaDB refuses it for a bud
     const sent = before => listings(calls).slice(before).map(call => [narrowed(call) ? 'substring' : 'all', call.request.pageToken === undefined ? 'start' : 'token']);
     const reference = await drive.list({ nameContains: 'plan' });
     assert.deepEqual(paths(reference), ['/a-plan.md', '/c-plan.md', '/e-plan.md']);
+    // LambdaDB refuses a listing's substring filter for its index-term budget; it sends a listing the
+    // verification message only while a substring delete is pending, which the SDK never issues, and
+    // the SDK recognizes that message too.
     for (const budget of ['terms', 'documents']) {
         fixture.substringBudget = () => budget;
         const before = listings(calls).length;
@@ -864,13 +867,8 @@ test('list reads without the substring clause when LambdaDB refuses it for a bud
 
     // After a native page was read, a budget refusal fails the call.
     fixture.listPageSize = 1;
-    fixture.substringBudget = request => request.pageToken === undefined ? undefined : 'documents';
+    fixture.substringBudget = request => request.pageToken === undefined ? undefined : 'terms';
     await assert.rejects(drive.list({ nameContains: 'plan' }), { code: 'DATABASE_ERROR', status: 400 });
-    // A listing that fell back records no native anchor, since the next call sends the clause first.
-    fixture.substringBudget = () => 'terms';
-    const fallen = await drive.list({ nameContains: 'plan', limit: 1 });
-    assert.deepEqual(paths(fallen), ['/a-plan.md']);
-    assert.equal(Object.hasOwn(JSON.parse(Buffer.from(fallen.next.cursor.slice(3), 'base64url')), 't'), false);
     fixture.substringBudget = undefined;
 
     // On the first request of a continuation, a budget refusal drops the clause and the
@@ -881,7 +879,7 @@ test('list reads without the substring clause when LambdaDB refuses it for a bud
     assert.deepEqual(paths(second), ['/c-plan.md']);
     const { t: anchor } = JSON.parse(Buffer.from(second.next.cursor.slice(3), 'base64url'));
     assert.equal(typeof anchor, 'string');
-    fixture.substringBudget = () => 'documents';
+    fixture.substringBudget = () => 'terms';
     let before = listings(calls).length;
     assert.deepEqual(paths(await drive.list(second.next)), ['/e-plan.md']);
     assert.deepEqual(sent(before).slice(0, 2), [['substring', 'token'], ['all', 'start']]);
@@ -891,6 +889,48 @@ test('list reads without the substring clause when LambdaDB refuses it for a bud
     assert.deepEqual(paths(await drive.list(rejected)), ['/e-plan.md']);
     assert.deepEqual(sent(before).slice(0, 3), [['substring', 'token'], ['substring', 'start'], ['all', 'start']]);
     fixture.substringBudget = undefined;
+});
+
+test('a listing that fell back continues without the substring clause from its anchor in later calls', async () => {
+    const fixture = fileClient();
+    const { client, calls } = fixture;
+    const drive = await create({ client, name: 'workspace' });
+    const names = Array.from({ length: 40 }, (_, index) => `/n/${String(index).padStart(2, '0')}${index % 3 ? '' : '-plan'}.md`);
+    fixture.seedFiles('workspace', 'main', names);
+    fixture.listPageSize = 4;
+    const decode = cursor => JSON.parse(Buffer.from(cursor.slice(3), 'base64url'));
+    const narrowed = call => call.request.filter.bool.some(clause => clause.substring);
+    // LambdaDB refuses the clause on every request, as for a filename substring over the index-term budget.
+    fixture.substringBudget = () => 'terms';
+    const files = [];
+    let page = await drive.list({ nameContains: 'plan', limit: 2 });
+    let anchored = 0;
+    for (;;) {
+        files.push(...paths(page));
+        if (!page.next) break;
+        const cursor = decode(page.next.cursor);
+        assert.equal(cursor.w, true);
+        const before = listings(calls).length;
+        page = await drive.list(page.next);
+        const sent = listings(calls).slice(before);
+        // A continuation makes no clause attempt and starts from its anchor, not from the start of the scope.
+        assert.equal(sent.some(narrowed), false);
+        assert.equal(sent[0].request.pageToken, cursor.t);
+        if (cursor.t !== undefined) anchored++;
+    }
+    assert.deepEqual(files, names.filter(path => path.includes('plan')));
+    assert(anchored >= 4, `${anchored} anchored continuations`);
+    // Reading from the anchors, the whole listing stays close to one pass over the native pages.
+    assert(listings(calls).filter(call => !narrowed(call)).length <= 2 * Math.ceil(names.length / 4), `${listings(calls).length} native reads`);
+    fixture.substringBudget = undefined;
+
+    // A fallback mark is valid only as true and only with a filename substring.
+    const first = await drive.list({ nameContains: 'plan', limit: 2 });
+    const encode = value => ({ at: first.next.at, cursor: `l2.${Buffer.from(JSON.stringify(value)).toString('base64url')}` });
+    for (const value of [{ ...decode(first.next.cursor), n: '', w: true }, { ...decode(first.next.cursor), w: false }, { ...decode(first.next.cursor), w: 1 }])
+        await assert.rejects(drive.list(encode(value)), { code: 'LIST_CURSOR_UNAVAILABLE' }, JSON.stringify(value));
+    // A cursor of a listing that read with the clause carries no mark.
+    assert.equal(Object.hasOwn(decode(first.next.cursor), 'w'), false);
 });
 
 test('a substring listing anchors its cursor where no file it checked can be skipped', async () => {

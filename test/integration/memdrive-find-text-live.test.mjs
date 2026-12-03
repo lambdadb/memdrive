@@ -78,8 +78,8 @@ test('live findText enumerates original occurrences and resumes on main, forks a
         phase = 'Select the matching original among 18 filtered fork originals';
         const firstQueries = queries;
         const first = await main.findText(query, options());
-        // LambdaDB selects only the original that contains the literal, so the upper bound and one batch end the scan;
-        // reading all 18 candidates took a second batch.
+        // LambdaDB selects only the original that contains the literal, so the upper bound and one short batch end
+        // the scan; reading all 18 candidates took a second batch.
         assert.equal(queries - firstQueries, 2);
         assert.equal(first.consistency, 'live');
         assert.equal(first.next, undefined);
@@ -157,7 +157,7 @@ test('live findText enumerates original occurrences and resumes on main, forks a
 
         phase = 'Read without the substring filter when LambdaDB refuses a short literal';
         // A one-code-point literal that starts more than 65,536 distinct index terms exceeds LambdaDB's term budget:
-        // the upper bound and the batch are each refused and sent again without the clause.
+        // the upper bound carries no clause, and the batch is refused and sent again without it.
         const terms = Array.from({ length: 300 }, (_, index) => String.fromCodePoint(0x4e00 + index));
         const termsId = randomUUID(), termsAt = new Date().toISOString();
         await collection.docs.upsert({ branch: `fork-${large.name}`, docs: [{ id: `file:${termsId}`, kind: 'file', fileId: termsId, path: '/terms/a.txt',
@@ -167,7 +167,7 @@ test('live findText enumerates original occurrences and resumes on main, forks a
         const short = await main.findText({ at: large, query: 'A', prefix: '/terms/', limit: 3 }, options());
         assert.deepEqual(short.hits.map(({ fileId, content, range }) => [fileId, content, range.start]),
             [[termsId, 'a', 0], [termsId, 'a', 4], [termsId, 'a', 8]]);
-        assert.equal(queries - refusedBefore, 4);
+        assert.equal(queries - refusedBefore, 3);
     } catch (error) {
         collision = error?.code === 'STORE_EXISTS';
         const detail = error instanceof assert.AssertionError ? ` ${error.message}` : '';
