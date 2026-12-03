@@ -411,6 +411,10 @@ type StoreOptions = ConnectionOptions & {
 
 export type CreateFileStoreOptions = StoreOptions & {
     embedding?: { mode: 'managed' } | undefined;
+    /**
+     * LambdaDB text analyzers of the content index (default `['standard']`). Keyword and hybrid search, hybrid being
+     * the `search` file tool's default mode, match terms through them; they cannot be changed after the store is created.
+     */
     textSearch?: { analyzers: string[] } | undefined;
     chunking?: ChunkingOptions | undefined;
     chunker?: DoclingChunker | undefined;
