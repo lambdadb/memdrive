@@ -317,3 +317,32 @@ receipts, tool events and `result.json` with the raw judgment. `memory` and
 `LAMBDADB_PROJECT_API_KEY`; `memory` and `reference` need `LLM_API_KEY`.
 Unit tests use the native-client fixture and injected transports; they do not
 establish live behavior.
+
+### Measured baseline
+
+Compare later changes with this run of all 500 questions: `gpt-6.1-sol`
+answering, `gpt-6.2-sol` judging at high effort with the upstream per-type
+prompts. It used an unmerged earlier form of this runner (protocol
+`memdrive-longmemeval-stage1-v1`, on the SDK of `main` at `cd21d4c`), whose
+`search` tool searched in semantic mode by default and
+returned every ranked hit. The memory arm answered in two rounds and its
+accuracy is their mean; each reference arm answered once.
+
+| Questions | Memory arm | `full-user` | `full-both` | `oracle-user` |
+| --- | --- | --- | --- | --- |
+| All 500 | 85.5% | 86.8% | 94.8% | 87.6% |
+| 444 outside `single-session-assistant` | 91.6% | 93.7% | 94.1% | 94.6% |
+| 56 `single-session-assistant` | 37.5% | 32.1% | 100% | 32.1% |
+
+On the 444, memory minus `full-user` is −2.1 points (95% paired bootstrap
+interval about −4.3 to 0.0), and the two memory rounds disagreed on 17
+questions. What the memory arm currently loses:
+
+- Answers that exist only in assistant replies are not recorded, since the
+  store holds user turns only; `full-both` answers all 56
+  `single-session-assistant` questions.
+- In 19 of the 38 memory answers judged wrong where `full-user` was right (both
+  rounds), a statement the answer needed appeared in no tool result, by a
+  `gpt-6.2-sol` classification of each loss.
+- `gpt-6.1-sol` asked for 5 or 6 hits in 57% of its 1,175 searches; the tool's
+  default is 10.
