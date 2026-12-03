@@ -207,6 +207,77 @@ test('search offers prefix in both embedding modes and its description says when
     assert.deepEqual(scoped.hits.map(hit => hit.path), ['/notes/a.md']);
 });
 
+/**
+ * Check a search result cut against the uncut ranking `whole` of the same request: the tool keeps a prefix of the
+ * ranking with a notice counting the hits left out, at exactly the byte size of the result it returns and not one
+ * byte less, and returns a result exactly at the limit unchanged.
+ */
+async function assertSearchCuts({ fixture, drive, input, whole, ks }) {
+    const bytes = value => Buffer.byteLength(JSON.stringify(value));
+    const total = whole.hits.length;
+    const notice = left => `The size limit left out the ${left === 1 ? 'lowest-ranked hit' : `${left} lowest-ranked hits`} of ${total}; a narrower query or a path prefix can reach ${left === 1 ? 'it' : 'them'}.`;
+    const cut = kept => ({ ...whole, hits: whole.hits.slice(0, kept), notice: notice(total - kept) });
+    // The tool sends the requests drive.search sends: one query, and in text mode one fetch of the originals.
+    const start = fixture.calls.length;
+    await drive.search(input);
+    const requests = fixture.calls.slice(start).map(call => call.kind);
+    const search = async resultLimit => {
+        const before = fixture.calls.length;
+        const result = await createFileTools({ drive, tools: ['search'], resultLimit }).execute('search', input);
+        assert.deepEqual(fixture.calls.slice(before).map(call => call.kind), requests, 'the same requests as without the limit');
+        return result;
+    };
+    // A result exactly at the limit is unchanged and has no notice; one byte less cuts it.
+    assert.deepEqual(await search(bytes(whole)), whole);
+    assert.deepEqual(await search(bytes(whole) - 1), cut(total - 1));
+    for (const kept of ks) {
+        // At exactly the size of the result with `kept` hits and its notice, that result; one byte less, one hit fewer.
+        assert.deepEqual(await search(bytes(cut(kept))), cut(kept), `limit ${bytes(cut(kept))}`);
+        assert.deepEqual(await search(bytes(cut(kept)) - 1), cut(kept - 1), `limit ${bytes(cut(kept)) - 1}`);
+    }
+    // A first hit over the limit comes back alone with the notice; a result of one hit is unchanged.
+    assert.deepEqual(await search(10), cut(1));
+    assert(bytes(cut(1)) > 10);
+    const single = await createFileTools({ drive, tools: ['search'], resultLimit: 10 }).execute('search', { ...input, limit: 1 });
+    assert.deepEqual(single, await drive.search({ ...input, limit: 1 }));
+    // resultLimit: false disables it.
+    assert.deepEqual(await search(false), whole);
+}
+
+test('search results keep ranked hits in order within the result limit and count the hits left out', async () => {
+    const { fixture, drive } = await setup();
+    // 30 files of about 1,000 bytes each: one hit each, more than 20,000 bytes in all and less than the default limit.
+    await drive.write({ operations: Array.from({ length: 30 }, (_, index) => ({ op: 'create', path: `/notes/${String(index).padStart(2, '0')}.md`, content: `Monday ${index} ${'x'.repeat(700)}` })) });
+    const input = { query: 'Monday', limit: 30 };
+    const whole = await drive.search(input);
+    assert.equal(whole.hits.length, 30);
+    const start = fixture.calls.length;
+    await drive.search(input);
+    assert.deepEqual(fixture.calls.slice(start).map(call => call.kind), ['query', 'fetch']);
+    assert(Buffer.byteLength(JSON.stringify(whole)) > 20000);
+    assert.deepEqual(await createFileTools({ drive, tools: ['search'] }).execute('search', input), whole, 'within the default limit of 40,000 bytes');
+    // 29 kept leaves one hit (singular notice), 20 and 21 straddle a change in the notice's digits, 2 is near the first hit.
+    await assertSearchCuts({ fixture, drive, input, whole, ks: [2, 7, 20, 21, 29] });
+    // The definitions do not depend on the limit.
+    for (const resultLimit of [100, false])
+        assert.deepEqual(createFileTools({ drive, tools: ['search'], resultLimit }).definitions, getFileToolDefinitions({ embeddingMode: 'managed', tools: ['search'] }));
+});
+
+test('search results keep ranked hits in order within the result limit in external-vector mode', async () => {
+    const { fixture, drive } = await setup({ embedding: { mode: 'external', dimensions: 64, similarity: 'cosine', identity: 'fixture-v1' } });
+    const vector = [1, ...Array(63).fill(0)];
+    await drive.write({ operations: Array.from({ length: 12 }, (_, index) => ({ op: 'create', path: `/vectors/${String(index).padStart(2, '0')}`, content: vector })) });
+    const input = { query: vector, limit: 12 };
+    const whole = await drive.search(input);
+    assert.equal(whole.hits.length, 12);
+    const start = fixture.calls.length;
+    await drive.search(input);
+    assert.deepEqual(fixture.calls.slice(start).map(call => call.kind), ['query']);
+    await assertSearchCuts({ fixture, drive, input, whole, ks: [2, 6, 11] });
+    for (const resultLimit of [100, false])
+        assert.deepEqual(createFileTools({ drive, tools: ['search'], resultLimit }).definitions, getFileToolDefinitions({ embeddingMode: 'external', tools: ['search'] }));
+});
+
 test('the text-mode write schema offers append by exactly one of path or fileId with nonempty content; the external schema has no append', () => {
     const [managed] = getFileToolDefinitions({ embeddingMode: 'managed', tools: ['write'] });
     const [external] = getFileToolDefinitions({ embeddingMode: 'external', tools: ['write'] });

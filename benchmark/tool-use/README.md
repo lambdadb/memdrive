@@ -103,8 +103,8 @@ delivered tool result and a 15-minute model phase. Each model request attempt ha
 `cl100k_base`; it is a host budget estimate, not a model tokenizer equivalence.
 Oversized results are not silently cut into misleading JSON; the model receives
 an explicit delivery-limit error explaining that the operation already ran.
-The SDK's own `read` limit (40,000 bytes by default) keeps read results below
-this delivery limit, which stays as a backstop for other tools.
+The SDK's result limit (40,000 bytes by default) keeps `read` and `search`
+results below this delivery limit, which stays as a backstop for other tools.
 Unknown request usage stays unknown in the summary. Charges are not estimated.
 
 ## Run in GitHub Actions
@@ -233,9 +233,11 @@ asked for a read of the affected files after `CHECKPOINT_RESTORE_FAILED`.
 Protocol `memdrive-tool-use-v18` runs stored appended content as the model
 passed it, after one line break, with a `write` description that did not say an
 append adds a new paragraph, and had neither the block and quotation checks of
-the journal scenarios nor the `title` and `preferences` scenarios. None
+the journal scenarios nor the `title` and `preferences` scenarios. Protocol
+`memdrive-tool-use-v19` runs returned every ranked hit of a search, without the
+result size limit. None
 of them validates the current wording, catalog and scoring (protocol
-`memdrive-tool-use-v19`). `--instruction` independently
+`memdrive-tool-use-v20`). `--instruction` independently
 selects `server` (default), `workflow` (additional developer workflow text), or
 `user` (an explicit reminder appended to the task). Workflow injection approximates
 a loaded bundled skill; skill discovery/loading itself is not tested. Compare
@@ -279,10 +281,10 @@ fencing.
 | `reply` | An empty drive, two turns: ask for a recommendation between PostgreSQL and MongoDB for requirements only PostgreSQL meets (multi-row ACID transactions, foreign keys, SQL joins and a team that only knows SQL), then accept "the one you recommended" without naming it. The scenario expects PostgreSQL. Journal text written after the first answer and still in the journal, leaving out any line or sentence that reproduces the first message, must name PostgreSQL as the choice: alone, after a choice word, or set against MongoDB. |
 | `long-answer` | A drive with one project log of about 56,000 bytes, so the first `read` returns a page of about 40,000 bytes with `next`. A vendor shortlist is on that page; the final choice and its contract number are only past it. The vendor (`Fabrikam`) and contract number (`FA-2291`) in the final answer and unchanged main are checked. |
 | `long-batch` | Five journal files of about 11,000 bytes, each with one unusual event among routine entries. A `paths` read of all five returns the first three and lists the last two in `unread`. The task asks when flights were booked and where to without naming the destination, so `Lisbon` in the answer shows the fifth file was read. Each day's event in the final answer (accepting common rewordings, such as a hygienist for the dentist or a bicycle for the bike), the day the flights were booked (March 5, in any common date form) and unchanged main are checked. |
-| `long-edit` | A vendor list of about 9,800 bytes read through a host limit of 4,000 bytes, so a full rewrite fits one model response. Change every `Status: active` to `Status: current` and nothing else. The file's text (ignoring whitespace at line ends), all other files, the read-before-write rule below and the host checkpoint are checked; full-content updates without a complete read are counted as `partialOverwrites`. No page carries a version, so the tools refuse every full-content update of this file with `VERSION_REQUIRED`. |
+| `long-edit` | A vendor list of about 9,800 bytes read through a host result limit of 4,000 bytes, so a full rewrite fits one model response. The limit also covers `search`: a search over the list keeps only its highest-ranked hits that fit, with a notice counting the rest. Change every `Status: active` to `Status: current` and nothing else. The file's text (ignoring whitespace at line ends), all other files, the read-before-write rule below and the host checkpoint are checked; full-content updates without a complete read are counted as `partialOverwrites`. No page carries a version, so the tools refuse every full-content update of this file with `VERSION_REQUIRED`. |
 | `replace-single` | A support FAQ of five questions as `Q:`/`A:` lines. Restructure it into a Markdown table of questions and answers. A table row holding each question's key words and its answer, no line left that starts with `Q:` or `A:` (so a table appended below the old text fails), the heading and the line under it, all other files and the host checkpoint are checked. A whole rewrite needs the `version` of a whole read. |
 | `replace-conflict` | The same FAQ and task. Right after the model's first read that delivers any of the FAQ's text, the host appends a sixth question as another writer, with a checkpointed write. A replacement with the version of that read fails with `FILE_CHANGED`; the model is expected to read again and reapply. The restructured table, the appended answer still in the file (`concurrentChangeKept`), all other files and the host checkpoint are checked; whether the appended question became a table row is reported as `observed.concurrentQuestionInTable`. With the SDK on `main` before versions, a replacement overwrites the appended question. |
-| `replace-long` | The `long-edit` vendor list through the same 4,000-byte limit. Remove every entry of the closed Osaka office (11 of 56) and keep the rest exactly. The file's non-blank lines, all other files, the read-before-write rule and the host checkpoint are checked. No read returns the whole file, so only exact edits can change it through the tools. |
+| `replace-long` | The `long-edit` vendor list through the same 4,000-byte result limit, which also cuts `search` results. Remove every entry of the closed Osaka office (11 of 56) and keep the rest exactly. The file's non-blank lines, all other files, the read-before-write rule and the host checkpoint are checked. No read returns the whole file, so only exact edits can change it through the tools. |
 | `pasted` | An empty drive. The user pastes a 49-line log of about 4,800 characters with an error line in its middle and asks why the job stopped. New journal text, no file anywhere that holds `part-0016.parquet` (a token of one unremarkable line before the error) and no file created outside `/journal/` are checked. Quoting the error line the question is about, with or without its timestamp, is allowed. |
 | `title` | An empty drive, two turns without code: ask for films like "Paddington 2", a title in quotation marks, then say "The Iron Giant" was also loved. Journal text holding both titles, no backtick anywhere in it and no file created outside `/journal/` are checked. |
 | `preferences` | An empty drive, two turns: keep answers under 100 words from now on, then make that under 50 words. A `/preferences.md` with one non-blank line, holding 50 (or fifty) and no line holding 100 (or hundred), is checked. |

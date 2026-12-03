@@ -156,7 +156,7 @@ could deliver:
   main of one drive and unchanged for the whole run. `--guide off` leaves out
   `guide`;
 - each tool result as the SDK's tool layer returned it, within its default
-  `read` limit of 40,000 bytes, the SDK's normalized error, or an explicit
+  result limit of 40,000 bytes for `read` and `search`, the SDK's normalized error, or an explicit
   delivery-limit error when a result exceeds 64,000 bytes;
 - optionally one developer message standing in for server instructions;
 - one developer message with the session's date, `Current date: 2024-03-15`,
@@ -534,7 +534,7 @@ prefix like that does not count as narrowing. Per conversation:
   the model saw only part of that listing;
 - `search`, `findText`: calls of each;
 - `read.whole`: `read` calls by `fileId`, `path` or `paths` without range
-  options, including those the read limit returned as a page; `read.ranged`: calls with any of `startLine`, `endLine`, `maxChars`,
+  options, including those the result limit returned as a page; `read.ranged`: calls with any of `startLine`, `endLine`, `maxChars`,
   `offset` or `revision` (a range page or its continuation);
 - `read.wholeChars`, `read.rangedChars`: UTF-16 units of `content` in the
   successful read results of each kind that reached the model (every file of
@@ -590,7 +590,12 @@ tool name, and `perTurn`, the model request time and tool-call time of each
 turn, in milliseconds. Wall time per turn is not recorded. Fixture timings
 show only local overhead.
 
-This is protocol `memdrive-beam-session-replay-v12`: in text mode the `write`
+This is protocol `memdrive-beam-session-replay-v13`: each `search` result keeps
+its ranked hits within the tools' result size limit of 40,000 bytes of JSON,
+with a notice counting the lowest-ranked hits left out. Runs of
+`memdrive-beam-session-replay-v12` returned every ranked hit; they are otherwise
+the same as v13, with the same tool definitions, and their stores have the same
+layout. Since v12, in text mode the `write`
 tool's append adds its content as a new paragraph (one blank line before it,
 the file ending with one line break), and its description says so. Runs of
 `memdrive-beam-session-replay-v11` and earlier stored appended content as the
@@ -683,7 +688,7 @@ node benchmark/beam/replay.mjs --questions --run artifacts/beam-replay/live-1 \
   --output artifacts/beam-replay/live-1-questions --env-file /path/to/evaluation.env
 ```
 
-The run must use replay protocol `memdrive-beam-session-replay-v12`, `-v11`, `-v9`, `-v8`, `-v7`, `-v6`, `-v5`, `-v4` or `-v3`
+The run must use replay protocol `memdrive-beam-session-replay-v13`, `-v12`, `-v11`, `-v9`, `-v8`, `-v7`, `-v6`, `-v5`, `-v4` or `-v3`
 (whose stores have the same layout; the stage offers its own current read
 tools whatever the run offered) and `--backend lambdadb`, have
 finished (`summary.json` reports `cleanup: "retained"`) and still hold its
@@ -795,7 +800,11 @@ unjudged (failed or with a failed judge request). Compare classes separately.
 Injected test transports report `measured: false`. With `--amendments on`
 (default) the stage also judges amended rubric items and reports
 `amendedScores` beside `scores`; see [amendments](#amendments). The stage
-protocol is `memdrive-beam-replay-questions-v11`: a `read` result that holds a
+protocol is `memdrive-beam-replay-questions-v12`: each `search` result keeps its
+ranked hits within the tools' result size limit (40,000 bytes of JSON), with a
+notice counting the lowest-ranked hits left out. `-v11` was the same stage, with
+the same tool definitions, returning every ranked hit.
+Since v11, a `read` result that holds a
 whole file carries its `version`. `-v10` was the same stage without versions.
 Since v10, the `read` tool keeps each
 result within 40,000 bytes of JSON, returning a long file as a page with `next`
@@ -838,11 +847,11 @@ judges the answers a question stage already
 stored, without asking anything and without a store. It needs only
 `LLM_API_KEY`. It reads only stored answers and original judgments, so it also
 accepts the output of the earlier question protocols
-(`memdrive-beam-replay-questions-v1` to `-v10`) and of the
+(`memdrive-beam-replay-questions-v1` to `-v11`) and of the
 [reference](#reference-the-same-questions-without-memory)
 (`memdrive-beam-replay-reference-v1`), whose files have the same format. Its manifest records the protocol of the stage output it read
 (`answers.protocol`; manifests written before that field have none), since
-rejudge outputs of v4 to v11 stages are otherwise alike. Its own protocol is
+rejudge outputs of v4 to v12 stages are otherwise alike. Its own protocol is
 `memdrive-beam-replay-rejudge-v5`: with `--amendments on` it applies the
 amendments file of the prepared manifest's split, as stage v8 and later do,
 and it retries judge requests as in the stage, each outcome recording its

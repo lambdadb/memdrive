@@ -14,13 +14,13 @@ const reads = ['read', 'tree', 'list', 'search', 'findText'];
 // turn-<n>, so a failed write leaves main at its latest checkpoint. A counter is
 // unique here only because every conversation gets a fresh store; a real host
 // needs names unique across restarts. `afterCall`
-// lets a scenario act as a concurrent writer between tool calls. `readLimit`, when a
-// scenario sets it, replaces the SDK's default limit of a read result.
-export function createHost({ drive, writable, guide, afterCall, readLimit }) {
+// lets a scenario act as a concurrent writer between tool calls. `resultLimit`, when a
+// scenario sets it, replaces the SDK's default limit of a read or search result.
+export function createHost({ drive, writable, guide, afterCall, resultLimit }) {
     const events = [];
     let turn = 0;
     const tools = createFileTools({ drive, tools: [...(guide === 'tool' ? ['guide'] : []), ...reads, ...(writable ? ['write'] : [])],
-        ...(writable ? { checkpoint: () => ({ name: `turn-${++turn}` }) } : {}), ...(readLimit === undefined ? {} : { readLimit }) });
+        ...(writable ? { checkpoint: () => ({ name: `turn-${++turn}` }) } : {}), ...(resultLimit === undefined ? {} : { resultLimit }) });
     return {
         events,
         toolsList() { return { tools: structuredClone(tools.definitions) }; },

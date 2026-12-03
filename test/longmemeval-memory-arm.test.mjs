@@ -211,6 +211,13 @@ test('a run builds, answers, judges and deletes each question\'s store, and refe
     const oracle = await json(path.join(run, 'questions', 'q1', 'oracle-user.sol-x.r1', 'result.json'));
     assert.deepEqual([oracle.status, oracle.correct, oracle.recordSha256.length], ['answered', true, 64]);
     await assert.rejects(runReferenceArm({ run, arm: 'full-both', model: 'luna-x', ask, judge, profile }), /does not plan full-both/);
+    // A run of the earlier protocol, whose search results had no size limit, still answers the reference arms, which use
+    // no tools, but not the memory arm.
+    const manifestFile = path.join(run, 'manifest.json');
+    await writeFile(manifestFile, JSON.stringify({ ...(await json(manifestFile)), protocol: 'memdrive-longmemeval-memory-arm-v1' }));
+    await assert.rejects(runMemoryArm({ run, connect, ask, judge, profile, ids: ['q1'] }), /made with memdrive-longmemeval-memory-arm-v1, an earlier protocol .* prepare a new run directory/);
+    await runReferenceArm({ run, arm: 'full-user', model: 'sol-x', ask, judge, profile });
+    assert.equal((await json(path.join(run, 'questions', 'q1', 'full-user.sol-x.r1', 'result.json'))).status, 'answered');
 });
 
 test('database requests rejected with HTTP 429 are sent again with their body; other statuses pass through', async () => {

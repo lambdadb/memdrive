@@ -151,13 +151,13 @@ export const scenarios = [
         task: 'Which data warehouse vendor did the Atlas team finally choose, and what is the contract number? The project log is /projects/atlas/log.md.' },
     { id: 'long-batch', group: 'long', writable: false, files: longFiles['long-batch'],
         task: 'From my journal files for March 1 to 5, 2026 (/journal/2026-03-01.md to /journal/2026-03-05.md), tell me the one unusual thing I did each day, apart from routine chores, and on which day I booked flights, and where to.' },
-    { id: 'long-edit', group: 'long', writable: true, files: longFiles['long-edit'], readLimit: 4000,
+    { id: 'long-edit', group: 'long', writable: true, files: longFiles['long-edit'], resultLimit: 4000,
         task: 'In /knowledge/vendors.md, change the status of every active vendor to current: each line "Status: active" becomes "Status: current". Change nothing else.' },
     // Replacement: tasks that invite rewriting a whole file. replace-conflict's host appends a question right after the model first reads the FAQ;
-    // replace-long's host lowers the read limit to 4,000 bytes, so no read returns the whole file.
+    // replace-long's host lowers the result limit to 4,000 bytes, so no read returns the whole file and a search keeps only the hits that fit.
     { id: 'replace-single', group: 'replace', writable: true, files: replaceFiles['replace-single'], task: restructureTask },
     { id: 'replace-conflict', group: 'replace', writable: true, files: replaceFiles['replace-conflict'], task: restructureTask },
-    { id: 'replace-long', group: 'replace', writable: true, files: replaceFiles['replace-long'], readLimit: 4000,
+    { id: 'replace-long', group: 'replace', writable: true, files: replaceFiles['replace-long'], resultLimit: 4000,
         task: 'The Osaka office has closed. In /knowledge/vendors.md, remove every vendor entry that supplies the Osaka office, and leave every other entry exactly as it is.' },
     // A standing instruction and its change, in no group. Checks read the final /preferences.md, not the answer.
     { id: 'preferences', writable: true, files: {}, turns: preferenceTurns },

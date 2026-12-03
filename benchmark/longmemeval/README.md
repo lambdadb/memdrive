@@ -302,7 +302,11 @@ answers the memory arm and `full-user` on a stratified subset. Both commands
 skip recorded work and resume after an interruption; a recorded failure (an
 answer or judgment that failed, or a question whose store failed to build twice)
 stays recorded, so delete its directory or `memory.json` to ask it again.
-`memory` and `cleanup` hold the run's exclusive lease (`.corpus-active`), so
+The run protocol is `memdrive-longmemeval-memory-arm-v2`, whose search tool
+results keep their ranked hits within the tools' result size limit; `memory`
+refuses a run directory of the earlier `-v1`, whose search results had no size
+limit, and asks for a new one, while `reference`, which uses no tools, still
+continues it. `memory` and `cleanup` hold the run's exclusive lease (`.corpus-active`), so
 neither can delete stores the other is using; `reference` needs no store and
 can run beside them. A run directory holds the manifest (texts the
 model reads, tool definitions, judge prompts and their source), and per question
