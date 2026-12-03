@@ -162,6 +162,10 @@ test('live file store writes main and forks, searches, lists, checkpoints and ro
                 assert.deepEqual(result.hits, semantic.hits);
             }
         }
+        // Hybrid, the search tool's default mode, also answers queries whose keyword side finds nothing: only stop words
+        // or only punctuation. The vector side still ranks the one file.
+        for (const query of ['the of and', '?!...'])
+            assert.deepEqual((await reopened.search({ at, query, mode: 'hybrid', limit: 4 }, options())).hits, semantic.hits, query);
 
         const topic = value => ({ field: 'metadata.topic', op: 'eq', value });
         const distractor = await reopened.write({ at,

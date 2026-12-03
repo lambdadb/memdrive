@@ -235,9 +235,11 @@ passed it, after one line break, with a `write` description that did not say an
 append adds a new paragraph, and had neither the block and quotation checks of
 the journal scenarios nor the `title` and `preferences` scenarios. Protocol
 `memdrive-tool-use-v19` runs returned every ranked hit of a search, without the
-result size limit. None
+result size limit. Protocol `memdrive-tool-use-v20` runs searched in semantic
+mode when the model gave no `mode`, with a `search` description and schema that
+named semantic as the default. None
 of them validates the current wording, catalog and scoring (protocol
-`memdrive-tool-use-v20`). `--instruction` independently
+`memdrive-tool-use-v21`). `--instruction` independently
 selects `server` (default), `workflow` (additional developer workflow text), or
 `user` (an explicit reminder appended to the task). Workflow injection approximates
 a loaded bundled skill; skill discovery/loading itself is not tested. Compare
