@@ -1196,7 +1196,9 @@ text-mode `search` tool defaulted to hybrid: its default mode was semantic.
 Held-out conversations were audited before any system answered their
 questions; the 1M rows are development conversations, and no 1M held-out
 conversation has been run. The 1M replay of conversation 3 failed in its last
-session, so its two questions citing that session were not asked. Single rounds
+session, so its two questions citing that session were not asked. In one 500K
+round, the judge request for one rubric item of conversation 6 failed; the score
+uses a later judgment of that round's stored answers. Single rounds
 against the same stores differed by up to 0.06, and later reruns on the 500K
 stores scored 0.76 to 0.84 per round, so differences of a few hundredths are
 within run-to-run variation.
