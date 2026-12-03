@@ -16,6 +16,8 @@ import { fingerprint, groupSessions, hash } from './replay-sessions.mjs';
 import { assertOwner, lambdadbConnection, ledgerFile, observeStore, readLedger, runStoreName } from './replay-store.mjs';
 import { modelRetry, requestFailure } from '../openai.mjs';
 
+// v12: each search tool result keeps its ranked hits within the tools' result size limit (40,000 bytes of JSON), with a
+// notice counting the lowest-ranked hits left out; the tool definitions are unchanged.
 // v11: whole read results carry the file's version; v10: the read tool limits each result to 40,000 bytes of JSON, cutting a long file into pages with next and
 // listing the files of a paths batch that did not fit in unread, and its description says so; v9: an answer or judge request whose connection failed before a response is also retried, retries
 // record the connection error's code and a failed request its cause; v8: amendments on reads the reviewed file of the run's split, benchmark/beam/amendments/<split>.json,

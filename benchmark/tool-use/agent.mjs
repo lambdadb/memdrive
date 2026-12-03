@@ -4,6 +4,9 @@ import { fileToolInstructions } from '@functional-systems/memdrive';
 import { guideURI } from './host.mjs';
 import { openAI as openAITransport } from '../openai.mjs';
 
+// v20: each search tool result keeps its ranked hits within the result size limit (40,000 bytes of JSON by default,
+// 4,000 in long-edit and replace-long), with a notice counting the lowest-ranked hits left out; the tool definitions
+// are unchanged;
 // v19: in text mode the write tool's append adds content as a new paragraph (one blank line before it, the file
 // ending with one line break) and its description says so, every journal scenario checks that entries are blocks
 // separated by one blank line and not one quotation of a user message, and the title and preferences scenarios are added;

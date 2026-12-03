@@ -228,7 +228,7 @@ test('a read tool page never carries a version: ranged, cut by the limit or firs
     assert.equal(large.version, (await drive.read({ path: '/large.md' })).version);
 });
 
-test('a file over the read limit cannot be replaced whole through the tools but can be edited', async () => {
+test('a file over the result limit cannot be replaced whole through the tools but can be edited', async () => {
     const { fixture, drive, mutations } = await setup();
     const statuses = Array.from({ length: 60 }, (_, index) => `## Item ${index + 1}\nStatus: ${index === 41 ? 'open' : 'closed'}\n`).join('');
     const file = await drive.write({ op: 'create', path: '/items.md', content: statuses });

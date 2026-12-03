@@ -15,7 +15,7 @@ const reads = ['read', 'tree', 'list', 'search', 'findText'];
 // unique here only because every conversation gets a fresh store; a real host
 // needs names unique across restarts. `afterCall`
 // lets a scenario act as a concurrent writer between tool calls. `resultLimit`, when a
-// scenario sets it, replaces the SDK's default limit of a read result.
+// scenario sets it, replaces the SDK's default limit of a read or search result.
 export function createHost({ drive, writable, guide, afterCall, resultLimit }) {
     const events = [];
     let turn = 0;

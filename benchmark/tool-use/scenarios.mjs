@@ -154,7 +154,7 @@ export const scenarios = [
     { id: 'long-edit', group: 'long', writable: true, files: longFiles['long-edit'], resultLimit: 4000,
         task: 'In /knowledge/vendors.md, change the status of every active vendor to current: each line "Status: active" becomes "Status: current". Change nothing else.' },
     // Replacement: tasks that invite rewriting a whole file. replace-conflict's host appends a question right after the model first reads the FAQ;
-    // replace-long's host lowers the read limit to 4,000 bytes, so no read returns the whole file.
+    // replace-long's host lowers the result limit to 4,000 bytes, so no read returns the whole file and a search keeps only the hits that fit.
     { id: 'replace-single', group: 'replace', writable: true, files: replaceFiles['replace-single'], task: restructureTask },
     { id: 'replace-conflict', group: 'replace', writable: true, files: replaceFiles['replace-conflict'], task: restructureTask },
     { id: 'replace-long', group: 'replace', writable: true, files: replaceFiles['replace-long'], resultLimit: 4000,

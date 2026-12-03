@@ -44,7 +44,7 @@ export type FileToolCheckpoint = () => { name: string } | Promise<{ name: string
 /**
  * A read page as the `read` tool returns it: on main, so without `at`, and
  * without `version`, so a page never authorizes replacing a file's whole content.
- * A page the read limit cut carries `notice`; forwarding `next` continues it.
+ * A page the result limit cut carries `notice`; forwarding `next` continues it.
  */
 export interface FileToolReadPage extends DriveFile {
     revision: string;
@@ -56,7 +56,7 @@ export interface FileToolReadPage extends DriveFile {
 
 /**
  * The `read` tool's result for `paths`: whole files in request order, without
- * missing ones, each with its `version`. When the read limit cuts it, `unread`
+ * missing ones, each with its `version`. When the result limit cuts it, `unread`
  * lists the paths of the remaining files in request order while that list stays
  * within half the limit, and `notice` says so and counts the later paths left
  * out; a first file that does not fit alone comes back as a page.

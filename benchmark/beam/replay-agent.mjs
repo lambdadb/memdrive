@@ -9,6 +9,8 @@ import { get_encoding } from 'tiktoken';
 import { createFileTools, fileToolError, getFileToolDefinitions } from '@functional-systems/memdrive';
 import { openAI as openAITransport, requestFailure } from '../openai.mjs';
 
+// v13: each search tool result keeps its ranked hits within the tools' result size limit (40,000 bytes of JSON), with a
+// notice counting the lowest-ranked hits left out; the tool definitions are unchanged.
 // v12: an append the write tool sends adds its content as a new paragraph, and the write description says so.
 // v11: as v10 without its checkpoint of the empty store before the first session, which LambdaDB rejects with HTTP 400,
 // so no live v10 run got past it; reads before the first write read main itself. v10: with the host's checkpoint hook, read, tree, list, search and findText read main's latest checkpoint instead of

@@ -156,7 +156,7 @@ could deliver:
   main of one drive and unchanged for the whole run. `--guide off` leaves out
   `guide`;
 - each tool result as the SDK's tool layer returned it, within its default
-  `read` limit of 40,000 bytes, the SDK's normalized error, or an explicit
+  result limit of 40,000 bytes for `read` and `search`, the SDK's normalized error, or an explicit
   delivery-limit error when a result exceeds 64,000 bytes;
 - optionally one developer message standing in for server instructions;
 - one developer message with the session's date, `Current date: 2024-03-15`,
@@ -534,7 +534,7 @@ prefix like that does not count as narrowing. Per conversation:
   the model saw only part of that listing;
 - `search`, `findText`: calls of each;
 - `read.whole`: `read` calls by `fileId`, `path` or `paths` without range
-  options, including those the read limit returned as a page; `read.ranged`: calls with any of `startLine`, `endLine`, `maxChars`,
+  options, including those the result limit returned as a page; `read.ranged`: calls with any of `startLine`, `endLine`, `maxChars`,
   `offset` or `revision` (a range page or its continuation);
 - `read.wholeChars`, `read.rangedChars`: UTF-16 units of `content` in the
   successful read results of each kind that reached the model (every file of

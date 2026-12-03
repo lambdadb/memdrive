@@ -24,7 +24,7 @@ export async function toolConsumer(drive: FileDrive, external: FileDrive<'extern
     createFileTools({ drive, tools: ['write'], actor: { team: 'core' } });
     // @ts-expect-error An actor names at least one of a user and an agent.
     createFileTools({ drive, tools: ['write'], actor: {} });
-    // The host can change or disable the limit of a read result.
+    // The host can change or disable the result limit of read and search.
     createFileTools({ drive, tools: ['read'], resultLimit: 25000 });
     createFileTools({ drive, tools: ['read'], resultLimit: false });
     // @ts-expect-error The limit is a number of bytes or false.

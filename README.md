@@ -91,11 +91,12 @@ give its LambdaDB analyzer, for example `textSearch: { analyzers: ['korean'] }`
 analyzers); for mixed-language content give several, such as
 `['standard', 'korean']`, which LambdaDB applies independently, since it does
 not detect languages. In one measurement on the public MIRACL Korean dev set
-(213 questions over a pool of 10,000 Korean Wikipedia passages, limit 10),
-keyword search returned a relevant passage in the top 10 for 67.6% of
-questions with `standard` and 92.0% with `korean`; hybrid search did so for
-1.9 points fewer questions than semantic search with `standard`, 1.4 points
-more with `korean` and 2.3 points more with both.
+(213 questions over a pool of 10,000 Korean Wikipedia passages, limit 10;
+recorded in the pull request that added this paragraph), semantic search
+returned a relevant passage in the top 10 for 93.0% of questions with any
+analyzer setting; keyword search did so for 67.6% with `standard` and 92.0%
+with `korean`, and hybrid search for 91.1% with `standard` (1.9 points below
+semantic), 94.4% with `korean` (1.4 above) and 95.3% with both (2.3 above).
 
 Reranking defaults to `false`, independently of the search mode. Set `rerank: true` or an options object to add native model scoring of retrieved candidates, with additional inference cost and latency. It cannot recover evidence outside the retrieved candidate pool. Enabled reranking fails on provider errors unless you pass `rerank: { onFailure: 'returnOriginal' }`; that fallback returns the selected mode's original ranking. The result's `reranked` flag reports whether reranking was applied.
 
