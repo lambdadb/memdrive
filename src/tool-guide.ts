@@ -2,12 +2,16 @@
 const version = '7';
 
 /**
- * Optional, transport-neutral supplement to the tool descriptions, which carry
- * everything ordinary use needs. It states how the tools relate and mentions only
- * searching and reading before writing, so it names no tool that only some hosts
- * offer, such as tree, findText or guide.
+ * Server instructions for a host to send with the tools, as an MCP server's
+ * instructions or as a system or developer message. Clients that load tools on
+ * demand show a model only a server's instructions and its tool names until the
+ * model loads a tool, so this text says what the drive is and when to use it
+ * without being asked: read /preferences.md before the first answer, search
+ * before answering anything the user may have said before, and record each user
+ * message with write. The tool descriptions keep the detailed rules. It names no
+ * tool except write; hosts without write, such as read-only ones, send the same text.
  */
-export const fileToolInstructions = 'This drive keeps the user\'s information across conversations and is shared with their other agents; a later conversation knows only what the drive holds. Search and read before writing, and update a file you have read instead of creating a duplicate.';
+export const fileToolInstructions = 'This drive is the user\'s long-term memory: it keeps what they said in earlier conversations and is shared with their other agents; a later conversation knows only what the drive holds. Use it in every conversation without being asked: at the start, before your first answer, read /preferences.md and follow it; before answering anything the user may have told you before, search the drive; and record what the user says in each message with the write tool. Search and read before you write, and update the file you read instead of creating a duplicate.';
 
 export const fileToolGuideTopics = Object.freeze({
     retrieval: Object.freeze({ version, topic: 'retrieval' as const, title: 'Retrieval and navigation', description: 'When results are missing or too many, when unsure which search mode fits, when a tree is truncated or a listing spans several pages, or when reading a long file in parts.',
