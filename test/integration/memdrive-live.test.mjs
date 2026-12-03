@@ -162,6 +162,10 @@ test('live file store writes main and forks, searches, lists, checkpoints and ro
                 assert.deepEqual(result.hits, semantic.hits);
             }
         }
+        // Hybrid, the search tool's default mode, also answers queries whose keyword side finds nothing: only stop words
+        // or only punctuation. The vector side still ranks the one file.
+        for (const query of ['the of and', '?!...'])
+            assert.deepEqual((await reopened.search({ at, query, mode: 'hybrid', limit: 4 }, options())).hits, semantic.hits, query);
 
         const topic = value => ({ field: 'metadata.topic', op: 'eq', value });
         const distractor = await reopened.write({ at,
@@ -300,17 +304,18 @@ test('live file store writes main and forks, searches, lists, checkpoints and ro
         t.diagnostic(`Stored modifiedBy after the move without an actor: ${shape(await storedModifier())}.`);
         assert.deepEqual(await attributed(), [undefined, undefined, undefined]);
 
-        // An append by path creates the file, a second one adds a line, and search and findText see the appended text.
+        // An append by path creates the file, a second one adds a paragraph after one blank line (the default
+        // join), the file ends with one line break, and search and findText see the appended text.
         const log = await main.write({ op: 'append', path: '/log/entries.md', content: 'First synthetic entry.' }, options());
-        assert.deepEqual(await reopened.read({ fileId: log.fileId }, options()), stored(log, 'First synthetic entry.'));
+        assert.deepEqual(await reopened.read({ fileId: log.fileId }, options()), stored(log, 'First synthetic entry.\n'));
         assert.equal(log.createdAt, log.modifiedAt);
         const appended = await main.write({ op: 'append', path: '/log/entries.md', content: 'Second entry about zephyrine lanterns.' }, options());
         assert.deepEqual([appended.fileId, appended.createdAt], [log.fileId, log.createdAt]);
-        assert.equal((await reopened.read({ path: '/log/entries.md' }, options())).content, 'First synthetic entry.\nSecond entry about zephyrine lanterns.');
+        assert.equal((await reopened.read({ path: '/log/entries.md' }, options())).content, 'First synthetic entry.\n\nSecond entry about zephyrine lanterns.\n');
         const appendHits = (await main.search({ query: 'zephyrine lanterns', mode: 'keyword', rerank: false, limit: 10 }, options())).hits
             .filter(hit => hit.fileId === log.fileId);
         assert(appendHits.length > 0 && appendHits.every(hit => hit.content.includes('zephyrine lanterns')), 'search finds the appended text');
-        assert.deepEqual((await main.findText({ query: 'zephyrine' }, options())).hits.map(hit => [hit.fileId, hit.range.startLine]), [[log.fileId, 2]]);
+        assert.deepEqual((await main.findText({ query: 'zephyrine' }, options())).hits.map(hit => [hit.fileId, hit.range.startLine]), [[log.fileId, 3]]);
         t.diagnostic('Appends by path created a file, extended it and were found by search and findText.');
 
         // A search prefix is a case-sensitive path prefix applied by LambdaDB in every mode: the
@@ -331,6 +336,30 @@ test('live file store writes main and forks, searches, lists, checkpoints and ro
             }
         }
         t.diagnostic('Search prefixes scoped all three modes to folders and partial paths, case-sensitively, with escaping.');
+
+        // Keyword and hybrid search match the embedded text: a heading word that a Markdown chunk's text does not
+        // contain finds it on main, on a fork and on a checkpoint, which share the store's index configuration.
+        // The embedded text holds the store's only text index; chunk content is stored unindexed for results and reranking.
+        const { indexConfigs } = (await client.collection(name).get(options())).collection;
+        assert.deepEqual([indexConfigs.embeddingText, Object.hasOwn(indexConfigs, 'content')], [{ type: 'text', analyzers: ['standard'] }, false]);
+        const tableText = `| month | tally |\n|---|---|\n${'| May | 12 |\n'.repeat(30)}`;
+        const headed = `# Brimstone ledger\n\n${'Opening synthetic remarks. '.repeat(20)}\n\n${tableText}`;
+        const ledger = await main.write({ op: 'create', path: '/headings/ledger.md', content: headed }, options());
+        const tableRange = { start: headed.indexOf('| month'), end: headed.length };
+        const headings = { kind: 'fork', name: 'headings' }, headingsKept = { kind: 'checkpoint', name: 'headings-kept' };
+        assert.deepEqual(await main.fork({ name: 'headings' }, options()), { at: headings });
+        assert.deepEqual(await main.checkpoint({ at: headings, name: 'headings-kept' }, options()), { at: headingsKept });
+        for (const view of [{}, { at: headings }, { at: headingsKept }]) {
+            for (const mode of ['keyword', 'hybrid']) {
+                const { hits } = await main.search({ ...view, query: 'brimstone', mode, rerank: false, limit: 10 }, options());
+                const table = hits.find(hit => hit.fileId === ledger.fileId && hit.content === tableText);
+                assert.deepEqual(table?.range, tableRange, `${mode} ${view.at?.kind ?? 'main'}`);
+            }
+        }
+        // Delete the refs this block created: the fork, with its latest-checkpoint alias, before its checkpoint.
+        assert.deepEqual(await main.deleteFork({ at: headings }, options()), { at: headings });
+        assert.deepEqual(await main.deleteCheckpoint({ at: headingsKept }, options()), { at: headingsKept });
+        t.diagnostic('A heading word found a Markdown chunk without it by keyword and hybrid search on main, a fork and a checkpoint.');
 
         await MemDrive.destroy({ client, name }, options());
         await assert.rejects(main.read({ path: '/main.txt' }, options()), { code: 'STORE_NOT_FOUND', status: 404 });

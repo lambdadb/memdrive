@@ -70,7 +70,11 @@ its settings and verifies the archived originals before search. It makes no
 writes to LambdaDB. Use a new output directory per run. Cleanup requires the
 same endpoint and project, matches the collection name and ownership labels,
 and confirms absence before marking the ledger cleaned. It can run after
-local source files are removed. Commands sharing a ledger are serialized by
+local source files are removed. A corpus ingested before keyword search matched
+the embedded chunk text has the SDK's earlier chunk index layout and fails to
+open with `INCOMPATIBLE_STORE`; clean it up, which deletes it natively, and
+ingest it again. Its files are `.txt` and `.json`, whose embedded text is their
+own text, so its retrieval is otherwise unchanged. Commands sharing a ledger are serialized by
 an exclusive `.active` directory. After a hard kill, confirm the process has
 exited before removing a stale guard.
 
@@ -156,7 +160,7 @@ could deliver:
   main of one drive and unchanged for the whole run. `--guide off` leaves out
   `guide`;
 - each tool result as the SDK's tool layer returned it, within its default
-  `read` limit of 40,000 bytes, the SDK's normalized error, or an explicit
+  result limit of 40,000 bytes for `read` and `search`, the SDK's normalized error, or an explicit
   delivery-limit error when a result exceeds 64,000 bytes;
 - optionally one developer message standing in for server instructions;
 - one developer message with the session's date, `Current date: 2024-03-15`,
@@ -312,7 +316,9 @@ store's name and ownership labels, deletes its collection through
 It deletes nothing else, can be repeated, and also handles a `pending` ledger
 whose create outcome is unknown. Ledgers record the protocol
 `memdrive-beam-session-replay-store-v3`, whose stores use the SDK's `files-v2`
-layout. A ledger from an earlier protocol names a store in an earlier SDK layout
+layout. Stores of `memdrive-beam-session-replay-v14` runs and earlier have the
+SDK's earlier chunk index layout: the question stage cannot open them, so they
+are cleaned up and [restored](#restoring-a-runs-store). A ledger from an earlier protocol names a store in an earlier SDK layout
 that this SDK cannot open or destroy: `-v2` a `files-v1` store, `-v1` a
 `files-v0` store with an `md-journal-*` collection. Cleanup refuses such a
 ledger before any request, and its collections have to be deleted with LambdaDB
@@ -335,7 +341,7 @@ writes: every append chunks and embeds its whole file again, as it did in the
 run.
 
 The run must be a finished LambdaDB replay (`summary.json` reports `cleanup:
-"retained"`) of protocol `memdrive-beam-session-replay-v3` to `-v9`, `-v11` or `-v12`, whose
+"retained"`) of protocol `memdrive-beam-session-replay-v3` to `-v9` or `-v11` to `-v15`, whose
 write events share one format, made with checkpointed writes, with a ledger of
 `memdrive-beam-session-replay-store-v3` (some v3 and v4 runs have `-store-v2`
 ledgers and are refused); other protocols, fixture runs and unfinished runs are
@@ -349,9 +355,9 @@ a hard kill, confirm the process has exited before removing it.
 The restore applies every operation of every `write` call that succeeded, in
 the order of the sessions and of `events.jsonl`, each as its own write. The
 recorded arguments of an append hold no `join`, so the restore gives each append
-the join of its run's protocol: `join: 'paragraph'` for v12 runs, whose appends
-added a new paragraph, and `join: 'line'` for earlier runs, which appended by
-line. The
+the join of its run's protocol: `join: 'paragraph'` for v12 to v15 runs,
+whose appends added a new paragraph, and `join: 'line'` for earlier runs, which
+appended by line. The
 harness passed neither `by` nor `time` to the original writes, so files have
 no actors, and their times were the SDK's clock at each operation; each
 recorded result carries the file's `createdAt` and `modifiedAt`, and the
@@ -534,7 +540,7 @@ prefix like that does not count as narrowing. Per conversation:
   the model saw only part of that listing;
 - `search`, `findText`: calls of each;
 - `read.whole`: `read` calls by `fileId`, `path` or `paths` without range
-  options, including those the read limit returned as a page; `read.ranged`: calls with any of `startLine`, `endLine`, `maxChars`,
+  options, including those the result limit returned as a page; `read.ranged`: calls with any of `startLine`, `endLine`, `maxChars`,
   `offset` or `revision` (a range page or its continuation);
 - `read.wholeChars`, `read.rangedChars`: UTF-16 units of `content` in the
   successful read results of each kind that reached the model (every file of
@@ -590,7 +596,21 @@ tool name, and `perTurn`, the model request time and tool-call time of each
 turn, in milliseconds. Wall time per turn is not recorded. Fixture timings
 show only local overhead.
 
-This is protocol `memdrive-beam-session-replay-v12`: in text mode the `write`
+This is protocol `memdrive-beam-session-replay-v15`: keyword and hybrid search
+match each chunk's embedded text, a Markdown boundary chunk's heading path with
+its text, instead of the chunk text alone, and its stores have the SDK's current
+chunk index layout. Runs of `memdrive-beam-session-replay-v14` are otherwise the
+same as v15; their stores have the earlier chunk index layout, as do those of
+every earlier protocol below. Since v14, in text mode the `search`
+tool searches in hybrid mode when the model gives no `mode`, and its
+description and schema say so. Runs of `memdrive-beam-session-replay-v13`
+searched in semantic mode by default; they are otherwise the same as v14 and
+their stores have the same layout as v14's. Since v13, each `search` result keeps
+its ranked hits within the tools' result size limit of 40,000 bytes of JSON,
+with a notice counting the lowest-ranked hits left out. Runs of
+`memdrive-beam-session-replay-v12` returned every ranked hit; they are otherwise
+the same as v13, with the same tool definitions, and their stores have the same
+layout. Since v12, in text mode the `write`
 tool's append adds its content as a new paragraph (one blank line before it,
 the file ending with one line break), and its description says so. Runs of
 `memdrive-beam-session-replay-v11` and earlier stored appended content as the
@@ -683,8 +703,9 @@ node benchmark/beam/replay.mjs --questions --run artifacts/beam-replay/live-1 \
   --output artifacts/beam-replay/live-1-questions --env-file /path/to/evaluation.env
 ```
 
-The run must use replay protocol `memdrive-beam-session-replay-v12`, `-v11`, `-v9`, `-v8`, `-v7`, `-v6`, `-v5`, `-v4` or `-v3`
-(whose stores have the same layout; the stage offers its own current read
+The run must use replay protocol `memdrive-beam-session-replay-v15`, `-v14`, `-v13`, `-v12`, `-v11`, `-v9`, `-v8`, `-v7`, `-v6`, `-v5`, `-v4` or `-v3`
+(whose stores hold the same documents, but a store of a v14 run or earlier opens
+only after cleanup and a restore, see above; the stage offers its own current read
 tools whatever the run offered) and `--backend lambdadb`, have
 finished (`summary.json` reports `cleanup: "retained"`) and still hold its
 store (`store.json` status `ready`), the one it created or one
@@ -795,7 +816,17 @@ unjudged (failed or with a failed judge request). Compare classes separately.
 Injected test transports report `measured: false`. With `--amendments on`
 (default) the stage also judges amended rubric items and reports
 `amendedScores` beside `scores`; see [amendments](#amendments). The stage
-protocol is `memdrive-beam-replay-questions-v11`: a `read` result that holds a
+protocol is `memdrive-beam-replay-questions-v14`: keyword and hybrid search
+match each chunk's embedded text, a Markdown boundary chunk's heading path with
+its text; `-v13` was the same stage with keyword search on the chunk text alone.
+Since v13, in text mode the `search`
+tool searches in hybrid mode when the model gives no `mode`, and its
+description and schema say so. `-v12` was the same stage with semantic as the
+tool's default mode. Since v12, each `search` result keeps its
+ranked hits within the tools' result size limit (40,000 bytes of JSON), with a
+notice counting the lowest-ranked hits left out. `-v11` was the same stage, with
+the same tool definitions, returning every ranked hit.
+Since v11, a `read` result that holds a
 whole file carries its `version`. `-v10` was the same stage without versions.
 Since v10, the `read` tool keeps each
 result within 40,000 bytes of JSON, returning a long file as a page with `next`
@@ -838,11 +869,11 @@ judges the answers a question stage already
 stored, without asking anything and without a store. It needs only
 `LLM_API_KEY`. It reads only stored answers and original judgments, so it also
 accepts the output of the earlier question protocols
-(`memdrive-beam-replay-questions-v1` to `-v10`) and of the
+(`memdrive-beam-replay-questions-v1` to `-v13`) and of the
 [reference](#reference-the-same-questions-without-memory)
 (`memdrive-beam-replay-reference-v1`), whose files have the same format. Its manifest records the protocol of the stage output it read
 (`answers.protocol`; manifests written before that field have none), since
-rejudge outputs of v4 to v11 stages are otherwise alike. Its own protocol is
+rejudge outputs of v4 to v14 stages are otherwise alike. Its own protocol is
 `memdrive-beam-replay-rejudge-v5`: with `--amendments on` it applies the
 amendments file of the prepared manifest's split, as stage v8 and later do,
 and it retries judge requests as in the stage, each outcome recording its
@@ -1158,3 +1189,48 @@ the same replacement text, otherwise none, so earlier stages have no
 `comparable` items), `amendedScores.repeats` (the mean per repeat over the
 questions that are not excluded) and `amendedTokens`. The summary's
 `questionResults` add `excluded` and `amendedScores`.
+
+### Measured baseline
+
+Compare later changes with these scores: the question stage's
+`amendedScores` under each split's committed amendments file, over the
+questions asked in the default `replayed` scope that the file does not exclude.
+Answers were judged by `gpt-6.2-sol` with `--judge-effort high`, not upstream's
+judge. Each conversation was replayed once into one store; the memory column is
+the mean over several question rounds against those stores, and the `user`
+reference is one run. Replay and question stage (`-v11`) ran before the
+text-mode `search` tool defaulted to hybrid: its default mode was semantic.
+
+| Split | Conversations | Questions | Model | Replay | Memory (rounds) | `user` reference |
+| --- | --- | --- | --- | --- | --- | --- |
+| 100K | 12, 16, 20 (held out) | 34 | `gpt-6.1-sol` | v12 at `f0cd922` | 0.939 (3) | 0.932 |
+| 100K | 12, 16, 20 (held out) | 34 | `gpt-6-luna` | v12 at `f0cd922` | 0.812 (6) | 0.851 |
+| 500K | 2, 6, 14 (held out) | 32 | `gpt-6.1-sol` | v12 at `f0cd922` | 0.806 (3) | 0.896 |
+| 1M | 3, 12 (development) | 26 | `gpt-6.1-sol` | v6 at `bef9114` | 0.920 (3) | 0.938 |
+
+Held-out conversations were audited before any system answered their
+questions; the 1M rows are development conversations, and no 1M held-out
+conversation has been run. The 1M replay of conversation 3 failed in its last
+session, so its two questions citing that session were not asked. In one 500K
+round, the judge request for one rubric item of conversation 6 failed; the score
+uses a later judgment of that round's stored answers. Single rounds
+against the same stores differed by up to 0.06, and later reruns on the 500K
+stores scored 0.76 to 0.84 per round, so differences of a few hundredths are
+within run-to-run variation.
+
+What the memory path currently loses:
+
+- The journal records the user's messages, not the model's replies. Questions
+  whose evidence the dataset places in assistant messages are `needs_assistant`
+  and are not asked by default.
+- A turn whose result is a document the user asked for is saved as that
+  document instead of a journal entry, so what the user said in it survives only
+  as far as the document reflects it.
+- Long pasted material such as code is recorded as a description, not copied,
+  so questions about its details depend on that description.
+- A line longer than 401 code points can be split between chunks, separating a
+  statement from a later qualification on the same line.
+- Appended entries are Markdown paragraphs that keep their own blank lines, so
+  a multi-paragraph message cannot be told apart from several entries.
+- `/preferences.md` has no validated format; its layout is whatever the model
+  wrote.

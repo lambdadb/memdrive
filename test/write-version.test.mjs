@@ -289,7 +289,7 @@ test('a read tool page never carries a version: ranged, cut by the limit or firs
     const { drive } = await setup();
     const long = Array.from({ length: 400 }, (_, index) => `line ${index + 1} of a long file\n`).join('');
     const [small, large] = await drive.write({ operations: [{ op: 'create', path: '/small.md', content: 'a\nb\n' }, { op: 'create', path: '/large.md', content: long }] });
-    const tools = createFileTools({ drive, tools: ['read'], readLimit: 4000 });
+    const tools = createFileTools({ drive, tools: ['read'], resultLimit: 4000 });
     const whole = await tools.execute('read', { path: '/small.md' });
     assert.equal(whole.version, small.version);
     const batch = await tools.execute('read', { paths: ['/small.md', '/large.md'] });
@@ -303,11 +303,11 @@ test('a read tool page never carries a version: ranged, cut by the limit or firs
     assert.equal(large.version, (await drive.read({ path: '/large.md' })).version);
 });
 
-test('a file over the read limit cannot be replaced whole through the tools but can be edited', async () => {
+test('a file over the result limit cannot be replaced whole through the tools but can be edited', async () => {
     const { fixture, drive, mutations } = await setup();
     const statuses = Array.from({ length: 60 }, (_, index) => `## Item ${index + 1}\nStatus: ${index === 41 ? 'open' : 'closed'}\n`).join('');
     const file = await drive.write({ op: 'create', path: '/items.md', content: statuses });
-    const tools = createFileTools({ drive, tools: ['read', 'write'], readLimit: 600 });
+    const tools = createFileTools({ drive, tools: ['read', 'write'], resultLimit: 600 });
     let page = await tools.execute('read', { path: '/items.md' }), text = page.content;
     assert.match(page.notice, /Call read with next for the rest; change this file with edits or append, not by replacing all its content\.$/);
     while (page.next) text += (page = await tools.execute('read', page.next)).content;

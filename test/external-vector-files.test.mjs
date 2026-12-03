@@ -16,6 +16,7 @@ test('external file reads and vector searches return references from the selecte
     assert.deepEqual(indexConfigs.embedding, { type: 'vector', dimensions: 64, similarity: 'cosine' });
     assert.equal(indexConfigs.body, undefined);
     assert.equal(indexConfigs.content, undefined);
+    assert.equal(indexConfigs.embeddingText, undefined);
     assert.equal(tags['memdrive.embedding'], embedding.identity);
     assert.deepEqual(await (await open()).describe(), { name, labels: { app: 'fixture' }, metadataSchema, embedding, latestCheckpoint: null });
     await assert.rejects(MemDrive.open({ client, name }), { code: 'INCOMPATIBLE_STORE' });

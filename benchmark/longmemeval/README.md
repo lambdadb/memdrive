@@ -43,7 +43,12 @@ schema, managed embedding configuration, analyzers and per-question ownership.
 Collector/answer models, prompts, query limits, judge settings and run-code hashes
 are not corpus compatibility requirements. Changes that alter stored originals
 or storage settings reject reuse and require a different corpus. The public
-`open()` operation also validates MemDrive's stored format on every reuse.
+`open()` operation also validates MemDrive's stored format on every reuse: a
+corpus ingested before keyword search matched the embedded chunk text has the
+SDK's earlier chunk index layout, fails to open with `INCOMPATIBLE_STORE` and is
+ingested again into a new corpus directory after cleanup, which deletes its
+collections natively. Its files are `.txt`, whose embedded text is their own
+text, so retrieval is otherwise unchanged.
 Readiness state records the SDK-assigned file IDs in original order after
 readback. Deletion state and ingestion HTTP receipts live alongside that
 mapping. Cleanup leaves the immutable manifest intact.
@@ -302,7 +307,15 @@ answers the memory arm and `full-user` on a stratified subset. Both commands
 skip recorded work and resume after an interruption; a recorded failure (an
 answer or judgment that failed, or a question whose store failed to build twice)
 stays recorded, so delete its directory or `memory.json` to ask it again.
-`memory` and `cleanup` hold the run's exclusive lease (`.corpus-active`), so
+The run protocol is `memdrive-longmemeval-memory-arm-v4`, whose keyword and
+hybrid search match each chunk's embedded text (a Markdown boundary chunk's
+heading path with its text), whose search tool searches in hybrid mode when the
+model gives no `mode` and keeps its results within the tools' result size limit;
+`memory` refuses a run directory of the earlier `-v3` (keyword search on the
+chunk text alone), `-v2` (also semantic by default) or `-v1` (also without the
+size limit) and
+asks for a new one, while `reference`, which uses no tools, still continues
+them. `memory` and `cleanup` hold the run's exclusive lease (`.corpus-active`), so
 neither can delete stores the other is using; `reference` needs no store and
 can run beside them. A run directory holds the manifest (texts the
 model reads, tool definitions, judge prompts and their source), and per question
@@ -312,3 +325,32 @@ receipts, tool events and `result.json` with the raw judgment. `memory` and
 `LAMBDADB_PROJECT_API_KEY`; `memory` and `reference` need `LLM_API_KEY`.
 Unit tests use the native-client fixture and injected transports; they do not
 establish live behavior.
+
+### Measured baseline
+
+Compare later changes with this run of all 500 questions: `gpt-6.1-sol`
+answering, `gpt-6.2-sol` judging at high effort with the upstream per-type
+prompts. It used an unmerged earlier form of this runner (protocol
+`memdrive-longmemeval-stage1-v1`, on the SDK of `main` at `cd21d4c`), whose
+`search` tool searched in semantic mode by default and
+returned every ranked hit. The memory arm answered in two rounds and its
+accuracy is their mean; each reference arm answered once.
+
+| Questions | Memory arm | `full-user` | `full-both` | `oracle-user` |
+| --- | --- | --- | --- | --- |
+| All 500 | 85.5% | 86.8% | 94.8% | 87.6% |
+| 444 outside `single-session-assistant` | 91.6% | 93.7% | 94.1% | 94.6% |
+| 56 `single-session-assistant` | 37.5% | 32.1% | 100% | 32.1% |
+
+On the 444, memory minus `full-user` is −2.1 points (95% paired bootstrap
+interval about −4.3 to 0.0), and the two memory rounds disagreed on 17
+questions. What the memory arm currently loses:
+
+- Answers that exist only in assistant replies are not recorded, since the
+  store holds user turns only; `full-both` answers all 56
+  `single-session-assistant` questions.
+- In 19 of the 38 memory answers judged wrong where `full-user` was right (both
+  rounds), a statement the answer needed appeared in no tool result, by a
+  `gpt-6.2-sol` classification of each loss.
+- `gpt-6.1-sol` asked for 5 or 6 hits in 57% of its 1,175 searches; the tool's
+  default is 10.

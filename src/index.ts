@@ -824,7 +824,7 @@ export async function destroy(options: ConnectionOptions, requestOptions?: Reque
         if (error.status === 404) return;
         throw error;
     }
-    parseStore(collection, options.name);
+    parseStore(collection, options.name, { forDestroy: true });
     await afterStoreQueues(await storeTag(options.name, collection), signal, async () => {
         try {
             await nativeRequest(() => handle.delete(mutationOptions(signal)), signal);

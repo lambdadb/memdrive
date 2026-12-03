@@ -207,6 +207,123 @@ test('search offers prefix in both embedding modes and its description says when
     assert.deepEqual(scoped.hits.map(hit => hit.path), ['/notes/a.md']);
 });
 
+/**
+ * Check a search result cut against the uncut ranking `whole` of the same request: the tool keeps a prefix of the
+ * ranking with a notice counting the hits left out, at exactly the byte size of the result it returns and not one
+ * byte less, and returns a result exactly at the limit unchanged.
+ */
+async function assertSearchCuts({ fixture, drive, input, whole, ks }) {
+    const bytes = value => Buffer.byteLength(JSON.stringify(value));
+    const total = whole.hits.length;
+    const notice = left => `The size limit left out the ${left === 1 ? 'lowest-ranked hit' : `${left} lowest-ranked hits`} of ${total}; a narrower query or a path prefix can reach ${left === 1 ? 'it' : 'them'}.`;
+    const cut = kept => ({ ...whole, hits: whole.hits.slice(0, kept), notice: notice(total - kept) });
+    // The tool sends the requests drive.search sends: one query, and in text mode one fetch of the originals.
+    const start = fixture.calls.length;
+    await drive.search(input);
+    const requests = fixture.calls.slice(start).map(call => call.kind);
+    const search = async resultLimit => {
+        const before = fixture.calls.length;
+        const result = await createFileTools({ drive, tools: ['search'], resultLimit }).execute('search', input);
+        assert.deepEqual(fixture.calls.slice(before).map(call => call.kind), requests, 'the same requests as without the limit');
+        return result;
+    };
+    // A result exactly at the limit is unchanged and has no notice; one byte less cuts it.
+    assert.deepEqual(await search(bytes(whole)), whole);
+    assert.deepEqual(await search(bytes(whole) - 1), cut(total - 1));
+    for (const kept of ks) {
+        // At exactly the size of the result with `kept` hits and its notice, that result; one byte less, one hit fewer.
+        assert.deepEqual(await search(bytes(cut(kept))), cut(kept), `limit ${bytes(cut(kept))}`);
+        assert.deepEqual(await search(bytes(cut(kept)) - 1), cut(kept - 1), `limit ${bytes(cut(kept)) - 1}`);
+    }
+    // A first hit over the limit comes back alone with the notice; a result of one hit is unchanged.
+    assert.deepEqual(await search(10), cut(1));
+    assert(bytes(cut(1)) > 10);
+    const single = await createFileTools({ drive, tools: ['search'], resultLimit: 10 }).execute('search', { ...input, limit: 1 });
+    assert.deepEqual(single, await drive.search({ ...input, limit: 1 }));
+    // resultLimit: false disables it.
+    assert.deepEqual(await search(false), whole);
+}
+
+test('search results keep ranked hits in order within the result limit and count the hits left out', async () => {
+    const { fixture, drive } = await setup();
+    // 30 files of about 1,000 bytes each: one hit each, more than 20,000 bytes in all and less than the default limit.
+    await drive.write({ operations: Array.from({ length: 30 }, (_, index) => ({ op: 'create', path: `/notes/${String(index).padStart(2, '0')}.md`, content: `Monday ${index} ${'x'.repeat(700)}` })) });
+    const input = { query: 'Monday', limit: 30 };
+    const whole = await drive.search(input);
+    assert.equal(whole.hits.length, 30);
+    const start = fixture.calls.length;
+    await drive.search(input);
+    assert.deepEqual(fixture.calls.slice(start).map(call => call.kind), ['query', 'fetch']);
+    assert(Buffer.byteLength(JSON.stringify(whole)) > 20000);
+    assert.deepEqual(await createFileTools({ drive, tools: ['search'] }).execute('search', input), whole, 'within the default limit of 40,000 bytes');
+    // 29 kept leaves one hit (singular notice), 20 and 21 straddle a change in the notice's digits, 2 is near the first hit.
+    await assertSearchCuts({ fixture, drive, input, whole, ks: [2, 7, 20, 21, 29] });
+    // The definitions do not depend on the limit.
+    for (const resultLimit of [100, false])
+        assert.deepEqual(createFileTools({ drive, tools: ['search'], resultLimit }).definitions, getFileToolDefinitions({ embeddingMode: 'managed', tools: ['search'] }));
+});
+
+test('search results keep ranked hits in order within the result limit in external-vector mode', async () => {
+    const { fixture, drive } = await setup({ embedding: { mode: 'external', dimensions: 64, similarity: 'cosine', identity: 'fixture-v1' } });
+    const vector = [1, ...Array(63).fill(0)];
+    await drive.write({ operations: Array.from({ length: 12 }, (_, index) => ({ op: 'create', path: `/vectors/${String(index).padStart(2, '0')}`, content: vector })) });
+    const input = { query: vector, limit: 12 };
+    const whole = await drive.search(input);
+    assert.equal(whole.hits.length, 12);
+    const start = fixture.calls.length;
+    await drive.search(input);
+    assert.deepEqual(fixture.calls.slice(start).map(call => call.kind), ['query']);
+    await assertSearchCuts({ fixture, drive, input, whole, ks: [2, 6, 11] });
+    for (const resultLimit of [100, false])
+        assert.deepEqual(createFileTools({ drive, tools: ['search'], resultLimit }).definitions, getFileToolDefinitions({ embeddingMode: 'external', tools: ['search'] }));
+});
+
+test('the text-mode search tool defaults to hybrid mode; drive.search and external-vector search are unchanged', async () => {
+    const [managed] = getFileToolDefinitions({ embeddingMode: 'managed', tools: ['search'] });
+    assert.deepEqual(managed.inputSchema.properties.mode, { type: 'string', enum: ['semantic', 'keyword', 'hybrid'], default: 'hybrid',
+        description: 'semantic: meaning and paraphrases. keyword: known terms. hybrid: combine both signals (default). No automatic mode switching.' });
+    assert(managed.description.includes('mode semantic finds meaning and paraphrases, keyword finds focused names, identifiers or terms, and hybrid (default) combines both; use findText for exact strings.'));
+    assert.deepEqual([managed.inputSchema.properties.limit.default, managed.inputSchema.properties.limit.minimum], [10, 1]);
+    const { fixture, drive } = await setup();
+    await drive.write({ operations: Array.from({ length: 12 }, (_, index) => ({ op: 'create', path: `/notes/${index}.md`, content: `Monday note ${index}` })) });
+    const tools = createFileTools({ drive, tools: ['search'] });
+    const last = () => fixture.calls.filter(call => call.kind === 'query').at(-1).request;
+    const before = fixture.calls.length;
+    const result = await tools.execute('search', { query: 'Monday' });
+    assert(last().query.bayesian, 'hybrid when no mode is given');
+    assert.deepEqual(fixture.calls.slice(before).map(call => call.kind), ['query', 'fetch'], 'one query and one fetch, as for drive.search');
+    assert.deepEqual(result, await drive.search({ query: 'Monday', mode: 'hybrid' }));
+    assert.equal(result.hits.length, 10, 'the default limit stays 10');
+    // An explicit mode is honored, and an invalid one still fails in the SDK.
+    for (const mode of ['semantic', 'keyword', 'hybrid']) {
+        await tools.execute('search', { query: 'Monday', mode });
+        assert.equal(Boolean(last().query.bayesian), mode === 'hybrid', mode);
+        assert.equal(Boolean(last().query.knn), mode === 'semantic', mode);
+    }
+    await assert.rejects(tools.execute('search', { query: 'Monday', mode: 'auto' }), { code: 'INVALID_INPUT' });
+    // A mode given as null is a value, which the SDK rejects; a mode given as undefined counts as none.
+    await assert.rejects(tools.execute('search', { query: 'Monday', mode: null }), { code: 'INVALID_INPUT' });
+    await tools.execute('search', { query: 'Monday', mode: undefined });
+    assert(last().query.bayesian, 'mode: undefined searches in hybrid mode');
+    // Hosts with a checkpoint hook read main's latest checkpoint; the default applies there too.
+    const hooked = createFileTools({ drive, tools: ['search', 'write'], checkpoint: () => ({ name: 'hybrid-turn' }) });
+    const start = fixture.calls.length;
+    await hooked.execute('search', { query: 'Monday' });
+    const queries = fixture.calls.slice(start).filter(call => call.kind === 'query').map(call => call.request);
+    assert(queries.length >= 1 && queries.every(request => request.query.bayesian), 'hybrid on the latest-checkpoint path');
+    // drive.search keeps semantic as its default.
+    await drive.search({ query: 'Monday' });
+    assert(last().query.knn && !last().query.bayesian, 'drive.search defaults to semantic');
+    // External-vector search has no mode: the tool forwards its input unchanged.
+    const vectors = await setup({ embedding: { mode: 'external', dimensions: 64, similarity: 'cosine', identity: 'fixture-v1' } });
+    const vector = [1, ...Array(63).fill(0)];
+    await vectors.drive.write({ op: 'create', path: '/v', content: vector });
+    const [external] = getFileToolDefinitions({ embeddingMode: 'external', tools: ['search'] });
+    assert.equal(external.inputSchema.properties.mode, undefined);
+    assert.deepEqual(await createFileTools({ drive: vectors.drive, tools: ['search'] }).execute('search', { query: vector }), await vectors.drive.search({ query: vector }));
+    assert(!('mode' in vectors.fixture.calls.filter(call => call.kind === 'query').at(-1).request));
+});
+
 test('the text-mode write schema offers append by exactly one of path or fileId with nonempty content; the external schema has no append', () => {
     const [managed] = getFileToolDefinitions({ embeddingMode: 'managed', tools: ['write'] });
     const [external] = getFileToolDefinitions({ embeddingMode: 'external', tools: ['write'] });
@@ -238,7 +355,8 @@ test('each tool forwards its input object unchanged to the SDK method of the sam
     const tools = createFileTools({ drive: stub, tools: all });
     const signal = new AbortController().signal;
     for (const name of all.filter(name => name !== 'guide')) {
-        const input = { marker: name };
+        // A text-mode search without a mode searches in hybrid mode, the only change a tool makes to an input.
+        const input = name === 'search' ? { marker: name, mode: 'hybrid' } : { marker: name };
         calls.length = 0;
         const result = await tools.execute(name, input, { signal });
         assert.deepEqual(calls, [[name, input, { signal }]]);
@@ -247,6 +365,10 @@ test('each tool forwards its input object unchanged to the SDK method of the sam
         // Search and write results carry no view selectors and pass through; read, tree, list and findText drop at.
         if (name === 'search' || name === 'write') assert.equal(result, results.get(name));
         else assert.deepEqual(result, { from: name, next: { cursor: 'c' } });
+        if (name === 'search') {
+            await tools.execute(name, { marker: name }, { signal });
+            assert.deepEqual(calls.at(-1), [name, { marker: name, mode: 'hybrid' }, { signal }]);
+        }
     }
 });
 

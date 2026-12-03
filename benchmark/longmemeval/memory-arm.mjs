@@ -25,7 +25,14 @@ import { answerRules, developerText, referenceFrames, sessionBlock, turnText, wi
 import { assertOwner, findStore, lambdadbConnection } from '../beam/replay-store.mjs';
 import { modelRetry, requestFailure } from '../openai.mjs';
 
-const runProtocol = 'memdrive-longmemeval-memory-arm-v1';
+// v4: keyword and hybrid search match each chunk's embedded text, a Markdown chunk's heading path with its text,
+// instead of the chunk text alone; v3: in text mode the search tool searches in hybrid mode when the model gives no
+// mode, and its description and schema say so; v2: each search tool result keeps its ranked hits within the tools' result size limit (40,000 bytes of JSON),
+// with a notice counting the lowest-ranked hits left out; v1 returned every ranked hit. The reference arms use no
+// tools, so they also resume and read v1 to v3 runs.
+const runProtocol = 'memdrive-longmemeval-memory-arm-v4';
+const referenceProtocols = Object.freeze(['memdrive-longmemeval-memory-arm-v1', 'memdrive-longmemeval-memory-arm-v2',
+    'memdrive-longmemeval-memory-arm-v3', runProtocol]);
 const storeProtocol = 'memdrive-longmemeval-journal-store-v1';
 const questionTypes = Object.freeze(['single-session-user', 'single-session-assistant', 'single-session-preference', 'multi-session',
     'temporal-reasoning', 'knowledge-update']);
@@ -419,9 +426,11 @@ export async function prepareRun({ datasetRoot, output, seed = 20261202, scope =
     return manifest;
 }
 
-async function loadRun(run, profile) {
+/** A run's manifest and questions. `protocols` are the run protocols the caller can continue. */
+async function loadRun(run, profile, protocols = [runProtocol]) {
     const manifest = await readJSON(path.join(run, 'manifest.json'));
-    assert.equal(manifest.protocol, runProtocol, 'Use a memory-arm run directory');
+    assert(typeof manifest.protocol === 'string' && manifest.protocol.startsWith('memdrive-longmemeval-memory-arm-'), 'Use a memory-arm run directory');
+    assert(protocols.includes(manifest.protocol), `The run was made with ${manifest.protocol}, an earlier protocol whose memory answers this code does not continue; prepare a new run directory`);
     const loaded = await loadQuestions(manifest.dataset.root, profile);
     assert.equal(loaded.sha256, manifest.dataset.sha256, 'The dataset differs from the run manifest');
     return { manifest, questions: new Map(loaded.questions.map(question => [question.id, question])) };
@@ -511,7 +520,7 @@ async function memoryArm({ run, env, ids, limit, concurrency = 8, keep = [], con
 /** One reference arm for one model over its selection, `concurrency` questions at a time. Resumable. */
 export async function runReferenceArm({ run, arm, model, ids, limit, concurrency = 8, ask, judge, profile, log = () => {} }) {
     assert(arms.includes(arm) && arm !== 'memory', 'Use a reference arm');
-    const { manifest, questions } = await loadRun(run, profile);
+    const { manifest, questions } = await loadRun(run, profile, referenceProtocols);
     const plan = manifest.jobs[model];
     assert(plan?.references.includes(arm), `The run does not plan ${arm} for ${model}`);
     const selected = selection(manifest, new Set(plan.ids), ids, limit, concurrency);

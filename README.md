@@ -79,11 +79,68 @@ one-day minimum; there is no retention option. Forks and checkpoints never
 expire; they stay until you delete them. Untagged snapshots are not a history
 the SDK exposes: keep a version by creating a checkpoint.
 
-Search ranks file chunks with semantic retrieval by default. Choose `mode: 'keyword'` for analyzed terms or `mode: 'hybrid'` for Bayesian lexical and vector fusion. Retrieval never switches modes automatically. The store defaults to LambdaDB's `standard` analyzer and OpenAI's managed `text-embedding-3-small` embeddings. Set `textSearch.analyzers` when creating a store to select other supported analyzers. The default boundary splitter uses paragraph, line, sentence or whitespace boundaries with an 800-code-point cap and embeds Markdown chunks with their heading path; an optional local Docling adapter supports structured text as described below. Each hit carries the stable file ID, path, metadata and a chunk preview. When the chunk's location is verified against the exact original, the hit also includes a UTF-16 `range` that can be passed to JavaScript's `slice`.
+`drive.search()` ranks file chunks with semantic retrieval by default; the `search` file tool uses hybrid retrieval when the model gives no `mode` (see below). Choose `mode: 'keyword'` for analyzed terms or `mode: 'hybrid'` for Bayesian lexical and vector fusion. Retrieval never switches modes automatically. The store defaults to LambdaDB's `standard` analyzer and OpenAI's managed `text-embedding-3-small` embeddings. Set `textSearch.analyzers` when creating a store to select other supported analyzers (see below). The default boundary splitter uses paragraph, line, sentence or whitespace boundaries with an 800-code-point cap and embeds Markdown chunks with their heading path; an optional local Docling adapter supports structured text as described below. Each hit carries the stable file ID, path, metadata and a chunk preview. When the chunk's location is verified against the exact original, the hit also includes a UTF-16 `range` that can be passed to JavaScript's `slice`.
+
+Keyword and hybrid search match terms in the text each chunk is embedded with:
+for a Markdown boundary chunk its heading path and chunk text (see
+[Structured text chunking](#structured-text-chunking)), for a Docling chunk
+Docling's contextualized text, and otherwise the chunk text. They match through
+the store's text analyzers; semantic search does not use them.
+`textSearch.analyzers` chooses them when the store is created, and they cannot be changed afterwards: to use others, create a
+new store and write the files again. The default, `['standard']`, suits
+languages that separate words with spaces, such as English. For another language
+give its LambdaDB analyzer, for example `textSearch: { analyzers: ['korean'] }`
+(LambdaDB also offers `english`, `japanese`, `chinese`, `cjk` and other language
+analyzers); for mixed-language content give several, such as
+`['standard', 'korean']`, which LambdaDB applies independently, since it does
+not detect languages. In one measurement on the public MIRACL Korean dev set
+(213 questions over a pool of 10,000 Korean Wikipedia passages, limit 10;
+recorded in the pull request that added this paragraph), semantic search
+returned a relevant passage in the top 10 for 93.0% of questions with any
+analyzer setting; keyword search did so for 67.6% with `standard` and 92.0%
+with `korean`, and hybrid search for 91.1% with `standard` (1.9 points below
+semantic), 94.4% with `korean` (1.4 above) and 95.3% with both (2.3 above).
+
+The `search` file tool defaults to hybrid, while `drive.search()` keeps semantic
+as its default and is unchanged: a caller of `drive.search()` chooses the mode in
+code, whereas the tool's default is chosen for a model, which usually gives none.
+With `embeddingQuery` and no `mode`, the tool's search therefore also uses
+`query` for the keyword side. The default assumes that the store's analyzers fit
+its content (see the paragraph above): with `standard` on Korean, hybrid search
+returned a relevant passage in the top 10 for 1.9 points fewer questions than
+semantic search's 93.0% in that measurement. Analyzers cannot be changed, so a
+host whose store's analyzers do not fit its content either creates a new store
+with fitting analyzers and writes its files again, or wraps the tool's `execute`
+so that a search without a mode is semantic:
+
+```ts
+const tools = createFileTools({ drive, tools: ['search', 'read'] });
+const execute = (name: string, input: Record<string, unknown>) =>
+    tools.execute(name, name === 'search' && input.mode === undefined ? { ...input, mode: 'semantic' } : input);
+```
+
+In one measurement on a private corpus of structured Markdown notes (`standard`
+analyzer, limit 10, recorded in the pull request that made keyword search match
+the embedded text), hybrid search placed the answer in the top 5 hits for 73.5%
+of 68 questions about the content of tables, against 69.1% for semantic search
+and 54.4% for hybrid search when keyword search matched the chunk text alone;
+for the 143 other questions it did so for 76.9%, against 65.0% and 69.9%.
+A follow-up analysis of the same questions (recorded in the pull request that
+added this caveat) found that these figures flatter keyword and hybrid search:
+all 211 questions were written by a model that was shown each passage together
+with its heading path, which favors keyword matching, and hybrid search's lead
+over semantic search in the top 5 hits depended on shared wording, with 0 points
+for the third of the questions sharing the fewest words with their passage, 10
+points for the middle third and 20 points for the third sharing the most. When
+other chunks that also answer a question were counted as hits (206 questions
+after removing 5 that their passage does not answer), the lead in the top 5 fell
+from 9.7 to 5.3 points. The figures are therefore best read as an upper bound on
+what hybrid search adds; on questions reworded to avoid a passage's terms the
+comparison was inconclusive at this size (69 questions).
 
 Reranking defaults to `false`, independently of the search mode. Set `rerank: true` or an options object to add native model scoring of retrieved candidates, with additional inference cost and latency. It cannot recover evidence outside the retrieved candidate pool. Enabled reranking fails on provider errors unless you pass `rerank: { onFailure: 'returnOriginal' }`; that fallback returns the selected mode's original ranking. The result's `reranked` flag reports whether reranking was applied.
 
-Use semantic search for natural-language meaning or paraphrases, keyword search for focused names, identifiers or terms, and hybrid only when both signals are intended. Do not pass a whole conversation as a keyword query. Keyword input is analyzed with query syntax disabled; use `findText` for verified literal occurrences.
+Use semantic search for natural-language meaning or paraphrases, keyword search for focused names, identifiers or terms, and hybrid, the `search` tool's default, for both signals. Do not pass a whole conversation as a keyword query. Keyword input is analyzed with query syntax disabled; use `findText` for verified literal occurrences.
 
 ```ts
 await reopened.search({ query: 'How do we preserve work before editing?' }); // main, semantic, no reranking
@@ -247,10 +304,11 @@ level, and an unclosed fence there runs to the end of the file. A file that open
 with a `---` thematic break is read as front matter up to the next `---` or `...`
 line, the same rule the Docling path uses.
 
-The chunk text, its offsets, search previews and ranges are the exact source
-span; keyword search and reranking match the chunk text, so heading words reach
-only the semantic side of search. A semantic hit can therefore match on heading
-words that its returned text does not contain. The format is decided by the
+The chunk text, its offsets, search previews, ranges and reranking input are the
+exact source span. Keyword and hybrid search match the embedded text, so heading
+words reach both sides of search, and a hit can match on heading words that its
+returned text does not contain (see the measurement in
+[File stores](#file-stores)). The format is decided by the
 path when a file is chunked: a move between a Markdown and a non-Markdown path
 keeps the stored chunks, as every move does, until the file is chunked again.
 
@@ -302,7 +360,8 @@ a different splitter. `maxTokens` accepts 16–8192 and defaults to 256;
 
 The exact original input string, whitespace and line endings
 remain unchanged. Chunk previews contain rendered body text, while managed
-embeddings use Docling's contextualized text, including structural context.
+embeddings and keyword matching use Docling's contextualized text, including
+structural context.
 A chunk has a source range only if its text occurs exactly once in the original.
 Rendered tables and repeated passages can therefore have no range. Markdown YAML
 front matter remains searchable as exact source chunks; heading-only documents
@@ -976,6 +1035,14 @@ Stores created by earlier development builds (formats `files-v0` and
 `files-v1`) cannot be opened or destroyed by this SDK and fail with
 `INCOMPATIBLE_STORE`. Delete such a collection directly with LambdaDB, together
 with the `md-journal-*` collection that `files-v0` builds created for it.
+A managed store has one text index, on the embedded chunk text
+(`embeddingText`); chunk `content` is stored without an index for results and
+reranking. Managed `files-v2` stores of the earlier layout, which indexed chunk
+`content` for keyword search instead, fail to open with `INCOMPATIBLE_STORE`
+and a message to create a new store and write its files again; `destroy` still
+deletes them. To keep such a store's files, read them with the SDK version that
+created the store and write them to a new store. External-vector stores are
+unaffected.
 
 ## Shared file tools
 
@@ -1024,11 +1091,14 @@ The catalog has exactly seven tools: `guide`, `read`, `tree`, `list`, `search`,
 `findText` and `write`. Each tool except `guide` calls the public SDK method of the same
 name on main, the read tools on main's latest checkpoint when so configured (below):
 `execute(name, input, options?)` passes the input object to the
-drive method and rejects with SDK errors. No schema has an `at`, and an input
+drive method and rejects with SDK errors; in text mode the `search` tool adds
+`mode: 'hybrid'` to an input without a `mode`. No schema has an `at`, and an input
 with `at` fails with `INVALID_INPUT` before any storage request. Results carry no
 view selector either: `read` range pages and their `next`, and the `next` of
 `list` and `findText`, omit `at`, so a model forwards `next` unchanged. Other
-results are the SDK's, except that `read` limits their size, as described next. `write` accepts one SDK operation or
+results are the SDK's, except that `read` and `search` limit their size, as described next,
+and that in text mode `search` searches in hybrid mode when the input has no `mode`
+([why](#file-stores)), while `drive.search()` keeps semantic as its default. `write` accepts one SDK operation or
 `{ operations: [...] }` (text mode adds `append`) and returns the SDK's plain
 write result: one result or an array in operation order, in which each
 written file is a `FileListEntry` without `content` and each deletion is
@@ -1063,7 +1133,7 @@ full-content update, so it can chain replacements without reading again. A
 size limit cut the file, so a model cannot replace a file it has seen only in
 part. A file longer than the limit can be replaced only with the version from
 the result of the create or full-content update that last wrote it; otherwise
-it is changed with exact edits or appends. With `readLimit: false` every
+it is changed with exact edits or appends. With `resultLimit: false` every
 unranged read is a whole read and carries the version.
 The tools offer `version` on `update` only: it is optional for exact edits,
 moves and metadata updates and checked when given (`FILE_CHANGED`), and any
@@ -1077,10 +1147,15 @@ with `TOOL_UNAVAILABLE`. External-vector definitions advertise vector inputs for
 `search` and `write` and return the SDK's file references. No embeddings or local
 content hydration are supplied by the tool layer.
 
-`read` keeps each result within a size limit: the UTF-8 bytes of the result
-serialized as compact JSON with `JSON.stringify`, 40,000 by default.
-`createFileTools({ drive, tools, readLimit? })` takes a positive integer to
-change it and `false` to disable it. A single file or range over the limit
+`read` and `search` keep each result within a size limit: the UTF-8 bytes of the
+result serialized as compact JSON with `JSON.stringify`, 40,000 by default.
+`createFileTools({ drive, tools, resultLimit? })` takes a positive integer to
+change it and `false` to disable it. A `search` result over the limit keeps its
+ranked hits in order while the result fits, with a `notice` saying how many of
+the lowest-ranked hits it left out and that a narrower query or a path prefix
+can reach them. Its first hit is always kept, so a result whose first hit alone
+is over the limit comes back with that hit and the notice; a result of one hit
+is returned as it is. A `read` result is cut as follows. A single file or range over the limit
 comes back in the range-page shape (`revision`, `totalLines`, `range` and
 `next`) with a
 `notice` saying which lines it holds, to call `read` with `next` for the rest
@@ -1102,13 +1177,15 @@ the limit: a page of one character (which can be two UTF-16 units, a CRLF or a
 surrogate pair) whose file's metadata alone nearly fills the limit, or one
 metadata-only entry larger than it. Results within the limit are unchanged.
 The limit and its value appear in no description or schema, so the
-definitions are the same whatever a host sets. `drive.read()` has no limit and
-still returns whole originals, and arrays for `paths`. Set the limit for what
+definitions are the same whatever a host sets. `drive.read()` and
+`drive.search()` have no limit: `drive.read()` still returns whole originals,
+and arrays for `paths`. Set the limit for what
 the client delivers: a host that pretty-prints the JSON sends more by the
 indentation, and a host that sends a result twice, such as MCP
 `structuredContent` with the same JSON as text, sends about twice the counted
-bytes. External-vector drives return metadata only, so only a batch is cut, by
-`unread`. `FileToolReadBatch` and `FileToolReadPage` type these results.
+bytes. External-vector drives return metadata only, so only a `read` batch is
+cut, by `unread`, and a `search` result only when its file references exceed the
+limit. `FileToolReadBatch` and `FileToolReadPage` type the `read` results.
 
 `createFileTools({ drive, tools, checkpoint? })` takes an optional host hook,
 `checkpoint: () => ({ name })`, synchronous or asynchronous. With it, every
@@ -1219,6 +1296,7 @@ result's `notice` carries the rest: what was cut, how to continue and that a
 file must be read completely before its whole content is replaced; the `write`
 description does not repeat it.
 
+In text mode, `search` names hybrid as its default mode.
 In both modes, `search` offers `prefix` and says that it limits the search to
 paths starting with it, that the default is the whole drive, to use it only
 when the agent is certain where the information is, and to search again

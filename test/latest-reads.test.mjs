@@ -367,7 +367,7 @@ test('file tools read the latest checkpoint with the hook or the read-only opt-i
 test('the read tool\'s size limit and a resent tag creation compose with latest reads', async t => {
     const { fixture, drive, since } = await withCheckpoint();
     let turn = 0;
-    const tools = createFileTools({ drive, tools: ['read', 'write'], checkpoint: () => ({ name: `turn-${++turn}` }), readLimit: 1000 });
+    const tools = createFileTools({ drive, tools: ['read', 'write'], checkpoint: () => ({ name: `turn-${++turn}` }), resultLimit: 1000 });
     const long = Array.from({ length: 100 }, (_, index) => `line ${index}`).join('\n');
     const written = await tools.execute('write', create('/long.md', long));
     let start = fixture.calls.length;

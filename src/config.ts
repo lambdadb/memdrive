@@ -13,8 +13,13 @@ export const format = 'files-v2';
 const embeddingTag = 'memdrive.embedding';
 export const managedEmbedding = { mode: 'managed', provider: 'openai', model: 'text-embedding-3-small',
     dimensions: 1536, similarity: 'cosine' } as const;
-/** Managed chunks embed their contextualized text through the native `sources` form. */
-const embeddingSource = { field: 'embeddingText', type: 'text' } as const;
+/**
+ * The chunk field holding the text that is embedded: the heading path and chunk text of a
+ * Markdown boundary chunk, Docling's contextualized text, or else the chunk text. Managed
+ * chunks embed it through the native `sources` form, and keyword search matches it.
+ */
+export const embeddingTextField = 'embeddingText';
+const embeddingSource = { field: embeddingTextField, type: 'text' } as const;
 const fileIndexes = {
     kind: { type: 'keyword' },
     path: { type: 'keyword' },
@@ -117,12 +122,13 @@ export function storeConfiguration(options: CreateFileStoreOptions | CreateExter
             'Managed embedding accepts only mode.');
         const analyzers = textAnalyzers(options.textSearch);
         chunking = chunkingOptions(options.chunking ?? { strategy: 'auto' });
-        // Originals stay unindexed: findText reads `body` as a returned field, and
-        // search queries chunk fields. A future server-side substring index on
-        // `body` would be set when the collection is created. The embedding source
-        // `embeddingText` is stored without an index: LambdaDB embeds an unindexed
-        // source field, and keyword search matches `content`.
-        indexConfigs.content = { type: 'text', analyzers };
+        // The embedded chunk text is the only analyzed text: keyword search matches
+        // it, so heading words reach both search sides. Original `body` and chunk
+        // `content` are stored without an index, as returned fields: findText scans
+        // `body`, and search results and reranking read `content`. A future
+        // server-side substring index on `body` would be set when the collection is
+        // created.
+        indexConfigs[embeddingTextField] = { type: 'text', analyzers };
         indexConfigs.embedding = { type: 'vector', managedEmbedding: true, embedding: {
             provider: managedEmbedding.provider, model: managedEmbedding.model, dimensions: managedEmbedding.dimensions,
             similarity: managedEmbedding.similarity, sources: [{ ...embeddingSource }],
@@ -143,7 +149,22 @@ function storeSettings(collection: { tags?: unknown; description?: unknown }) {
     return { chunking: configuration.chunking === undefined ? undefined : chunkingOptions(configuration.chunking) };
 }
 
-export function parseStore(collection: unknown, name: string): FileStoreDescription<EmbeddingMode> {
+/**
+ * Opening a managed store of the earlier chunk index layout fails with this message: chunk
+ * `content` text-indexed for keyword search and the embedded text unindexed.
+ */
+const earlierLayout = 'The file store uses an earlier chunk index layout; create a new store and write its files again.';
+/** The analyzers of a text index, or undefined when the field has no text index. */
+const textIndexAnalyzers = (config: unknown) => isObject(config) && config.type === 'text'
+    ? textAnalyzers({ analyzers: config.analyzers ?? ['standard'] }) : undefined;
+
+/**
+ * Validate a native collection as a file store and read its description. `destroy` passes
+ * `forDestroy` so that a managed store of the earlier chunk index layout, which otherwise
+ * matches the current one, can still be deleted.
+ */
+export function parseStore(collection: unknown, name: string, { forDestroy = false } = {}): FileStoreDescription<EmbeddingMode> {
+    let earlier = false;
     try {
         requireInput(isObject(collection) && collection.collectionName === name && collection.defaultBranchName === 'main'
             && isObject(collection.tags) && collection.tags[formatTag] === format && isObject(collection.indexConfigs),
@@ -181,12 +202,19 @@ export function parseStore(collection: unknown, name: string): FileStoreDescript
             && embedding.embedding.sources.length === 1 && keysOnly(embedding.embedding.sources[0], ['field', 'type'])
             && embedding.embedding.sources[0].field === embeddingSource.field && embedding.embedding.sources[0].type === embeddingSource.type,
         'Managed chunk embedding index is incompatible.');
-        requireInput(embeddingText === undefined, 'Chunk embedding text must not have a text index.');
-        requireInput(isObject(content) && content.type === 'text', 'Chunk text index is missing.');
         requireInput(body === undefined, 'File originals must not have a text index.');
-        const analyzers = textAnalyzers({ analyzers: content.analyzers ?? ['standard'] });
-        return { name, labels, metadataSchema, textSearch: { analyzers }, embedding: { ...managedEmbedding }, chunking };
+        const managed = (analyzers: Analyzer[]) => ({ name, labels, metadataSchema, textSearch: { analyzers }, embedding: { ...managedEmbedding }, chunking });
+        const earlierAnalyzers = embeddingText === undefined ? textIndexAnalyzers(content) : undefined;
+        earlier = earlierAnalyzers !== undefined;
+        if (earlierAnalyzers !== undefined) {
+            requireInput(forDestroy, earlierLayout);
+            return managed(earlierAnalyzers);
+        }
+        requireInput(content === undefined, 'Chunk content must not have an index.');
+        const analyzers = textIndexAnalyzers(embeddingText);
+        requireInput(analyzers !== undefined, 'Chunk embedding text needs a text index.');
+        return managed(analyzers);
     } catch (cause) {
-        throw new MemDriveError('INCOMPATIBLE_STORE', 'The collection is not a compatible MemDrive file store.', { cause });
+        throw new MemDriveError('INCOMPATIBLE_STORE', earlier ? earlierLayout : 'The collection is not a compatible MemDrive file store.', { cause });
     }
 }
