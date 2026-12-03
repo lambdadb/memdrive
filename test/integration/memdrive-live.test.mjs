@@ -318,6 +318,21 @@ test('live file store writes main and forks, searches, lists, checkpoints and ro
         assert.deepEqual((await main.findText({ query: 'zephyrine' }, options())).hits.map(hit => [hit.fileId, hit.range.startLine]), [[log.fileId, 3]]);
         t.diagnostic('Appends by path created a file, extended it and were found by search and findText.');
 
+        // Paths are stored in NFC: a decomposed path creates the composed file, which a read by the composed
+        // path and a decomposed filename substring find, and creating the composed path fails with PATH_EXISTS.
+        const composed = '/unicode/회의 café.md'.normalize('NFC'), decomposed = composed.normalize('NFD');
+        assert.notEqual(decomposed, composed);
+        const unicode = await main.write({ op: 'create', path: decomposed, content: 'Unicode path text.' }, options());
+        assert.equal(unicode.path, composed);
+        assert.equal((await native.docs.fetch({ ids: [`file:${unicode.fileId}`], ref: { kind: 'branch', name: 'main' }, consistentRead: true,
+            fields: { include: ['path'] } }, options())).docs[0]?.doc.path, composed);
+        assert.deepEqual(await reopened.read({ path: composed }, options()), stored(unicode, 'Unicode path text.'));
+        assert.deepEqual((await main.list({ nameContains: '회의 café'.normalize('NFD') }, options())).files.map(file => file.fileId), [unicode.fileId]);
+        await assert.rejects(main.write({ op: 'create', path: composed, content: '' }, options()), { code: 'PATH_EXISTS' });
+        await main.write({ op: 'delete', fileId: unicode.fileId }, options());
+        assert.deepEqual(await main.list({ prefix: '/unicode/' }, options()), { files: [], prefixes: [] });
+        t.diagnostic('A decomposed path was stored in NFC and found by the composed path and a decomposed filename substring.');
+
         // beforeWrite receives the plan before anything is stored, and the write stores that plan. Reads do not
         // wait on the branch queue, so the callback reads the branch as it still is.
         const guardPaths = ['/guard/edit.md', '/guard/append.md', '/guard/move.md', '/guard/delete.md'];

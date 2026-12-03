@@ -1,7 +1,7 @@
 import { resolvedChunking, type TextChunker } from './text-chunks.js';
 import { isObject, keysOnly, metadataValues, vectorValues } from './config.js';
 import { MemDriveError, requireInput } from './errors.js';
-import { validFileId, validPath, validText, requirePath, decodeStoredFile, fileOriginal, fileRecords, metadataKey, fingerprintOf, updatedFields,
+import { validFileId, validPath, validText, normalizedPath, requirePath, decodeStoredFile, fileOriginal, fileRecords, metadataKey, fingerprintOf, updatedFields,
     type StoredFile, type WriteChange } from './records.js';
 import type { AppendFileRequest, DeleteFileRequest, MetadataSchema, TextEdit, UpdateExternalFileRequest, UpdateFileRequest } from './types.js';
 
@@ -18,13 +18,13 @@ export function editRequest(request: unknown, schema: MetadataSchema, dimensions
         requireInput(keysOnly(request, ['op', 'fileId', 'path', 'content', 'join']) && (request.fileId === undefined) !== (request.path === undefined),
             'Append requires exactly one of fileId or path, and content.');
         requireInput(request.fileId === undefined || validFileId(request.fileId), 'Provide a fileId returned by MemDrive.');
-        if (request.path !== undefined) requirePath(request.path);
+        const path = request.path === undefined ? undefined : requirePath(request.path);
         requireInput(request.join === undefined || request.join === 'paragraph' || request.join === 'line', 'Append join must be paragraph or line.');
         requireInput(validText(request.content) && request.content.length > 0, 'Append requires nonempty UTF-8 content.');
         const join: AppendJoin = request.join ?? 'paragraph';
         const content = join === 'paragraph' ? paragraphBlock(request.content) : request.content;
         requireInput(content.length > 0, 'Append content must contain text other than spaces, tabs and line breaks.');
-        return request.fileId === undefined ? { op: 'append', path: request.path as string, content, join }
+        return request.fileId === undefined ? { op: 'append', path: path as string, content, join }
             : { op: 'append', fileId: request.fileId, content, join };
     }
     const fields = dimensions === undefined ? ['op', 'fileId', 'version', 'newPath', 'metadata', 'content', 'edits']
@@ -38,9 +38,9 @@ export function editRequest(request: unknown, schema: MetadataSchema, dimensions
         requireInput(keysOnly(request, ['op', 'fileId', 'version']), 'Delete accepts only a fileId and a version.');
         return { op: 'delete', fileId: request.fileId, ...version };
     }
-    requireInput(request.op === 'update' && (request.newPath === undefined || validPath(request.newPath)), 'Update requires a valid file path.');
-    const base = { op: 'update' as const, fileId: request.fileId, ...version,
-        ...(request.newPath === undefined ? {} : { newPath: request.newPath }) };
+    const newPath = normalizedPath(request.newPath);
+    requireInput(request.op === 'update' && (newPath === undefined || validPath(newPath)), 'Update requires a valid file path.');
+    const base = { op: 'update' as const, fileId: request.fileId, ...version, ...(newPath === undefined ? {} : { newPath }) };
     if (dimensions !== undefined) {
         requireInput([request.newPath, request.content, request.metadata].some(value => value !== undefined),
             'Update requires a path, metadata or replacement vector content.');

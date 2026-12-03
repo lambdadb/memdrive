@@ -105,6 +105,12 @@ export interface FileListEntry {
     modifiedAt: string;
     /** The actor of the write that set `modifiedAt`; absent when that write named none. */
     modifiedBy?: FileActor | undefined;
+    /**
+     * The absolute path the file is stored under. The SDK normalizes every path,
+     * path prefix and filename substring it receives to Unicode NFC, so this is the
+     * NFC form of the path written and can differ in bytes from it. A file stored by
+     * an earlier SDK version under a non-NFC path keeps that path until it is moved.
+     */
     path: string;
     metadata?: Metadata | undefined;
 }
@@ -507,7 +513,7 @@ interface SearchOptions extends FileAtRequest {
     filter?: FileFilter | undefined;
     /**
      * Search only files whose path starts with this case-sensitive absolute path
-     * prefix, validated like `list`'s prefix. Omitted or `/` searches the whole view.
+     * prefix, validated and normalized like `list`'s prefix. Omitted or `/` searches the whole view.
      */
     prefix?: string | undefined;
 }

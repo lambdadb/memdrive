@@ -12,8 +12,20 @@ export const validPath = (value: unknown): value is string => typeof value === '
     && value.slice(1).split('/').every(part => part !== '' && part !== '.' && part !== '..');
 export const originalId = (fileId: string) => `file:${fileId}`;
 
-export function requirePath(path: unknown): asserts path is string {
-    requireInput(validPath(path), 'File path must be absolute, at most 4096 UTF-8 bytes, and contain valid nonempty components.');
+/**
+ * A path or path fragment from a caller in Unicode NFC, the form in which paths
+ * are validated, stored and matched, so a composed and a decomposed spelling of
+ * one name are one path. Any other value is returned as is for validation to
+ * reject. Stored paths are never normalized: a path that an earlier SDK version
+ * stored in another form keeps it and no longer matches a path lookup.
+ */
+export const normalizedPath = <T>(value: T): T => (typeof value === 'string' ? value.normalize('NFC') : value) as T;
+
+/** Validate a caller's file path and return it in NFC. */
+export function requirePath(path: unknown): string {
+    const normalized = normalizedPath(path);
+    requireInput(validPath(normalized), 'File path must be absolute, at most 4096 UTF-8 bytes, and contain valid nonempty components.');
+    return normalized;
 }
 
 const actorName = (value: unknown) => typeof value === 'string' && value.trim() !== ''
@@ -128,8 +140,7 @@ export function decodeStoredFile(doc: Record<string, unknown>, schema: MetadataS
 export async function createRecords(request: CreateFileRequest | CreateExternalFileRequest, change: WriteChange, schema: MetadataSchema, dimensions?: number, chunker?: TextChunker, options?: { signal?: AbortSignal | undefined }) {
     requireInput(keysOnly(request, ['op', 'path', 'content', 'metadata']) && request.op === 'create',
         dimensions === undefined ? 'Create requires a path and original text.' : 'Create requires a path and vector content.');
-    const { path } = request;
-    requirePath(path);
+    const path = requirePath(request.path);
     let payload: { content: string } | { embedding: number[] };
     if (dimensions === undefined) {
         requireInput(validText(request.content), 'File content must be UTF-8 text.');

@@ -3,7 +3,7 @@ import type { CheckpointAt, CheckpointedWriteResult, ConnectionOptions, CreateEx
     SearchFilesRequest, WritableAt, CreateExternalFileRequest, UpdateExternalFileRequest, WriteFileRequest, WriteOptions } from './types.js';
 import { checkAbort, databaseError, errorSummary, MemDriveError, mutationOptions, nativeOptions, nativeRequest, operationOptions, requireInput } from './errors.js';
 import { isObject, keysOnly, parseStore, snapshotRetentionInDays, storeConfiguration } from './config.js';
-import { contentHash, decodeFile, decodeFileEntry, fileEntryFields, requireActor, requireTime, resultDocs, validFileId, validPath,
+import { contentHash, decodeFile, decodeFileEntry, fileEntryFields, normalizedPath, requireActor, requireTime, resultDocs, validFileId, validPath,
     type WriteChange } from './records.js';
 import { branchRef, fetchOriginals, pathQuery, viewRead, type Handle, type ViewRef, type WithoutAt } from './storage-reads.js';
 import { fileWriter, writeBatchLimit, type WriteTrack } from './writes.js';
@@ -273,9 +273,10 @@ function store(handle: Handle, description: FileStoreDescription<EmbeddingMode>,
         }
         const multi = 'paths' in request;
         const value = multi ? request.paths : [request.path];
-        requireInput(Array.isArray(value) && value.length >= 1 && value.length <= writeBatchLimit && [...value].every(validPath)
-            && new Set(value).size === value.length, 'Provide 1–100 distinct valid absolute file paths.');
-        const paths: string[] = [...value];
+        // Distinct in NFC: two spellings of one name are one path.
+        const paths: unknown[] = Array.isArray(value) && value.length >= 1 && value.length <= writeBatchLimit ? [...value].map(normalizedPath) : [];
+        requireInput(paths.length > 0 && paths.every(validPath) && new Set(paths).size === paths.length,
+            'Provide 1–100 distinct valid absolute file paths.');
         // Concurrent creates can leave several files at one path; fetch enough
         // rows to see them and report the ambiguity instead of picking one.
         const response = await remote(() => handle.query({ size: pathReadSize, ...viewRead(ref), query: pathQuery(paths) },

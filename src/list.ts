@@ -1,6 +1,6 @@
 import { isObject, keysOnly } from './config.js';
 import { checkAbort, databaseError, MemDriveError, nativeOptions, nativeRequest, operationOptions, requireInput } from './errors.js';
-import { decodeFileEntry, fileEntryFields, originalId, resultDocs, validPath } from './records.js';
+import { decodeFileEntry, fileEntryFields, normalizedPath, originalId, resultDocs, validPath } from './records.js';
 import { ancestorFilter, viewRead, type Handle, type ViewRef, type WithoutAt } from './storage-reads.js';
 import { decodeToken, encodeToken } from './cursor-tokens.js';
 import type { FileAt, ListFilesRequest, ListFilesResult, MetadataSchema, RequestOptions } from './types.js';
@@ -44,13 +44,17 @@ export function codePointOrder(a: string, b: string) {
     return a.length - b.length;
 }
 
-function validate({ prefix, nameContains, delimiter, limit }: Criteria) {
+/** Validate the criteria of a new listing or a decoded cursor, and return them with the prefix and filename substring in NFC. */
+function validate(criteria: Criteria): Criteria {
+    const { delimiter, limit } = criteria;
+    const prefix = normalizedPath(criteria.prefix), nameContains = normalizedPath(criteria.nameContains);
     requireInput(validPathPrefix(prefix), 'List prefix must be an absolute path prefix of at most 4096 UTF-8 bytes.');
     requireInput(legalText(nameContains), 'List filename substring must be text of at most 4096 UTF-8 bytes.');
     requireInput(delimiter === undefined || delimiter === '/', 'List delimiter must be "/".');
     requireInput(Number.isSafeInteger(limit) && limit >= 1 && limit <= 1000, 'List limit must be 1–1000.');
     const ancestor = prefixAncestor(prefix);
     requireInput(ancestor.length <= 1 || validPath(ancestor.slice(0, -1)), 'List prefix contains an invalid directory component.');
+    return { ...criteria, prefix, nameContains };
 }
 
 /** Whether an entry comes after the position. Equal keys are the same folder, or files that share a path. */
@@ -80,10 +84,10 @@ export function fileLister(handle: Handle, name: string, schema: MetadataSchema,
                 throw cursorUnavailable();
             if (!sameAt(value.a, at))
                 throw new MemDriveError('CURSOR_VIEW_MISMATCH', 'This cursor belongs to another view. Forward the returned next request unchanged, including its at.');
-            criteria = { prefix: value.p as string, nameContains: value.n as string, limit: value.l as number,
-                ...(value.dl === undefined ? {} : { delimiter: value.dl as '/' }) };
-            try { validate(criteria); }
-            catch (cause) { throw cursorUnavailable(cause); }
+            try {
+                criteria = validate({ prefix: value.p as string, nameContains: value.n as string, limit: value.l as number,
+                    ...(value.dl === undefined ? {} : { delimiter: value.dl as '/' }) });
+            } catch (cause) { throw cursorUnavailable(cause); }
             // A file position has a path and an original ID; a folder position, only with a delimiter, ends in '/'.
             const { k: key, i: id, t: anchor } = value;
             if (anchor !== undefined && (!validNativeToken(anchor) || anchor.length > maximumAnchorLength)) throw cursorUnavailable();
@@ -93,8 +97,7 @@ export function fileLister(handle: Handle, name: string, schema: MetadataSchema,
             position = { key: key as string, ...(id === undefined ? {} : { id: id as string }) };
         } else {
             const { prefix = '', nameContains = '', delimiter, limit = 100 } = request;
-            criteria = { prefix, nameContains, limit, ...(delimiter === undefined ? {} : { delimiter }) };
-            validate(criteria);
+            criteria = validate({ prefix, nameContains, limit, ...(delimiter === undefined ? {} : { delimiter }) });
         }
         const { prefix, nameContains, delimiter, limit } = criteria;
         const ancestor = prefixAncestor(prefix);
