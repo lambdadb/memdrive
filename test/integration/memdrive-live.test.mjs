@@ -333,6 +333,24 @@ test('live file store writes main and forks, searches, lists, checkpoints and ro
         }
         t.diagnostic('Search prefixes scoped all three modes to folders and partial paths, case-sensitively, with escaping.');
 
+        // Keyword and hybrid search match the embedded text: a heading word that a Markdown chunk's text does not
+        // contain finds it on main, on a fork and on a checkpoint, which share the store's index configuration.
+        assert.deepEqual((await client.collection(name).get(options())).collection.indexConfigs.embeddingText, { type: 'text', analyzers: ['standard'] });
+        const tableText = `| month | tally |\n|---|---|\n${'| May | 12 |\n'.repeat(30)}`;
+        const headed = `# Brimstone ledger\n\n${'Opening synthetic remarks. '.repeat(20)}\n\n${tableText}`;
+        const ledger = await main.write({ op: 'create', path: '/headings/ledger.md', content: headed }, options());
+        const tableRange = { start: headed.indexOf('| month'), end: headed.length };
+        assert.deepEqual(await main.fork({ name: 'headings' }, options()), { at: { kind: 'fork', name: 'headings' } });
+        assert.deepEqual(await main.checkpoint({ name: 'headings-kept' }, options()), { at: { kind: 'checkpoint', name: 'headings-kept' } });
+        for (const view of [{}, { at: { kind: 'fork', name: 'headings' } }, { at: { kind: 'checkpoint', name: 'headings-kept' } }]) {
+            for (const mode of ['keyword', 'hybrid']) {
+                const { hits } = await main.search({ ...view, query: 'brimstone', mode, rerank: false, limit: 10 }, options());
+                const table = hits.find(hit => hit.fileId === ledger.fileId && hit.content === tableText);
+                assert.deepEqual(table?.range, tableRange, `${mode} ${view.at?.kind ?? 'main'}`);
+            }
+        }
+        t.diagnostic('A heading word found a Markdown chunk without it by keyword and hybrid search on main, a fork and a checkpoint.');
+
         await MemDrive.destroy({ client, name }, options());
         await assert.rejects(main.read({ path: '/main.txt' }, options()), { code: 'STORE_NOT_FOUND', status: 404 });
         await assert.rejects(client.collection(name).get(options()), error => statusOf(error) === 404);

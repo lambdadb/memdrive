@@ -44,6 +44,11 @@ function inSearchPrefix(doc, { query }) {
     }));
 }
 
+// The analyzed-text clause of a keyword or hybrid search: its keyword arm's required clause.
+const keywordClause = ({ query }) => (query.bayesian?.[1] ?? query).bool?.find(clause => clause.occur === 'must')?.queryString;
+// Lowercased letter and digit runs, roughly what LambdaDB's analyzers produce for these tests.
+const terms = text => new Set(String(text ?? '').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
+
 export function fileClient() {
     const collections = new Map();
     const calls = [];
@@ -265,9 +270,20 @@ export function fileClient() {
                         if (buckets > budget.buckets || bytes > budget.bytes) fail(400, 'Facet aggregation budget exceeded');
                         return native;
                     }
-                    if (request.query.bayesian || request.query.knn?.queryText !== undefined
-                        || request.query.bool?.some(clause => clause.queryString?.defaultField === 'content')) {
-                        const candidates = source.filter(doc => doc.kind === 'chunk' && inSearchPrefix(doc, request));
+                    const keyword = keywordClause(request);
+                    if (request.query.bayesian || request.query.knn?.queryText !== undefined || keyword) {
+                        let candidates = source.filter(doc => doc.kind === 'chunk' && inSearchPrefix(doc, request));
+                        // Like LambdaDB, the keyword arm matches only a field with a text index, and
+                        // a field without one matches nothing. With `fixture.matchTerms` it keeps the
+                        // chunks sharing a term with the query; otherwise the query is ignored. Hybrid
+                        // fuses the semantic arm, every chunk here, with the keyword arm ranked first.
+                        if (keyword) {
+                            const indexed = state().metadata.indexConfigs?.[keyword.defaultField]?.type === 'text';
+                            const wanted = terms(keyword.query);
+                            const matched = candidates.filter(doc => indexed
+                                && (!fixture.matchTerms || [...terms(doc[keyword.defaultField])].some(term => wanted.has(term))));
+                            candidates = request.query.bayesian ? [...matched, ...candidates.filter(doc => !matched.includes(doc))] : matched;
+                        }
                         const docs = (fixture.rank?.(candidates, request) ?? candidates).slice(0, request.size);
                         const native = response(docs, request.fields);
                         if (request.rerank) native.rerank = {

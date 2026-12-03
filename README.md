@@ -81,8 +81,11 @@ the SDK exposes: keep a version by creating a checkpoint.
 
 Search ranks file chunks with semantic retrieval by default. Choose `mode: 'keyword'` for analyzed terms or `mode: 'hybrid'` for Bayesian lexical and vector fusion. Retrieval never switches modes automatically. The store defaults to LambdaDB's `standard` analyzer and OpenAI's managed `text-embedding-3-small` embeddings. Set `textSearch.analyzers` when creating a store to select other supported analyzers (see below). The default boundary splitter uses paragraph, line, sentence or whitespace boundaries with an 800-code-point cap and embeds Markdown chunks with their heading path; an optional local Docling adapter supports structured text as described below. Each hit carries the stable file ID, path, metadata and a chunk preview. When the chunk's location is verified against the exact original, the hit also includes a UTF-16 `range` that can be passed to JavaScript's `slice`.
 
-Keyword and hybrid search match terms through the store's text analyzers;
-semantic search does not use them. `textSearch.analyzers` chooses them when the
+Keyword and hybrid search match terms in the text each chunk is embedded with:
+for a Markdown chunk its heading path and chunk text (see
+[Structured text chunking](#structured-text-chunking)), for a Docling chunk
+Docling's contextualized text, and otherwise the chunk text. They match through
+the store's text analyzers; semantic search does not use them. `textSearch.analyzers` chooses them when the
 store is created, and they cannot be changed afterwards: to use others, create a
 new store and write the files again. The default, `['standard']`, suits
 languages that separate words with spaces, such as English. For another language
@@ -264,10 +267,15 @@ level, and an unclosed fence there runs to the end of the file. A file that open
 with a `---` thematic break is read as front matter up to the next `---` or `...`
 line, the same rule the Docling path uses.
 
-The chunk text, its offsets, search previews and ranges are the exact source
-span; keyword search and reranking match the chunk text, so heading words reach
-only the semantic side of search. A semantic hit can therefore match on heading
-words that its returned text does not contain. The format is decided by the
+The chunk text, its offsets, search previews, ranges and reranking input are the
+exact source span. Keyword and hybrid search match the embedded text, so heading
+words reach both sides of search, and a hit can match on heading words that its
+returned text does not contain. In one measurement on a private corpus of
+structured Markdown notes (211 questions, limit 10; recorded in the pull request
+that made this change), moving keyword matching from the chunk text to the
+embedded text raised hybrid recall@5 on questions about table content from
+54.4% to 73.5% (semantic search: 69.1%) and on the other questions from 69.9%
+to 76.9%. The format is decided by the
 path when a file is chunked: a move between a Markdown and a non-Markdown path
 keeps the stored chunks, as every move does, until the file is chunked again.
 
@@ -319,7 +327,8 @@ a different splitter. `maxTokens` accepts 16–8192 and defaults to 256;
 
 The exact original input string, whitespace and line endings
 remain unchanged. Chunk previews contain rendered body text, while managed
-embeddings use Docling's contextualized text, including structural context.
+embeddings and keyword matching use Docling's contextualized text, including
+structural context.
 A chunk has a source range only if its text occurs exactly once in the original.
 Rendered tables and repeated passages can therefore have no range. Markdown YAML
 front matter remains searchable as exact source chunks; heading-only documents
@@ -977,6 +986,11 @@ Stores created by earlier development builds (formats `files-v0` and
 `files-v1`) cannot be opened or destroyed by this SDK and fail with
 `INCOMPATIBLE_STORE`. Delete such a collection directly with LambdaDB, together
 with the `md-journal-*` collection that `files-v0` builds created for it.
+Managed `files-v2` stores created before keyword search matched the embedded
+text have no text index on the chunk field `embeddingText`. Opening one fails
+with `INCOMPATIBLE_STORE` and a message that the store predates that index and
+must be created again; `destroy` still deletes it. External-vector stores are
+unaffected.
 
 ## Shared file tools
 

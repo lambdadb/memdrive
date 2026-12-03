@@ -50,7 +50,8 @@ test('parser failures and cancellation do not publish a partial file or silently
 });
 
 test('structured chunks retain exact originals and distinguish preview bodies from embedding text', async () => {
-    const { client, collections } = fileClient();
+    const fixture = fileClient(), { client, collections } = fixture;
+    fixture.matchTerms = true;
     const main = await create({ client, name: 'structured', ...options });
     await main.fork({ name: 'draft' });
     const file = { ...await main.write(createFile('# Heading\n\nHello world.')), content: '# Heading\n\nHello world.' };
@@ -62,6 +63,9 @@ test('structured chunks retain exact originals and distinguish preview bodies fr
     assert.equal(chunk.embeddingText, 'Heading\nHello world.');
     assert.deepEqual(original.chunking, { strategy: 'docling', version: 'synthetic-docling-v1' });
     assert.deepEqual((await main.search({ at, query: 'Heading', rerank: false })).hits[0].range, { start: 11, end: 23 });
+    // Keyword search matches Docling's contextualized text, so the heading word finds the body chunk.
+    for (const mode of ['keyword', 'hybrid'])
+        assert.deepEqual((await main.search({ at, query: 'Heading', mode })).hits.map(hit => [hit.content, hit.range]), [['Hello world.', { start: 11, end: 23 }]]);
     const fresh = await open({ client: { ...client }, name: 'structured' });
     assert.deepEqual(await fresh.read({ at, fileId: file.fileId }), file);
     await assert.rejects(fresh.write(createFile('new content')), { code: 'CHUNKER_UNAVAILABLE' });
