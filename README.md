@@ -98,21 +98,35 @@ analyzer setting; keyword search did so for 67.6% with `standard` and 92.0%
 with `korean`, and hybrid search for 91.1% with `standard` (1.9 points below
 semantic), 94.4% with `korean` (1.4 above) and 95.3% with both (2.3 above).
 
-The `search` file tool, which agents use, defaults to hybrid; `drive.search()`,
-released API, keeps semantic as its default so existing callers see no change.
-The tool's default assumes that the store's analyzers fit its content (see the
-paragraph above): with `standard` on Korean, hybrid search returned a relevant
-passage in the top 10 for 1.9 points fewer questions than semantic search's
-93.0% in that measurement. Hybrid search also ranks table content lower: on a
-private corpus of structured Markdown notes, for 68 questions about the content
-of tables, it placed the answer in the top 5 hits for 54.4% of questions against
-69.1% for semantic search, and in the top 10 for 73.5% against 77.9%, while the
-other questions gained 4.9 points at both depths. A model can pass
+The `search` file tool defaults to hybrid, while `drive.search()` keeps semantic
+as its default and is unchanged: a caller of `drive.search()` chooses the mode in
+code, whereas the tool's default is chosen for a model, which usually gives none.
+With `embeddingQuery` and no `mode`, the tool's search therefore also uses
+`query` for the keyword side. The default assumes that the store's analyzers fit
+its content (see the paragraph above): with `standard` on Korean, hybrid search
+returned a relevant passage in the top 10 for 1.9 points fewer questions than
+semantic search's 93.0% in that measurement. Analyzers cannot be changed, so a
+host whose store's analyzers do not fit its content either creates a new store
+with fitting analyzers and writes its files again, or wraps the tool's `execute`
+so that a search without a mode is semantic:
+
+```ts
+const tools = createFileTools({ drive, tools: ['search', 'read'] });
+const execute = (name: string, input: Record<string, unknown>) =>
+    tools.execute(name, name === 'search' && input.mode === undefined ? { ...input, mode: 'semantic' } : input);
+```
+
+In one measurement on a private corpus of structured Markdown notes (`standard`
+analyzer, limit 10, recorded in the pull request), hybrid search ranked table
+content lower: for 68 questions about the content of tables it placed the answer
+in the top 5 hits for 54.4% of questions against 69.1% for semantic search, and
+in the top 10 for 73.5% against 77.9%; for the 143 other questions it did so for
+69.9% against 65.0% and for 79.0% against 74.1%. A model can pass
 `mode: 'semantic'` for such searches.
 
 Reranking defaults to `false`, independently of the search mode. Set `rerank: true` or an options object to add native model scoring of retrieved candidates, with additional inference cost and latency. It cannot recover evidence outside the retrieved candidate pool. Enabled reranking fails on provider errors unless you pass `rerank: { onFailure: 'returnOriginal' }`; that fallback returns the selected mode's original ranking. The result's `reranked` flag reports whether reranking was applied.
 
-Use semantic search for natural-language meaning or paraphrases, keyword search for focused names, identifiers or terms, and hybrid only when both signals are intended. Do not pass a whole conversation as a keyword query. Keyword input is analyzed with query syntax disabled; use `findText` for verified literal occurrences.
+Use semantic search for natural-language meaning or paraphrases, keyword search for focused names, identifiers or terms, and hybrid, the `search` tool's default, for both signals. Do not pass a whole conversation as a keyword query. Keyword input is analyzed with query syntax disabled; use `findText` for verified literal occurrences.
 
 ```ts
 await reopened.search({ query: 'How do we preserve work before editing?' }); // main, semantic, no reranking
@@ -1037,7 +1051,8 @@ The catalog has exactly seven tools: `guide`, `read`, `tree`, `list`, `search`,
 `findText` and `write`. Each tool except `guide` calls the public SDK method of the same
 name on main, the read tools on main's latest checkpoint when so configured (below):
 `execute(name, input, options?)` passes the input object to the
-drive method and rejects with SDK errors. No schema has an `at`, and an input
+drive method and rejects with SDK errors; in text mode the `search` tool adds
+`mode: 'hybrid'` to an input without a `mode`. No schema has an `at`, and an input
 with `at` fails with `INVALID_INPUT` before any storage request. Results carry no
 view selector either: `read` range pages and their `next`, and the `next` of
 `list` and `findText`, omit `at`, so a model forwards `next` unchanged. Other

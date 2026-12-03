@@ -335,7 +335,7 @@ writes: every append chunks and embeds its whole file again, as it did in the
 run.
 
 The run must be a finished LambdaDB replay (`summary.json` reports `cleanup:
-"retained"`) of protocol `memdrive-beam-session-replay-v3` to `-v9`, `-v11` or `-v12`, whose
+"retained"`) of protocol `memdrive-beam-session-replay-v3` to `-v9` or `-v11` to `-v14`, whose
 write events share one format, made with checkpointed writes, with a ledger of
 `memdrive-beam-session-replay-store-v3` (some v3 and v4 runs have `-store-v2`
 ledgers and are refused); other protocols, fixture runs and unfinished runs are
@@ -349,9 +349,9 @@ a hard kill, confirm the process has exited before removing it.
 The restore applies every operation of every `write` call that succeeded, in
 the order of the sessions and of `events.jsonl`, each as its own write. The
 recorded arguments of an append hold no `join`, so the restore gives each append
-the join of its run's protocol: `join: 'paragraph'` for v12 runs, whose appends
-added a new paragraph, and `join: 'line'` for earlier runs, which appended by
-line. The
+the join of its run's protocol: `join: 'paragraph'` for v12, v13 and v14 runs,
+whose appends added a new paragraph, and `join: 'line'` for earlier runs, which
+appended by line. The
 harness passed neither `by` nor `time` to the original writes, so files have
 no actors, and their times were the SDK's clock at each operation; each
 recorded result carries the file's `createdAt` and `modifiedAt`, and the

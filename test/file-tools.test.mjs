@@ -301,6 +301,16 @@ test('the text-mode search tool defaults to hybrid mode; drive.search and extern
         assert.equal(Boolean(last().query.knn), mode === 'semantic', mode);
     }
     await assert.rejects(tools.execute('search', { query: 'Monday', mode: 'auto' }), { code: 'INVALID_INPUT' });
+    // A mode given as null is a value, which the SDK rejects; a mode given as undefined counts as none.
+    await assert.rejects(tools.execute('search', { query: 'Monday', mode: null }), { code: 'INVALID_INPUT' });
+    await tools.execute('search', { query: 'Monday', mode: undefined });
+    assert(last().query.bayesian, 'mode: undefined searches in hybrid mode');
+    // Hosts with a checkpoint hook read main's latest checkpoint; the default applies there too.
+    const hooked = createFileTools({ drive, tools: ['search', 'write'], checkpoint: () => ({ name: 'hybrid-turn' }) });
+    const start = fixture.calls.length;
+    await hooked.execute('search', { query: 'Monday' });
+    const queries = fixture.calls.slice(start).filter(call => call.kind === 'query').map(call => call.request);
+    assert(queries.length >= 1 && queries.every(request => request.query.bayesian), 'hybrid on the latest-checkpoint path');
     // drive.search keeps semantic as its default.
     await drive.search({ query: 'Monday' });
     assert(last().query.knn && !last().query.bayesian, 'drive.search defaults to semantic');
