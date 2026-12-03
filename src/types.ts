@@ -39,12 +39,14 @@ export interface WriteOptions extends RequestOptions {
      * mutation, with one entry per file in the order of the request's
      * operations; a deletion of a file that does not exist has no entry. The
      * call then stores exactly that plan, and its result reports the planned
-     * versions. If the callback throws or rejects, no file is changed and its
-     * error is thrown unchanged. Returning does not mean the write will
-     * succeed: it can still fail, for example with `WRITE_UNCONFIRMED` or
-     * `CHECKPOINT_WRITE_FAILED`. The callback holds the branch's queue turn
-     * until it settles, also after an abort; `rollback` and the restore after a
-     * failed checkpointed write do not invoke it.
+     * versions; only a move, or an update that keeps content and metadata,
+     * patches the stored original's path and version and so keeps text that
+     * another process wrote in between. If the callback throws or rejects, no
+     * file is changed and its error is thrown unchanged. Returning does not
+     * mean the write will succeed: it can still fail, for example with
+     * `WRITE_UNCONFIRMED` or `CHECKPOINT_WRITE_FAILED`. The callback holds the
+     * branch's queue turn until it settles, also after an abort; `rollback`
+     * and the restore after a failed checkpointed write do not invoke it.
      */
     beforeWrite?: ((files: readonly PlannedFileWrite[]) => void | Promise<void>) | undefined;
 }

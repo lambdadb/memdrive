@@ -100,18 +100,24 @@ test('beforeWrite receives exact originals in the order of the request\'s operat
     assert.deepEqual(empty, [[]]);
 });
 
-test('a write stores the plan beforeWrite was given, even when the original changes during the callback', async () => {
+test('a write stores the plan beforeWrite was given when another process replaces the original during the callback, except a move', async () => {
     const { drive, original } = await setup();
     const file = await drive.write({ op: 'create', path: '/plan.md', content: 'one' });
     let shown;
-    const result = await drive.write({ op: 'append', fileId: file.fileId, content: 'two' }, { beforeWrite: ([planned]) => {
+    // Another process replaces the original while the host checks the plan.
+    const beforeWrite = ([planned]) => {
         shown = planned.after;
-        // Another process replaces the original while the host checks the plan.
         Object.assign(original(file.fileId), { body: 'other', revision: globalThis.crypto.randomUUID() });
-    } });
+    };
+    const result = await drive.write({ op: 'append', fileId: file.fileId, content: 'two' }, { beforeWrite });
     assert.deepEqual(shown, { content: 'one\n\ntwo\n', version: result.version });
-    const stored = await drive.read({ fileId: file.fileId });
+    let stored = await drive.read({ fileId: file.fileId });
     assert.deepEqual({ content: stored.content, version: stored.version }, shown);
+    // A move patches only the path and version of the stored original, so the other process's text stays.
+    const moved = await drive.write({ op: 'update', fileId: file.fileId, newPath: '/moved.md' }, { beforeWrite });
+    assert.deepEqual(shown, { content: 'one\n\ntwo\n', version: moved.version });
+    stored = await drive.read({ fileId: file.fileId });
+    assert.deepEqual({ content: stored.content, version: stored.version }, { content: 'other', version: moved.version });
 });
 
 test('beforeWrite reaches a file tool write only through the drive the host passes; rollback takes only signal', async () => {

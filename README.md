@@ -543,7 +543,11 @@ call that changes no file passes an empty array.
 
 The call stores exactly the plan the callback was given: it does not plan again
 after the callback returns, each file it writes gets the `after` content and
-`version` it was shown, and the write result reports that `version`. No file is
+`version` it was shown, and the write result reports that `version`. One
+exception involves writers outside this process: a move, or an update that
+leaves content and metadata unchanged, changes only the stored original's path
+and version, so if another process or SDK copy replaced the original in
+between, its text stays under the planned `version`. No file is
 changed by the call unless the callback returns without throwing: if it throws
 or rejects, the write sends no mutation, also when checkpointed, and rejects
 with the callback's error unchanged. Returning does not mean the write
