@@ -1196,27 +1196,37 @@ Compare later changes with these scores: the question stage's
 `amendedScores` under each split's committed amendments file, over the
 questions asked in the default `replayed` scope that the file does not exclude.
 Answers were judged by `gpt-6.2-sol` with `--judge-effort high`, not upstream's
-judge. Each conversation was replayed once into one store; the memory column is
-the mean over several question rounds against those stores, and the `user`
-reference is one run. Replay and question stage (`-v11`) ran before the
-text-mode `search` tool defaulted to hybrid: its default mode was semantic.
+judge. Each conversation was replayed once; a memory column is the mean over
+several question rounds against its store, and the `user` reference is one run,
+which uses no store and was not run again. The `-v11` rounds used the original
+stores, before the `search` tool's result size limit, its hybrid default (it was
+semantic) and keyword and hybrid matching of the embedded chunk text. The `-v14`
+rounds, at `aebe8b2`, used the same replays' stores
+[restored](#restoring-a-runs-store) in the current index layout; compare with
+them. The 1M stores were restored too but not asked again.
 
-| Split | Conversations | Questions | Model | Replay | Memory (rounds) | `user` reference |
-| --- | --- | --- | --- | --- | --- | --- |
-| 100K | 12, 16, 20 (held out) | 34 | `gpt-6.1-sol` | v12 at `f0cd922` | 0.939 (3) | 0.932 |
-| 100K | 12, 16, 20 (held out) | 34 | `gpt-6-luna` | v12 at `f0cd922` | 0.812 (6) | 0.851 |
-| 500K | 2, 6, 14 (held out) | 32 | `gpt-6.1-sol` | v12 at `f0cd922` | 0.806 (3) | 0.896 |
-| 1M | 3, 12 (development) | 26 | `gpt-6.1-sol` | v6 at `bef9114` | 0.920 (3) | 0.938 |
+| Split | Conversations | Questions | Model | Replay | Memory `-v11` (rounds) | Memory `-v14` (rounds) | `user` reference |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 100K | 12, 16, 20 (held out) | 34 | `gpt-6.1-sol` | v12 at `f0cd922` | 0.939 (3) | 0.924 (3) | 0.932 |
+| 100K | 12, 16, 20 (held out) | 34 | `gpt-6-luna` | v12 at `f0cd922` | 0.812 (6) | 0.819 (6) | 0.851 |
+| 500K | 2, 6, 14 (held out) | 32 | `gpt-6.1-sol` | v12 at `f0cd922` | 0.806 (3) | 0.853 (3) | 0.896 |
+| 1M | 3, 12 (development) | 26 | `gpt-6.1-sol` | v6 at `bef9114` | 0.920 (3) | not measured | 0.938 |
+
+No memory score fell by more than 0.03, the regression threshold set before the
+`-v14` rounds. The 500K rise comes from two of its 32 questions, which scored
+higher in every round (multi-session reasoning in conversation 14, 0 to 1;
+contradiction resolution in conversation 2, 0.25 to 1), so it is not a general
+gain.
 
 Held-out conversations were audited before any system answered their
 questions; the 1M rows are development conversations, and no 1M held-out
 conversation has been run. The 1M replay of conversation 3 failed in its last
 session, so its two questions citing that session were not asked. In one 500K
-round, the judge request for one rubric item of conversation 6 failed; the score
-uses a later judgment of that round's stored answers. Single rounds
-against the same stores differed by up to 0.06, and later reruns on the 500K
-stores scored 0.76 to 0.84 per round, so differences of a few hundredths are
-within run-to-run variation.
+`-v11` round, the judge request for one rubric item of conversation 6 failed; the
+score uses a later judgment of that round's stored answers. Single rounds
+against the same stores differed by up to 0.06 in both columns, and later reruns
+on the original 500K stores scored 0.76 to 0.84 per round, so differences of a
+few hundredths are within run-to-run variation.
 
 What the memory path currently loses:
 
