@@ -413,7 +413,7 @@ export async function runQuestions({ run, manifest: manifestFile, output, scope 
     assertOwner(collection, ledger);
     const drive = await MemDrive.open({ client, name: ledger.name });
 
-    const definitions = getFileToolDefinitions({ embeddingMode: 'managed', tools });
+    const definitions = getFileToolDefinitions({ tools });
     const manifest = { protocol: questionsProtocol, transport: ask ? 'injected-test' : 'openai-responses',
         judgeTransport: judge ? 'injected-test' : 'openai-chat-completions', startedAt: new Date().toISOString(), node: process.version,
         package: (await readJSON(path.join(root, 'package.json'))).version,

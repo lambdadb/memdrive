@@ -43,12 +43,12 @@ try {
     }
     if (sdk.MemDrive.create !== sdk.create || sdk.MemDrive.open !== sdk.open || sdk.MemDrive.destroy !== sdk.destroy) throw new Error('Missing static factory');
     if (Object.keys(sdk.MemDrive).sort().join() !== 'create,destroy,open') throw new Error('Unexpected static factory members');
-    const catalog = sdk.getFileToolDefinitions({ embeddingMode: 'managed', tools: ['guide', 'read', 'tree', 'list', 'search', 'findText', 'write'] });
+    const catalog = sdk.getFileToolDefinitions({ tools: ['guide', 'read', 'tree', 'list', 'search', 'findText', 'write'] });
     if (!Object.isFrozen(catalog) || catalog.length !== 7 || catalog.some(tool => tool.inputSchema.properties.at || tool.inputSchema.properties.checkpoint)
         || catalog[6].name !== 'write' || catalog[6].readOnly !== false || catalog.slice(0, 6).some(tool => !tool.readOnly))
         throw new Error('Invalid fixed tool catalog');
     for (const removed of ['merge', 'diff', 'status', 'history', 'fork', 'checkpoint', 'listForks', 'listCheckpoints', 'deleteFork', 'deleteCheckpoint', 'rollback']) {
-        try { sdk.getFileToolDefinitions({ embeddingMode: 'managed', tools: [removed] }); throw new Error('Removed tool is still listed: ' + removed); }
+        try { sdk.getFileToolDefinitions({ tools: [removed] }); throw new Error('Removed tool is still listed: ' + removed); }
         catch (error) { if (error.code !== 'INVALID_INPUT') throw error; }
     }
     if (!sdk.fileToolGuide.version || !sdk.fileToolGuide.content || !sdk.fileToolGuideTopics.editing.content) throw new Error('Missing file-tool guide');

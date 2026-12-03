@@ -1,20 +1,19 @@
 import { resolvedChunking, type TextChunker } from './text-chunks.js';
-import { isObject, keysOnly, metadataValues, vectorValues } from './config.js';
+import { isObject, keysOnly, metadataValues } from './config.js';
 import { MemDriveError, requireInput } from './errors.js';
-import { validFileId, validPath, validText, normalizedPath, requirePath, decodeStoredFile, fileOriginal, fileRecords, metadataKey, fingerprintOf, updatedFields,
-    type StoredFile, type WriteChange } from './records.js';
-import type { AppendFileRequest, DeleteFileRequest, MetadataSchema, TextEdit, UpdateExternalFileRequest, UpdateFileRequest } from './types.js';
+import { validFileId, validPath, validText, normalizedPath, requirePath, decodeFile, fileOriginal, fileRecords, metadataKey, updatedFields,
+    type WriteChange } from './records.js';
+import type { AppendFileRequest, DeleteFileRequest, MetadataSchema, TextEdit, UpdateFileRequest } from './types.js';
 
-type EditRequest = UpdateFileRequest | UpdateExternalFileRequest | DeleteFileRequest;
+type EditRequest = UpdateFileRequest | DeleteFileRequest;
 type AppendJoin = NonNullable<AppendFileRequest['join']>;
 /** A validated append: its join resolved and, for a paragraph, its content as the block it adds. */
 type ParsedAppend = AppendFileRequest & { join: AppendJoin };
 type AppendById = Extract<ParsedAppend, { fileId: string }>;
 
 /** Validate an update, delete or append; an append by path is resolved by the writer. */
-export function editRequest(request: unknown, schema: MetadataSchema, dimensions?: number): EditRequest | ParsedAppend {
+export function editRequest(request: unknown, schema: MetadataSchema): EditRequest | ParsedAppend {
     if (isObject(request) && request.op === 'append') {
-        requireInput(dimensions === undefined, 'Append requires a text-mode drive; external-vector drives store no text.');
         requireInput(keysOnly(request, ['op', 'fileId', 'path', 'content', 'join']) && (request.fileId === undefined) !== (request.path === undefined),
             'Append requires exactly one of fileId or path, and content.');
         requireInput(request.fileId === undefined || validFileId(request.fileId), 'Provide a fileId returned by MemDrive.');
@@ -27,9 +26,7 @@ export function editRequest(request: unknown, schema: MetadataSchema, dimensions
         return request.fileId === undefined ? { op: 'append', path: path as string, content, join }
             : { op: 'append', fileId: request.fileId, content, join };
     }
-    const fields = dimensions === undefined ? ['op', 'fileId', 'version', 'newPath', 'metadata', 'content', 'edits']
-        : ['op', 'fileId', 'version', 'newPath', 'metadata', 'content'];
-    requireInput(keysOnly(request, fields) && validFileId(request.fileId),
+    requireInput(keysOnly(request, ['op', 'fileId', 'version', 'newPath', 'metadata', 'content', 'edits']) && validFileId(request.fileId),
         'Update and delete require a fileId returned by MemDrive.');
     // A version is a stored revision: a random UUID like a fileId.
     requireInput(request.version === undefined || validFileId(request.version), 'Provide a version returned by a read or write.');
@@ -41,13 +38,6 @@ export function editRequest(request: unknown, schema: MetadataSchema, dimensions
     const newPath = normalizedPath(request.newPath);
     requireInput(request.op === 'update' && (newPath === undefined || validPath(newPath)), 'Update requires a valid file path.');
     const base = { op: 'update' as const, fileId: request.fileId, ...version, ...(newPath === undefined ? {} : { newPath }) };
-    if (dimensions !== undefined) {
-        requireInput([request.newPath, request.content, request.metadata].some(value => value !== undefined),
-            'Update requires a path, metadata or replacement vector content.');
-        const metadata = metadataValues(request.metadata, schema);
-        return { ...base, ...(request.metadata === undefined ? {} : { metadata: metadata ?? {} }),
-            ...(request.content === undefined ? {} : { content: vectorValues(request.content, dimensions) }) };
-    }
     requireInput((request.content === undefined || validText(request.content))
         && !(request.edits !== undefined && request.content !== undefined)
         && [request.newPath, request.content, request.edits, request.metadata].some(value => value !== undefined),
@@ -120,9 +110,9 @@ export function appended(existing: string, content: string, join: AppendJoin) {
 }
 
 export async function planEdit(edit: EditRequest | AppendById, doc: Record<string, unknown> | undefined, change: WriteChange,
-    schema: MetadataSchema, dimensions?: number, chunker?: TextChunker, options?: { signal?: AbortSignal | undefined }) {
+    schema: MetadataSchema, chunker: TextChunker, options?: { signal?: AbortSignal | undefined }) {
     const { fileId } = edit;
-    const current = doc?.kind === 'file' ? decodeStoredFile(doc, schema, dimensions) : undefined;
+    const current = doc?.kind === 'file' ? decodeFile(doc, schema) : undefined;
     // An absent file has no version to compare: deleting it succeeds and updating it fails as without one.
     if (current && edit.op !== 'append' && edit.version !== undefined && edit.version !== doc?.revision)
         throw new MemDriveError('FILE_CHANGED', 'The file changed after the version you read. Read it again and apply your change to its current content.',
@@ -131,21 +121,14 @@ export async function planEdit(edit: EditRequest | AppendById, doc: Record<strin
     if (edit.op === 'delete') return { op: 'delete' as const, fileId, path: current?.path, removeOriginal: !!current };
     if (!current) throw new MemDriveError('FILE_NOT_FOUND', 'No current file with this ID exists in this view.', { details: { fileId } });
     // An append is an update that replaces the content with the appended text.
-    const request: UpdateFileRequest | UpdateExternalFileRequest = edit.op === 'append'
-        ? { op: 'update', fileId, content: appended('content' in current ? current.content : '', edit.content, edit.join) } : edit;
+    const request: UpdateFileRequest = edit.op === 'append'
+        ? { op: 'update', fileId, content: appended(current.content, edit.content, edit.join) } : edit;
     const path = request.newPath ?? current.path;
     const metadata = request.metadata === undefined ? current.metadata : metadataValues(request.metadata, schema);
     const settings = { path, ...(metadata === undefined ? {} : { metadata }) };
     const revision = globalThis.crypto.randomUUID();
-    if ('embedding' in current) {
-        const embedding = request.content !== undefined && typeof request.content !== 'string' ? [...request.content] : current.embedding;
-        const changed = await fingerprintOf({ ...settings, embedding }) !== await fingerprintOf(current);
-        const file: StoredFile = { ...updatedFields(current, change, changed).fields, ...settings, embedding };
-        const records = await fileRecords(file, { revision });
-        return { op: 'update' as const, file: records.file, generation: undefined, moveOnly: false as const, records };
-    }
     const content = request.edits ? replaceExact(current.content, request.edits)
-        : typeof request.content === 'string' ? request.content : current.content;
+        : request.content ?? current.content;
     const generationValue = doc?.generation;
     if (generationValue !== undefined && !validFileId(generationValue))
         throw new MemDriveError('INVALID_RESULT', 'Read returned invalid file generation data.');

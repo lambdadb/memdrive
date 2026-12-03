@@ -1,6 +1,6 @@
 import type { AppendFileRequest, CheckpointedWriteResult, FileReadPage, FileVersion, LambdaDBClient, LatestAt, RollbackResult, WritableAt, WrittenFile } from '@functional-systems/memdrive';
 import { create, open, type DriveFile, type FileListEntry, type WriteFileResult, type FileActor, type FileAt, type ForkAt, type CheckpointAt, type FileFilter, type FindTextResult, type DeleteFileResult,
-    type SearchFilesResult, type ListFilesResult, type TreeFolder, type TreeRequest, type TreeResult, type FileDrive, type EmbeddingMode, type OpenFileStoreOptions, type FileRef,
+    type SearchFilesResult, type ListFilesResult, type TreeFolder, type TreeRequest, type TreeResult, type FileDrive, type OpenFileStoreOptions, type FileRef,
     type PlannedFileContent, type PlannedFileWrite, type WriteOptions } from '@functional-systems/memdrive';
 
 export async function nativeRollbackConsumer(client: LambdaDBClient) {
@@ -20,9 +20,10 @@ export async function fileConsumer(client: LambdaDBClient, options: OpenFileStor
         const version: string | null | undefined = next?.version;
         void version;
     } };
-    const externalDrive: FileDrive<'external'> = await open({ client, name: 'vectors', mode: 'external' });
-    // @ts-expect-error External-vector writes do not support an original-text guard.
-    await externalDrive.write({ op: 'delete', fileId: 'file-id' }, optionsForWrite);
+    // @ts-expect-error open selects no embedding mode.
+    await open({ client, name: 'workspace', mode: 'managed' });
+    // @ts-expect-error create configures no embedding.
+    await create({ client, name: 'workspace', embedding: { mode: 'managed' } });
     const created = await drive.write({ at, op: 'create', path: '/notes/context.md', content: '' }, optionsForWrite);
     // @ts-expect-error Write results identify files without content; read the file for its text.
     void created.content;
@@ -246,61 +247,19 @@ export async function fileConsumer(client: LambdaDBClient, options: OpenFileStor
 
 const topicFilter: FileFilter = { field: 'metadata.topic', op: 'eq', value: 'local' };
 
-export async function externalFileConsumer(client: LambdaDBClient, options: OpenFileStoreOptions<EmbeddingMode>) {
-    const embedding = { mode: 'external', dimensions: 64, similarity: 'cosine', identity: 'caller-model' } as const;
-    const drive = await create({ client, name: 'workspace', embedding, metadataSchema: { topic: { type: 'string' } } });
-    const { at } = await drive.fork({ name: 'semantic' });
-    const vector: readonly number[] = Array(64).fill(0.25);
-    const [file] = await drive.write({ at, operations: [{ op: 'create', path: '/note', content: vector }] });
-    const entry: FileListEntry | undefined = file;
-    // @ts-expect-error External write results omit content.
-    void file?.content;
-    const reopened: FileDrive<'external'> = await open({ client, name: 'workspace', mode: 'external' });
-    const reference = await reopened.read({ at, fileId: file!.fileId });
-    const referenceCreatedAt: string | undefined = reference?.createdAt;
-    void referenceCreatedAt;
-    await reopened.write({ at, op: 'update', fileId: file!.fileId, newPath: '/moved', by: { agent: 'indexer' }, time: new Date() });
-    const vectorTree: TreeResult = await reopened.tree({ at });
-    void vectorTree;
-    const replaced = await reopened.write({ at, op: 'update', fileId: file!.fileId, version: reference!.version, content: vector, newPath: '/updated' });
-    // @ts-expect-error External write results omit content and vectors.
-    void replaced.content;
-    const hits = await drive.search({ query: vector, filter: topicFilter });
-    const results: false = hits.reranked;
-    const saved = await reopened.checkpoint({ at, name: 'saved' });
-    await reopened.rollback({ at, to: saved.at });
-    await drive.search({ at: saved.at, query: vector });
-    await drive.search({ at: saved.at, query: vector, prefix: '/notes/plan' });
-    const modelIdentity: string = (await drive.describe()).embedding.identity;
-
-    const mixed = await open(options);
-    if (mixed.findText) await mixed.findText({ query: 'saved' });
-    // @ts-expect-error Literal matching is available only for managed text stores.
-    await drive.findText({ query: 'text' });
-
-    // @ts-expect-error External reads omit text.
-    reference?.content;
-    // @ts-expect-error External search hits omit stored vectors.
-    hits.hits[0]?.embedding;
-    // @ts-expect-error External file creates require a caller-provided embedding.
-    await drive.write({ at, op: 'create', path: '/text', content: 'text' });
-    // @ts-expect-error External search accepts vectors only.
-    await drive.search({ query: 'text' });
-    // @ts-expect-error External drives store no text to append to.
-    await reopened.write({ op: 'append', path: '/vector', content: 'Entry.' });
-    // @ts-expect-error External writes accept vectors through content.
-    await drive.write({ at, op: 'create', path: '/old-shape', embedding: vector });
-    // @ts-expect-error External updates accept vectors through content.
-    await drive.write({ at, op: 'update', fileId: file!.fileId, embedding: vector });
-    // @ts-expect-error External searches accept vectors through query.
-    await drive.search({ queryVector: vector });
-    // @ts-expect-error External search has no text retrieval modes.
-    await drive.search({ query: vector, mode: 'semantic' });
-    // @ts-expect-error External search cannot request a text reranker.
-    await drive.search({ query: vector, rerank: true });
-    // @ts-expect-error Checkpoints do not mutate content.
-    await drive.write({ at: saved.at, op: 'delete', fileId: file!.fileId });
-    // @ts-expect-error External stores do not configure text indexes.
-    await create({ client, name: 'workspace', embedding, textSearch: { analyzers: ['standard'] } });
-    return { results, modelIdentity, reference, entry };
-}
+// @ts-expect-error The embedding mode type is removed.
+export type RemovedEmbeddingMode = import('@functional-systems/memdrive').EmbeddingMode;
+// @ts-expect-error Stores take no caller-supplied embedding.
+export type RemovedExternalEmbedding = import('@functional-systems/memdrive').ExternalEmbedding;
+// @ts-expect-error Stores take no caller-supplied embedding.
+export type RemovedExternalStoreOptions = import('@functional-systems/memdrive').CreateExternalFileStoreOptions;
+// @ts-expect-error File content is text.
+export type RemovedExternalCreate = import('@functional-systems/memdrive').CreateExternalFileRequest;
+// @ts-expect-error File content is text.
+export type RemovedExternalUpdate = import('@functional-systems/memdrive').UpdateExternalFileRequest;
+// @ts-expect-error Search queries are text.
+export type RemovedExternalSearch = import('@functional-systems/memdrive').SearchExternalFilesRequest;
+// @ts-expect-error Search queries are text.
+export type RemovedExternalSearchResult = import('@functional-systems/memdrive').SearchExternalFilesResult;
+// @ts-expect-error A drive has no embedding mode parameter.
+export type RemovedDriveMode = FileDrive<'managed'>;

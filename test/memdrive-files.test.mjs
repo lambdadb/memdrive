@@ -227,7 +227,7 @@ test('batched writes and reads share requests, propagate metadata, and validate 
     assert.equal(calls.filter(call => call.kind === 'upsert').length, 1);
 });
 
-test('write results are the list entries of the written files with their stored version, without content, in every request form and both modes', async () => {
+test('write results are the list entries of the written files with their stored version, without content, in every request form', async () => {
     const fixture = fileClient();
     const drive = await create({ client: fixture.client, name: 'workspace', metadataSchema: { topic: { type: 'string' } } });
     await drive.fork({ name: 'research' });
@@ -236,12 +236,12 @@ test('write results are the list entries of the written files with their stored 
      * Each written file equals its list entry on the written view with the version a read of it returns; each of the
      * `deleted` IDs is { fileId }.
      */
-    const listed = async (result, at, target = drive, deleted = []) => {
-        const entries = new Map((await target.list({ at })).files.map(file => [file.fileId, file]));
+    const listed = async (result, at, deleted = []) => {
+        const entries = new Map((await drive.list({ at })).files.map(file => [file.fileId, file]));
         for (const file of [result].flat()) {
             assert.equal(Object.hasOwn(file, 'content'), false);
             assert.deepEqual(file, deleted.includes(file.fileId) ? { fileId: file.fileId }
-                : { ...entries.get(file.fileId), version: (await target.read({ at, fileId: file.fileId })).version });
+                : { ...entries.get(file.fileId), version: (await drive.read({ at, fileId: file.fileId })).version });
         }
         return result;
     };
@@ -256,7 +256,7 @@ test('write results are the list entries of the written files with their stored 
         await listed(await drive.write({ at, by, op: 'append', path: '/journal/day.md', content: 'New file.' }), at);
         const doomed = await listed(await drive.write({ at, ...request('/doomed.md') }), at);
         const batch = await listed(await drive.write({ at, operations: [request('/b.md', 'B.'), { op: 'append', path: '/journal/day.md', content: 'Again.' },
-            { op: 'update', fileId: created.fileId, newPath: '/c.md' }, { op: 'delete', fileId: doomed.fileId }] }), at, drive, [doomed.fileId]);
+            { op: 'update', fileId: created.fileId, newPath: '/c.md' }, { op: 'delete', fileId: doomed.fileId }] }), at, [doomed.fileId]);
         assert.deepEqual(batch.map(file => file.path), ['/b.md', '/journal/day.md', '/c.md', undefined]);
         assert.deepEqual(batch[3], { fileId: doomed.fileId });
         const saved = await drive.write({ at, op: 'append', path: '/journal/day.md', content: 'Saved.', checkpoint: { name: `one-${at.kind}` } });
@@ -268,11 +268,6 @@ test('write results are the list entries of the written files with their stored 
         assert.equal((await drive.read({ at, fileId: created.fileId })).content, 'Gamma.\n\nBy ID.\n\nBy path.\n');
         assert.equal((await drive.read({ at, path: '/journal/day.md' })).content, 'New file.\n\nAgain.\n\nSaved.\n');
     }
-    const vectors = fileClient();
-    const external = await create({ client: vectors.client, name: 'vectors', embedding: { mode: 'external', dimensions: 64, similarity: 'cosine', identity: 'fixture-v1' } });
-    const vector = [1, ...Array(63).fill(0)];
-    const file = await listed(await external.write({ op: 'create', path: '/v', content: vector }), undefined, external);
-    await listed(await external.write({ operations: [{ op: 'update', fileId: file.fileId, content: vector, newPath: '/w' }] }), undefined, external);
 });
 
 test('managed stores index only the embedded chunk text, leave chunk content and original bodies unindexed and reject other index shapes', async () => {
@@ -907,7 +902,7 @@ test('tree counts files per folder at any depth with one facet query, in path or
     assert.equal(fixture.calls.length, calls);
 });
 
-test('tree reports truncation at the bucket limit, reads checkpoints and external stores, and passes budget failures through', async () => {
+test('tree reports truncation at the bucket limit, reads checkpoints, and passes budget failures through', async () => {
     const fixture = fileClient();
     const drive = await create({ client: fixture.client, name: 'workspace' });
     // "/" and 101 folders: LambdaDB returns the 100 largest buckets, "/" first, then folders by path.
@@ -933,10 +928,6 @@ test('tree reports truncation at the bucket limit, reads checkpoints and externa
     // List counts with a single kind bucket, so the folder budget does not affect it.
     assert.equal((await small.list()).files.length, 3);
     fixture.facetBudget = undefined;
-
-    const vectors = await create({ client: fixture.client, name: 'vectors', embedding: { mode: 'external', dimensions: 64, similarity: 'cosine', identity: 'fixture' } });
-    await vectors.write({ op: 'create', path: '/refs/one', content: [1, ...Array(63).fill(0)] });
-    assert.deepEqual(await vectors.tree(), { fileCount: 1, folders: [{ path: '/refs/', fileCount: 1 }], truncated: false });
 
     fixture.facetQuery = () => ({ isDocsInline: true, total: 0, docs: [], facets: { ancestorPaths: { buckets: [{ value: '/', count: 0 }] } } });
     await assert.rejects(small.tree(), { code: 'INVALID_RESULT' });

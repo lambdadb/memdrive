@@ -15,14 +15,14 @@ async function setup(options = {}) {
     const mutations = () => fixture.calls.filter(call => mutationKinds.has(call.kind)).length;
     const original = fileId => fixture.collections.get(name).branches.get('main').docs.get(`file:${fileId}`);
     // A second drive object of the same store shares the branch queues, as another agent of one server would.
-    const other = await MemDrive.open({ client: { ...fixture.client }, name, ...(options.embedding ? { mode: 'external' } : {}) });
+    const other = await MemDrive.open({ client: { ...fixture.client }, name });
     return { fixture, drive, other, mutations, original };
 }
 
 /** Two agents of one host: separate tool instances on one drive, or on two drive objects of the same store. */
 async function agents(options) {
     const context = await setup(options);
-    const tools = ['read', 'list', 'search', 'findText', 'write'].filter(tool => !(options?.embedding && tool === 'findText'));
+    const tools = ['read', 'list', 'search', 'findText', 'write'];
     return { ...context, a: createFileTools({ drive: context.drive, tools }), b: createFileTools({ drive: context.other, tools }) };
 }
 
@@ -253,24 +253,6 @@ test('a version adds no storage request to any write', async () => {
     assert.deepEqual(await run(true), await run(false));
 });
 
-test('external-vector stores accept the same version on update and delete', async () => {
-    const embedding = { mode: 'external', dimensions: 64, similarity: 'cosine', identity: 'fixture-v1' };
-    const vector = [1, ...Array(63).fill(0)];
-    const { drive, other, original, fixture } = await setup({ embedding });
-    const start = fixture.calls.length;
-    await assert.rejects(drive.write({ op: 'create', path: '/v', content: vector }, { beforeWrite: () => assert.fail() }),
-        { code: 'INVALID_INPUT' });
-    assert.equal(fixture.calls.length, start);
-    const file = await drive.write({ op: 'create', path: '/v', content: vector });
-    assert.equal(original(file.fileId).revision, file.version);
-    assert.equal((await drive.read({ path: '/v' })).version, file.version);
-    const moved = await other.write({ op: 'update', fileId: file.fileId, newPath: '/w' });
-    await assert.rejects(drive.write({ op: 'update', fileId: file.fileId, version: file.version, metadata: {} }), changed);
-    await assert.rejects(drive.write({ op: 'delete', fileId: file.fileId, version: file.version }), changed);
-    const replaced = await drive.write({ op: 'update', fileId: file.fileId, version: moved.version, content: vector });
-    assert.equal(original(file.fileId).revision, replaced.version);
-});
-
 test('the write tool refuses a full-content update without a version before any storage request', async () => {
     const { fixture, drive } = await setup();
     const tools = createFileTools({ drive, tools: ['read', 'write'], checkpoint: () => { throw new Error('the hook does not run'); } });
@@ -398,46 +380,24 @@ test('two agents in one process: a full replacement after another agent changed 
     await assert.rejects(a.execute('write', { op: 'update', fileId: created.fileId, version: read.version, content: 'x' }), { code: 'FILE_NOT_FOUND' });
 });
 
-test('external-vector tools keep version optional and return it on reads and on creates and replacements', async () => {
-    const embedding = { mode: 'external', dimensions: 64, similarity: 'cosine', identity: 'fixture-v1' };
-    const vector = [1, ...Array(63).fill(0)];
-    const { a, b } = await agents({ embedding });
-    const created = await a.execute('write', { op: 'create', path: '/v', content: vector });
-    assert.match(created.version, uuid);
-    const read = await a.execute('read', { path: '/v' });
-    assert.equal(read.version, created.version);
-    assert.equal((await a.execute('read', { paths: ['/v'] })).files[0].version, created.version);
-    const moved = await b.execute('write', { op: 'update', fileId: created.fileId, newPath: '/w' });
-    assert.equal(Object.hasOwn(moved, 'version'), false);
-    await assert.rejects(a.execute('write', { op: 'update', fileId: created.fileId, version: read.version, content: vector }), changed);
-    const replaced = await a.execute('write', { op: 'update', fileId: created.fileId, content: vector });
-    assert.match(replaced.version, uuid);
-});
-
-test('the tool texts state the version rule; external texts and other descriptions do not mention it', () => {
-    const managed = Object.fromEntries(getFileToolDefinitions({ embeddingMode: 'managed', tools: ['read', 'list', 'search', 'findText', 'write'] })
-        .map(tool => [tool.name, tool]));
-    const external = Object.fromEntries(getFileToolDefinitions({ embeddingMode: 'external', tools: ['read', 'list', 'search', 'write'] })
+test('the tool texts state the version rule; other descriptions do not mention it', () => {
+    const managed = Object.fromEntries(getFileToolDefinitions({ tools: ['read', 'list', 'search', 'findText', 'write'] })
         .map(tool => [tool.name, tool]));
     assert.match(managed.write.description, /update, move or delete by fileId after reading the original; to replace its whole content, pass the version from a read that returned all of it\. Append/);
     assert.match(managed.write.description, /reread on EDIT_CONFLICT, or on FILE_CHANGED, which means the file changed after that read\./);
-    for (const [mode, tools] of [['managed', managed], ['external', external]]) {
-        const { properties, oneOf } = tools.write.inputSchema;
-        const [, update, ...rest] = oneOf;
-        // Only update takes a version in the tools, and only the single-operation property list says where it comes from.
-        const remove = rest.find(schema => schema.properties?.op?.const === 'delete');
-        assert.deepEqual([properties.version, update.properties.version].map(schema => schema.type), ['string', 'string'], mode);
-        assert.equal(update.required.includes('version'), false, mode);
-        assert.equal(Object.hasOwn(remove.properties, 'version'), false, `${mode} delete has no version`);
-        assert.equal(Object.hasOwn(oneOf[0].properties, 'version'), false, `${mode} create has no version`);
-        assert.equal(JSON.stringify(tools.write.inputSchema).split('the result of your create').length, 2, `${mode} one source description`);
-        for (const tool of Object.values(tools).filter(tool => tool.name !== 'write'))
-            assert.doesNotMatch(tool.description, /version|FILE_CHANGED/, `${mode} ${tool.name}`);
-    }
+    const { properties, oneOf } = managed.write.inputSchema;
+    const [, update, ...rest] = oneOf;
+    // Only update takes a version in the tools, and only the single-operation property list says where it comes from.
+    const remove = rest.find(schema => schema.properties?.op?.const === 'delete');
+    assert.deepEqual([properties.version, update.properties.version].map(schema => schema.type), ['string', 'string']);
+    assert.equal(update.required.includes('version'), false);
+    assert.equal(Object.hasOwn(remove.properties, 'version'), false, 'delete has no version');
+    assert.equal(Object.hasOwn(oneOf[0].properties, 'version'), false, 'create has no version');
+    assert.equal(JSON.stringify(managed.write.inputSchema).split('the result of your create').length, 2, 'one source description');
+    for (const tool of Object.values(managed).filter(tool => tool.name !== 'write'))
+        assert.doesNotMatch(tool.description, /version|FILE_CHANGED/, tool.name);
     assert.equal(managed.write.inputSchema.properties.version.description, 'Update only: from a whole read or the result of your create or replacement. Required with content.');
-    assert.equal(external.write.inputSchema.properties.version.description, 'Update only: from a read or the result of your create or replacement.');
     assert.equal(managed.write.inputSchema.oneOf[1].properties.version.description, 'Required with content.');
-    assert.doesNotMatch(external.write.description, /version|FILE_CHANGED/);
     assert.equal(managed.write.inputSchema.oneOf.find(schema => schema.properties?.op?.const === 'append').properties.version, undefined);
     assert.match(fileToolGuideTopics.editing.content, /Replacing a file's whole content in text mode requires the version/);
 });

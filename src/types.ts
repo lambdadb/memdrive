@@ -20,7 +20,7 @@ export interface PlannedFileContent {
 }
 
 /**
- * One file a managed-text `write` will create, change or delete, as passed to
+ * One file a `write` will create, change or delete, as passed to
  * `beforeWrite`: `before` is the stored original (null for a new file), `after`
  * the original the write will store (null for a deletion).
  */
@@ -30,14 +30,13 @@ export interface PlannedFileWrite {
     readonly after: PlannedFileContent | null;
 }
 
-/** Options of `write`: the request signal and, on managed-text drives, `beforeWrite`. */
+/** Options of `write`: the request signal and `beforeWrite`. */
 export interface WriteOptions extends RequestOptions {
     /**
-     * Managed-text drives only; external-vector drives reject it with
-     * `INVALID_INPUT`. Awaited once per `write` call, in the branch's queue
-     * turn after validation and planning and before the first storage
-     * mutation, with one entry per file in the order of the request's
-     * operations; a deletion of a file that does not exist has no entry. The
+     * Awaited once per `write` call, in the branch's queue turn after
+     * validation and planning and before the first storage mutation, with one
+     * entry per file in the order of the request's operations; a deletion of a
+     * file that does not exist has no entry. The
      * call then stores exactly that plan, and its result reports the planned
      * versions; only a move, or an update that keeps content and metadata,
      * patches the stored original's path and version and so keeps text that
@@ -81,13 +80,9 @@ export interface FileAtRequest {
     at?: FileAt | undefined;
 }
 
-export type EmbeddingMode = 'managed' | 'external';
-
-export type OpenFileStoreOptions<Mode extends EmbeddingMode = 'managed'> = ConnectionOptions & ModeOption<Mode> & {
+export type OpenFileStoreOptions = ConnectionOptions & {
     chunker?: DoclingChunker | undefined;
 };
-
-type ModeOption<Mode extends EmbeddingMode> = Mode extends 'external' ? { mode: 'external' } : { mode?: 'managed' | undefined };
 
 /**
  * Who made a change, as named by the host: at least one of a user and an agent.
@@ -297,37 +292,12 @@ export type WriteFileRequest = CreateFileRequest | UpdateFileRequest | AppendFil
  */
 export type WrittenFile = FileListEntry & FileVersion;
 /**
- * The result of one write operation in either embedding mode: a written file, or
- * a deletion's `{ fileId }`. Read the file for its stored text.
+ * The result of one write operation: a written file, or a deletion's
+ * `{ fileId }`. Read the file for its stored text.
  */
 export type WriteFileResult = WrittenFile | DeleteFileResult;
 
-export interface CreateExternalFileRequest {
-    op: 'create';
-    /** Normalized to Unicode NFC (see `FileListEntry.path`). */
-    path: string;
-    content: readonly number[];
-    metadata?: Metadata | undefined;
-}
-
-export interface UpdateExternalFileRequest {
-    op: 'update';
-    fileId: string;
-    /** Update only while the file is still this version; see `UpdateFileRequest`. */
-    version?: string | undefined;
-    /** Normalized to Unicode NFC (see `FileListEntry.path`). */
-    newPath?: string | undefined;
-    metadata?: Metadata | undefined;
-    content?: readonly number[] | undefined;
-    edits?: never;
-}
-
-type FileMutation<Mode extends EmbeddingMode> = Mode extends 'external'
-    ? CreateExternalFileRequest | UpdateExternalFileRequest
-    : CreateFileRequest | UpdateFileRequest | AppendFileRequest;
-type ViewFile<Mode extends EmbeddingMode> = (Mode extends 'external' ? FileListEntry : DriveFile) & FileVersion;
-type ViewSearch<Mode extends EmbeddingMode> = Mode extends 'external' ? SearchExternalFilesRequest : SearchFilesRequest;
-type ViewSearchResult<Mode extends EmbeddingMode> = Mode extends 'external' ? SearchExternalFilesResult : SearchFilesResult;
+type FileMutation = CreateFileRequest | UpdateFileRequest | AppendFileRequest;
 
 /** Create a named fork or checkpoint from a source view; omission selects main. */
 export interface CreateFileRefRequest {
@@ -389,7 +359,7 @@ export interface CheckpointedWriteResult<Result> {
     checkpoint: FileRef<CheckpointAt>;
 }
 
-export type WriteFileOperation<Mode extends EmbeddingMode = 'managed'> = FileMutation<Mode> | DeleteFileRequest;
+export type WriteFileOperation = FileMutation | DeleteFileRequest;
 export interface WriteFilesRequest<Operation> extends WriteTargetRequest {
     operations: Operation[];
 }
@@ -410,14 +380,9 @@ export interface DescribeRequest {
 }
 
 /** The store's configuration and the selected branch's latest checkpoint, or null when it has none. */
-export type FileDriveDescription<Mode extends EmbeddingMode = 'managed'> = FileStoreDescription<Mode> & {
+export type FileDriveDescription = FileStoreDescription & {
     latestCheckpoint: FileRef<CheckpointAt> | null;
 };
-
-/** The options `write` accepts: external-vector drives take no `beforeWrite`. */
-type WriteOptionsFor<Mode extends EmbeddingMode> = Mode extends 'external'
-    ? RequestOptions & { beforeWrite?: never }
-    : WriteOptions;
 
 /**
  * One store object. Each request selects its view with `at`; omission selects main.
@@ -425,33 +390,32 @@ type WriteOptionsFor<Mode extends EmbeddingMode> = Mode extends 'external'
  * README "Concurrent calls"); ordering across processes and SDK copies belongs to
  * the caller.
  */
-export interface FileDrive<Mode extends EmbeddingMode = 'managed'> {
+export interface FileDrive {
     readonly name: string;
-    describe(request?: DescribeRequest, options?: RequestOptions): Promise<FileDriveDescription<Mode>>;
+    describe(request?: DescribeRequest, options?: RequestOptions): Promise<FileDriveDescription>;
     tree(request?: TreeRequest, options?: RequestOptions): Promise<TreeResult>;
     list(request?: ListFilesRequest, options?: RequestOptions): Promise<ListFilesResult>;
-    read(request: Mode extends 'external' ? never : ReadFileRangeRequest, options?: RequestOptions): Promise<FileReadPage | null>;
-    read(request: ReadFileRequest, options?: RequestOptions): Promise<ViewFile<Mode> | null>;
-    read(request: ReadFilesRequest, options?: RequestOptions): Promise<ViewFile<Mode>[]>;
-    search(request: ViewSearch<Mode>, options?: RequestOptions): Promise<ViewSearchResult<Mode>>;
-    readonly findText: Mode extends 'external' ? undefined
-        : (request: FindTextRequest, options?: RequestOptions) => Promise<FindTextResult>;
+    read(request: ReadFileRangeRequest, options?: RequestOptions): Promise<FileReadPage | null>;
+    read(request: ReadFileRequest, options?: RequestOptions): Promise<(DriveFile & FileVersion) | null>;
+    read(request: ReadFilesRequest, options?: RequestOptions): Promise<(DriveFile & FileVersion)[]>;
+    search(request: SearchFilesRequest, options?: RequestOptions): Promise<SearchFilesResult>;
+    findText(request: FindTextRequest, options?: RequestOptions): Promise<FindTextResult>;
     fork(request: CreateFileRefRequest, options?: RequestOptions): Promise<FileRef<ForkAt>>;
     checkpoint(request: CreateFileRefRequest, options?: RequestOptions): Promise<FileRef<CheckpointAt>>;
     listForks(request?: ListFileRefsRequest, options?: RequestOptions): Promise<ForkList>;
     listCheckpoints(request?: ListFileRefsRequest, options?: RequestOptions): Promise<CheckpointList>;
     deleteFork(request: { at: ForkAt }, options?: RequestOptions): Promise<FileRef<ForkAt>>;
     deleteCheckpoint(request: { at: CheckpointAt }, options?: RequestOptions): Promise<FileRef<CheckpointAt>>;
-    write(request: WriteTargetRequest & FileMutation<Mode> & CheckpointedWriteRequest, options?: WriteOptionsFor<Mode>): Promise<CheckpointedWriteResult<WrittenFile>>;
-    write(request: WriteTargetRequest & DeleteFileRequest & CheckpointedWriteRequest, options?: WriteOptionsFor<Mode>): Promise<CheckpointedWriteResult<DeleteFileResult>>;
-    write(request: WriteTargetRequest & WriteFileOperation<Mode> & CheckpointedWriteRequest, options?: WriteOptionsFor<Mode>): Promise<CheckpointedWriteResult<WriteFileResult>>;
-    write(request: WriteFilesRequest<FileMutation<Mode>> & CheckpointedWriteRequest, options?: WriteOptionsFor<Mode>): Promise<CheckpointedWriteResult<WrittenFile[]>>;
-    write(request: WriteFilesRequest<WriteFileOperation<Mode>> & CheckpointedWriteRequest, options?: WriteOptionsFor<Mode>): Promise<CheckpointedWriteResult<WriteFileResult[]>>;
-    write(request: WriteTargetRequest & FileMutation<Mode> & PlainWriteRequest, options?: WriteOptionsFor<Mode>): Promise<WrittenFile>;
-    write(request: WriteTargetRequest & DeleteFileRequest & PlainWriteRequest, options?: WriteOptionsFor<Mode>): Promise<DeleteFileResult>;
-    write(request: WriteTargetRequest & WriteFileOperation<Mode> & PlainWriteRequest, options?: WriteOptionsFor<Mode>): Promise<WriteFileResult>;
-    write(request: WriteFilesRequest<FileMutation<Mode>> & PlainWriteRequest, options?: WriteOptionsFor<Mode>): Promise<WrittenFile[]>;
-    write(request: WriteFilesRequest<WriteFileOperation<Mode>> & PlainWriteRequest, options?: WriteOptionsFor<Mode>): Promise<WriteFileResult[]>;
+    write(request: WriteTargetRequest & FileMutation & CheckpointedWriteRequest, options?: WriteOptions): Promise<CheckpointedWriteResult<WrittenFile>>;
+    write(request: WriteTargetRequest & DeleteFileRequest & CheckpointedWriteRequest, options?: WriteOptions): Promise<CheckpointedWriteResult<DeleteFileResult>>;
+    write(request: WriteTargetRequest & WriteFileOperation & CheckpointedWriteRequest, options?: WriteOptions): Promise<CheckpointedWriteResult<WriteFileResult>>;
+    write(request: WriteFilesRequest<FileMutation> & CheckpointedWriteRequest, options?: WriteOptions): Promise<CheckpointedWriteResult<WrittenFile[]>>;
+    write(request: WriteFilesRequest<WriteFileOperation> & CheckpointedWriteRequest, options?: WriteOptions): Promise<CheckpointedWriteResult<WriteFileResult[]>>;
+    write(request: WriteTargetRequest & FileMutation & PlainWriteRequest, options?: WriteOptions): Promise<WrittenFile>;
+    write(request: WriteTargetRequest & DeleteFileRequest & PlainWriteRequest, options?: WriteOptions): Promise<DeleteFileResult>;
+    write(request: WriteTargetRequest & WriteFileOperation & PlainWriteRequest, options?: WriteOptions): Promise<WriteFileResult>;
+    write(request: WriteFilesRequest<FileMutation> & PlainWriteRequest, options?: WriteOptions): Promise<WrittenFile[]>;
+    write(request: WriteFilesRequest<WriteFileOperation> & PlainWriteRequest, options?: WriteOptions): Promise<WriteFileResult[]>;
     rollback(request: RollbackRequest, options?: RequestOptions): Promise<RollbackResult>;
 }
 
@@ -459,20 +423,9 @@ export type MetadataType = 'string' | 'number' | 'boolean' | 'datetime';
 export type Metadata = Record<string, string | number | boolean>;
 export type MetadataSchema = Record<string, { type: MetadataType; description?: string | undefined }>;
 
-export interface ExternalEmbedding {
-    mode: 'external';
-    dimensions: number;
-    similarity: 'cosine';
-    identity: string;
-}
-
-type StoreOptions = ConnectionOptions & {
+export type CreateFileStoreOptions = ConnectionOptions & {
     labels?: Record<string, string> | undefined;
     metadataSchema?: MetadataSchema | undefined;
-};
-
-export type CreateFileStoreOptions = StoreOptions & {
-    embedding?: { mode: 'managed' } | undefined;
     /**
      * LambdaDB text analyzers of the text index on each chunk's embedded text (default `['standard']`). Keyword and
      * hybrid search, hybrid being the `search` file tool's default mode, match terms through them; they cannot be changed
@@ -483,32 +436,20 @@ export type CreateFileStoreOptions = StoreOptions & {
     chunker?: DoclingChunker | undefined;
 };
 
-export type CreateExternalFileStoreOptions = StoreOptions & {
-    embedding: ExternalEmbedding;
-    textSearch?: never;
-    chunking?: never;
-    chunker?: never;
-};
-
-interface StoreDescription {
+export interface FileStoreDescription {
     name: string;
     labels: Record<string, string>;
     metadataSchema: MetadataSchema;
+    chunking: ChunkingOptions;
+    textSearch: { analyzers: string[] };
+    embedding: {
+        mode: 'managed';
+        provider: 'openai';
+        model: 'text-embedding-3-small';
+        dimensions: 1536;
+        similarity: 'cosine';
+    };
 }
-
-export type FileStoreDescription<Mode extends EmbeddingMode = 'managed'> = StoreDescription & (
-    Mode extends 'external' ? { embedding: ExternalEmbedding; textSearch?: never } : {
-        chunking: ChunkingOptions;
-        textSearch: { analyzers: string[] };
-        embedding: {
-            mode: 'managed';
-            provider: 'openai';
-            model: 'text-embedding-3-small';
-            dimensions: 1536;
-            similarity: 'cosine';
-        };
-    }
-);
 
 export type FileFilter =
     | { and: FileFilter[]; or?: never }
@@ -517,7 +458,7 @@ export type FileFilter =
     | { field: `metadata.${string}`; op: 'in'; value: (string | number | boolean)[] }
     | { field: `metadata.${string}`; op: 'exists'; value: boolean };
 
-interface SearchOptions extends FileAtRequest {
+export interface SearchFilesRequest extends FileAtRequest {
     limit?: number | undefined;
     filter?: FileFilter | undefined;
     /**
@@ -526,18 +467,6 @@ interface SearchOptions extends FileAtRequest {
      * `FileListEntry.path`). Omitted or `/` searches the whole view.
      */
     prefix?: string | undefined;
-}
-
-export interface SearchExternalFilesRequest extends SearchOptions {
-    query: readonly number[];
-}
-
-export interface SearchExternalFilesResult {
-    hits: FileListEntry[];
-    reranked: false;
-}
-
-export interface SearchFilesRequest extends SearchOptions {
     /** Natural-language retrieval intent, or focused terms for keyword matching. */
     query: string;
     /** Candidate retrieval method. Defaults to semantic; never switches automatically. */

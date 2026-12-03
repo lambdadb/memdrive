@@ -30,33 +30,29 @@ const fileId = { type: 'string', description: 'A stable fileId returned by MemDr
 const path = { type: 'string', description: 'An absolute file path in the drive.', examples: ['/notes/decisions.md'] };
 
 /** Tool input schemas. Every tool works on the drive's main branch, so no schema has a view selector. */
-export function fileToolSchemas(external: boolean) {
+export function fileToolSchemas() {
     const withFilter = <T extends Schema>(schema: T) => ({ ...schema, $defs: { filter } });
-    const content = external
-        ? described(array({ type: 'number' }), 'Finite vector with the dimensions and embedding identity configured for this drive.')
-        : described(string, 'Original text to store. On update, replaces the full content; prefer exact edits for partial changes. On append, the text to add as a new paragraph at the end, after a blank line when the file has text.');
+    const content = described(string, 'Original text to store. On update, replaces the full content; prefer exact edits for partial changes. On append, the text to add as a new paragraph at the end, after a blank line when the file has text.');
     // Only update takes a version in the tools. The property list of a single operation says where it comes from;
     // the update schemas of the single and batch forms, which repeat it, say only when it is required.
-    const version = described(string, external ? 'Update only: from a read or the result of your create or replacement.'
-        : 'Update only: from a whole read or the result of your create or replacement. Required with content.');
-    const updateVersion = described(string, external ? 'Optional.' : 'Required with content.');
+    const version = described(string, 'Update only: from a whole read or the result of your create or replacement. Required with content.');
+    const updateVersion = described(string, 'Required with content.');
     const create = object({ op: { type: 'string', const: 'create', description: 'Create a new file by path.' }, path, content, metadata }, ['op', 'path', 'content']);
     const updateProperties = { op: { type: 'string', const: 'update', description: 'Update, move or edit an existing file by stable fileId.' }, fileId, version: updateVersion, newPath: described(path, 'New absolute path for an existing file; its fileId remains stable.'), content, metadata,
-        ...(external ? {} : { edits: described(array(object({ oldText: { type: 'string', minLength: 1, description: 'Exact nonempty text that must occur once in the current original.' }, newText: described(string, 'Replacement text; use an empty string to remove the match.') }, ['oldText', 'newText'])), 'Exact nonoverlapping text replacements. Cannot accompany content; reread on EDIT_CONFLICT.') }) };
+        edits: described(array(object({ oldText: { type: 'string', minLength: 1, description: 'Exact nonempty text that must occur once in the current original.' }, newText: described(string, 'Replacement text; use an empty string to remove the match.') }, ['oldText', 'newText'])), 'Exact nonoverlapping text replacements. Cannot accompany content; reread on EDIT_CONFLICT.') };
     const update = { ...object(updateProperties, ['op', 'fileId']),
-        anyOf: ['newPath', 'content', 'metadata', ...(external ? [] : ['edits'])].map(key => ({ required: [key] })),
-        ...(external ? {} : { not: { required: ['content', 'edits'] } }) };
+        anyOf: ['newPath', 'content', 'metadata', 'edits'].map(key => ({ required: [key] })),
+        not: { required: ['content', 'edits'] } };
     const remove = object({ op: { type: 'string', const: 'delete', description: 'Delete a file and its chunks by stable fileId.' }, fileId }, ['op', 'fileId']);
-    // Text mode only: external-vector files have no text to append to.
-    const append = external ? [] : [{ ...object({ op: { type: 'string', const: 'append', description: 'Add content as a new paragraph at the end of a file by exactly one of path or stable fileId, without reading it. By path, creates the file when the path has none.' },
-        fileId, path, content: { ...content, minLength: 1 } }, ['op', 'content']), oneOf: [{ required: ['fileId'] }, { required: ['path'] }] }];
-    const operation = { type: 'object', oneOf: [create, update, ...append, remove] };
+    const append = { ...object({ op: { type: 'string', const: 'append', description: 'Add content as a new paragraph at the end of a file by exactly one of path or stable fileId, without reading it. By path, creates the file when the path has none.' },
+        fileId, path, content: { ...content, minLength: 1 } }, ['op', 'content']), oneOf: [{ required: ['fileId'] }, { required: ['path'] }] };
+    const operation = { type: 'object', oneOf: [create, update, append, remove] };
     const operations = described(array(operation, 100), 'One to 100 write operations. Not transactional; a failure can leave partial work.');
-    const searchProperties = { query: external ? described(array({ type: 'number' }), 'Query vector matching the configured dimensions and embedding identity.') : { type: 'string', minLength: 1,
+    const searchProperties = { query: { type: 'string', minLength: 1,
         description: 'Describe what you need for semantic search. For keyword search, supply focused names, identifiers or terms; not a whole conversation. Keyword input is analyzed, not query syntax or an exact-match guarantee.' },
         filter: { type: 'object', $ref: '#/$defs/filter', description: 'Optional declared-metadata filter; use metadata.<field> names.' }, limit: { ...limit(1000), default: 10, description: 'Maximum ranked hits, 1–1000; defaults to 10. Multiple text hits can refer to the same file.' },
         prefix: described(string, 'Absolute path prefix: search only files whose path starts with it. Defaults to /, the whole drive.', ['/notes/']),
-        ...(external ? {} : { mode: { type: 'string', enum: ['semantic', 'keyword', 'hybrid'], default: 'hybrid',
+        mode: { type: 'string', enum: ['semantic', 'keyword', 'hybrid'], default: 'hybrid',
             description: 'semantic: meaning and paraphrases. keyword: known terms. hybrid: combine both signals (default). No automatic mode switching.' },
         embeddingQuery: { type: 'string', minLength: 1,
             description: 'Optional separate input for embeddings and enabled reranking; defaults to query. Hybrid keeps query for keyword matching. Keyword mode permits this only with rerank enabled and does not embed it.' },
@@ -64,8 +60,8 @@ export function fileToolSchemas(external: boolean) {
             description: 'Optional additional model scoring of retrieved candidates, independent of mode. Defaults to false. true or an options object enables it, adding inference cost and latency; it cannot recover evidence outside the retrieved candidate pool.', oneOf: [
             { type: 'boolean' }, object({ fields: { ...array(string, 8), uniqueItems: true, description: 'One to eight distinct fields: content or declared string metadata paths such as metadata.project. Defaults to content.' },
                 onFailure: { type: 'string', enum: ['error', 'returnOriginal'], default: 'error', description: 'Fail on reranking errors, or explicitly return the original candidates with reranked: false.' } }),
-        ] } }) };
-    const ranges = external ? {} : { startLine: { type: 'integer', minimum: 1, description: 'First line to read, one-based and inclusive; defaults to the first line.' },
+        ] } };
+    const ranges = { startLine: { type: 'integer', minimum: 1, description: 'First line to read, one-based and inclusive; defaults to the first line.' },
         endLine: { type: 'integer', minimum: 1, description: 'Last line to read, one-based and inclusive; defaults to the last line.' },
         maxChars: { type: 'integer', minimum: 2, maximum: 64000, description: 'Maximum UTF-16 units per range page, 2–64000; defaults to 16000 for ranged reads. Omit all range options for a full original within the size limit.' },
         offset: { type: 'integer', minimum: 0, description: 'Continuation offset from read.next; forward next unchanged with its revision.' },
@@ -75,17 +71,17 @@ export function fileToolSchemas(external: boolean) {
         read: { ...object({ fileId, path, paths: { ...array(path, 100), uniqueItems: true, description: 'One to 100 distinct absolute paths. Missing files are omitted; range options are unavailable for batches.' }, ...ranges }),
             oneOf: [object({ fileId, ...ranges }, ['fileId']), object({ path, ...ranges }, ['path']),
                 object({ paths: { ...array(path, 100), uniqueItems: true, description: 'One to 100 distinct absolute paths. Missing files are omitted; range options are unavailable for batches.' } }, ['paths'])],
-            ...(external ? {} : { dependencies: { offset: ['revision'] } }) },
+            dependencies: { offset: ['revision'] } },
         tree: object({ prefix: described(string, 'Folder to describe: an absolute path ending in /. Defaults to /, the whole drive.', ['/projects/']) }),
         list: continuation({ prefix: described(string, 'Absolute path prefix, usually a folder ending in /.', ['/notes/']), nameContains: described(string, 'Case-sensitive literal substring of the filename including its extension, not the directory path.', ['decision.md']), delimiter: { type: 'string', const: '/', description: 'Show each immediate subfolder once as a prefix, in path order with the files, instead of listing its files. Omit for every file below the prefix.' }, limit: { ...limit(1000), description: 'Maximum files and prefixes per page, 1–1000; defaults to 100.' } }),
-        search: withFilter({ ...object(searchProperties, ['query']), ...(external ? {} : {
+        search: withFilter({ ...object(searchProperties, ['query']),
             if: { properties: { mode: { const: 'keyword' } }, required: ['mode', 'embeddingQuery'] },
             then: { properties: { rerank: { not: { const: false } } }, required: ['rerank'] },
-        }) }),
+        }),
         findText: withFilter(continuation({ query: { type: 'string', minLength: 1, description: 'Nonempty literal string to find case-insensitively in originals.', examples: ['E-4172'] }, prefix: described(string, 'Absolute path prefix to narrow the literal scan.', ['/notes/']),
             filter: { type: 'object', $ref: '#/$defs/filter', description: 'Optional declared-metadata filter; use metadata.<field> names.' }, limit: { ...limit(100), description: 'Maximum literal matches per page, 1–100; defaults to 20. An empty page may still return next.' } }, ['query'])),
-        write: { ...object({ ...create.properties, ...updateProperties, version, op: { type: 'string', enum: ['create', 'update', ...(external ? [] : ['append']), 'delete'], description: 'Single write operation. Omit when using operations for a batch.' },
+        write: { ...object({ ...create.properties, ...updateProperties, version, op: { type: 'string', enum: ['create', 'update', 'append', 'delete'], description: 'Single write operation. Omit when using operations for a batch.' },
             fileId, operations }),
-        oneOf: [create, update, ...append, remove, object({ operations }, ['operations'])] },
+        oneOf: [create, update, append, remove, object({ operations }, ['operations'])] },
     };
 }

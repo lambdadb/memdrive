@@ -11,8 +11,6 @@ const meeting = '/회의/café.md';
 const notes = '/회의/notes.md';
 for (const path of [meeting, notes]) assert.notEqual(nfd(path), nfc(path), 'the fixed names must differ in NFD and NFC');
 const metadataSchema = { topic: { type: 'string' } };
-const embedding = { mode: 'external', dimensions: 64, similarity: 'cosine', identity: 'caller-model-v1' };
-const vector = (head = 0.5) => [head, ...Array(63).fill(0)];
 const decoded = cursor => JSON.parse(Buffer.from(cursor.slice(3), 'base64url').toString());
 
 async function managed() {
@@ -242,23 +240,6 @@ test('list walks one entry per page over composed names and legacy decomposed fi
     assert.deepEqual((await drive.list({ prefix: '/w/', delimiter: '/' })).prefixes, [nfd('/w/회의/'), nfc('/w/회의/')]);
     assert.deepEqual((await drive.list({ prefix: '/w/' })).files.map(file => file.path),
         ['/w/e.md', nfd('/w/é.md'), '/w/z.md', nfc('/w/é.md'), nfd('/w/회의/a.md'), nfc('/w/회의/b.md')]);
-});
-
-test('external-vector stores normalize paths on write, read, list, tree, search prefix and move', async () => {
-    const fixture = fileClient();
-    const drive = await MemDrive.create({ client: fixture.client, name: 'nfc-vectors', embedding });
-    const file = await drive.write({ op: 'create', path: nfd(meeting), content: vector() });
-    assert.equal(file.path, nfc(meeting));
-    const [original] = storedDocs(fixture.calls, file.fileId);
-    assert.deepEqual([original.path, original.fileName, original.ancestorPaths], [nfc(meeting), nfc('café.md'), ['/', nfc('/회의/')]]);
-    await assert.rejects(drive.write({ op: 'create', path: nfc(meeting), content: vector() }), { code: 'PATH_EXISTS' });
-    assert.equal((await drive.read({ path: nfd(meeting) })).fileId, file.fileId);
-    assert.deepEqual((await drive.list({ prefix: nfd('/회의/'), nameContains: nfd('é') })).files.map(entry => entry.fileId), [file.fileId]);
-    assert.equal((await drive.tree({ prefix: nfd('/회의/') })).fileCount, 1);
-    assert.deepEqual((await drive.search({ query: vector(), prefix: nfd('/회의/café') })).hits.map(hit => hit.fileId), [file.fileId]);
-    const moved = await drive.write({ op: 'update', fileId: file.fileId, newPath: nfd(notes) });
-    assert.equal(moved.path, nfc(notes));
-    assert.equal((await drive.read({ paths: [nfd(notes)] }))[0].fileId, file.fileId);
 });
 
 test('the file tools pass paths through the same normalization', async () => {

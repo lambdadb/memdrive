@@ -1,7 +1,7 @@
 import { MemDriveError, requireInput } from './errors.js';
-import { isObject, keysOnly, metadataValues, validDate, vectorValues } from './config.js';
+import { isObject, keysOnly, metadataValues, validDate } from './config.js';
 import type { TextChunker, ResolvedChunking } from './text-chunks.js';
-import type { CreateExternalFileRequest, CreateFileRequest, DriveFile, FileActor, FileListEntry, MetadataSchema } from './types.js';
+import type { CreateFileRequest, DriveFile, FileActor, FileListEntry, MetadataSchema } from './types.js';
 
 const encoder = new TextEncoder();
 export const bytes = (value: unknown) => encoder.encode(JSON.stringify(value)).length;
@@ -123,41 +123,21 @@ export async function contentHash(content: string): Promise<string> {
 
 export const validText = (value: unknown): value is string => typeof value === 'string' && !/\p{Surrogate}/u.test(value);
 
-export type StoredFile = DriveFile | (FileListEntry & { embedding: number[] });
-
-export function decodeStoredFile(doc: Record<string, unknown>, schema: MetadataSchema, dimensions?: number): StoredFile {
-    if (dimensions === undefined) return decodeFile(doc, schema);
-    const file = decodeFileEntry(doc, schema);
-    if (doc.body !== undefined || doc.content !== undefined)
-        throw new MemDriveError('INVALID_RESULT', 'Read returned text on an external-vector file original.');
-    try {
-        return { ...file, embedding: vectorValues(doc.embedding, dimensions) };
-    } catch (cause) {
-        throw new MemDriveError('INVALID_RESULT', 'Read returned an invalid external file embedding.', { cause });
-    }
-}
-
-export async function createRecords(request: CreateFileRequest | CreateExternalFileRequest, change: WriteChange, schema: MetadataSchema, dimensions?: number, chunker?: TextChunker, options?: { signal?: AbortSignal | undefined }) {
+export async function createRecords(request: CreateFileRequest, change: WriteChange, schema: MetadataSchema, chunker: TextChunker, options?: { signal?: AbortSignal | undefined }) {
     requireInput(keysOnly(request, ['op', 'path', 'content', 'metadata']) && request.op === 'create',
-        dimensions === undefined ? 'Create requires a path and original text.' : 'Create requires a path and vector content.');
+        'Create requires a path and original text.');
     const path = requirePath(request.path);
-    let payload: { content: string } | { embedding: number[] };
-    if (dimensions === undefined) {
-        requireInput(validText(request.content), 'File content must be UTF-8 text.');
-        payload = { content: request.content };
-    } else {
-        payload = { embedding: vectorValues(request.content, dimensions) };
-    }
+    requireInput(validText(request.content), 'File content must be UTF-8 text.');
     const metadata = metadataValues(request.metadata, schema);
     const created = modification(change);
-    const file: StoredFile = { fileId: globalThis.crypto.randomUUID(), path, createdAt: created.modifiedAt,
-        ...(change.by === undefined ? {} : { createdBy: { ...change.by } }), ...created, ...payload, ...(metadata === undefined ? {} : { metadata }) };
+    const file: DriveFile = { fileId: globalThis.crypto.randomUUID(), path, createdAt: created.modifiedAt,
+        ...(change.by === undefined ? {} : { createdBy: { ...change.by } }), ...created, content: request.content, ...(metadata === undefined ? {} : { metadata }) };
     return fileRecords(file, undefined, chunker, options);
 }
 
 export const metadataKey = (metadata: DriveFile['metadata']) => metadata === undefined ? null : Object.entries(metadata).sort();
-export const fingerprintOf = (file: Pick<StoredFile, 'path' | 'metadata'> & ({ content: string } | { embedding: number[] })) =>
-    contentHash(JSON.stringify([file.path, metadataKey(file.metadata), 'embedding' in file ? file.embedding : file.content]));
+export const fingerprintOf = (file: Pick<DriveFile, 'path' | 'metadata' | 'content'>) =>
+    contentHash(JSON.stringify([file.path, metadataKey(file.metadata), file.content]));
 
 /**
  * Stored with each original. `revision` is new for every write of the original
@@ -171,7 +151,7 @@ type FileTracking = {
     generation?: string | undefined;
 };
 
-export function fileOriginal(file: StoredFile, tracking?: FileTracking) {
+export function fileOriginal(file: DriveFile, tracking?: FileTracking) {
     const { fileId, path, createdAt, createdBy, modifiedAt, modifiedBy, metadata } = file;
     const parts = path.slice(1).split('/');
     const fileName = parts.pop()!;
@@ -185,24 +165,18 @@ export function fileOriginal(file: StoredFile, tracking?: FileTracking) {
     const shared = { fileId, path, fileName, ancestorPaths, createdAt, ...(createdBy === undefined ? {} : { createdBy }),
         modifiedAt, ...(modifiedBy === undefined ? {} : { modifiedBy }), ...(metadata === undefined ? {} : { metadata }),
         ...(revision === undefined ? {} : { revision }) };
-    const payload = 'embedding' in file ? { embedding: file.embedding } : { body: file.content };
-    return { id: originalId(fileId), kind: 'file' as const, ...shared, ...payload, ...tracking };
+    return { id: originalId(fileId), kind: 'file' as const, ...shared, body: file.content, ...tracking };
 }
 
-export async function fileRecords(file: StoredFile, tracking?: FileTracking, chunker?: TextChunker, options?: { signal?: AbortSignal | undefined }) {
+export async function fileRecords(file: DriveFile, tracking: FileTracking | undefined, chunker: TextChunker, options?: { signal?: AbortSignal | undefined }) {
     const { fileId } = file;
     const toRecord = (original: ReturnType<typeof fileOriginal>) => {
         const originalBytes = bytes(original);
         requireInput(originalBytes <= 5 * 1024 * 1024, 'The file original exceeds the native 5 MiB document limit.');
         return { doc: original, inputBytes: 0, wireBytes: originalBytes + 1 };
     };
-    if ('embedding' in file) {
-        const { embedding: _embedding, ...reference } = file;
-        return { file: reference, docs: [toRecord(fileOriginal(file, tracking ?? { revision: globalThis.crypto.randomUUID() }))] };
-    }
     // Reject an oversized original before running the chunker.
     toRecord(fileOriginal(file, tracking));
-    requireInput(chunker !== undefined, 'Text files require the store chunker.');
     const rendered = await chunker(file, options);
     const originalRecord = toRecord(fileOriginal(file, { revision: globalThis.crypto.randomUUID(), ...tracking, chunking: rendered.resolved }));
     const { path, fileName, ancestorPaths, modifiedAt, metadata, revision } = originalRecord.doc;

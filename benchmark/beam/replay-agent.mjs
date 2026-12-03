@@ -81,7 +81,7 @@ function requireReplay(condition, code) {
 }
 
 /** The catalog advertised for the whole run, unchanged from the SDK. */
-export const toolDefinitions = (tools = toolNames) => getFileToolDefinitions({ embeddingMode: 'managed', tools });
+export const toolDefinitions = (tools = toolNames) => getFileToolDefinitions({ tools });
 
 /**
  * Execute model tool calls against main of one drive. The model receives the SDK

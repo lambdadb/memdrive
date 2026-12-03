@@ -16,9 +16,9 @@ const append = (target, content) => ({ op: 'append', ...target, content, join: '
 const mutationKinds = new Set(['upsert', 'update', 'delete', 'tag-create', 'alias-create', 'alias-retarget', 'branch-rollback']);
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
-async function setup(options = {}) {
+async function setup() {
     const fixture = fileClient();
-    const drive = await create({ client: fixture.client, name, ...options });
+    const drive = await create({ client: fixture.client, name });
     const docs = (branch = 'main') => fixture.collections.get(name).branches.get(branch).docs;
     const mutations = () => fixture.calls.filter(call => mutationKinds.has(call.kind)).length;
     return { fixture, drive, docs, mutations };
@@ -123,13 +123,6 @@ test('append reports a missing file and shared paths like update and read, and i
     // By fileId each file still takes appends.
     await drive.write(append({ fileId: one.fileId }, 'three'));
     assert.equal((await drive.read({ fileId: one.fileId })).content, 'one\nthree');
-    // External-vector drives store no text.
-    const vectors = await setup({ embedding: { mode: 'external', dimensions: 64, similarity: 'cosine', identity: 'fixture-v1' } });
-    const vector = await vectors.drive.write({ op: 'create', path: '/v', content: [1, ...Array(63).fill(0)] });
-    const vectorCalls = vectors.fixture.calls.length;
-    for (const request of [append({ path: '/v' }, 'x'), append({ fileId: vector.fileId }, 'x'), { operations: [append({ path: '/w' }, 'x')] }])
-        await assert.rejects(vectors.drive.write(request), { code: 'INVALID_INPUT' });
-    assert.equal(vectors.fixture.calls.length, vectorCalls);
 });
 
 test('batches run appends with other operations in input order and reject a file targeted twice or a path produced twice before writing', async () => {
@@ -289,7 +282,7 @@ test('by default an append adds the content as one block after one blank line, a
     const empty = await drive.write({ op: 'create', path: '/empty.md', content: '\n\n' });
     await drive.write(paragraph({ fileId: empty.fileId }, '\n    indented code'));
     assert.equal(await text(empty.fileId), '    indented code\n');
-    // Content without text, an unknown join and an external-vector drive fail before any storage request.
+    // Content without text and an unknown join fail before any storage request.
     const before = fixture.calls.length;
     for (const request of [paragraph({ fileId: log.fileId }, ' \r\n\t'), paragraph({ path: '/new.md' }, '\n'), paragraph({ fileId: log.fileId }, ''),
         { op: 'append', fileId: log.fileId, content: 'x', join: 'section' }])
@@ -303,8 +296,6 @@ test('by default an append adds the content as one block after one blank line, a
     assert.equal(await text(lines.fileId), 'a,1\nb,2\r\n \nc,3');
     const created = await drive.write(append({ path: '/new.jsonl' }, '{"a":1}\n'));
     assert.equal(await text(created.fileId), '{"a":1}\n');
-    const { drive: vectors } = await setup({ embedding: { mode: 'external', dimensions: 64, similarity: 'cosine', identity: 'fixture-v1' } });
-    await assert.rejects(vectors.write(paragraph({ path: '/vector' }, 'text')), { code: 'INVALID_INPUT' });
 });
 
 test('the 5 MiB original limit measures the stored text: an append that fits by line can exceed it as a paragraph', async () => {

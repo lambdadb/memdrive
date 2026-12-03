@@ -1,13 +1,13 @@
-import type { CheckpointAt, CheckpointedWriteResult, ConnectionOptions, CreateExternalFileStoreOptions, CreateFileStoreOptions, EmbeddingMode, FileAt, FileDrive, FileListEntry, FileSearchHit,
-    FileStoreDescription, FindTextRequest, ForkAt, LatestAt, ListFilesRequest, TreeRequest, OpenFileStoreOptions, ReadFileRequest, ReadFilesRequest, RequestOptions, SearchExternalFilesRequest,
-    SearchFilesRequest, WritableAt, CreateExternalFileRequest, UpdateExternalFileRequest, WriteFileRequest, WriteOptions } from './types.js';
+import type { CheckpointAt, CheckpointedWriteResult, ConnectionOptions, CreateFileStoreOptions, FileAt, FileDrive, FileSearchHit,
+    FileStoreDescription, FindTextRequest, ForkAt, LatestAt, ListFilesRequest, TreeRequest, OpenFileStoreOptions, ReadFileRequest, ReadFilesRequest, RequestOptions,
+    SearchFilesRequest, WritableAt, WriteFileRequest, WriteOptions } from './types.js';
 import { checkAbort, databaseError, errorSummary, MemDriveError, mutationOptions, nativeOptions, nativeRequest, operationOptions, requireInput } from './errors.js';
 import { isObject, keysOnly, parseStore, snapshotRetentionInDays, storeConfiguration } from './config.js';
-import { contentHash, decodeFile, decodeFileEntry, fileEntryFields, normalizedPath, requireActor, requireTime, resultDocs, validFileId, validPath,
+import { contentHash, decodeFile, normalizedPath, requireActor, requireTime, resultDocs, validFileId, validPath,
     type WriteChange } from './records.js';
 import { branchRef, fetchOriginals, pathQuery, viewRead, type Handle, type ViewRef, type WithoutAt } from './storage-reads.js';
 import { fileWriter, writeBatchLimit, type WriteTrack } from './writes.js';
-import { searchQuery, validateReranking, vectorSearchQuery } from './search.js';
+import { searchQuery, validateReranking } from './search.js';
 import { fileLister, forkOf } from './list.js';
 import { fileTree } from './tree.js';
 import { fileTextFinder } from './find-text.js';
@@ -30,7 +30,6 @@ export type { FileToolCheckpoint, FileToolDefinition, FileToolErrorResult, FileT
 type RefAt = ForkAt | CheckpointAt;
 /** The native ref of a fork or checkpoint source: a branch or a tag, never an alias. */
 type SourceRef = Exclude<ViewRef, { kind: 'alias' }>;
-type WriteOperation = WriteFileRequest | CreateExternalFileRequest | UpdateExternalFileRequest;
 /** Keep a host rejection out of native 404 handling, even if the host throws a MemDriveError. */
 class WriteGuardFailure extends Error {}
 
@@ -161,16 +160,13 @@ function begin(options?: RequestOptions) {
  * per-branch queues with every drive object of the same store generation in
  * this process, keyed by the store tag.
  */
-function store(handle: Handle, description: FileStoreDescription<EmbeddingMode>, cursorStore: string, backend?: DoclingChunker) {
-    const { name, metadataSchema, embedding } = description;
-    const dimensions = embedding.mode === 'external' ? embedding.dimensions : undefined;
-    const chunker = 'chunking' in description ? textChunker(description.chunking, backend) : undefined;
-    if (!chunker && backend) throw new MemDriveError('INCOMPATIBLE_STORE', 'This store does not support configured structured chunking.');
-    const decodeRead = dimensions === undefined ? decodeFile : decodeFileEntry;
-    const writer = fileWriter(handle, name, metadataSchema, dimensions, chunker);
+function store(handle: Handle, description: FileStoreDescription, cursorStore: string, backend?: DoclingChunker) {
+    const { name, metadataSchema } = description;
+    const chunker = textChunker(description.chunking, backend);
+    const writer = fileWriter(handle, name, metadataSchema, chunker);
     const lister = fileLister(handle, name, metadataSchema, cursorStore);
     const treeReader = fileTree(handle, name);
-    const finder = dimensions === undefined ? fileTextFinder(handle, name, metadataSchema, cursorStore, refIncarnation) : undefined;
+    const finder = fileTextFinder(handle, name, metadataSchema, cursorStore, refIncarnation);
 
     /** Whether a native GET reports 404. Other failures leave the original error in place. */
     async function absent(lookup: () => Promise<unknown>, signal?: AbortSignal) {
@@ -248,20 +244,20 @@ function store(handle: Handle, description: FileStoreDescription<EmbeddingMode>,
     }
 
     type Request = WithoutAt<ReadFileRequest | ReadFileRangeRequest | ReadFilesRequest>;
-    async function read(at: FileAt, ref: ViewRef, request: Request, signal?: AbortSignal): Promise<FileReadPage | FileListEntry | FileListEntry[] | null> {
+    async function read(at: FileAt, ref: ViewRef, request: Request, signal?: AbortSignal): Promise<FileReadPage | DriveFile | DriveFile[] | null> {
         requireInput(keysOnly(request, ['fileId', 'path', 'paths', ...rangeKeys])
             && ['fileId', 'path', 'paths'].filter(key => Object.hasOwn(request, key)).length === 1,
         'Read requires exactly one of fileId, path or paths.');
         const ranged = rangeKeys.some(key => Object.hasOwn(request, key));
         if (ranged) {
-            requireInput(dimensions === undefined && !('paths' in request), 'Ranged reads require one text file.');
+            requireInput(!('paths' in request), 'Ranged reads require one text file.');
             validateReadRange(request as WithoutAt<ReadFileRangeRequest>);
         }
         // A whole read carries the original's stored revision as its version; a range page does not.
         const decode = async (doc: Record<string, unknown>) => {
-            const file = decodeRead(doc, metadataSchema);
+            const file = decodeFile(doc, metadataSchema);
             if (!ranged && !validFileId(doc.revision)) throw new MemDriveError('INVALID_RESULT', 'Read returned an invalid file version.');
-            const result = ranged ? await readRange(file as DriveFile, request as WithoutAt<ReadFileRangeRequest>, at) : { ...file, version: doc.revision };
+            const result = ranged ? await readRange(file, request as WithoutAt<ReadFileRangeRequest>, at) : { ...file, version: doc.revision };
             checkAbort(signal);
             return result;
         };
@@ -282,7 +278,7 @@ function store(handle: Handle, description: FileStoreDescription<EmbeddingMode>,
         const response = await remote(() => handle.query({ size: pathReadSize, ...viewRead(ref), query: pathQuery(paths) },
             nativeOptions(signal)), 'Could not read files by path.', signal);
         checkAbort(signal);
-        const expected = new Set(paths), files = new Map<string, FileListEntry>(), ambiguous = new Map<string, string[]>();
+        const expected = new Set(paths), files = new Map<string, DriveFile>(), ambiguous = new Map<string, string[]>();
         for (const doc of resultDocs(response, name, pathReadSize)) {
             const file = await decode(doc);
             if (!expected.has(file.path))
@@ -296,22 +292,7 @@ function store(handle: Handle, description: FileStoreDescription<EmbeddingMode>,
         return multi ? paths.flatMap(path => files.has(path) ? [files.get(path)!] : []) : files.get(paths[0]!) ?? null;
     }
 
-    async function search(ref: ViewRef, request: SearchFilesRequest | SearchExternalFilesRequest, signal?: AbortSignal) {
-        if (dimensions !== undefined) {
-            const body = vectorSearchQuery(request, metadataSchema, dimensions);
-            const response = await remote(() => handle.query({ ...body, ...viewRead(ref),
-                fields: { include: fileEntryFields } },
-            nativeOptions(signal)), 'File search failed.', signal);
-            checkAbort(signal);
-            const seen = new Set<string>();
-            const hits = resultDocs(response, name, body.size!).map(doc => {
-                const file = decodeFileEntry(doc, metadataSchema);
-                if (seen.has(file.fileId)) throw new MemDriveError('INVALID_RESULT', 'Search returned a duplicate file.');
-                seen.add(file.fileId);
-                return file;
-            });
-            return { hits, reranked: false as const };
-        }
+    async function search(ref: ViewRef, request: SearchFilesRequest, signal?: AbortSignal) {
         const body = searchQuery(request, metadataSchema);
         const response = await remote(() => handle.query({ ...body, ...viewRead(ref),
             fields: { include: ['id', 'kind', 'fileId', 'path', 'modifiedAt', 'content', 'start', 'end', 'revision'] } },
@@ -513,7 +494,7 @@ function store(handle: Handle, description: FileStoreDescription<EmbeddingMode>,
      * without one, the files this call created are deleted. The restore ignores
      * the caller's abort signal so that it completes.
      */
-    async function checkpointedWrite(branch: string, operations: WriteOperation | WriteOperation[], change: WriteChange, name: string, options: WriteOptions) {
+    async function checkpointedWrite(branch: string, operations: WriteFileRequest | WriteFileRequest[], change: WriteChange, name: string, options: WriteOptions) {
         const { signal } = options;
         const tagName = checkpointPrefix + name;
         const checkpoint = { at: { kind: 'checkpoint' as const, name } };
@@ -697,9 +678,8 @@ function store(handle: Handle, description: FileStoreDescription<EmbeddingMode>,
             (at, ref, rest, signal) => read(at, ref, rest as Request, signal)),
         search: (request: unknown, options?: RequestOptions) => onView(request, 'Search requires a request object.', options,
             (_at, ref, rest, signal) => search(ref, rest as unknown as SearchFilesRequest, signal)),
-        findText: finder === undefined ? undefined
-            : (request: unknown, options?: RequestOptions) => onView(request, 'Invalid text match options.', options,
-                (at, ref, rest, signal) => finder(at, ref, rest as WithoutAt<FindTextRequest>, { signal })),
+        findText: (request: unknown, options?: RequestOptions) => onView(request, 'Invalid text match options.', options,
+            (at, ref, rest, signal) => finder(at, ref, rest as WithoutAt<FindTextRequest>, { signal })),
         fork: (request: unknown, options?: RequestOptions) => createRef('fork', request, options),
         checkpoint: (request: unknown, options?: RequestOptions) => createRef('checkpoint', request, options),
         async listForks(request: unknown = {}, options?: RequestOptions) {
@@ -717,7 +697,6 @@ function store(handle: Handle, description: FileStoreDescription<EmbeddingMode>,
             checkAbort(signal);
             const { beforeWrite } = options ?? {};
             requireInput(beforeWrite === undefined || typeof beforeWrite === 'function', 'beforeWrite must be a function.');
-            requireInput(beforeWrite === undefined || dimensions === undefined, 'beforeWrite is only supported on managed-text drives.');
             const { at, rest } = target(request, 'Write requires a request object.');
             requireInput(at.kind !== 'checkpoint', 'Checkpoints are read-only. Write to main or a fork.');
             requireInput(at.kind !== 'latest', 'A latest view is read-only. Write to main or a fork.');
@@ -729,7 +708,7 @@ function store(handle: Handle, description: FileStoreDescription<EmbeddingMode>,
             const change = { ...(by === undefined ? {} : { by: requireActor(by, 'by') }),
                 ...(time === undefined ? {} : { time: requireTime(time) }) };
             const branch = branchOf(at);
-            const operations = 'operations' in body ? body.operations as WriteOperation[] : body as unknown as WriteOperation;
+            const operations = 'operations' in body ? body.operations as WriteFileRequest[] : body as unknown as WriteFileRequest;
             const name = checkpoint?.name as string;
             const guarded: WriteOptions = { signal, beforeWrite: beforeWrite === undefined ? undefined : async files => {
                 try { await beforeWrite(files); }
@@ -770,40 +749,31 @@ function store(handle: Handle, description: FileStoreDescription<EmbeddingMode>,
             });
             return { at: { ...at } };
         },
-    }) as unknown as FileDrive<EmbeddingMode>;
+    }) as unknown as FileDrive;
     return drive;
 }
 
-export function create(options: CreateFileStoreOptions, requestOptions?: RequestOptions): Promise<FileDrive>;
-export function create(options: CreateExternalFileStoreOptions, requestOptions?: RequestOptions): Promise<FileDrive<'external'>>;
-export function create(options: CreateFileStoreOptions | CreateExternalFileStoreOptions, requestOptions?: RequestOptions): Promise<FileDrive<EmbeddingMode>>;
-export async function create(options: CreateFileStoreOptions | CreateExternalFileStoreOptions, requestOptions?: RequestOptions) {
+export async function create(options: CreateFileStoreOptions, requestOptions?: RequestOptions): Promise<FileDrive> {
     const signal = begin(requestOptions);
-    validateConnection(options, ['client', 'name', 'labels', 'textSearch', 'metadataSchema', 'embedding', 'chunking', 'chunker']);
+    validateConnection(options, ['client', 'name', 'labels', 'textSearch', 'metadataSchema', 'chunking', 'chunker']);
     const { client, name } = options;
     requireInput(typeof client.createCollection === 'function', 'Client must support collection creation.');
     const { indexConfigs, tags, description, collectionDescription } = storeConfiguration(options);
-    if ('chunking' in description) textChunker(description.chunking, options.chunker, true);
+    textChunker(description.chunking, options.chunker, true);
     const response = await remote(() => client.createCollection({ collectionName: name, indexConfigs, tags,
         snapshotRetentionInDays, description: collectionDescription },
     nativeOptions(signal)), 'Could not create the file store.', signal, { 409: 'STORE_EXISTS' });
     return store(client.collection(name), description, await storeTag(name, response.collection), options.chunker);
 }
 
-export function open(options: OpenFileStoreOptions, requestOptions?: RequestOptions): Promise<FileDrive>;
-export function open(options: OpenFileStoreOptions<'external'>, requestOptions?: RequestOptions): Promise<FileDrive<'external'>>;
-export function open(options: OpenFileStoreOptions<EmbeddingMode>, requestOptions?: RequestOptions): Promise<FileDrive<EmbeddingMode>>;
-export async function open(options: OpenFileStoreOptions<EmbeddingMode>, requestOptions?: RequestOptions) {
+export async function open(options: OpenFileStoreOptions, requestOptions?: RequestOptions): Promise<FileDrive> {
     const signal = begin(requestOptions);
-    validateConnection(options, ['client', 'name', 'mode', 'chunker']);
-    const { client, name, mode = 'managed' } = options;
-    requireInput(mode === 'managed' || mode === 'external', 'Select managed or external embedding mode.');
+    validateConnection(options, ['client', 'name', 'chunker']);
+    const { client, name } = options;
     const handle = client.collection(name);
     const response = await remote(() => handle.get(nativeOptions(signal)), 'Could not inspect the file store.', signal, { 404: 'STORE_NOT_FOUND' });
     checkAbort(signal);
     const description = parseStore(response?.collection, name);
-    if (description.embedding.mode !== mode)
-        throw new MemDriveError('INCOMPATIBLE_STORE', `The file store uses ${description.embedding.mode} embedding mode.`);
     return store(handle, description, await storeTag(name, response.collection), options.chunker);
 }
 

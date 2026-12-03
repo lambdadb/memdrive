@@ -27,8 +27,7 @@ function matchedCount(response: unknown) {
  * Describe the folders under a prefix with one facet query over `ancestorPaths`,
  * which holds `/` and every ancestor folder of each file. A `kind` facet in the
  * same request counts the files under the prefix, independently of which folder
- * buckets fit. No file record or content is read, so this works in managed and
- * external embedding modes.
+ * buckets fit. No file record or content is read.
  */
 export function fileTree(handle: Handle, name: string) {
     return async function tree(ref: ViewRef, request: WithoutAt<TreeRequest> = {}, options?: RequestOptions): Promise<TreeResult> {
