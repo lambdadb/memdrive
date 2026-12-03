@@ -303,6 +303,22 @@ test('without an earlier checkpoint the files the write created are removed, and
     assert.equal(rejected.details.restoredTo, null);
 });
 
+test('the restore after a failed checkpointed write does not invoke beforeWrite again', async () => {
+    for (const latest of [true, false]) {
+        const { fixture, drive } = latest ? await withLatest() : await setup();
+        const planned = [];
+        // The upsert is applied, then its response is lost.
+        fixture.afterUpsert = () => { throw failure(undefined, 'Connection reset'); };
+        const error = await drive.write({ ...create('/new.md'), checkpoint: { name: 'two' } },
+            { beforeWrite: files => { planned.push(files.map(file => file.after?.content)); } }).catch(cause => cause);
+        fixture.afterUpsert = undefined;
+        assert.equal(error.code, 'CHECKPOINT_WRITE_FAILED');
+        assert.deepEqual(error.details.restoredTo, latest ? checkpointAt('one') : null, 'a rollback, or a deletion of the created file');
+        assert.deepEqual(planned, [['Text of /new.md.']]);
+        assert.equal(await drive.read({ path: '/new.md' }), null);
+    }
+});
+
 test('an abort after the write still restores the branch', async () => {
     const { fixture, drive, docs, tagDocs, state } = await withLatest();
     const controller = new AbortController();

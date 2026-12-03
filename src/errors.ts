@@ -16,9 +16,10 @@ export function requireInput(condition: unknown, message: string): asserts condi
     if (!condition) throw new MemDriveError('INVALID_INPUT', message);
 }
 
-export function operationOptions(options: RequestOptions = {}): RequestOptions {
+export function operationOptions(options: RequestOptions = {}, allowBeforeWrite = false): RequestOptions {
     requireInput(options !== null && typeof options === 'object' && !Array.isArray(options)
-        && Object.keys(options).every(key => key === 'signal'), 'Operation options accept only signal.');
+        && Object.keys(options).every(key => key === 'signal' || (allowBeforeWrite && key === 'beforeWrite')),
+        allowBeforeWrite ? 'Write options accept only signal and beforeWrite.' : 'Operation options accept only signal.');
     const { signal } = options;
     requireInput(signal === undefined || (signal !== null && typeof signal === 'object'
         && typeof signal.aborted === 'boolean' && typeof signal.addEventListener === 'function'

@@ -1,10 +1,10 @@
 import type { TextChunker } from './text-chunks.js';
 import { appended, editRequest, planEdit } from './edits.js';
-import { checkAbort, databaseError, MemDriveError, mutationOptions, nativeOptions, nativeRequest, operationOptions, requireInput } from './errors.js';
+import { checkAbort, databaseError, MemDriveError, mutationOptions, nativeOptions, nativeRequest, requireInput } from './errors.js';
 import { bytes, createRecords, fileOriginal, fileRecords, originalId, resultDocs, validFileId, type WriteChange } from './records.js';
 import { afterId, branchRead, branchRef, fetchOriginals, pathQuery, viewRead, type Handle, type ViewRef } from './storage-reads.js';
-import type { CreateExternalFileRequest, FileListEntry, MetadataSchema, RequestOptions, UpdateExternalFileRequest,
-    WriteFileRequest, WrittenFile } from './types.js';
+import type { CreateExternalFileRequest, FileListEntry, MetadataSchema, PlannedFileContent, PlannedFileWrite, UpdateExternalFileRequest,
+    WriteFileRequest, WriteOptions, WrittenFile } from './types.js';
 
 const requestMaxBytes = 6_029_312;
 const maximumInputBytes = 300_000;
@@ -29,6 +29,13 @@ type Expected = { present: Pick<NativeRecord, 'id' | 'kind' | 'fileId' | 'revisi
 /** A written file as its result identifies it: the fields of a listing entry, without the text, and the version written. */
 const entry = ({ content: _content, ...file }: FileListEntry & { content?: string }, original: NativeRecord): WrittenFile =>
     ({ ...file, version: original.revision! });
+
+function plannedContent(original: Record<string, unknown>, content = original.body): PlannedFileContent {
+    const { revision } = original;
+    if (typeof content !== 'string' || (revision !== undefined && !validFileId(revision)))
+        throw new MemDriveError('INVALID_RESULT', 'The write plan contains an invalid text original.');
+    return { content, version: revision ?? null };
+}
 
 export function writeBatches(records: { docs: WriteRecord[] }[], branch: string): WriteRecord[][] {
     const envelope = bytes({ docs: [], branch });
@@ -199,8 +206,8 @@ export function fileWriter(handle: Handle, name: string, schema: MetadataSchema,
      * `track`, when given, receives the file IDs this call creates and the
      * existing file IDs it targets, before the first native mutation.
      */
-    async function write(branch: string, request: Mutation | Mutation[], change: WriteChange, options?: RequestOptions, track?: WriteTrack) {
-        const { signal } = operationOptions(options);
+    async function write(branch: string, request: Mutation | Mutation[], change: WriteChange, options: WriteOptions = {}, track?: WriteTrack) {
+        const { signal, beforeWrite } = options;
         checkAbort(signal);
         const multi = Array.isArray(request);
         const operations = multi ? [...request] : [request];
@@ -284,6 +291,23 @@ export function fileWriter(handle: Handle, name: string, schema: MetadataSchema,
             }
         }
         queueCreates();
+
+        if (beforeWrite) {
+            checkAbort(signal);
+            const files = steps.flatMap<PlannedFileWrite>(step => {
+                if ('creates' in step) return step.creates.map(({ file, docs }) =>
+                    ({ fileId: file.fileId, before: null, after: plannedContent(docs.at(-1)!.doc) }));
+                const { edit, batches, patch } = step;
+                const fileId = edit.op === 'delete' ? edit.fileId : edit.file.fileId;
+                const original = originals.get(fileId);
+                if (!original) return []; // An absent-file deletion can still clean up chunks.
+                const before = plannedContent(original);
+                const after = edit.op === 'delete' ? null : plannedContent(batches.at(-1)!.at(-1)!.doc, patch ? before.content : undefined);
+                return [{ fileId, before, after }];
+            });
+            await beforeWrite(files);
+            checkAbort(signal);
+        }
 
         const completed: (WrittenFile | { fileId: string })[] = [];
         const staged = new Map<string, Identity>();

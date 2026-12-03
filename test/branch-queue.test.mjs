@@ -156,6 +156,59 @@ test('a rejected or aborted operation does not block the next one', async () => 
     assert.equal(await drive.read({ path: '/aborted.txt' }), null);
 });
 
+/** A beforeWrite callback that reports when it is called and waits until released. */
+function heldCallback() {
+    let entered, release;
+    const arrived = new Promise(resolve => { entered = resolve; });
+    const released = new Promise(resolve => { release = resolve; });
+    const state = { finished: false };
+    const beforeWrite = async () => { entered(); await released; state.finished = true; };
+    return { beforeWrite, arrived, release, state };
+}
+const mutations = calls => calls.filter(call => ['upsert', 'update', 'delete'].includes(call.kind)).length;
+
+test('a pending beforeWrite holds its branch: a write there sends nothing until it settles, while a write on a fork proceeds', async () => {
+    const { drive, other, calls } = await setup();
+    const held = heldCallback();
+    const first = drive.write(fileCreate('/first.txt', 'first'), { beforeWrite: held.beforeWrite });
+    await held.arrived;
+    const second = other.write(fileCreate('/second.txt', 'second'));
+    // The second write joins main's queue when it is called.
+    assert.deepEqual(queueSizes(), [2]);
+    assert.equal((await other.write({ at: fork, ...fileCreate('/fork.txt', 'fork') })).path, '/fork.txt');
+    assert.equal(calls.some(call => JSON.stringify(call.request ?? {}).includes('/second.txt')), false);
+    assert.equal(count(calls, 'upsert'), 1, 'only the fork write has stored anything');
+    held.release();
+    assert.equal((await first).path, '/first.txt');
+    assert.equal((await second).path, '/second.txt');
+});
+
+test('an abort during beforeWrite does not interrupt it; the write then fails with ABORTED before any mutation and releases its turn', async () => {
+    const { drive, other, calls } = await setup();
+    const held = heldCallback();
+    const controller = new AbortController();
+    let settled = false;
+    const outcome = drive.write(fileCreate('/aborted.txt', 'never'), { signal: controller.signal, beforeWrite: held.beforeWrite })
+        .then(() => assert.fail('the write succeeded'), error => error).finally(() => { settled = true; });
+    await held.arrived;
+    const mutationsBefore = mutations(calls);
+    controller.abort();
+    const next = other.write(fileCreate('/next.txt', 'next'));
+    // A write on the fork completes while the aborted write still waits on its callback.
+    await other.write({ at: fork, ...fileCreate('/fork.txt', 'fork') });
+    assert.equal(settled, false);
+    assert.equal(held.state.finished, false);
+    assert.deepEqual(queueSizes(), [2]);
+    held.release();
+    assert.equal((await outcome).code, 'ABORTED');
+    assert.equal(held.state.finished, true);
+    assert.equal((await next).path, '/next.txt');
+    // The fork write and the next write each stored one file; the aborted write sent no mutation.
+    assert.equal(mutations(calls), mutationsBefore + 2);
+    assert.equal(calls.some(call => call.kind === 'upsert' && JSON.stringify(call.request).includes('/aborted.txt')), false);
+    assert.equal(await drive.read({ path: '/aborted.txt' }), null);
+});
+
 test('destroy waits for a running write and later state-changing calls fail cleanly', async () => {
     const { connection, drive, other, hold, calls, collections } = await setup();
     const held = hold();

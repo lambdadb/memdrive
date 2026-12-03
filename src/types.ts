@@ -9,6 +9,48 @@ export interface RequestOptions {
     signal?: AbortSignal | undefined;
 }
 
+/**
+ * A file's exact whole original text and its version: the stored revision, or
+ * the revision the write will store. `version` is null only for a stored
+ * original that has no revision.
+ */
+export interface PlannedFileContent {
+    readonly content: string;
+    readonly version: string | null;
+}
+
+/**
+ * One file a managed-text `write` will create, change or delete, as passed to
+ * `beforeWrite`: `before` is the stored original (null for a new file), `after`
+ * the original the write will store (null for a deletion).
+ */
+export interface PlannedFileWrite {
+    readonly fileId: string;
+    readonly before: PlannedFileContent | null;
+    readonly after: PlannedFileContent | null;
+}
+
+/** Options of `write`: the request signal and, on managed-text drives, `beforeWrite`. */
+export interface WriteOptions extends RequestOptions {
+    /**
+     * Managed-text drives only; external-vector drives reject it with
+     * `INVALID_INPUT`. Awaited once per `write` call, in the branch's queue
+     * turn after validation and planning and before the first storage
+     * mutation, with one entry per file in the order of the request's
+     * operations; a deletion of a file that does not exist has no entry. The
+     * call then stores exactly that plan, and its result reports the planned
+     * versions; only a move, or an update that keeps content and metadata,
+     * patches the stored original's path and version and so keeps text that
+     * another process wrote in between. If the callback throws or rejects, no
+     * file is changed and its error is thrown unchanged. Returning does not
+     * mean the write will succeed: it can still fail, for example with
+     * `WRITE_UNCONFIRMED` or `CHECKPOINT_WRITE_FAILED`. The callback holds the
+     * branch's queue turn until it settles, also after an abort; `rollback`
+     * and the restore after a failed checkpointed write do not invoke it.
+     */
+    beforeWrite?: ((files: readonly PlannedFileWrite[]) => void | Promise<void>) | undefined;
+}
+
 export interface ChunkingOptions { strategy: 'auto' | 'boundary' | 'none' | 'docling' }
 /** Runtime-local optional backend; native modules are never imported by the browser entry point. */
 export interface DoclingChunker {
@@ -357,6 +399,11 @@ export type FileDriveDescription<Mode extends EmbeddingMode = 'managed'> = FileS
     latestCheckpoint: FileRef<CheckpointAt> | null;
 };
 
+/** The options `write` accepts: external-vector drives take no `beforeWrite`. */
+type WriteOptionsFor<Mode extends EmbeddingMode> = Mode extends 'external'
+    ? RequestOptions & { beforeWrite?: never }
+    : WriteOptions;
+
 /**
  * One store object. Each request selects its view with `at`; omission selects main.
  * State-changing calls on one branch run one at a time within this process (see
@@ -380,16 +427,16 @@ export interface FileDrive<Mode extends EmbeddingMode = 'managed'> {
     listCheckpoints(request?: ListFileRefsRequest, options?: RequestOptions): Promise<CheckpointList>;
     deleteFork(request: { at: ForkAt }, options?: RequestOptions): Promise<FileRef<ForkAt>>;
     deleteCheckpoint(request: { at: CheckpointAt }, options?: RequestOptions): Promise<FileRef<CheckpointAt>>;
-    write(request: WriteTargetRequest & FileMutation<Mode> & CheckpointedWriteRequest, options?: RequestOptions): Promise<CheckpointedWriteResult<WrittenFile>>;
-    write(request: WriteTargetRequest & DeleteFileRequest & CheckpointedWriteRequest, options?: RequestOptions): Promise<CheckpointedWriteResult<DeleteFileResult>>;
-    write(request: WriteTargetRequest & WriteFileOperation<Mode> & CheckpointedWriteRequest, options?: RequestOptions): Promise<CheckpointedWriteResult<WriteFileResult>>;
-    write(request: WriteFilesRequest<FileMutation<Mode>> & CheckpointedWriteRequest, options?: RequestOptions): Promise<CheckpointedWriteResult<WrittenFile[]>>;
-    write(request: WriteFilesRequest<WriteFileOperation<Mode>> & CheckpointedWriteRequest, options?: RequestOptions): Promise<CheckpointedWriteResult<WriteFileResult[]>>;
-    write(request: WriteTargetRequest & FileMutation<Mode> & PlainWriteRequest, options?: RequestOptions): Promise<WrittenFile>;
-    write(request: WriteTargetRequest & DeleteFileRequest & PlainWriteRequest, options?: RequestOptions): Promise<DeleteFileResult>;
-    write(request: WriteTargetRequest & WriteFileOperation<Mode> & PlainWriteRequest, options?: RequestOptions): Promise<WriteFileResult>;
-    write(request: WriteFilesRequest<FileMutation<Mode>> & PlainWriteRequest, options?: RequestOptions): Promise<WrittenFile[]>;
-    write(request: WriteFilesRequest<WriteFileOperation<Mode>> & PlainWriteRequest, options?: RequestOptions): Promise<WriteFileResult[]>;
+    write(request: WriteTargetRequest & FileMutation<Mode> & CheckpointedWriteRequest, options?: WriteOptionsFor<Mode>): Promise<CheckpointedWriteResult<WrittenFile>>;
+    write(request: WriteTargetRequest & DeleteFileRequest & CheckpointedWriteRequest, options?: WriteOptionsFor<Mode>): Promise<CheckpointedWriteResult<DeleteFileResult>>;
+    write(request: WriteTargetRequest & WriteFileOperation<Mode> & CheckpointedWriteRequest, options?: WriteOptionsFor<Mode>): Promise<CheckpointedWriteResult<WriteFileResult>>;
+    write(request: WriteFilesRequest<FileMutation<Mode>> & CheckpointedWriteRequest, options?: WriteOptionsFor<Mode>): Promise<CheckpointedWriteResult<WrittenFile[]>>;
+    write(request: WriteFilesRequest<WriteFileOperation<Mode>> & CheckpointedWriteRequest, options?: WriteOptionsFor<Mode>): Promise<CheckpointedWriteResult<WriteFileResult[]>>;
+    write(request: WriteTargetRequest & FileMutation<Mode> & PlainWriteRequest, options?: WriteOptionsFor<Mode>): Promise<WrittenFile>;
+    write(request: WriteTargetRequest & DeleteFileRequest & PlainWriteRequest, options?: WriteOptionsFor<Mode>): Promise<DeleteFileResult>;
+    write(request: WriteTargetRequest & WriteFileOperation<Mode> & PlainWriteRequest, options?: WriteOptionsFor<Mode>): Promise<WriteFileResult>;
+    write(request: WriteFilesRequest<FileMutation<Mode>> & PlainWriteRequest, options?: WriteOptionsFor<Mode>): Promise<WrittenFile[]>;
+    write(request: WriteFilesRequest<WriteFileOperation<Mode>> & PlainWriteRequest, options?: WriteOptionsFor<Mode>): Promise<WriteFileResult[]>;
     rollback(request: RollbackRequest, options?: RequestOptions): Promise<RollbackResult>;
 }
 
