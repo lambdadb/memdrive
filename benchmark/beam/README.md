@@ -1177,3 +1177,48 @@ the same replacement text, otherwise none, so earlier stages have no
 `comparable` items), `amendedScores.repeats` (the mean per repeat over the
 questions that are not excluded) and `amendedTokens`. The summary's
 `questionResults` add `excluded` and `amendedScores`.
+
+### Measured baseline
+
+Compare later changes with these scores: the question stage's
+`amendedScores` under each split's committed amendments file, over the
+questions asked in the default `replayed` scope that the file does not exclude.
+Answers were judged by `gpt-6.2-sol` with `--judge-effort high`, not upstream's
+judge. Each conversation was replayed once into one store; the memory column is
+the mean over several question rounds against those stores, and the `user`
+reference is one run. Replay and question stage (`-v11`) ran before the
+text-mode `search` tool defaulted to hybrid: its default mode was semantic.
+
+| Split | Conversations | Questions | Model | Replay | Memory (rounds) | `user` reference |
+| --- | --- | --- | --- | --- | --- | --- |
+| 100K | 12, 16, 20 (held out) | 34 | `gpt-6.1-sol` | v12 at `f0cd922` | 0.939 (3) | 0.932 |
+| 100K | 12, 16, 20 (held out) | 34 | `gpt-6-luna` | v12 at `f0cd922` | 0.812 (6) | 0.851 |
+| 500K | 2, 6, 14 (held out) | 32 | `gpt-6.1-sol` | v12 at `f0cd922` | 0.806 (3) | 0.896 |
+| 1M | 3, 12 (development) | 26 | `gpt-6.1-sol` | v6 at `bef9114` | 0.920 (3) | 0.938 |
+
+Held-out conversations were audited before any system answered their
+questions; the 1M rows are development conversations, and no 1M held-out
+conversation has been run. The 1M replay of conversation 3 failed in its last
+session, so its two questions citing that session were not asked. In one 500K
+round, the judge request for one rubric item of conversation 6 failed; the score
+uses a later judgment of that round's stored answers. Single rounds
+against the same stores differed by up to 0.06, and later reruns on the 500K
+stores scored 0.76 to 0.84 per round, so differences of a few hundredths are
+within run-to-run variation.
+
+What the memory path currently loses:
+
+- The journal records the user's messages, not the model's replies. Questions
+  whose evidence the dataset places in assistant messages are `needs_assistant`
+  and are not asked by default.
+- A turn whose result is a document the user asked for is saved as that
+  document instead of a journal entry, so what the user said in it survives only
+  as far as the document reflects it.
+- Long pasted material such as code is recorded as a description, not copied,
+  so questions about its details depend on that description.
+- A line longer than 401 code points can be split between chunks, separating a
+  statement from a later qualification on the same line.
+- Appended entries are Markdown paragraphs that keep their own blank lines, so
+  a multi-paragraph message cannot be told apart from several entries.
+- `/preferences.md` has no validated format; its layout is whatever the model
+  wrote.
