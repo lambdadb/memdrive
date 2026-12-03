@@ -346,15 +346,19 @@ test('live file store writes main and forks, searches, lists, checkpoints and ro
         const headed = `# Brimstone ledger\n\n${'Opening synthetic remarks. '.repeat(20)}\n\n${tableText}`;
         const ledger = await main.write({ op: 'create', path: '/headings/ledger.md', content: headed }, options());
         const tableRange = { start: headed.indexOf('| month'), end: headed.length };
-        assert.deepEqual(await main.fork({ name: 'headings' }, options()), { at: { kind: 'fork', name: 'headings' } });
-        assert.deepEqual(await main.checkpoint({ name: 'headings-kept' }, options()), { at: { kind: 'checkpoint', name: 'headings-kept' } });
-        for (const view of [{}, { at: { kind: 'fork', name: 'headings' } }, { at: { kind: 'checkpoint', name: 'headings-kept' } }]) {
+        const headings = { kind: 'fork', name: 'headings' }, headingsKept = { kind: 'checkpoint', name: 'headings-kept' };
+        assert.deepEqual(await main.fork({ name: 'headings' }, options()), { at: headings });
+        assert.deepEqual(await main.checkpoint({ at: headings, name: 'headings-kept' }, options()), { at: headingsKept });
+        for (const view of [{}, { at: headings }, { at: headingsKept }]) {
             for (const mode of ['keyword', 'hybrid']) {
                 const { hits } = await main.search({ ...view, query: 'brimstone', mode, rerank: false, limit: 10 }, options());
                 const table = hits.find(hit => hit.fileId === ledger.fileId && hit.content === tableText);
                 assert.deepEqual(table?.range, tableRange, `${mode} ${view.at?.kind ?? 'main'}`);
             }
         }
+        // Delete the refs this block created: the fork, with its latest-checkpoint alias, before its checkpoint.
+        assert.deepEqual(await main.deleteFork({ at: headings }, options()), { at: headings });
+        assert.deepEqual(await main.deleteCheckpoint({ at: headingsKept }, options()), { at: headingsKept });
         t.diagnostic('A heading word found a Markdown chunk without it by keyword and hybrid search on main, a fork and a checkpoint.');
 
         await MemDrive.destroy({ client, name }, options());

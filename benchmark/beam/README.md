@@ -70,7 +70,11 @@ its settings and verifies the archived originals before search. It makes no
 writes to LambdaDB. Use a new output directory per run. Cleanup requires the
 same endpoint and project, matches the collection name and ownership labels,
 and confirms absence before marking the ledger cleaned. It can run after
-local source files are removed. Commands sharing a ledger are serialized by
+local source files are removed. A corpus ingested before keyword search matched
+the embedded chunk text has the SDK's earlier chunk index layout and fails to
+open with `INCOMPATIBLE_STORE`; clean it up, which deletes it natively, and
+ingest it again. Its files are `.txt` and `.json`, whose embedded text is their
+own text, so its retrieval is otherwise unchanged. Commands sharing a ledger are serialized by
 an exclusive `.active` directory. After a hard kill, confirm the process has
 exited before removing a stale guard.
 
@@ -312,10 +316,9 @@ store's name and ownership labels, deletes its collection through
 It deletes nothing else, can be repeated, and also handles a `pending` ledger
 whose create outcome is unknown. Ledgers record the protocol
 `memdrive-beam-session-replay-store-v3`, whose stores use the SDK's `files-v2`
-layout. A v3 store created before keyword search matched the embedded chunk
-text has the earlier chunk index layout: the SDK no longer opens it, so the question stage
-fails on it with `INCOMPATIBLE_STORE`, but cleanup still deletes it and a
-[restore](#restoring-a-runs-store) rebuilds it in the current layout. A ledger from an earlier protocol names a store in an earlier SDK layout
+layout. Stores of `memdrive-beam-session-replay-v14` runs and earlier have the
+SDK's earlier chunk index layout: the question stage cannot open them, so they
+are cleaned up and [restored](#restoring-a-runs-store). A ledger from an earlier protocol names a store in an earlier SDK layout
 that this SDK cannot open or destroy: `-v2` a `files-v1` store, `-v1` a
 `files-v0` store with an `md-journal-*` collection. Cleanup refuses such a
 ledger before any request, and its collections have to be deleted with LambdaDB
@@ -338,7 +341,7 @@ writes: every append chunks and embeds its whole file again, as it did in the
 run.
 
 The run must be a finished LambdaDB replay (`summary.json` reports `cleanup:
-"retained"`) of protocol `memdrive-beam-session-replay-v3` to `-v9` or `-v11` to `-v14`, whose
+"retained"`) of protocol `memdrive-beam-session-replay-v3` to `-v9` or `-v11` to `-v15`, whose
 write events share one format, made with checkpointed writes, with a ledger of
 `memdrive-beam-session-replay-store-v3` (some v3 and v4 runs have `-store-v2`
 ledgers and are refused); other protocols, fixture runs and unfinished runs are
@@ -352,7 +355,7 @@ a hard kill, confirm the process has exited before removing it.
 The restore applies every operation of every `write` call that succeeded, in
 the order of the sessions and of `events.jsonl`, each as its own write. The
 recorded arguments of an append hold no `join`, so the restore gives each append
-the join of its run's protocol: `join: 'paragraph'` for v12, v13 and v14 runs,
+the join of its run's protocol: `join: 'paragraph'` for v12 to v15 runs,
 whose appends added a new paragraph, and `join: 'line'` for earlier runs, which
 appended by line. The
 harness passed neither `by` nor `time` to the original writes, so files have
@@ -593,11 +596,16 @@ tool name, and `perTurn`, the model request time and tool-call time of each
 turn, in milliseconds. Wall time per turn is not recorded. Fixture timings
 show only local overhead.
 
-This is protocol `memdrive-beam-session-replay-v14`: in text mode the `search`
+This is protocol `memdrive-beam-session-replay-v15`: keyword and hybrid search
+match each chunk's embedded text, a Markdown boundary chunk's heading path with
+its text, instead of the chunk text alone, and its stores have the SDK's current
+chunk index layout. Runs of `memdrive-beam-session-replay-v14` are otherwise the
+same as v15; their stores have the earlier chunk index layout, as do those of
+every earlier protocol below. Since v14, in text mode the `search`
 tool searches in hybrid mode when the model gives no `mode`, and its
 description and schema say so. Runs of `memdrive-beam-session-replay-v13`
 searched in semantic mode by default; they are otherwise the same as v14 and
-their stores have the same layout. Since v13, each `search` result keeps
+their stores have the same layout as v14's. Since v13, each `search` result keeps
 its ranked hits within the tools' result size limit of 40,000 bytes of JSON,
 with a notice counting the lowest-ranked hits left out. Runs of
 `memdrive-beam-session-replay-v12` returned every ranked hit; they are otherwise
@@ -695,8 +703,9 @@ node benchmark/beam/replay.mjs --questions --run artifacts/beam-replay/live-1 \
   --output artifacts/beam-replay/live-1-questions --env-file /path/to/evaluation.env
 ```
 
-The run must use replay protocol `memdrive-beam-session-replay-v14`, `-v13`, `-v12`, `-v11`, `-v9`, `-v8`, `-v7`, `-v6`, `-v5`, `-v4` or `-v3`
-(whose stores have the same layout; the stage offers its own current read
+The run must use replay protocol `memdrive-beam-session-replay-v15`, `-v14`, `-v13`, `-v12`, `-v11`, `-v9`, `-v8`, `-v7`, `-v6`, `-v5`, `-v4` or `-v3`
+(whose stores hold the same documents, but a store of a v14 run or earlier opens
+only after cleanup and a restore, see above; the stage offers its own current read
 tools whatever the run offered) and `--backend lambdadb`, have
 finished (`summary.json` reports `cleanup: "retained"`) and still hold its
 store (`store.json` status `ready`), the one it created or one
@@ -807,7 +816,10 @@ unjudged (failed or with a failed judge request). Compare classes separately.
 Injected test transports report `measured: false`. With `--amendments on`
 (default) the stage also judges amended rubric items and reports
 `amendedScores` beside `scores`; see [amendments](#amendments). The stage
-protocol is `memdrive-beam-replay-questions-v13`: in text mode the `search`
+protocol is `memdrive-beam-replay-questions-v14`: keyword and hybrid search
+match each chunk's embedded text, a Markdown boundary chunk's heading path with
+its text; `-v13` was the same stage with keyword search on the chunk text alone.
+Since v13, in text mode the `search`
 tool searches in hybrid mode when the model gives no `mode`, and its
 description and schema say so. `-v12` was the same stage with semantic as the
 tool's default mode. Since v12, each `search` result keeps its
@@ -857,11 +869,11 @@ judges the answers a question stage already
 stored, without asking anything and without a store. It needs only
 `LLM_API_KEY`. It reads only stored answers and original judgments, so it also
 accepts the output of the earlier question protocols
-(`memdrive-beam-replay-questions-v1` to `-v12`) and of the
+(`memdrive-beam-replay-questions-v1` to `-v13`) and of the
 [reference](#reference-the-same-questions-without-memory)
 (`memdrive-beam-replay-reference-v1`), whose files have the same format. Its manifest records the protocol of the stage output it read
 (`answers.protocol`; manifests written before that field have none), since
-rejudge outputs of v4 to v13 stages are otherwise alike. Its own protocol is
+rejudge outputs of v4 to v14 stages are otherwise alike. Its own protocol is
 `memdrive-beam-replay-rejudge-v5`: with `--amendments on` it applies the
 amendments file of the prepared manifest's split, as stage v8 and later do,
 and it retries judge requests as in the stage, each outcome recording its

@@ -365,7 +365,7 @@ test('keyword and hybrid search match the embedded text: heading words find a Ma
     assert(searches.length && searches.every(call => call.request.query.bool.at(-1).queryString.defaultField === 'embeddingText'));
     // Reranking still scores the returned chunk text.
     await drive.search({ query: 'quarterly', mode: 'hybrid', rerank: true });
-    assert.deepEqual(fixture.calls.at(-2).request.rerank.fields, ['content']);
+    assert.deepEqual(fixture.calls.findLast(call => call.kind === 'query' && call.request.rerank).request.rerank.fields, ['content']);
 });
 
 test('ranked hybrid search verifies UTF-16 ranges and omits orphan chunks', async () => {

@@ -82,7 +82,7 @@ the SDK exposes: keep a version by creating a checkpoint.
 `drive.search()` ranks file chunks with semantic retrieval by default; the `search` file tool uses hybrid retrieval when the model gives no `mode` (see below). Choose `mode: 'keyword'` for analyzed terms or `mode: 'hybrid'` for Bayesian lexical and vector fusion. Retrieval never switches modes automatically. The store defaults to LambdaDB's `standard` analyzer and OpenAI's managed `text-embedding-3-small` embeddings. Set `textSearch.analyzers` when creating a store to select other supported analyzers (see below). The default boundary splitter uses paragraph, line, sentence or whitespace boundaries with an 800-code-point cap and embeds Markdown chunks with their heading path; an optional local Docling adapter supports structured text as described below. Each hit carries the stable file ID, path, metadata and a chunk preview. When the chunk's location is verified against the exact original, the hit also includes a UTF-16 `range` that can be passed to JavaScript's `slice`.
 
 Keyword and hybrid search match terms in the text each chunk is embedded with:
-for a Markdown chunk its heading path and chunk text (see
+for a Markdown boundary chunk its heading path and chunk text (see
 [Structured text chunking](#structured-text-chunking)), for a Docling chunk
 Docling's contextualized text, and otherwise the chunk text. They match through
 the store's text analyzers; semantic search does not use them.
@@ -1012,7 +1012,9 @@ A managed store has one text index, on the embedded chunk text
 reranking. Managed `files-v2` stores of the earlier layout, which indexed chunk
 `content` for keyword search instead, fail to open with `INCOMPATIBLE_STORE`
 and a message to create a new store and write its files again; `destroy` still
-deletes them. External-vector stores are unaffected.
+deletes them. To keep such a store's files, read them with the SDK version that
+created the store and write them to a new store. External-vector stores are
+unaffected.
 
 ## Shared file tools
 

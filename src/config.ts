@@ -203,13 +203,17 @@ export function parseStore(collection: unknown, name: string, { forDestroy = fal
             && embedding.embedding.sources[0].field === embeddingSource.field && embedding.embedding.sources[0].type === embeddingSource.type,
         'Managed chunk embedding index is incompatible.');
         requireInput(body === undefined, 'File originals must not have a text index.');
-        const keywordAnalyzers = textIndexAnalyzers(embeddingText), earlierAnalyzers = textIndexAnalyzers(content);
-        earlier = embeddingText === undefined && earlierAnalyzers !== undefined;
-        requireInput(!earlier || forDestroy, earlierLayout);
-        requireInput(earlier || keywordAnalyzers !== undefined && content === undefined,
-            'Chunk embedding text needs the only text index; chunk content must be unindexed.');
-        const analyzers = (keywordAnalyzers ?? earlierAnalyzers)!;
-        return { name, labels, metadataSchema, textSearch: { analyzers }, embedding: { ...managedEmbedding }, chunking };
+        const managed = (analyzers: Analyzer[]) => ({ name, labels, metadataSchema, textSearch: { analyzers }, embedding: { ...managedEmbedding }, chunking });
+        const earlierAnalyzers = embeddingText === undefined ? textIndexAnalyzers(content) : undefined;
+        earlier = earlierAnalyzers !== undefined;
+        if (earlierAnalyzers !== undefined) {
+            requireInput(forDestroy, earlierLayout);
+            return managed(earlierAnalyzers);
+        }
+        requireInput(content === undefined, 'Chunk content must not have an index.');
+        const analyzers = textIndexAnalyzers(embeddingText);
+        requireInput(analyzers !== undefined, 'Chunk embedding text needs a text index.');
+        return managed(analyzers);
     } catch (cause) {
         throw new MemDriveError('INCOMPATIBLE_STORE', earlier ? earlierLayout : 'The collection is not a compatible MemDrive file store.', { cause });
     }
