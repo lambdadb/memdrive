@@ -253,7 +253,7 @@ expose or use them.
 
 ## Structured text chunking
 
-Managed stores persist `chunking: { strategy: 'auto' }` by default. Explicit
+Stores persist `chunking: { strategy: 'auto' }` by default. Explicit
 strategies are `boundary` (the 800-code-point splitter), `none` (one nonblank
 chunk), and `docling` (requires the local adapter and a supported format).
 
@@ -416,7 +416,7 @@ bound application/model output rather than database transfer size.
 
 ## Find literal text in originals
 
-Use `findText` on managed stores to locate exact substrings in the original file text. It applies Unicode simple case folding and preserves the original spelling, punctuation, and whitespace in each hit. It matches overlapping occurrences and substrings that cross indexing chunk boundaries. Simple case folding does not normalize text or expand characters such as `ß` to `ss`.
+Use `findText` to locate exact substrings in the original file text. It applies Unicode simple case folding and preserves the original spelling, punctuation, and whitespace in each hit. It matches overlapping occurrences and substrings that cross indexing chunk boundaries. Simple case folding does not normalize text or expand characters such as `ß` to `ss`.
 
 ```ts
 let page = await reopened.findText({
@@ -1026,7 +1026,7 @@ with the `md-journal-*` collection that `files-v0` builds created for it.
 External-vector stores, which earlier development builds created for
 caller-supplied vectors, likewise fail to open or destroy with
 `INCOMPATIBLE_STORE`; delete such a collection directly with LambdaDB.
-A managed store has one text index, on the embedded chunk text
+A store has one text index, on the embedded chunk text
 (`embeddingText`); chunk `content` is stored without an index for results and
 reranking. Managed `files-v2` stores of the earlier layout, which indexed chunk
 `content` for keyword search instead, fail to open with `INCOMPATIBLE_STORE`

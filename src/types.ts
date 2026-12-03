@@ -399,7 +399,7 @@ export interface FileDrive {
     read(request: ReadFileRequest, options?: RequestOptions): Promise<(DriveFile & FileVersion) | null>;
     read(request: ReadFilesRequest, options?: RequestOptions): Promise<(DriveFile & FileVersion)[]>;
     search(request: SearchFilesRequest, options?: RequestOptions): Promise<SearchFilesResult>;
-    findText(request: FindTextRequest, options?: RequestOptions): Promise<FindTextResult>;
+    readonly findText: (request: FindTextRequest, options?: RequestOptions) => Promise<FindTextResult>;
     fork(request: CreateFileRefRequest, options?: RequestOptions): Promise<FileRef<ForkAt>>;
     checkpoint(request: CreateFileRefRequest, options?: RequestOptions): Promise<FileRef<CheckpointAt>>;
     listForks(request?: ListFileRefsRequest, options?: RequestOptions): Promise<ForkList>;

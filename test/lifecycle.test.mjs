@@ -36,12 +36,21 @@ test('create makes one collection with one-day native snapshot retention and no 
     assert.equal(Object.hasOwn(description, 'retentionInDays'), false);
     assert.deepEqual(await (await open({ client, name })).describe(), description);
     for (const removed of ['configure', 'status', 'history', 'diff', 'merge']) assert.equal(drive[removed], undefined);
-    await assert.rejects(create({ client, name: 'other-store', retentionInDays: 7 }), { code: 'INVALID_INPUT' });
+    // Options the SDK does not take, such as the embedding mode selectors of earlier versions, fail alike.
+    const unknownOption = { code: 'INVALID_INPUT', message: 'Provide a LambdaDB client and documented file store options.' };
+    await assert.rejects(create({ client, name: 'other-store', retentionInDays: 7 }), unknownOption);
     await assert.rejects(create({ client, name }), { code: 'STORE_EXISTS', status: 409 });
     for (const embedding of [{ mode: 'managed' }, { mode: 'external', dimensions: 64, similarity: 'cosine', identity: 'fixture' }])
-        await assert.rejects(create({ client, name: 'other-store', embedding }), { code: 'INVALID_INPUT' });
-    for (const mode of ['managed', 'external']) await assert.rejects(open({ client, name, mode }), { code: 'INVALID_INPUT' });
+        await assert.rejects(create({ client, name: 'other-store', embedding }), unknownOption);
+    for (const mode of ['managed', 'external']) await assert.rejects(open({ client, name, mode }), unknownOption);
     assert.deepEqual([...collections.keys()], [name]);
+});
+test('a store takes at most four labels', async () => {
+    const { client, collections } = fileClient();
+    const labels = { a: '1', b: '2', c: '3', d: '4' };
+    await assert.rejects(create({ client, name, labels: { ...labels, e: '5' } }), { code: 'INVALID_INPUT' });
+    assert.equal(collections.size, 0);
+    assert.deepEqual((await (await create({ client, name, labels })).describe()).labels, labels);
 });
 
 test('a collection laid out as an external-vector store neither opens nor is destroyed', async () => {

@@ -399,5 +399,5 @@ test('the tool texts state the version rule; other descriptions do not mention i
     assert.equal(managed.write.inputSchema.properties.version.description, 'Update only: from a whole read or the result of your create or replacement. Required with content.');
     assert.equal(managed.write.inputSchema.oneOf[1].properties.version.description, 'Required with content.');
     assert.equal(managed.write.inputSchema.oneOf.find(schema => schema.properties?.op?.const === 'append').properties.version, undefined);
-    assert.match(fileToolGuideTopics.editing.content, /Replacing a file's whole content in text mode requires the version/);
+    assert.match(fileToolGuideTopics.editing.content, /Replacing a file's whole content requires the version/);
 });
