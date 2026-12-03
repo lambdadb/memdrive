@@ -1,6 +1,7 @@
 import type { AppendFileRequest, CheckpointedWriteResult, FileReadPage, FileVersion, LambdaDBClient, LatestAt, RollbackResult, WritableAt, WrittenFile } from '@functional-systems/memdrive';
 import { create, open, type DriveFile, type FileListEntry, type WriteFileResult, type FileActor, type FileAt, type ForkAt, type CheckpointAt, type FileFilter, type FindTextResult, type DeleteFileResult,
-    type SearchFilesResult, type ListFilesResult, type TreeFolder, type TreeRequest, type TreeResult, type FileDrive, type EmbeddingMode, type OpenFileStoreOptions, type FileRef } from '@functional-systems/memdrive';
+    type SearchFilesResult, type ListFilesResult, type TreeFolder, type TreeRequest, type TreeResult, type FileDrive, type EmbeddingMode, type OpenFileStoreOptions, type FileRef,
+    type PlannedFileContent, type PlannedFileWrite, type WriteOptions } from '@functional-systems/memdrive';
 
 export async function nativeRollbackConsumer(client: LambdaDBClient) {
     const { headSnapshot } = await client.collection('workspace').branches.rollback('main', { tag: 'checkpoint-saved' });
@@ -13,7 +14,16 @@ export async function nativeRollbackConsumer(client: LambdaDBClient) {
 export async function fileConsumer(client: LambdaDBClient, options: OpenFileStoreOptions) {
     const drive: FileDrive = await create({ client, name: 'workspace', metadataSchema: { topic: { type: 'string' } } });
     const { at }: FileRef<ForkAt> = await drive.fork({ name: 'research' });
-    const created = await drive.write({ at, op: 'create', path: '/notes/context.md', content: '' });
+    const optionsForWrite: WriteOptions = { beforeWrite(files) {
+        const file: PlannedFileWrite | undefined = files[0];
+        const next: PlannedFileContent | null | undefined = file?.after;
+        const version: string | null | undefined = next?.version;
+        void version;
+    } };
+    const externalDrive: FileDrive<'external'> = await open({ client, name: 'vectors', mode: 'external' });
+    // @ts-expect-error External-vector writes do not support an original-text guard.
+    await externalDrive.write({ op: 'delete', fileId: 'file-id' }, optionsForWrite);
+    const created = await drive.write({ at, op: 'create', path: '/notes/context.md', content: '' }, optionsForWrite);
     // @ts-expect-error Write results identify files without content; read the file for its text.
     void created.content;
     // @ts-expect-error A write result is not a whole file.

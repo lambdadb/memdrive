@@ -1,6 +1,6 @@
 import type { CheckpointAt, CheckpointedWriteResult, ConnectionOptions, CreateExternalFileStoreOptions, CreateFileStoreOptions, EmbeddingMode, FileAt, FileDrive, FileListEntry, FileSearchHit,
     FileStoreDescription, FindTextRequest, ForkAt, LatestAt, ListFilesRequest, TreeRequest, OpenFileStoreOptions, ReadFileRequest, ReadFilesRequest, RequestOptions, SearchExternalFilesRequest,
-    SearchFilesRequest, WritableAt, CreateExternalFileRequest, UpdateExternalFileRequest, WriteFileRequest } from './types.js';
+    SearchFilesRequest, WritableAt, CreateExternalFileRequest, UpdateExternalFileRequest, WriteFileRequest, WriteOptions } from './types.js';
 import { checkAbort, databaseError, errorSummary, MemDriveError, mutationOptions, nativeOptions, nativeRequest, operationOptions, requireInput } from './errors.js';
 import { isObject, keysOnly, parseStore, snapshotRetentionInDays, storeConfiguration } from './config.js';
 import { contentHash, decodeFile, decodeFileEntry, fileEntryFields, requireActor, requireTime, resultDocs, validFileId, validPath,
@@ -31,6 +31,8 @@ type RefAt = ForkAt | CheckpointAt;
 /** The native ref of a fork or checkpoint source: a branch or a tag, never an alias. */
 type SourceRef = Exclude<ViewRef, { kind: 'alias' }>;
 type WriteOperation = WriteFileRequest | CreateExternalFileRequest | UpdateExternalFileRequest;
+/** Keep a host rejection out of native 404 handling, even if the host throws a MemDriveError. */
+class WriteGuardFailure extends Error {}
 
 const forkPrefix = 'fork-';
 const checkpointPrefix = 'checkpoint-';
@@ -510,7 +512,8 @@ function store(handle: Handle, description: FileStoreDescription<EmbeddingMode>,
      * without one, the files this call created are deleted. The restore ignores
      * the caller's abort signal so that it completes.
      */
-    async function checkpointedWrite(branch: string, operations: WriteOperation | WriteOperation[], change: WriteChange, name: string, signal?: AbortSignal) {
+    async function checkpointedWrite(branch: string, operations: WriteOperation | WriteOperation[], change: WriteChange, name: string, options: WriteOptions) {
+        const { signal } = options;
         const tagName = checkpointPrefix + name;
         const checkpoint = { at: { kind: 'checkpoint' as const, name } };
         const track: WriteTrack = { created: [], changed: [] };
@@ -572,7 +575,7 @@ function store(handle: Handle, description: FileStoreDescription<EmbeddingMode>,
                 { restored: true, restoredTo: null, ...removal });
         }
 
-        try { result = await writer.write(branch, operations, change, { signal }, track); }
+        try { result = await writer.write(branch, operations, change, options, track); }
         catch (cause) {
             // Errors raised before the first native mutation, including an abort, leave the branch untouched.
             if (!track.dispatched || !(cause instanceof MemDriveError)) throw cause;
@@ -708,7 +711,13 @@ function store(handle: Handle, description: FileStoreDescription<EmbeddingMode>,
         },
         deleteFork: (request: unknown, options?: RequestOptions) => deleteRef('fork', request, options),
         deleteCheckpoint: (request: unknown, options?: RequestOptions) => deleteRef('checkpoint', request, options),
-        write: (request: unknown, options?: RequestOptions) => onView(request, 'Write requires a request object.', options, (at, _ref, rest, signal) => {
+        async write(request: unknown, options?: WriteOptions) {
+            const { signal } = operationOptions(options, true);
+            checkAbort(signal);
+            const { beforeWrite } = options ?? {};
+            requireInput(beforeWrite === undefined || typeof beforeWrite === 'function', 'beforeWrite must be a function.');
+            requireInput(beforeWrite === undefined || dimensions === undefined, 'beforeWrite is only supported on managed-text drives.');
+            const { at, rest } = target(request, 'Write requires a request object.');
             requireInput(at.kind !== 'checkpoint', 'Checkpoints are read-only. Write to main or a fork.');
             requireInput(at.kind !== 'latest', 'A latest view is read-only. Write to main or a fork.');
             const { checkpoint, by, time, ...body } = rest;
@@ -721,10 +730,19 @@ function store(handle: Handle, description: FileStoreDescription<EmbeddingMode>,
             const branch = branchOf(at);
             const operations = 'operations' in body ? body.operations as WriteOperation[] : body as unknown as WriteOperation;
             const name = checkpoint?.name as string;
-            return onBranch<unknown>(cursorStore, branch, signal, () => checkpoint === undefined
-                ? writer.write(branch, operations, change, { signal })
-                : checkpointedWrite(branch, operations, change, name, signal));
-        }),
+            const guarded: WriteOptions = { signal, beforeWrite: beforeWrite === undefined ? undefined : async files => {
+                try { await beforeWrite(files); }
+                catch (cause) { throw new WriteGuardFailure('The beforeWrite guard rejected the write.', { cause }); }
+            } };
+            try {
+                return await onViews([at], () => onBranch<unknown>(cursorStore, branch, signal, () => checkpoint === undefined
+                    ? writer.write(branch, operations, change, guarded)
+                    : checkpointedWrite(branch, operations, change, name, guarded)), signal);
+            } catch (cause) {
+                if (cause instanceof WriteGuardFailure) throw cause.cause;
+                throw cause;
+            }
+        },
         /** Restore main or a fork to a checkpoint with one native rollback, never retried. */
         async rollback(request: unknown, options?: RequestOptions) {
             const signal = begin(options);

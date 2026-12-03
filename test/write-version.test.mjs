@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { MemDrive, createFileTools, fileToolError, fileToolGuideTopics, getFileToolDefinitions } from '@functional-systems/memdrive';
+import { MemDrive, MemDriveError, createFileTools, fileToolError, fileToolGuideTopics, getFileToolDefinitions } from '@functional-systems/memdrive';
 import { fileClient } from './helpers/file-client.mjs';
 
 const name = 'version-store';
@@ -49,6 +49,77 @@ test('whole reads and writes return the stored revision as version; pages, listi
     // A missing stored revision is invalid data, not a file without a version.
     delete original(file.fileId).revision;
     await assert.rejects(drive.read({ fileId: file.fileId }), { code: 'INVALID_RESULT' });
+});
+
+test('beforeWrite receives exact originals in publication order with the revisions the write stores', async () => {
+    const { fixture, drive, mutations, original } = await setup();
+    const [edited, appended, moved, rechunked, deleted] = await drive.write({ operations: [
+        { op: 'create', path: '/edit.md', content: 'a  \r\nb\r\n' },
+        { op: 'create', path: '/append.md', content: 'a\r\n\r\n' },
+        { op: 'create', path: '/move.md', content: 'move\n' },
+        { op: 'create', path: '/unindexed.md', content: 'rechunk\n' },
+        { op: 'create', path: '/delete.md', content: '\t\n' },
+    ] });
+    delete original(deleted.fileId).revision;
+    const docs = fixture.collections.get(name).branches.get('main').docs;
+    for (const [id, doc] of docs) if (doc.kind === 'chunk' && doc.fileId === rechunked.fileId) docs.delete(id);
+
+    const atStart = mutations();
+    const observations = [];
+    const absentId = globalThis.crypto.randomUUID();
+    const result = await drive.write({ operations: [
+        { op: 'update', fileId: edited.fileId, edits: [{ oldText: 'a', newText: 'A' }, { oldText: 'b', newText: 'B' }] },
+        { op: 'append', path: '/new.md', content: '\r\nblock  ' },
+        { op: 'create', path: '/empty.md', content: '' },
+        { op: 'update', fileId: moved.fileId, newPath: '/moved.md' },
+        { op: 'append', path: '/append.md', content: 'block' },
+        { op: 'update', fileId: rechunked.fileId, newPath: '/reindexed.md' },
+        { op: 'delete', fileId: deleted.fileId },
+        { op: 'delete', fileId: absentId },
+    ] }, { beforeWrite: async files => {
+        observations.push(files);
+        await Promise.resolve();
+        assert.equal(mutations(), atStart);
+    } });
+    const after = (index, content) => ({ content, version: result[index].version });
+    assert.deepEqual(observations, [[
+        { fileId: edited.fileId, before: { content: 'a  \r\nb\r\n', version: edited.version }, after: after(0, 'A  \r\nB\r\n') },
+        { fileId: result[1].fileId, before: null, after: after(1, 'block\n') },
+        { fileId: result[2].fileId, before: null, after: after(2, '') },
+        { fileId: moved.fileId, before: { content: 'move\n', version: moved.version }, after: after(3, 'move\n') },
+        { fileId: appended.fileId, before: { content: 'a\r\n\r\n', version: appended.version }, after: after(4, 'a\n\nblock\n') },
+        { fileId: rechunked.fileId, before: { content: 'rechunk\n', version: rechunked.version }, after: after(5, 'rechunk\n') },
+        { fileId: deleted.fileId, before: { content: '\t\n', version: null }, after: null },
+    ]]);
+    for (const { fileId, after: planned } of observations[0]) {
+        const actual = await drive.read({ fileId });
+        assert.deepEqual(actual && { content: actual.content, version: actual.version }, planned);
+    }
+    await drive.write({ op: 'delete', fileId: absentId }, { beforeWrite: files => assert.deepEqual(files, []) });
+});
+
+test('a rejecting beforeWrite aborts a checkpointed write before any mutation and preserves the host error', async () => {
+    const { drive, fixture, mutations } = await setup();
+    const { result: kept } = await drive.write({ op: 'create', path: '/kept.md', content: 'kept', checkpoint: { name: 'first' } });
+    const refusal = new MemDriveError('QUOTA_REFUSED', 'Quota refused.');
+    refusal.status = 404; // A host error does not go through native 404 lookup.
+    const before = mutations();
+    let invoked = 0;
+    const options = { async beforeWrite() { invoked++; throw refusal; } };
+    await assert.rejects(drive.write({ op: 'create', path: '/kept.md', content: 'collision' }, options), { code: 'PATH_EXISTS' });
+    assert.equal(invoked, 0);
+    const start = fixture.calls.length;
+    const request = { checkpoint: { name: 'second' }, operations: [
+        { op: 'update', fileId: kept.fileId, content: 'updated' },
+        { op: 'create', path: '/new.md', content: 'new' },
+    ] };
+    await assert.rejects(drive.write(request, options), cause => cause === refusal);
+    assert.equal(invoked, 1);
+    assert.equal(mutations(), before);
+    assert.deepEqual(fixture.calls.slice(start).map(call => call.kind), ['fetch', 'query']);
+    assert.equal((await drive.read({ fileId: kept.fileId })).content, 'kept');
+    assert.equal(await drive.read({ path: '/new.md' }), null);
+    assert.equal((await drive.write(request)).checkpoint.at.name, 'second');
 });
 
 test('update and delete with a current version apply; with an earlier one they fail with FILE_CHANGED before any mutation', async () => {
@@ -149,7 +220,11 @@ test('a version adds no storage request to any write', async () => {
 test('external-vector stores accept the same version on update and delete', async () => {
     const embedding = { mode: 'external', dimensions: 64, similarity: 'cosine', identity: 'fixture-v1' };
     const vector = [1, ...Array(63).fill(0)];
-    const { drive, other, original } = await setup({ embedding });
+    const { drive, other, original, fixture } = await setup({ embedding });
+    const start = fixture.calls.length;
+    await assert.rejects(drive.write({ op: 'create', path: '/v', content: vector }, { beforeWrite: () => assert.fail() }),
+        { code: 'INVALID_INPUT' });
+    assert.equal(fixture.calls.length, start);
     const file = await drive.write({ op: 'create', path: '/v', content: vector });
     assert.equal(original(file.fileId).revision, file.version);
     assert.equal((await drive.read({ path: '/v' })).version, file.version);
