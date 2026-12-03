@@ -105,6 +105,12 @@ export interface FileListEntry {
     modifiedAt: string;
     /** The actor of the write that set `modifiedAt`; absent when that write named none. */
     modifiedBy?: FileActor | undefined;
+    /**
+     * The absolute path the file is stored under. The SDK normalizes every path,
+     * path prefix and filename substring it receives to Unicode NFC, so this is the
+     * NFC form of the path written and can differ in bytes from it. A file stored by
+     * an earlier SDK version under a non-NFC path keeps that path until it is moved.
+     */
     path: string;
     metadata?: Metadata | undefined;
 }
@@ -124,7 +130,9 @@ export interface FileVersion {
 }
 
 export type ListFilesRequest = FileAtRequest & ({
+    /** Normalized to Unicode NFC (see `FileListEntry.path`). */
     prefix?: string | undefined;
+    /** Normalized to Unicode NFC (see `FileListEntry.path`). */
     nameContains?: string | undefined;
     delimiter?: '/' | undefined;
     limit?: number | undefined;
@@ -159,7 +167,7 @@ export interface ListFilesResult {
     next?: FileCursorRequest | undefined;
 }
 
-/** Describe the folders under `prefix` (an absolute folder path ending in `/`, default `/`). */
+/** Describe the folders under `prefix` (an absolute folder path ending in `/`, default `/`, normalized to Unicode NFC as `FileListEntry.path` describes). */
 export interface TreeRequest extends FileAtRequest {
     prefix?: string | undefined;
 }
@@ -186,8 +194,10 @@ export interface TreeResult {
     truncated: boolean;
 }
 
+/** Read one file by `fileId` or by `path`, which is normalized to Unicode NFC (see `FileListEntry.path`). */
 export type ReadFileRequest = FileAtRequest & ({ fileId: string; path?: never } | { path: string; fileId?: never });
 export interface ReadFilesRequest extends FileAtRequest {
+    /** Distinct after normalization to Unicode NFC (see `FileListEntry.path`). */
     paths: string[];
 }
 export interface ReadFileRangeOptions {
@@ -212,6 +222,7 @@ export interface FileReadPage extends DriveFile {
 }
 export interface CreateFileRequest {
     op: 'create';
+    /** Normalized to Unicode NFC (see `FileListEntry.path`). */
     path: string;
     content: string;
     metadata?: Metadata | undefined;
@@ -232,6 +243,7 @@ export type UpdateFileRequest = {
      * this copy of the SDK in this process are covered, not other processes or SDK copies.
      */
     version?: string | undefined;
+    /** Normalized to Unicode NFC (see `FileListEntry.path`). */
     newPath?: string | undefined;
     metadata?: Metadata | undefined;
 } & (
@@ -240,7 +252,8 @@ export type UpdateFileRequest = {
 );
 
 /**
- * Add text at the end of a text file without reading it. By path, a missing file
+ * Add text at the end of a text file without reading it. By path, which is
+ * normalized to Unicode NFC (see `FileListEntry.path`), a missing file
  * is created with the text the append would add to an empty file, and several
  * files at the path fail with `PATH_AMBIGUOUS`. Whitespace means spaces, tabs and
  * line breaks (`\n`, `\r\n`, `\r`); other Unicode spaces and separators are text.
@@ -291,6 +304,7 @@ export type WriteFileResult = WrittenFile | DeleteFileResult;
 
 export interface CreateExternalFileRequest {
     op: 'create';
+    /** Normalized to Unicode NFC (see `FileListEntry.path`). */
     path: string;
     content: readonly number[];
     metadata?: Metadata | undefined;
@@ -301,6 +315,7 @@ export interface UpdateExternalFileRequest {
     fileId: string;
     /** Update only while the file is still this version; see `UpdateFileRequest`. */
     version?: string | undefined;
+    /** Normalized to Unicode NFC (see `FileListEntry.path`). */
     newPath?: string | undefined;
     metadata?: Metadata | undefined;
     content?: readonly number[] | undefined;
@@ -507,7 +522,8 @@ interface SearchOptions extends FileAtRequest {
     filter?: FileFilter | undefined;
     /**
      * Search only files whose path starts with this case-sensitive absolute path
-     * prefix, validated like `list`'s prefix. Omitted or `/` searches the whole view.
+     * prefix, validated like `list`'s prefix and normalized to Unicode NFC (see
+     * `FileListEntry.path`). Omitted or `/` searches the whole view.
      */
     prefix?: string | undefined;
 }
@@ -546,6 +562,7 @@ export interface SearchFilesResult {
 
 export type FindTextRequest = FileAtRequest & ({
     query: string;
+    /** Normalized to Unicode NFC (see `FileListEntry.path`). */
     prefix?: string | undefined;
     filter?: FileFilter | undefined;
     limit?: number | undefined;

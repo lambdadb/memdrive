@@ -2,7 +2,7 @@ import { keysOnly } from './config.js';
 import { checkAbort, databaseError, MemDriveError, nativeOptions, nativeRequest, operationOptions, requireInput } from './errors.js';
 import { compileFilter } from './filter.js';
 import { forkOf, prefixAncestor, sameAt, validAt, validPathPrefix } from './list.js';
-import { decodeFile, decodeFileEntry, fileEntryFields, fingerprintOf, originalId, resultDocs, validPath, validText } from './records.js';
+import { decodeFile, decodeFileEntry, fileEntryFields, fingerprintOf, normalizedPath, originalId, resultDocs, validPath, validText } from './records.js';
 import { afterId, ancestorFilter, viewRead, type Handle, type ViewRef, type WithoutAt } from './storage-reads.js';
 import type { CheckpointAt, DriveFile, FileAt, FileFilter, FindTextRequest, FindTextResult, ForkAt, MetadataSchema, RequestOptions } from './types.js';
 import { decodeToken, encodeToken } from './cursor-tokens.js';
@@ -45,9 +45,10 @@ function boundRef(at: FileAt): ForkAt | CheckpointAt | undefined {
     return fork === undefined ? undefined : { kind: 'fork', name: fork };
 }
 
-/** Validate search criteria for a new scan or a decoded continuation. */
+/** Validate search criteria for a new scan or a decoded continuation, with the prefix in NFC; the literal stays as given. */
 function prepare(criteria: Criteria, schema: MetadataSchema) {
-    const { query, prefix, limit, filter } = criteria;
+    const { query, limit, filter } = criteria;
+    const prefix = normalizedPath(criteria.prefix);
     requireInput(validText(query) && query.length > 0 && query.length <= 8192 && encoder.encode(query).length <= 8192,
         'Text matching requires a nonempty literal of at most 8192 UTF-8 bytes.');
     requireInput(validPathPrefix(prefix), 'Text match prefix must be an absolute path prefix of at most 4096 UTF-8 bytes.');
@@ -57,7 +58,7 @@ function prepare(criteria: Criteria, schema: MetadataSchema) {
     const pattern = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const clauses: Clause[] = [kind, ...ancestorFilter(ancestor),
         ...(filter === undefined ? [] : [{ ...compileFilter(filter, schema), occur: 'filter' as const }])];
-    return { ...criteria, pattern, clauses };
+    return { ...criteria, prefix, pattern, clauses };
 }
 
 /**

@@ -1,7 +1,7 @@
 import { isObject, keysOnly } from './config.js';
 import { checkAbort, databaseError, MemDriveError, nativeOptions, nativeRequest, operationOptions, requireInput } from './errors.js';
 import { codePointOrder } from './list.js';
-import { resultDocs, validPath } from './records.js';
+import { normalizedPath, resultDocs, validPath } from './records.js';
 import { ancestorFilter, viewRead, type Handle, type ViewRef, type WithoutAt } from './storage-reads.js';
 import type { RequestOptions, TreeRequest, TreeResult } from './types.js';
 
@@ -35,7 +35,8 @@ export function fileTree(handle: Handle, name: string) {
         const { signal } = operationOptions(options);
         checkAbort(signal);
         requireInput(keysOnly(request, ['prefix']), 'tree accepts only an optional prefix.');
-        const { prefix = '/' } = request;
+        const { prefix: given = '/' } = request;
+        const prefix = normalizedPath(given);
         requireInput(prefix === '/' || (typeof prefix === 'string' && prefix.endsWith('/') && validPath(prefix.slice(0, -1))),
             'Tree prefix must be "/" or an absolute folder path ending in "/" with valid nonempty components.');
         let response;

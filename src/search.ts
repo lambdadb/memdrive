@@ -2,7 +2,7 @@ import { MemDriveError, requireInput } from './errors.js';
 import { embeddingTextField, keysOnly, vectorValues } from './config.js';
 import { compileFilter } from './filter.js';
 import { prefixAncestor, validPathPrefix } from './list.js';
-import { validPath } from './records.js';
+import { normalizedPath, validPath } from './records.js';
 import { pathPrefixFilter } from './storage-reads.js';
 import type { ConnectionOptions, FileFilter, MetadataSchema, SearchExternalFilesRequest, SearchFilesRequest } from './types.js';
 
@@ -15,8 +15,9 @@ const reranker = { provider: 'typesafe', model: 'jev-1.13.0' } as const;
 const usableQuery = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0
     && !/\p{Surrogate}/u.test(value) && encoder.encode(value).length <= 8192;
 
-/** Validate a search prefix like a list prefix; an empty prefix or `/` adds no clause. */
-function prefixClauses(prefix: unknown = '') {
+/** Validate a search prefix like a list prefix, in NFC; an empty prefix or `/` adds no clause. */
+function prefixClauses(given: unknown = '') {
+    const prefix = normalizedPath(given);
     requireInput(validPathPrefix(prefix), 'Search prefix must be an absolute path prefix of at most 4096 UTF-8 bytes.');
     const ancestor = prefixAncestor(prefix);
     requireInput(ancestor.length <= 1 || validPath(ancestor.slice(0, -1)), 'Search prefix contains an invalid directory component.');
