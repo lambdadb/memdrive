@@ -43,6 +43,26 @@ test('live findText enumerates original occurrences and resumes on main, forks a
             { fileId: mainFile.fileId, content: 'Needle', range: { startLine: 1, endLine: 1, start: 0, end: 6 } },
             { fileId: mainFile.fileId, content: 'needle', range: { startLine: 2, endLine: 2, start: 11, end: 17 } },
         ]);
+        phase = 'Match case pairs, short literals and punctuation on main';
+        // LambdaDB selects originals by Unicode 16.0.0 simple case folding, which the SDK's own match also applies:
+        // ß and ẞ match each other but not ss, σ, ς and Σ match, the Kelvin sign matches k, and İ does not match i.
+        // Each scan is the upper bound and one batch, so LambdaDB accepted every literal, one code point included.
+        const cases = { sz: 'Straße', capsz: 'STRAẞE', ss: 'strasse', sigma: 'σ end', final: 'ς end', capsigma: 'Σ END',
+            kelvin: '\u212A unit', k: 'k unit', dotted: '\u0130stanbul', i: 'istanbul', punct: 'Order #A-1024, done!\nnext line', korean: '회의록 정리' };
+        const caseFiles = await main.write({ operations: Object.entries(cases).map(([key, content]) => ({ op: 'create', path: `/case/${key}.txt`, content })) }, options());
+        const keyOf = Object.fromEntries(caseFiles.map((file, index) => [file.fileId, Object.keys(cases)[index]]));
+        const found = async literal => {
+            const before = queries;
+            const { hits, next } = await main.findText({ query: literal, prefix: '/case/', limit: 100 }, options());
+            assert.equal(next, undefined, JSON.stringify(literal));
+            assert.equal(queries - before, 2, JSON.stringify(literal));
+            return [...new Set(hits.map(hit => keyOf[hit.fileId]))].sort();
+        };
+        for (const [literal, keys] of [['ß', ['capsz', 'sz']], ['ẞ', ['capsz', 'sz']], ['ss', ['ss']], ['σ', ['capsigma', 'final', 'sigma']],
+            ['ς', ['capsigma', 'final', 'sigma']], ['Σ', ['capsigma', 'final', 'sigma']], ['\u212A', ['k', 'kelvin']], ['k', ['k', 'kelvin']],
+            ['\u0130', ['dotted']], ['i', ['i', 'k', 'kelvin', 'punct']], ['#A-1024, done!\nnext', ['punct']], ['회의', ['korean']], ['STRASSE', ['ss']]])
+            assert.deepEqual(await found(literal), keys, JSON.stringify(literal));
+
         phase = 'Create the fork';
         const { at } = await main.fork({ name: 'literal-scan' }, options());
         const body = 'x'.repeat(797) + '🙂A.*\r\n🙂a.*\r\n';
@@ -55,17 +75,18 @@ test('live findText enumerates original occurrences and resumes on main, forks a
             { op: 'create', path: '/outside.txt', content: body, metadata: keep },
         ] }, options());
         const query = { at, query: '🙂a.*\r\n', prefix: '/scan/', filter: { field: 'metadata.topic', op: 'eq', value: 'keep' } };
-        phase = 'Enumerate 18 filtered fork originals';
+        phase = 'Select the matching original among 18 filtered fork originals';
         const firstQueries = queries;
         const first = await main.findText(query, options());
-        // The upper bound and one batch of 16 originals.
+        // LambdaDB selects only the original that contains the literal, so the upper bound and one batch end the scan;
+        // reading all 18 candidates took a second batch.
         assert.equal(queries - firstQueries, 2);
         assert.equal(first.consistency, 'live');
-        assert.deepEqual(first.next?.at, at);
-        await assert.rejects(main.findText({ cursor: first.next.cursor }, options()), { code: 'CURSOR_VIEW_MISMATCH' });
-        const second = await main.findText(first.next, options());
-        assert.equal(second.next, undefined);
-        const hits = [...first.hits, ...second.hits];
+        assert.equal(first.next, undefined);
+        const paged = await main.findText({ ...query, limit: 1 }, options());
+        assert.deepEqual(paged.next?.at, at);
+        await assert.rejects(main.findText({ cursor: paged.next.cursor }, options()), { code: 'CURSOR_VIEW_MISMATCH' });
+        const { hits } = first;
         assert.deepEqual(hits.map(({ fileId, content, range }) => ({ fileId, content, range })), [
             { fileId: file.fileId, content: '🙂A.*\r\n', range: { startLine: 1, endLine: 1, start: 797, end: 804 } },
             { fileId: file.fileId, content: '🙂a.*\r\n', range: { startLine: 2, endLine: 2, start: 804, end: 811 } },
@@ -84,26 +105,30 @@ test('live findText enumerates original occurrences and resumes on main, forks a
         const narrowed = { ...query, prefix: path, limit: 1 };
         // The checkpoint is read-only.
         await assert.rejects(main.write({ at: checkpoint, op: 'delete', fileId: file.fileId }, options()), { code: 'INVALID_INPUT' });
-        // A page scans one ID-ordered batch of 16 of the 18 candidates, so the
-        // file can fall in a later batch behind an empty page with next.
-        let held = await main.findText({ ...narrowed, at: checkpoint }, options());
-        while (!held.hits.length && held.next) held = await main.findText(held.next, options());
+        // The checkpoint and the fork's latest checkpoint select the same original. A checkpoint scan has no upper bound.
+        let sent = queries;
+        const held = await main.findText({ ...narrowed, at: checkpoint }, options());
+        assert.equal(queries - sent, 1);
         assert.equal(held.consistency, 'snapshot');
         assert.equal(held.hits[0]?.content, '🙂A.*\r\n');
         assert.deepEqual(held.next?.at, checkpoint);
+        const latest = { kind: 'latest', fork: at.name };
+        sent = queries;
+        const throughAlias = await main.findText({ ...query, at: latest }, options());
+        assert.equal(queries - sent, 2);
+        assert.deepEqual([throughAlias.hits, throughAlias.next], [hits, undefined]);
         phase = 'Reject a changed working continuation and keep the checkpoint continuation';
-        // Like the checkpoint scan, the file can sort into a later batch behind empty pages.
         // The cursor must resume inside the file for the update to invalidate it.
-        let live = await main.findText(narrowed, options());
-        while (!live.hits.length && live.next) live = await main.findText(live.next, options());
+        const live = await main.findText(narrowed, options());
         assert.equal(live.hits[0]?.content, '🙂A.*\r\n');
         assert.deepEqual(live.next?.at, at);
         await main.write({ at, op: 'update', fileId: file.fileId, content: 'Updated' }, options());
         await assert.rejects(main.findText(live.next, options()), { code: 'FIND_TEXT_CURSOR_UNAVAILABLE' });
         assert.deepEqual((await main.findText(held.next, options())).hits, [hits[1]]);
         phase = 'Reject a fork continuation after the fork is deleted';
-        const pending = await main.findText(narrowed, options());
-        assert(pending.next, 'The fork scan should continue past its first batch.');
+        // The updated file no longer contains the literal; the file outside the prefix still does twice.
+        const pending = await main.findText({ ...query, prefix: '/outside.txt', limit: 1 }, options());
+        assert(pending.next, 'The fork scan should continue inside the file.');
         assert.deepEqual(await main.deleteFork({ at }, options()), { at });
         await assert.rejects(main.findText(pending.next, options()), { code: 'FIND_TEXT_CURSOR_UNAVAILABLE' });
         await assert.rejects(main.findText(narrowed, options()), { code: 'BRANCH_NOT_FOUND', status: 404 });
@@ -129,6 +154,20 @@ test('live findText enumerates original occurrences and resumes on main, forks a
             ids.sort().map(fileId => ({ fileId, content: '한글 Needle', range: { startLine: 1, endLine: 1, start: 1_048_576, end: 1_048_585 } })));
         assert.equal(queries - before.queries, 2);
         assert(downloads > before.downloads, 'The batch was returned inline; increase its size to exercise docsUrl.');
+
+        phase = 'Read without the substring filter when LambdaDB refuses a short literal';
+        // A one-code-point literal that starts more than 65,536 distinct index terms exceeds LambdaDB's term budget:
+        // the upper bound and the batch are each refused and sent again without the clause.
+        const terms = Array.from({ length: 300 }, (_, index) => String.fromCodePoint(0x4e00 + index));
+        const termsId = randomUUID(), termsAt = new Date().toISOString();
+        await collection.docs.upsert({ branch: `fork-${large.name}`, docs: [{ id: `file:${termsId}`, kind: 'file', fileId: termsId, path: '/terms/a.txt',
+            fileName: 'a.txt', ancestorPaths: ['/', '/terms/'], createdAt: termsAt, modifiedAt: termsAt,
+            body: terms.flatMap(x => terms.map(y => `a${x}${y} `)).join('') }] }, options());
+        const refusedBefore = queries;
+        const short = await main.findText({ at: large, query: 'A', prefix: '/terms/', limit: 3 }, options());
+        assert.deepEqual(short.hits.map(({ fileId, content, range }) => [fileId, content, range.start]),
+            [[termsId, 'a', 0], [termsId, 'a', 4], [termsId, 'a', 8]]);
+        assert.equal(queries - refusedBefore, 4);
     } catch (error) {
         collision = error?.code === 'STORE_EXISTS';
         const detail = error instanceof assert.AssertionError ? ` ${error.message}` : '';

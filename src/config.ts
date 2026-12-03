@@ -22,11 +22,17 @@ const embeddingSource = { field: embeddingTextField, type: 'text' } as const;
 const fileIndexes = {
     kind: { type: 'keyword' },
     path: { type: 'keyword' },
-    fileName: { type: 'keyword' },
     ancestorPaths: { type: 'keyword' },
     createdAt: { type: 'datetime' },
     modifiedAt: { type: 'datetime' },
 } as const;
+/**
+ * A text index for substring filters alone, without analyzed terms: findText selects
+ * originals by their `body` and list by their `fileName` with it.
+ */
+const substringOnly = (): IndexConfigsUnion => ({ type: 'text', analyzers: [], substringIndex: true });
+const isSubstringOnly = (config: unknown) => keysOnly(config, ['type', 'analyzers', 'substringIndex']) && config.type === 'text'
+    && Array.isArray(config.analyzers) && config.analyzers.length === 0 && config.substringIndex === true;
 const indexTypes = { string: 'keyword', number: 'double', boolean: 'boolean', datetime: 'datetime' } as const;
 const supportedAnalyzers: ReadonlySet<unknown> = new Set(Object.values(Analyzer));
 /** New stores keep LambdaDB's native snapshot retention at its one-day minimum. */
@@ -90,12 +96,12 @@ export function storeConfiguration(options: CreateFileStoreOptions) {
     const analyzers = textAnalyzers(options.textSearch);
     const chunking = chunkingOptions(options.chunking ?? { strategy: 'auto' });
     // The embedded chunk text is the only analyzed text: keyword search matches
-    // it, so heading words reach both search sides. Original `body` and chunk
-    // `content` are stored without an index, as returned fields: findText scans
-    // `body`, and search results and reranking read `content`. A future
-    // server-side substring index on `body` would be set when the collection is
-    // created.
+    // it, so heading words reach both search sides. Original `body` and `fileName`
+    // have substring indexes, which LambdaDB accepts only when the collection is
+    // created. Chunk `content` is stored without an index, as a returned field that
+    // search results and reranking read.
     const indexConfigs: Record<string, IndexConfigsUnion> = { ...fileIndexes,
+        body: substringOnly(), fileName: substringOnly(),
         [embeddingTextField]: { type: 'text', analyzers },
         embedding: { type: 'vector', managedEmbedding: true, embedding: {
             provider: managedEmbedding.provider, model: managedEmbedding.model, dimensions: managedEmbedding.dimensions,
@@ -116,18 +122,19 @@ function storeSettings(collection: { description?: unknown }) {
 }
 
 /**
- * Opening a managed store of the earlier chunk index layout fails with this message: chunk
- * `content` text-indexed for keyword search and the embedded text unindexed.
+ * Opening a managed store of an earlier index layout fails with this message. Such stores have
+ * a keyword index on `fileName` and no index on `body`, and index for keyword search either the
+ * embedded chunk text or, in the earliest layout, chunk `content` instead.
  */
-const earlierLayout = 'The file store uses an earlier chunk index layout; create a new store and write its files again.';
+const earlierLayout = 'The file store uses an earlier index layout; create a new store and write its files again.';
 /** The analyzers of a text index, or undefined when the field has no text index. */
 const textIndexAnalyzers = (config: unknown) => isObject(config) && config.type === 'text'
     ? textAnalyzers({ analyzers: config.analyzers ?? ['standard'] }) : undefined;
 
 /**
  * Validate a native collection as a file store and read its description. `destroy` passes
- * `forDestroy` so that a managed store of the earlier chunk index layout, which otherwise
- * matches the current one, can still be deleted.
+ * `forDestroy` so that a managed store of an earlier index layout, which otherwise matches the
+ * current one, can still be deleted.
  */
 export function parseStore(collection: unknown, name: string, { forDestroy = false } = {}): FileStoreDescription {
     let earlier = false;
@@ -140,7 +147,7 @@ export function parseStore(collection: unknown, name: string, { forDestroy = fal
         const labels = labelEntries(Object.fromEntries(Object.entries(tags).filter(([key]) => key !== formatTag)));
         requireInput(Object.entries(fileIndexes).every(([field, config]) => isObject(indexConfigs[field])
             && indexConfigs[field].type === config.type), 'Required file indexes are missing.');
-        const { embedding, content, body, embeddingText, metadata } = indexConfigs;
+        const { embedding, content, body, fileName, embeddingText, metadata } = indexConfigs;
         let metadataSchema: MetadataSchema = {};
         if (metadata !== undefined) {
             requireInput(isObject(metadata) && metadata.type === 'object' && isObject(metadata.objectIndexConfigs),
@@ -159,18 +166,17 @@ export function parseStore(collection: unknown, name: string, { forDestroy = fal
             && embedding.embedding.sources.length === 1 && keysOnly(embedding.embedding.sources[0], ['field', 'type'])
             && embedding.embedding.sources[0].field === embeddingSource.field && embedding.embedding.sources[0].type === embeddingSource.type,
         'Managed chunk embedding index is incompatible.');
-        requireInput(body === undefined, 'File originals must not have a text index.');
-        const managed = (analyzers: Analyzer[]) => ({ name, labels, metadataSchema, textSearch: { analyzers }, embedding: { ...managedEmbedding }, chunking });
-        const earlierAnalyzers = embeddingText === undefined ? textIndexAnalyzers(content) : undefined;
-        earlier = earlierAnalyzers !== undefined;
-        if (earlierAnalyzers !== undefined) {
-            requireInput(forDestroy, earlierLayout);
-            return managed(earlierAnalyzers);
-        }
-        requireInput(content === undefined, 'Chunk content must not have an index.');
-        const analyzers = textIndexAnalyzers(embeddingText);
-        requireInput(analyzers !== undefined, 'Chunk embedding text needs a text index.');
-        return managed(analyzers);
+        const earlierOriginals = body === undefined && isObject(fileName) && fileName.type === 'keyword';
+        requireInput(earlierOriginals || (isSubstringOnly(body) && isSubstringOnly(fileName)),
+            'File originals need substring indexes on body and fileName.');
+        // Only the earliest layout indexes chunk content, and the embedded text instead of it.
+        const contentAnalyzers = embeddingText === undefined ? textIndexAnalyzers(content) : undefined;
+        requireInput(contentAnalyzers === undefined || earlierOriginals, 'Chunk content must not have an index.');
+        const analyzers = contentAnalyzers ?? (content === undefined ? textIndexAnalyzers(embeddingText) : undefined);
+        requireInput(analyzers !== undefined, 'Chunk embedding text needs a text index, and chunk content none.');
+        earlier = earlierOriginals;
+        requireInput(!earlier || forDestroy, earlierLayout);
+        return { name, labels, metadataSchema, textSearch: { analyzers }, embedding: { ...managedEmbedding }, chunking };
     } catch (cause) {
         throw new MemDriveError('INCOMPATIBLE_STORE', earlier ? earlierLayout : 'The collection is not a compatible MemDrive file store.', { cause });
     }

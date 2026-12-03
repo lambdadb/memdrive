@@ -4,7 +4,7 @@ TypeScript file SDK backed by LambdaDB. MemDrive accepts an initialized LambdaDB
 
 The package is `@functional-systems/memdrive`, licensed under Apache-2.0. It supports ESM, CommonJS, TypeScript, Node.js 20.12+, and browser bundlers.
 
-MemDrive pins `@functional-systems/lambdadb` `0.15.0` and re-exports its `LambdaDBClient` and `HTTPClient`. Import them from `@functional-systems/memdrive` so the client always matches the SDK; do not install a separate copy of the LambdaDB client for MemDrive.
+MemDrive pins `@functional-systems/lambdadb` `0.16.0` and re-exports its `LambdaDBClient` and `HTTPClient`. Import them from `@functional-systems/memdrive` so the client always matches the SDK; do not install a separate copy of the LambdaDB client for MemDrive.
 
 ```ts
 import { LambdaDBClient } from '@functional-systems/memdrive';
@@ -14,13 +14,15 @@ const client = new LambdaDBClient({ baseUrl, projectName, projectApiKey });
 
 MemDrive is a thin file abstraction over LambdaDB primitives. A store is one
 LambdaDB collection; main and forks are its branches, and checkpoints are its
-tags. It requires LambdaDB with the features supported by client 0.15.0,
+tags. It requires LambdaDB with the features supported by client 0.16.0,
 including tag creation and branch rollback before a tag's first snapshot is
-published, and ordered document listing with consistent branch reads. An older
+published, ordered document listing with consistent branch reads, and substring
+indexes with `substring` filter clauses. An older
 self-hosted deployment can reject these requests or fail response validation
 when it omits required fields.
 [LambdaDB rollback support](https://github.com/lambdadb/lambdadb/pull/640),
-[LambdaDB document listing](https://docs.lambdadb.ai/guides/documents/list-data#sort-and-read-pending-writes)
+[LambdaDB document listing](https://docs.lambdadb.ai/guides/documents/list-data#sort-and-read-pending-writes),
+[LambdaDB substring filters](https://docs.lambdadb.ai/guides/search/substring)
 
 
 ## File stores
@@ -248,8 +250,7 @@ LambdaDB lacks; callers build them when they need them.
   including the prefix and its ancestors.
 
 When LambdaDB adds merge, conditional writes (`if-match`/`if-none-match`), more
-facet buckets, substring filters or point-in-time reads (`asOf`), the SDK can
-expose or use them.
+facet buckets or point-in-time reads (`asOf`), the SDK can expose or use them.
 
 ## Structured text chunking
 
@@ -418,6 +419,8 @@ bound application/model output rather than database transfer size.
 
 Use `findText` to locate exact substrings in the original file text. It applies Unicode simple case folding and preserves the original spelling, punctuation, and whitespace in each hit. It matches overlapping occurrences and substrings that cross indexing chunk boundaries. Simple case folding does not normalize text or expand characters such as `ß` to `ss`.
 
+LambdaDB folds case by Unicode 16.0.0, and the SDK's own match by the Unicode version of the JavaScript runtime. On a runtime with a later version, such as Node.js 24.15 with Unicode 17.0, a match that depends on a case pair added after 16.0.0 (25 Beria Erfe pairs and 3 Latin Extended-D pairs in Unicode 17.0) is not found, because LambdaDB does not select the file; an exact-case occurrence is still found. On a runtime with an earlier version, the SDK's match is narrower than LambdaDB's selection and decides alone, as before the index.
+
 ```ts
 let page = await reopened.findText({
     at: work,
@@ -435,9 +438,9 @@ for (;;) {
 
 Each hit carries the file reference, the original matching text in `content`, and a `range` with half-open UTF-16 `start` and `end` offsets for JavaScript's `slice` plus one-based inclusive `startLine` and `endLine`. Lines are numbered exactly as in ranged `read`, where CRLF, a lone CR and LF each end a line. `endLine` is the line holding the match's last unit, so a match ending with a line break ends on the line that break terminates. Pass `startLine` and `endLine` with the hit's `fileId` to `read` to retrieve the lines containing the match. Its `context` carries an excerpt and the excerpt's corresponding range. The excerpt includes up to 80 UTF-16 units of surrounding text on each side, extending by one unit if needed to avoid splitting a surrogate pair.
 
-Use a nonempty literal of up to 8192 UTF-8 bytes, including whitespace if needed. The optional prefix is a case-sensitive absolute path prefix. Metadata filters use the same `FileFilter` as `search`. The page limit is 1–100 hits and defaults to 20. The SDK scans the original file records in the selected view in file ID order, reading up to 16 originals per page in batches, and emits each file's matches in offset order. Original text has no text index, so the cost scales with the number of originals in scope rather than with the number of matches; `prefix` and metadata `filter` narrow the originals the scan reads. A page can contain fewer hits than requested, including zero. Forward `next` unchanged until it is absent. It contains the scan's `at` and cursor. Passing a cursor with another `at` (omitted means main) fails with `CURSOR_VIEW_MISMATCH` and leaves the cursor usable. The cursor is a self-contained opaque token: it holds no SDK memory, does not expire by time, and continues on any client of the same store. The SDK revalidates every field and derives the read from the request's `at`. The cursor is bound to the store's generation, and for a fork or checkpoint to that ref's identity, which it rereads on each page. It becomes unavailable when the store is replaced, the fork or checkpoint was deleted or recreated under the same name, or a resumed live file changed or disappeared. Restart a search if the SDK returns `FIND_TEXT_CURSOR_UNAVAILABLE`.
+Use a nonempty literal of up to 8192 UTF-8 bytes, including whitespace if needed. The optional prefix is a case-sensitive absolute path prefix. Metadata filters use the same `FileFilter` as `search`. The page limit is 1–100 hits and defaults to 20. The SDK scans the original file records in the selected view in file ID order, reading up to 16 originals per page in batches, and emits each file's matches in offset order. Original text has a substring index, so LambdaDB selects the originals that contain the literal under simple case folding, with `prefix` and metadata `filter`, and the scan reads only those; the SDK then matches each original itself, and that match alone decides hits, offsets, lines and excerpts. When LambdaDB refuses the substring filter because it exceeds a server budget (a one- or two-character literal that expands to too many index terms, or too many candidate originals to verify), the SDK sends that read again without it, reads every original in scope as before the index, and returns the same hits; it decides this for each native read, and the cost then scales with the number of originals in scope rather than with the number of matches. A page can contain fewer hits than requested, including zero. Forward `next` unchanged until it is absent. It contains the scan's `at` and cursor. Passing a cursor with another `at` (omitted means main) fails with `CURSOR_VIEW_MISMATCH` and leaves the cursor usable. The cursor is a self-contained opaque token: it holds no SDK memory, does not expire by time, and continues on any client of the same store. The SDK revalidates every field and derives the read from the request's `at`. The cursor is bound to the store's generation, and for a fork or checkpoint to that ref's identity, which it rereads on each page. It becomes unavailable when the store is replaced, the fork or checkpoint was deleted or recreated under the same name, or a resumed live file changed or disappeared. Restart a search if the SDK returns `FIND_TEXT_CURSOR_UNAVAILABLE`.
 
-Checkpoint scans return `consistency: 'snapshot'` and read the same tag on every page. Main, fork and latest-view scans return `consistency: 'live'`: they read the branch directly, or the checkpoint the alias names at each page, and the scan excludes file IDs above the upper bound observed on its first page. An edit or insertion ahead of the cursor can appear in later pages and a change behind it may be missed. A resumed file that changes or disappears invalidates the cursor. Pages are not serialized with writes.
+Checkpoint scans return `consistency: 'snapshot'` and read the same tag on every page. Main, fork and latest-view scans return `consistency: 'live'`: they read the branch directly, or the checkpoint the alias names at each page, and the scan excludes file IDs above the upper bound observed on its first page, the highest ID among the originals selected then. An edit or insertion ahead of the cursor can appear in later pages and a change behind it may be missed. A resumed file that changes or disappears invalidates the cursor. Pages are not serialized with writes.
 
 ## Filter search by metadata
 
@@ -1026,13 +1029,19 @@ with the `md-journal-*` collection that `files-v0` builds created for it.
 External-vector stores, which earlier development builds created for
 caller-supplied vectors, likewise fail to open or destroy with
 `INCOMPATIBLE_STORE`; delete such a collection directly with LambdaDB.
-A store has one text index, on the embedded chunk text
-(`embeddingText`); chunk `content` is stored without an index for results and
-reranking. Managed `files-v2` stores of the earlier layout, which indexed chunk
-`content` for keyword search instead, fail to open with `INCOMPATIBLE_STORE`
-and a message to create a new store and write its files again; `destroy` still
-deletes them. To keep such a store's files, read them with the SDK version that
-created the store and write them to a new store.
+A store has one analyzed text index, on the embedded chunk text
+(`embeddingText`), for keyword search; chunk `content` is stored without an
+index for results and reranking. Original `body` and `fileName` have substring
+indexes without analyzers (`{ type: 'text', analyzers: [], substringIndex: true }`),
+which `findText` and `list`'s `nameContains` use; LambdaDB accepts a substring
+index only when a collection is created. Managed `files-v2` stores of the
+earlier layouts, which had a keyword index on `fileName` and no index on
+`body`, and indexed either the embedded chunk text or, earlier still, chunk
+`content` for keyword search, fail to open with `INCOMPATIBLE_STORE` and the
+message "The file store uses an earlier index layout; create a new store and
+write its files again."; `destroy` still deletes them. To keep such a store's
+files, read them with the SDK version that created the store and write them to
+a new store.
 
 ## Shared file tools
 
@@ -1448,7 +1457,15 @@ for (;;) {
 `list` reads the projected file fields through ordered LambdaDB document pages.
 It reads main and forks consistently, including files written just before the
 call, checkpoints through their tags and latest views through the branch's
-alias. The SDK applies the exact path
+alias. With `nameContains`, LambdaDB selects the originals whose stored filename
+contains the substring, case-sensitively, through the filename's substring
+index; a document page can then end early, even empty, while more follow, and
+the SDK keeps reading. When LambdaDB refuses that filter because it exceeds a
+server budget (a one- or two-character substring that expands to too many index
+terms, or too many candidates to verify) on the call's first document page, the
+SDK reads that call without it, every original in scope, and returns the same
+entries; a refusal after the call has read a page fails it with
+`DATABASE_ERROR`. The SDK applies the exact path
 prefix and filename substring and gathers enough matches to fill the requested
 page and discover whether another entry follows. A delimiter or a filter with
 few matches can require reading several document pages.

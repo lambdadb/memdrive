@@ -61,6 +61,23 @@ export function pathPrefixFilter(prefix: string) {
     }];
 }
 
+/**
+ * The HTTP 400 messages with which LambdaDB refuses a substring clause that exceeds one of its
+ * budgets: a one- or two-code-point value that expands to too many index terms, and too many
+ * candidate documents or bytes to verify.
+ */
+const substringBudgetMessages: ReadonlySet<unknown> = new Set([
+    '\'substring\' value matches too many index terms; use a longer value',
+    '\'substring\' filter needs to verify too many documents; add more selective filters or use a longer value',
+]);
+/**
+ * Whether a native read failed only because its substring clause exceeded a server budget, so
+ * that the same request without the clause can be sent instead.
+ */
+export const substringBudgetExceeded = (error: MemDriveError) => error.status === 400
+    // The pinned client keeps the response body's message on data$.
+    && substringBudgetMessages.has((error.cause as { data$?: { message?: unknown } } | undefined)?.data$?.message);
+
 // Use only IDs already validated against the SDK's generated ASCII format.
 export const afterId = (id: string | undefined) => id === undefined ? [] : [
     { queryString: { query: `{${id} TO *}`, defaultField: 'id' }, occur: 'filter' },

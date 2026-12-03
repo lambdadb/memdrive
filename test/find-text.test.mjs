@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { MemDrive } from '@functional-systems/memdrive';
-import { fileClient } from './helpers/file-client.mjs';
+import { fileClient, nativeError } from './helpers/file-client.mjs';
 
 const at = { kind: 'fork', name: 'draft' };
 const token = value => `t1.${Buffer.from(JSON.stringify(value)).toString('base64url')}`;
@@ -33,11 +33,14 @@ test('findText verifies original-case Unicode matches, overlaps and excerpt offs
         content: '🙂A.*\r\n', range: { startLine: 1, endLine: 1, start: 797, end: 804 },
         context: { content: content.slice(717), range: { start: 717, end: content.length } },
     }]);
-    // Both candidates under the quoted prefix's native ancestor come from one batch.
+    // Both candidates under the quoted prefix's native ancestor come from one batch, which
+    // LambdaDB narrows to the originals containing the literal as given, ignoring case.
     const candidates = fixture.calls.filter(call => call.kind === 'query' && call.request.fields?.include?.includes('body'));
     assert.equal(candidates.length, 1);
     assert.equal(candidates[0].request.size, 16);
-    assert.deepEqual(candidates[0].request.query.bool.map(clause => clause.queryString.defaultField), ['kind', 'ancestorPaths', 'metadata.topic']);
+    const { bool } = candidates[0].request.query;
+    assert.deepEqual(bool.slice(0, -1).map(clause => clause.queryString.defaultField), ['kind', 'ancestorPaths', 'metadata.topic']);
+    assert.deepEqual(bool.at(-1), { substring: { field: 'body', value: '🙂a.*\r\n', ignoreCase: true }, occur: 'filter' });
 
     const { at: saved } = await drive.checkpoint({ at, name: 'saved' });
     const overlap = await drive.findText({ at: saved, query: 'ana', prefix: path, limit: 1 });
@@ -66,22 +69,36 @@ test('findText bounds each scan page and continues through files after an empty 
     const queries = async request => {
         const before = fixture.calls.length;
         const result = await drive.findText(request);
-        return { result, queries: fixture.calls.slice(before).filter(call => call.kind === 'query').map(({ request }) =>
-            [request.sort[0].id, request.size, request.fields.include.includes('body'), request.query.bool.at(-1).queryString.query]) };
+        return { result, queries: fixture.calls.slice(before).filter(call => call.kind === 'query').map(({ request }) => {
+            const last = request.query.bool.at(-1);
+            return [request.sort[0].id, request.size, request.fields.include.includes('body'), last.substring?.value ?? last.queryString.query];
+        }) };
     };
     const id = index => `file:11111111-1111-4111-8111-${String(index).padStart(12, '0')}`;
+    // LambdaDB selects only the matching original, as upper bound and batch; resuming inside it
+    // needs only its exact read, without the substring clause.
+    const { result: selected, queries: selectedQueries } = await queries({ at, query: 'match', limit: 1 });
+    assert.deepEqual(selected.hits.map(hit => [hit.path, hit.range.start]), [['/file-18', 0]]);
+    assert.deepEqual(selectedQueries, [['desc', 1, false, 'match'], ['asc', 16, true, 'match']]);
+    const { result: rest, queries: restQueries } = await queries(selected.next);
+    assert.deepEqual([rest.hits.map(hit => [hit.path, hit.range.start]), rest.next], [[['/file-18', 6]], undefined]);
+    assert.deepEqual(restQueries, [['asc', 1, true, id(18)]]);
+
+    // When LambdaDB refuses the clause for a budget, each request is sent again without it.
     // One upper-bound query and one batch of 16 originals, instead of one query per original.
+    fixture.substringBudget = () => 'documents';
+    const effective = list => list.filter(([, , , last]) => last !== 'match');
     const { result: first, queries: firstQueries } = await queries({ at, query: 'match', limit: 1 });
     assert.deepEqual(first.hits, []);
     assert.deepEqual(first.next.at, at);
-    assert.deepEqual(firstQueries, [['desc', 1, false, '"file"'], ['asc', 16, true, '"file"']]);
+    assert.deepEqual(firstQueries, [['desc', 1, false, 'match'], ['desc', 1, false, '"file"'], ['asc', 16, true, 'match'], ['asc', 16, true, '"file"']]);
     const addedId = '11111111-1111-4111-8111-999999999999';
     originals.set(`file:${addedId}`, { id: `file:${addedId}`, kind: 'file', fileId: addedId, path: '/late', createdAt: modifiedAt, modifiedAt, body: 'Match' });
 
     // The batch also returns the concurrent insert above the live upper bound, which ends the scan.
     const { result: second, queries: secondQueries } = await queries(first.next);
     assert.deepEqual(second.hits.map(hit => [hit.path, hit.range]), [['/file-18', { startLine: 1, endLine: 1, start: 0, end: 5 }]]);
-    assert.deepEqual(secondQueries, [['asc', 16, true, `{${id(16)} TO *}`]]);
+    assert.deepEqual(effective(secondQueries), [['asc', 16, true, `{${id(16)} TO *}`]]);
     assert(second.next);
     // Resuming inside the upper-bound file needs only its exact read.
     const { result: last, queries: lastQueries } = await queries(second.next);
@@ -122,7 +139,7 @@ function referencePages(files, matchesOf, limit, live) {
     return pages;
 }
 
-test('batched findText pages equal the one-original-per-query reference and bound native queries per page', async () => {
+test('batched findText pages equal the one-original-per-query reference over the originals LambdaDB selects, with or without the substring clause', async () => {
     const { fixture, name, drive } = await setup();
     const modifiedAt = '2026-01-01T00:00:00.000Z';
     const files = [];
@@ -147,35 +164,88 @@ test('batched findText pages equal the one-original-per-query reference and boun
         return found;
     };
     const filtered = files.filter(file => file.path.startsWith('/in/') && file.metadata.topic === 'keep');
-    for (const [view, live] of [[at, true], [checkpoint, false]]) {
-        for (const { scope, request, prefix } of [
-            { scope: files, request: {}, prefix: '' },
-            { scope: filtered, request: { prefix: '/in/', filter: { field: 'metadata.topic', op: 'eq', value: 'keep' } }, prefix: '/in/' },
-        ]) {
-            for (const limit of [1, 3, 7, 100]) {
-                const pages = [];
-                let request_ = { at: view, query: 'aB', limit, ...request };
-                for (;;) {
-                    const before = fixture.calls.length;
-                    const resumed = request_.cursor !== undefined && decoded(request_.cursor).r !== undefined;
-                    const page = await drive.findText(request_);
-                    const reads = fixture.calls.slice(before).filter(call => call.kind === 'query');
-                    // One batch per page, plus the exact resumed original and the first live page's upper bound.
-                    assert(reads.length <= 1 + (resumed ? 1 : 0) + (live && pages.length === 0 ? 1 : 0), `${reads.length} queries`);
-                    assert(reads.filter(read => read.request.size > 1).length <= 1);
-                    pages.push(page.hits.map(hit => [hit.path, hit.range.start]));
-                    if (!page.next) break;
-                    request_ = page.next;
+    const refused = read => read.request.query.bool.some(clause => clause.substring);
+    // With the clause, LambdaDB selects only the originals containing the literal; when it
+    // refuses the clause for a budget, every original in scope is read, as before the clause.
+    for (const budget of [undefined, 'terms']) {
+        fixture.substringBudget = () => budget;
+        for (const [view, live] of [[at, true], [checkpoint, false]]) {
+            for (const { scope, request, prefix } of [
+                { scope: files, request: {}, prefix: '' },
+                { scope: filtered, request: { prefix: '/in/', filter: { field: 'metadata.topic', op: 'eq', value: 'keep' } }, prefix: '/in/' },
+            ]) {
+                const selected = budget ? scope : scope.filter(file => matchesOf(prefix)(file).length);
+                for (const limit of [1, 3, 7, 100]) {
+                    const pages = [];
+                    let request_ = { at: view, query: 'aB', limit, ...request };
+                    for (;;) {
+                        const before = fixture.calls.length;
+                        const resumed = request_.cursor !== undefined && decoded(request_.cursor).r !== undefined;
+                        const page = await drive.findText(request_);
+                        const reads = fixture.calls.slice(before).filter(call => call.kind === 'query' && !(budget && refused(call)));
+                        // One batch per page, plus the exact resumed original and the first live page's upper bound.
+                        assert(reads.length <= 1 + (resumed ? 1 : 0) + (live && pages.length === 0 ? 1 : 0), `${reads.length} queries`);
+                        assert(reads.filter(read => read.request.size > 1).length <= 1);
+                        pages.push(page.hits.map(hit => [hit.path, hit.range.start]));
+                        if (!page.next) break;
+                        request_ = page.next;
+                    }
+                    assert.deepEqual(pages, referencePages(selected, matchesOf(prefix), limit, live), `${budget} ${view.kind} ${prefix} ${limit}`);
+                    assert.deepEqual(pages.flat(), scope.flatMap(matchesOf(prefix)), `${budget} ${view.kind} ${prefix} ${limit}`);
                 }
-                assert.deepEqual(pages, referencePages(scope, matchesOf(prefix), limit, live), `${view.kind} ${prefix} ${limit}`);
             }
         }
     }
     // The 41-original unfiltered scan reads 3 batches where the original scan issued one query per original.
+    fixture.substringBudget = undefined;
     const before = fixture.calls.length;
     let page = await drive.findText({ at: checkpoint, query: 'ab', limit: 100 });
     while (page.next) page = await drive.findText(page.next);
     assert.equal(fixture.calls.slice(before).filter(call => call.kind === 'query').length, 3);
+});
+
+test('findText reads without the substring clause, request by request, only when LambdaDB refuses it for a budget', async () => {
+    const { fixture, drive } = await setup();
+    const files = await drive.write({ at, operations: ['Needle needle', 'hay', 'NEEDLE'].map((content, index) =>
+        ({ op: 'create', path: `/${index}.txt`, content })) });
+    const reads = async (request, budget) => {
+        fixture.substringBudget = budget;
+        const before = fixture.calls.length;
+        const result = await drive.findText(request);
+        fixture.substringBudget = undefined;
+        return { result, reads: fixture.calls.slice(before).filter(call => call.kind === 'query')
+            .map(({ request: native }) => [native.sort[0].id, native.query.bool.some(clause => clause.substring) ? 'substring' : 'all']) };
+    };
+    const request = { at, query: 'needle', limit: 100 };
+    const reference = await reads(request);
+    assert.deepEqual(reference.reads, [['desc', 'substring'], ['asc', 'substring']]);
+    assert.deepEqual(reference.result.hits.map(hit => [hit.fileId, hit.range.start]).sort(), [
+        [files[0].fileId, 0], [files[0].fileId, 7], [files[2].fileId, 0]].sort());
+    // Each budget message is recognized for the upper bound and for the batch, separately.
+    for (const budget of ['terms', 'documents']) {
+        const upper = await reads(request, native => native.sort[0].id === 'desc' ? budget : undefined);
+        assert.deepEqual(upper.reads, [['desc', 'substring'], ['desc', 'all'], ['asc', 'substring']], budget);
+        assert.deepEqual(upper.result, reference.result, budget);
+        const batch = await reads(request, native => native.sort[0].id === 'asc' ? budget : undefined);
+        assert.deepEqual(batch.reads, [['desc', 'substring'], ['asc', 'substring'], ['asc', 'all']], budget);
+        assert.deepEqual(batch.result, reference.result, budget);
+    }
+    // A checkpoint scan has no upper bound; its batch falls back alike.
+    const { at: saved } = await drive.checkpoint({ at, name: 'saved' });
+    const snapshot = await reads({ ...request, at: saved }, () => 'terms');
+    assert.deepEqual(snapshot.reads, [['asc', 'substring'], ['asc', 'all']]);
+    assert.deepEqual(snapshot.result.hits, reference.result.hits);
+    // Any other rejection fails as before, without a second request.
+    const before = fixture.calls.length;
+    fixture.beforeRead = () => { throw nativeError(400, 'Invalid query'); };
+    await assert.rejects(drive.findText(request), { code: 'DATABASE_ERROR', status: 400 });
+    fixture.beforeRead = undefined;
+    assert.equal(fixture.calls.slice(before).filter(call => call.kind === 'query').length, 1);
+    // A refusal of the request sent without the clause fails it.
+    fixture.substringBudget = () => 'terms';
+    fixture.beforeRead = native => { if (!native.query.bool.some(clause => clause.substring)) throw nativeError(503, 'Unavailable'); };
+    await assert.rejects(drive.findText(request), { code: 'DATABASE_ERROR', status: 503 });
+    fixture.substringBudget = fixture.beforeRead = undefined;
 });
 
 test('a batched findText page validates its native batch and never resumes a deleted file', async () => {

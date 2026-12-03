@@ -1,7 +1,7 @@
 import { isObject, keysOnly } from './config.js';
 import { checkAbort, databaseError, MemDriveError, nativeOptions, nativeRequest, operationOptions, requireInput } from './errors.js';
 import { decodeFileEntry, fileEntryFields, normalizedPath, originalId, resultDocs, validPath } from './records.js';
-import { ancestorFilter, viewRead, type Handle, type ViewRef, type WithoutAt } from './storage-reads.js';
+import { ancestorFilter, substringBudgetExceeded, viewRead, type Handle, type ViewRef, type WithoutAt } from './storage-reads.js';
 import { decodeToken, encodeToken } from './cursor-tokens.js';
 import type { FileAt, ListFilesRequest, ListFilesResult, MetadataSchema, RequestOptions } from './types.js';
 
@@ -102,15 +102,13 @@ export function fileLister(handle: Handle, name: string, schema: MetadataSchema,
         const { prefix, nameContains, delimiter, limit } = criteria;
         const ancestor = prefixAncestor(prefix);
         const clauses = [{ queryString: { query: '"file"', defaultField: 'kind' }, occur: 'filter' }, ...ancestorFilter(ancestor)];
-        // The longest run of letters, digits and spaces narrows the native match;
-        // parser-sensitive text stays out of the regex, and the literal comparison
-        // below applies the whole substring.
-        const run = (nameContains.match(/[A-Za-z0-9 ]+/g) ?? []).reduce((longest, part) => part.length > longest.length ? part : longest, '').slice(0, 128);
-        if (run) clauses.push({ queryString: { query: `/.*${run}.*/`, defaultField: 'fileName' }, occur: 'filter' });
+        // LambdaDB selects the originals whose stored filename contains the substring,
+        // case-sensitively like the literal comparison below, which still applies it.
+        const nameClause = { substring: { field: 'fileName', value: nameContains }, occur: 'filter' };
         // The delimiter and local filters can consume several originals per entry.
         const minimumSize = delimiter || nameContains || prefix !== ancestor ? 100 : 1;
         const scope = { ...viewRead(ref), size: Math.min(1000, Math.max(limit + 1, minimumSize)),
-            sort: [{ path: 'asc' as const }], fields, filter: { bool: clauses } };
+            sort: [{ path: 'asc' as const }], fields };
         const result: ListFilesResult = { files: [], prefixes: [] };
         const emittedFiles = new Set<string>();
         let previous: Position | undefined;
@@ -119,25 +117,37 @@ export function fileLister(handle: Handle, name: string, schema: MetadataSchema,
         // An anchor on an incoming cursor is advisory. A rejected token can be
         // bypassed from the same exact public position, including after upgrades.
         let resume = pageToken !== undefined;
+        // Whether requests carry the substring clause, and whether a native page was read.
+        let narrowed = nameContains !== '';
+        let started = false;
         for (;;) {
             let response;
             try {
-                response = await nativeRequest(() => handle.docs.list({ ...scope, ...(pageToken === undefined ? {} : { pageToken }) },
-                    nativeOptions(signal)), signal);
+                response = await nativeRequest(() => handle.docs.list({ ...scope, filter: { bool: narrowed ? [...clauses, nameClause] : clauses },
+                    ...(pageToken === undefined ? {} : { pageToken }) }, nativeOptions(signal)), signal);
             } catch (cause) {
                 const error = databaseError(cause, 'Could not list files.');
-                if (!resume || error.status !== 400) throw error;
+                // Before any page was read, a substring clause over a server budget is
+                // dropped together with the anchor, which was issued for requests that
+                // carried it, and the call reads every original in scope. A rejected
+                // anchor alone is dropped first, and the request without it can still
+                // fall back. After a page was read, either failure fails the call.
+                if (!started && narrowed && substringBudgetExceeded(error)) narrowed = false;
+                else if (!resume || error.status !== 400) throw error;
                 resume = false;
                 pageToken = undefined;
                 continue;
             }
             resume = false;
+            started = true;
             checkAbort(signal);
             const docs = resultDocs(response, name, scope.size);
             const next: unknown = response.nextPageToken;
             if (response.isDocsInline !== true || response.total !== docs.length)
                 throw new MemDriveError('INVALID_RESULT', 'Listing returned an incomplete document page.');
-            if (next !== undefined && (!validNativeToken(next) || next === pageToken || !docs.length))
+            // A substring filter ends a page early, possibly empty, when LambdaDB reaches
+            // its verification budget; the token continues where the check stopped.
+            if (next !== undefined && (!validNativeToken(next) || next === pageToken || (!docs.length && !narrowed)))
                 throw new MemDriveError('INVALID_RESULT', 'Native file listing did not make progress.');
 
             const seen = new Set<string>();
@@ -178,12 +188,16 @@ export function fileLister(handle: Handle, name: string, schema: MetadataSchema,
                     result.files.push(file);
                 }
                 last = entry;
-                anchor = pageToken;
+                // A token is bound to its request, and the next call sends the clause
+                // first, so a listing that fell back records no anchor.
+                if (narrowed || !nameContains) anchor = pageToken;
             }
             if (next === undefined) return result;
             // Advance the anchor when this native page ends at the last visible
             // file or inside its folder. No new visible entries can fall in between.
-            if (last && previous && (last.id === undefined ? previous.key.startsWith(last.key)
+            // A substring page's token can lie past originals checked after its last
+            // document, so such pages keep the anchor of the page they were read from.
+            if (!nameContains && last && previous && (last.id === undefined ? previous.key.startsWith(last.key)
                 : previous.key === last.key && previous.id === last.id)) anchor = next;
             pageToken = next;
         }
