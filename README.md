@@ -81,9 +81,12 @@ the SDK exposes: keep a version by creating a checkpoint.
 
 `drive.search()` ranks file chunks with semantic retrieval by default; the `search` file tool uses hybrid retrieval when the model gives no `mode` (see below). Choose `mode: 'keyword'` for analyzed terms or `mode: 'hybrid'` for Bayesian lexical and vector fusion. Retrieval never switches modes automatically. The store defaults to LambdaDB's `standard` analyzer and OpenAI's managed `text-embedding-3-small` embeddings. Set `textSearch.analyzers` when creating a store to select other supported analyzers (see below). The default boundary splitter uses paragraph, line, sentence or whitespace boundaries with an 800-code-point cap and embeds Markdown chunks with their heading path; an optional local Docling adapter supports structured text as described below. Each hit carries the stable file ID, path, metadata and a chunk preview. When the chunk's location is verified against the exact original, the hit also includes a UTF-16 `range` that can be passed to JavaScript's `slice`.
 
-Keyword and hybrid search match terms through the store's text analyzers;
-semantic search does not use them. `textSearch.analyzers` chooses them when the
-store is created, and they cannot be changed afterwards: to use others, create a
+Keyword and hybrid search match terms in the text each chunk is embedded with:
+for a Markdown boundary chunk its heading path and chunk text (see
+[Structured text chunking](#structured-text-chunking)), for a Docling chunk
+Docling's contextualized text, and otherwise the chunk text. They match through
+the store's text analyzers; semantic search does not use them.
+`textSearch.analyzers` chooses them when the store is created, and they cannot be changed afterwards: to use others, create a
 new store and write the files again. The default, `['standard']`, suits
 languages that separate words with spaces, such as English. For another language
 give its LambdaDB analyzer, for example `textSearch: { analyzers: ['korean'] }`
@@ -117,12 +120,11 @@ const execute = (name: string, input: Record<string, unknown>) =>
 ```
 
 In one measurement on a private corpus of structured Markdown notes (`standard`
-analyzer, limit 10, recorded in the pull request), hybrid search ranked table
-content lower: for 68 questions about the content of tables it placed the answer
-in the top 5 hits for 54.4% of questions against 69.1% for semantic search, and
-in the top 10 for 73.5% against 77.9%; for the 143 other questions it did so for
-69.9% against 65.0% and for 79.0% against 74.1%. A model can pass
-`mode: 'semantic'` for such searches.
+analyzer, limit 10, recorded in the pull request that made keyword search match
+the embedded text), hybrid search placed the answer in the top 5 hits for 73.5%
+of 68 questions about the content of tables, against 69.1% for semantic search
+and 54.4% for hybrid search when keyword search matched the chunk text alone;
+for the 143 other questions it did so for 76.9%, against 65.0% and 69.9%.
 
 Reranking defaults to `false`, independently of the search mode. Set `rerank: true` or an options object to add native model scoring of retrieved candidates, with additional inference cost and latency. It cannot recover evidence outside the retrieved candidate pool. Enabled reranking fails on provider errors unless you pass `rerank: { onFailure: 'returnOriginal' }`; that fallback returns the selected mode's original ranking. The result's `reranked` flag reports whether reranking was applied.
 
@@ -290,10 +292,11 @@ level, and an unclosed fence there runs to the end of the file. A file that open
 with a `---` thematic break is read as front matter up to the next `---` or `...`
 line, the same rule the Docling path uses.
 
-The chunk text, its offsets, search previews and ranges are the exact source
-span; keyword search and reranking match the chunk text, so heading words reach
-only the semantic side of search. A semantic hit can therefore match on heading
-words that its returned text does not contain. The format is decided by the
+The chunk text, its offsets, search previews, ranges and reranking input are the
+exact source span. Keyword and hybrid search match the embedded text, so heading
+words reach both sides of search, and a hit can match on heading words that its
+returned text does not contain (see the measurement in
+[File stores](#file-stores)). The format is decided by the
 path when a file is chunked: a move between a Markdown and a non-Markdown path
 keeps the stored chunks, as every move does, until the file is chunked again.
 
@@ -345,7 +348,8 @@ a different splitter. `maxTokens` accepts 16–8192 and defaults to 256;
 
 The exact original input string, whitespace and line endings
 remain unchanged. Chunk previews contain rendered body text, while managed
-embeddings use Docling's contextualized text, including structural context.
+embeddings and keyword matching use Docling's contextualized text, including
+structural context.
 A chunk has a source range only if its text occurs exactly once in the original.
 Rendered tables and repeated passages can therefore have no range. Markdown YAML
 front matter remains searchable as exact source chunks; heading-only documents
@@ -1003,6 +1007,14 @@ Stores created by earlier development builds (formats `files-v0` and
 `files-v1`) cannot be opened or destroyed by this SDK and fail with
 `INCOMPATIBLE_STORE`. Delete such a collection directly with LambdaDB, together
 with the `md-journal-*` collection that `files-v0` builds created for it.
+A managed store has one text index, on the embedded chunk text
+(`embeddingText`); chunk `content` is stored without an index for results and
+reranking. Managed `files-v2` stores of the earlier layout, which indexed chunk
+`content` for keyword search instead, fail to open with `INCOMPATIBLE_STORE`
+and a message to create a new store and write its files again; `destroy` still
+deletes them. To keep such a store's files, read them with the SDK version that
+created the store and write them to a new store. External-vector stores are
+unaffected.
 
 ## Shared file tools
 

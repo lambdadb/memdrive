@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createRequire } from 'node:module';
-import { create, fileToolError, open } from '@functional-systems/memdrive';
+import { create, createFileTools, destroy, fileToolError, open } from '@functional-systems/memdrive';
 import { fileClient } from './helpers/file-client.mjs';
 
 // The CommonJS build is a separate SDK copy with its own branch queues, so it
@@ -275,13 +275,13 @@ test('write results are the list entries of the written files with their stored 
     await listed(await external.write({ operations: [{ op: 'update', fileId: file.fileId, content: vector, newPath: '/w' }] }), undefined, external);
 });
 
-test('managed stores leave original bodies and embedding text unindexed and reject either index', async () => {
+test('managed stores index only the embedded chunk text, leave chunk content and original bodies unindexed and reject other index shapes', async () => {
     const fixture = fileClient();
     const drive = await create({ client: fixture.client, name: 'workspace', textSearch: { analyzers: ['english'] } });
     const configs = () => fixture.collections.get('workspace').metadata.indexConfigs;
     assert.equal(Object.hasOwn(configs(), 'body'), false);
-    assert.deepEqual(configs().content, { type: 'text', analyzers: ['english'] });
-    assert.equal(Object.hasOwn(configs(), 'embeddingText'), false);
+    assert.equal(Object.hasOwn(configs(), 'content'), false);
+    assert.deepEqual(configs().embeddingText, { type: 'text', analyzers: ['english'] });
     // Unindexed originals still round-trip and serve literal scans, including Korean text.
     await drive.fork({ name: 'research' });
     const content = '회의록: 한글 검색과 한글 원문';
@@ -292,13 +292,80 @@ test('managed stores leave original bodies and embedding text unindexed and reje
     for (const change of [
         indexes => { indexes.body = { type: 'text', analyzers: ['english'] }; },
         indexes => { indexes.body = { type: 'keyword' }; },
-        indexes => { indexes.embeddingText = { type: 'text', analyzers: ['english'] }; },
+        indexes => { indexes.content = { type: 'text', analyzers: ['english'] }; },
+        indexes => { indexes.content = { type: 'keyword' }; },
+        indexes => { indexes.embeddingText = { type: 'keyword' }; },
+        indexes => { delete indexes.embeddingText; },
     ]) {
         change(configs());
-        await assert.rejects(open({ client: { ...fixture.client }, name: 'workspace' }), { code: 'INCOMPATIBLE_STORE' });
+        await assert.rejects(open({ client: { ...fixture.client }, name: 'workspace' }),
+            { code: 'INCOMPATIBLE_STORE', message: 'The collection is not a compatible MemDrive file store.' });
         fixture.collections.get('workspace').metadata.indexConfigs = structuredClone(original);
     }
     assert.deepEqual((await open({ client: { ...fixture.client }, name: 'workspace' }).then(store => store.describe())).textSearch, { analyzers: ['english'] });
+});
+
+test('a managed store of the earlier chunk index layout fails to open, and destroy still deletes it', async () => {
+    const fixture = fileClient();
+    const { client } = fixture;
+    await create({ client, name: 'current' });
+    const { embeddingText, ...unindexed } = fixture.collections.get('current').metadata.indexConfigs;
+    assert.deepEqual(embeddingText, { type: 'text', analyzers: ['standard'] });
+    const layout = (collectionName, indexConfigs) => client.createCollection({ ...fixture.collections.get('current').metadata, collectionName, indexConfigs });
+    // Earlier stores indexed chunk content for keyword search and left the embedded text unindexed.
+    await layout('earlier', { ...unindexed, content: { type: 'text', analyzers: ['standard'] } });
+    const earlier = { code: 'INCOMPATIBLE_STORE', message: 'The file store uses an earlier chunk index layout; create a new store and write its files again.' };
+    await assert.rejects(open({ client, name: 'earlier' }), earlier);
+    await assert.rejects(separateCopy.open({ client, name: 'earlier' }), earlier);
+    // Destroy accepts only that layout; both indexes, neither, or any other difference is still refused.
+    const generic = { code: 'INCOMPATIBLE_STORE', message: 'The collection is not a compatible MemDrive file store.' };
+    await layout('both', { ...unindexed, embeddingText, content: { type: 'text', analyzers: ['standard'] } });
+    await layout('neither', unindexed);
+    await layout('foreign', { ...unindexed, content: { type: 'text', analyzers: ['standard'] }, body: { type: 'keyword' } });
+    for (const name of ['both', 'neither', 'foreign']) {
+        await assert.rejects(open({ client, name }), generic);
+        await assert.rejects(destroy({ client, name }), generic);
+        assert(fixture.collections.has(name));
+    }
+    await destroy({ client, name: 'earlier' });
+    assert.equal(fixture.collections.has('earlier'), false);
+});
+
+test('keyword and hybrid search match the embedded text: heading words find a Markdown chunk on main, forks and checkpoints, through the drive and the tool', async () => {
+    const fixture = fileClient();
+    fixture.matchTerms = true;
+    const drive = await create({ client: fixture.client, name: 'headings' });
+    // The second chunk begins at the table, below a heading it does not contain.
+    const intro = 'Opening remarks. '.repeat(30);
+    const text = `# Quarterly figures\n\n${intro}\n\n| month | sales |\n|---|---|\n${'| May | 12 |\n'.repeat(30)}`;
+    const table = text.slice(text.indexOf('| month'));
+    const notes = await drive.write(request('/notes/sales.md', text));
+    await drive.write(request('/notes/plain.txt', 'Northern lights were visible.'));
+    const chunks = [...fixture.collections.get('headings').branches.get('main').docs.values()].filter(doc => doc.kind === 'chunk');
+    assert.deepEqual(chunks.find(doc => doc.content === table).embeddingText, `Quarterly figures\n\n${table}`);
+    assert.equal(chunks.find(doc => doc.path === '/notes/plain.txt').embeddingText, 'Northern lights were visible.');
+    const { version: _version, ...entry } = notes;
+    const tableHit = { ...entry, content: table, range: { start: text.indexOf('| month'), end: text.length } };
+    await drive.fork({ name: 'research' });
+    await drive.checkpoint({ name: 'kept' });
+    for (const at of [undefined, research, checkpoint('kept')]) {
+        const view = at ? { at } : {};
+        // The heading word reaches the table chunk; content and range stay the exact source span.
+        const keyword = await drive.search({ ...view, query: 'quarterly', mode: 'keyword' });
+        assert.deepEqual(keyword.hits.map(hit => hit.path), ['/notes/sales.md', '/notes/sales.md']);
+        assert.deepEqual(keyword.hits.find(hit => hit.content === table), tableHit);
+        const hybrid = await drive.search({ ...view, query: 'quarterly', mode: 'hybrid' });
+        assert.deepEqual(hybrid.hits.slice(0, 2).map(hit => hit.path), ['/notes/sales.md', '/notes/sales.md']);
+        // A file of another format is matched on its own text only.
+        assert.deepEqual((await drive.search({ ...view, query: 'lights', mode: 'keyword' })).hits.map(hit => hit.path), ['/notes/plain.txt']);
+    }
+    const tool = await createFileTools({ drive, tools: ['search'] }).execute('search', { query: 'quarterly', mode: 'keyword' });
+    assert.deepEqual(tool.hits.find(hit => hit.content === table).range, tableHit.range);
+    const searches = fixture.calls.filter(call => call.kind === 'query' && call.request.query.bool?.some(clause => clause.occur === 'must'));
+    assert(searches.length && searches.every(call => call.request.query.bool.at(-1).queryString.defaultField === 'embeddingText'));
+    // Reranking still scores the returned chunk text.
+    await drive.search({ query: 'quarterly', mode: 'hybrid', rerank: true });
+    assert.deepEqual(fixture.calls.findLast(call => call.kind === 'query' && call.request.rerank).request.rerank.fields, ['content']);
 });
 
 test('ranked hybrid search verifies UTF-16 ranges and omits orphan chunks', async () => {
@@ -322,7 +389,7 @@ test('ranked hybrid search verifies UTF-16 ranges and omits orphan chunks', asyn
     assert.deepEqual(lookup.query.bayesian[0], { knn: { field: 'embedding', queryText: 'Semantic context', k: 200,
         filter: { queryString: { query: '"chunk"', defaultField: 'kind' } } } });
     assert.deepEqual(lookup.query.bayesian[1].bool[1].queryString,
-        { query: 'literal:*?', defaultField: 'content', skipSyntax: true });
+        { query: 'literal:*?', defaultField: 'embeddingText', skipSyntax: true });
     assert.deepEqual(lookup.rerank.fields, ['content', 'metadata.topic']);
     assert.equal(lookup.consistentRead, true);
     assert.equal(lookup.ref.name, 'fork-research');
@@ -343,7 +410,7 @@ test('ranked hybrid search verifies UTF-16 ranges and omits orphan chunks', asyn
     ] });
     assert.deepEqual(lexical.bool, [
         ...knn.knn.filter.bool,
-        { queryString: { query: 'notes', defaultField: 'content', skipSyntax: true }, occur: 'must' },
+        { queryString: { query: 'notes', defaultField: 'embeddingText', skipSyntax: true }, occur: 'must' },
     ]);
     assert.equal(filtered.rerank.candidateSize, lookup.rerank.candidateSize);
     const calls = fixture.calls.length;
@@ -395,7 +462,7 @@ test('text search defaults to semantic retrieval and keeps mode, reranking and f
     const semantic = { knn: { field: 'embedding', queryText: 'Preserve work before editing', k: 201,
         filter: { bool: clauses } } };
     const keyword = { bool: [...clauses,
-        { queryString: { query: 'checkpoint:*?', defaultField: 'content', skipSyntax: true }, occur: 'must' }] };
+        { queryString: { query: 'checkpoint:*?', defaultField: 'embeddingText', skipSyntax: true }, occur: 'must' }] };
     for (const mode of ['semantic', 'keyword', 'hybrid']) {
         for (const rerank of [false, true, { fields: ['content', 'metadata.topic'], onFailure: 'returnOriginal' }]) {
             const before = fixture.calls.length;
@@ -444,7 +511,7 @@ test('a search prefix adds one path filter in every mode: the ancestor term for 
     fixture.rank = docs => [...docs].sort((a, b) => a.path < b.path ? -1 : 1);
     const kind = { queryString: { query: '"chunk"', defaultField: 'kind' }, occur: 'filter' };
     const topic = { queryString: { query: '"all"', defaultField: 'metadata.topic' }, occur: 'filter' };
-    const content = { queryString: { query: 'content', defaultField: 'content', skipSyntax: true }, occur: 'must' };
+    const content = { queryString: { query: 'content', defaultField: 'embeddingText', skipSyntax: true }, occur: 'must' };
     const folder = { queryString: { query: '"/notes/"', defaultField: 'ancestorPaths' }, occur: 'filter' };
     const partial = { queryString: { query: String.raw`/\/notes.*/`, defaultField: 'path' }, occur: 'filter' };
     const knn = filter => ({ knn: { field: 'embedding', queryText: 'content', k: 200, filter } });

@@ -25,12 +25,14 @@ import { answerRules, developerText, referenceFrames, sessionBlock, turnText, wi
 import { assertOwner, findStore, lambdadbConnection } from '../beam/replay-store.mjs';
 import { modelRetry, requestFailure } from '../openai.mjs';
 
-// v3: in text mode the search tool searches in hybrid mode when the model gives no mode, and its description and schema
-// say so; v2: each search tool result keeps its ranked hits within the tools' result size limit (40,000 bytes of JSON),
+// v4: keyword and hybrid search match each chunk's embedded text, a Markdown chunk's heading path with its text,
+// instead of the chunk text alone; v3: in text mode the search tool searches in hybrid mode when the model gives no
+// mode, and its description and schema say so; v2: each search tool result keeps its ranked hits within the tools' result size limit (40,000 bytes of JSON),
 // with a notice counting the lowest-ranked hits left out; v1 returned every ranked hit. The reference arms use no
-// tools, so they also resume and read v1 and v2 runs.
-const runProtocol = 'memdrive-longmemeval-memory-arm-v3';
-const referenceProtocols = Object.freeze(['memdrive-longmemeval-memory-arm-v1', 'memdrive-longmemeval-memory-arm-v2', runProtocol]);
+// tools, so they also resume and read v1 to v3 runs.
+const runProtocol = 'memdrive-longmemeval-memory-arm-v4';
+const referenceProtocols = Object.freeze(['memdrive-longmemeval-memory-arm-v1', 'memdrive-longmemeval-memory-arm-v2',
+    'memdrive-longmemeval-memory-arm-v3', runProtocol]);
 const storeProtocol = 'memdrive-longmemeval-journal-store-v1';
 const questionTypes = Object.freeze(['single-session-user', 'single-session-assistant', 'single-session-preference', 'multi-session',
     'temporal-reasoning', 'knowledge-update']);

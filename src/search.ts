@@ -1,5 +1,5 @@
 import { MemDriveError, requireInput } from './errors.js';
-import { keysOnly, vectorValues } from './config.js';
+import { embeddingTextField, keysOnly, vectorValues } from './config.js';
 import { compileFilter } from './filter.js';
 import { prefixAncestor, validPathPrefix } from './list.js';
 import { validPath } from './records.js';
@@ -55,7 +55,7 @@ export function searchQuery(request: SearchFilesRequest | SearchExternalFilesReq
     const semantic = { knn: { field: 'embedding', queryText: embeddingQuery, k: candidates, filter: filters.knn } };
     const keyword = { bool: [
         ...filters.clauses,
-        { queryString: { query, defaultField: 'content', skipSyntax: true }, occur: 'must' },
+        { queryString: { query, defaultField: embeddingTextField, skipSyntax: true }, occur: 'must' },
     ] };
     return {
         size: limit,

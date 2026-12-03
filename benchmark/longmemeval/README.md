@@ -43,7 +43,12 @@ schema, managed embedding configuration, analyzers and per-question ownership.
 Collector/answer models, prompts, query limits, judge settings and run-code hashes
 are not corpus compatibility requirements. Changes that alter stored originals
 or storage settings reject reuse and require a different corpus. The public
-`open()` operation also validates MemDrive's stored format on every reuse.
+`open()` operation also validates MemDrive's stored format on every reuse: a
+corpus ingested before keyword search matched the embedded chunk text has the
+SDK's earlier chunk index layout, fails to open with `INCOMPATIBLE_STORE` and is
+ingested again into a new corpus directory after cleanup, which deletes its
+collections natively. Its files are `.txt`, whose embedded text is their own
+text, so retrieval is otherwise unchanged.
 Readiness state records the SDK-assigned file IDs in original order after
 readback. Deletion state and ingestion HTTP receipts live alongside that
 mapping. Cleanup leaves the immutable manifest intact.
@@ -302,10 +307,13 @@ answers the memory arm and `full-user` on a stratified subset. Both commands
 skip recorded work and resume after an interruption; a recorded failure (an
 answer or judgment that failed, or a question whose store failed to build twice)
 stays recorded, so delete its directory or `memory.json` to ask it again.
-The run protocol is `memdrive-longmemeval-memory-arm-v3`, whose search tool
-searches in hybrid mode when the model gives no `mode` and keeps its results
-within the tools' result size limit; `memory` refuses a run directory of the
-earlier `-v2` (semantic by default) or `-v1` (also without the size limit) and
+The run protocol is `memdrive-longmemeval-memory-arm-v4`, whose keyword and
+hybrid search match each chunk's embedded text (a Markdown boundary chunk's
+heading path with its text), whose search tool searches in hybrid mode when the
+model gives no `mode` and keeps its results within the tools' result size limit;
+`memory` refuses a run directory of the earlier `-v3` (keyword search on the
+chunk text alone), `-v2` (also semantic by default) or `-v1` (also without the
+size limit) and
 asks for a new one, while `reference`, which uses no tools, still continues
 them. `memory` and `cleanup` hold the run's exclusive lease (`.corpus-active`), so
 neither can delete stores the other is using; `reference` needs no store and
