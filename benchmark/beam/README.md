@@ -590,7 +590,11 @@ tool name, and `perTurn`, the model request time and tool-call time of each
 turn, in milliseconds. Wall time per turn is not recorded. Fixture timings
 show only local overhead.
 
-This is protocol `memdrive-beam-session-replay-v13`: each `search` result keeps
+This is protocol `memdrive-beam-session-replay-v14`: in text mode the `search`
+tool searches in hybrid mode when the model gives no `mode`, and its
+description and schema say so. Runs of `memdrive-beam-session-replay-v13`
+searched in semantic mode by default; they are otherwise the same as v14 and
+their stores have the same layout. Since v13, each `search` result keeps
 its ranked hits within the tools' result size limit of 40,000 bytes of JSON,
 with a notice counting the lowest-ranked hits left out. Runs of
 `memdrive-beam-session-replay-v12` returned every ranked hit; they are otherwise
@@ -688,7 +692,7 @@ node benchmark/beam/replay.mjs --questions --run artifacts/beam-replay/live-1 \
   --output artifacts/beam-replay/live-1-questions --env-file /path/to/evaluation.env
 ```
 
-The run must use replay protocol `memdrive-beam-session-replay-v13`, `-v12`, `-v11`, `-v9`, `-v8`, `-v7`, `-v6`, `-v5`, `-v4` or `-v3`
+The run must use replay protocol `memdrive-beam-session-replay-v14`, `-v13`, `-v12`, `-v11`, `-v9`, `-v8`, `-v7`, `-v6`, `-v5`, `-v4` or `-v3`
 (whose stores have the same layout; the stage offers its own current read
 tools whatever the run offered) and `--backend lambdadb`, have
 finished (`summary.json` reports `cleanup: "retained"`) and still hold its
@@ -800,7 +804,10 @@ unjudged (failed or with a failed judge request). Compare classes separately.
 Injected test transports report `measured: false`. With `--amendments on`
 (default) the stage also judges amended rubric items and reports
 `amendedScores` beside `scores`; see [amendments](#amendments). The stage
-protocol is `memdrive-beam-replay-questions-v12`: each `search` result keeps its
+protocol is `memdrive-beam-replay-questions-v13`: in text mode the `search`
+tool searches in hybrid mode when the model gives no `mode`, and its
+description and schema say so. `-v12` was the same stage with semantic as the
+tool's default mode. Since v12, each `search` result keeps its
 ranked hits within the tools' result size limit (40,000 bytes of JSON), with a
 notice counting the lowest-ranked hits left out. `-v11` was the same stage, with
 the same tool definitions, returning every ranked hit.
@@ -847,11 +854,11 @@ judges the answers a question stage already
 stored, without asking anything and without a store. It needs only
 `LLM_API_KEY`. It reads only stored answers and original judgments, so it also
 accepts the output of the earlier question protocols
-(`memdrive-beam-replay-questions-v1` to `-v11`) and of the
+(`memdrive-beam-replay-questions-v1` to `-v12`) and of the
 [reference](#reference-the-same-questions-without-memory)
 (`memdrive-beam-replay-reference-v1`), whose files have the same format. Its manifest records the protocol of the stage output it read
 (`answers.protocol`; manifests written before that field have none), since
-rejudge outputs of v4 to v12 stages are otherwise alike. Its own protocol is
+rejudge outputs of v4 to v13 stages are otherwise alike. Its own protocol is
 `memdrive-beam-replay-rejudge-v5`: with `--amendments on` it applies the
 amendments file of the prepared manifest's split, as stage v8 and later do,
 and it retries judge requests as in the stage, each outcome recording its
