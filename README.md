@@ -1471,7 +1471,8 @@ the SDK keeps reading. The filter only saves reads: when LambdaDB answers the
 call's first document request with HTTP 400, whatever its message, the SDK
 first drops the native position its cursor saved, if any, and then the filter,
 and reads that call without it, every original in scope, with the same entries;
-a third 400 fails the call. The expected cause is LambdaDB's index-term budget,
+each is dropped once, and an HTTP 400 to the request that carries neither fails
+the call. The expected cause is LambdaDB's index-term budget,
 which a one- or two-character substring can exceed. The cursor records the
 fallback, so the calls that continue it read without the filter from their
 saved native position. An error after the call has read a page fails it with
@@ -1490,8 +1491,7 @@ few matches can require reading several document pages.
 Forward the returned `next` (`{ at, cursor }`) unchanged. The cursor is an opaque
 token carrying the listing criteria and the last returned path (with its file ID,
 or as a folder prefix), so it continues on any drive object or client of the
-same store and does not expire. Existing position-based `l2` cursors continue
-across this change. Each page returns entries after the saved position. A live
+same store and does not expire. Each page returns entries after the saved position. A live
 listing can observe writes during or between page calls. An entry already
 returned is not repeated, except that a file moved past the position can appear
 again at its new path. On a checkpoint the view is immutable. Passing a cursor

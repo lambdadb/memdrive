@@ -29,11 +29,16 @@ test('live file store writes main and forks, searches, lists, checkpoints and ro
     assert(!/[\r\n]/.test(process.env.LAMBDADB_PROJECT_API_KEY.trim()), 'Expected a single project API key.');
     const httpClient = new HTTPClient();
     let collectionCreations = 0, queries = 0, listings = 0;
+    /** The number of documents each native list response returned, in request order. */
+    const listedDocuments = [];
     httpClient.addHook('response', (response, request) => {
         const { pathname } = new URL(request.url);
         if (request.method === 'POST' && pathname.endsWith('/collections')) collectionCreations++;
         if (request.method === 'POST' && pathname.endsWith('/query')) queries++;
-        if (request.method === 'POST' && pathname.endsWith('/docs/list')) listings++;
+        if (request.method === 'POST' && pathname.endsWith('/docs/list')) {
+            listings++;
+            listedDocuments.push(response.ok ? response.clone().json().then(body => body.docs?.length) : undefined);
+        }
         // Log only the failing operation, without hostname, query, headers or body.
         if (!response.ok && response.status !== 404)
             t.diagnostic(`${request.method} ${pathname} -> HTTP ${response.status}`);
@@ -467,7 +472,8 @@ test('live file store writes main and forks, searches, lists, checkpoints and ro
         // LambdaDB accepts the substring filters: with 20 originals in scope, more than one findText batch reads,
         // the one that contains a literal comes back in a single page without next only when LambdaDB selected it
         // (reading every original would end the first page after 16 of them, with next). The scan is the upper bound
-        // and one batch, without a retry, and list finds the one matching filename with one request.
+        // and one batch, without a retry. list sends one request, and LambdaDB answers it with the one matching
+        // original: without its selection the page would hold all 20, which the SDK's own comparison would hide.
         const selection = await main.write({ operations: Array.from({ length: 20 }, (_, index) => ({ op: 'create',
             path: `/selection/${index === 13 ? 'periwinkle' : 'plain'}-${index}.md`, content: index === 13 ? 'A periwinkle-4471 marker.' : `Plain note ${index}.` })) }, options());
         let sent = queries;
@@ -477,7 +483,7 @@ test('live file store writes main and forks, searches, lists, checkpoints and ro
         sent = listings;
         assert.deepEqual((await main.list({ prefix: '/selection/', nameContains: 'periwinkle' }, options())).files.map(file => file.fileId),
             [selection[13].fileId]);
-        assert.equal(listings - sent, 1);
+        assert.deepEqual(await Promise.all(listedDocuments.slice(sent)), [1]);
         t.diagnostic('LambdaDB selected the one matching original of 20 for findText and the one matching filename for list.');
 
         await MemDrive.destroy({ client, name }, options());
