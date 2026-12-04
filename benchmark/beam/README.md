@@ -179,8 +179,9 @@ is sent with either setting.
 `--guide on` (default) offers the `guide` tool; `--guide off` leaves it out of
 the allowlist and the definitions, as the `none` guide channel of the
 [tool-use benchmark](../tool-use/README.md) does. The instruction text stays
-the same: `fileToolInstructions` names no tool, so it never tells the model to
-call one it lacks. The manifest and summary record the setting.
+the same: `fileToolInstructions` names no tool except `write`, so it never
+tells the model to call `guide` when it lacks it. The manifest and summary
+record the setting.
 
 The runner acts as the host. It connects the tools with `createFileTools` and a
 `checkpoint` hook, so every `write` call is a
@@ -341,7 +342,7 @@ writes: every append chunks and embeds its whole file again, as it did in the
 run.
 
 The run must be a finished LambdaDB replay (`summary.json` reports `cleanup:
-"retained"`) of protocol `memdrive-beam-session-replay-v3` to `-v9` or `-v11` to `-v15`, whose
+"retained"`) of protocol `memdrive-beam-session-replay-v3` to `-v9` or `-v11` to `-v16`, whose
 write events share one format, made with checkpointed writes, with a ledger of
 `memdrive-beam-session-replay-store-v3` (some v3 and v4 runs have `-store-v2`
 ledgers and are refused); other protocols, fixture runs and unfinished runs are
@@ -355,7 +356,7 @@ a hard kill, confirm the process has exited before removing it.
 The restore applies every operation of every `write` call that succeeded, in
 the order of the sessions and of `events.jsonl`, each as its own write. The
 recorded arguments of an append hold no `join`, so the restore gives each append
-the join of its run's protocol: `join: 'paragraph'` for v12 to v15 runs,
+the join of its run's protocol: `join: 'paragraph'` for v12 to v16 runs,
 whose appends added a new paragraph, and `join: 'line'` for earlier runs, which
 appended by line. The
 harness passed neither `by` nor `time` to the original writes, so files have
@@ -596,9 +597,16 @@ tool name, and `perTurn`, the model request time and tool-call time of each
 turn, in milliseconds. Wall time per turn is not recorded. Fixture timings
 show only local overhead.
 
-This is protocol `memdrive-beam-session-replay-v15`: keyword and hybrid search
+This is protocol `memdrive-beam-session-replay-v16`: with `--instructions sdk`
+(the default), the SDK's `fileToolInstructions` says when to use the drive
+without being asked: read `/preferences.md` before the first answer, search
+before answering anything the user may have said before, and record each user
+message with `write`. Runs of `memdrive-beam-session-replay-v15` sent the
+earlier text, which said what the drive is but not when to use it; they are
+otherwise the same as v16, with the same tool definitions, and their stores have
+the same layout. Since v15, keyword and hybrid search
 match each chunk's embedded text, a Markdown boundary chunk's heading path with
-its text, instead of the chunk text alone, and its stores have the SDK's current
+its text, instead of the chunk text alone, and stores have the SDK's current
 chunk index layout. Runs of `memdrive-beam-session-replay-v14` are otherwise the
 same as v15; their stores have the earlier chunk index layout, as do those of
 every earlier protocol below. Since v14, in text mode the `search`
@@ -703,7 +711,7 @@ node benchmark/beam/replay.mjs --questions --run artifacts/beam-replay/live-1 \
   --output artifacts/beam-replay/live-1-questions --env-file /path/to/evaluation.env
 ```
 
-The run must use replay protocol `memdrive-beam-session-replay-v15`, `-v14`, `-v13`, `-v12`, `-v11`, `-v9`, `-v8`, `-v7`, `-v6`, `-v5`, `-v4` or `-v3`
+The run must use replay protocol `memdrive-beam-session-replay-v16`, `-v15`, `-v14`, `-v13`, `-v12`, `-v11`, `-v9`, `-v8`, `-v7`, `-v6`, `-v5`, `-v4` or `-v3`
 (whose stores hold the same documents, but a store of a v14 run or earlier opens
 only after cleanup and a restore, see above; the stage offers its own current read
 tools whatever the run offered) and `--backend lambdadb`, have
@@ -816,7 +824,13 @@ unjudged (failed or with a failed judge request). Compare classes separately.
 Injected test transports report `measured: false`. With `--amendments on`
 (default) the stage also judges amended rubric items and reports
 `amendedScores` beside `scores`; see [amendments](#amendments). The stage
-protocol is `memdrive-beam-replay-questions-v14`: keyword and hybrid search
+protocol is `memdrive-beam-replay-questions-v15`: with `--answer-policy-file`
+and a run that had the SDK instructions, the answers' developer message starts
+with the SDK's current `fileToolInstructions`, which says when to use the drive
+without being asked; `-v14` sent the earlier SDK text there. Without a policy
+file the stage sends the run's saved instructions, so it sends what a v14 stage
+sent for the same run; those of a `memdrive-beam-session-replay-v16` run with
+`--instructions sdk` already are the current text. Since v14, keyword and hybrid search
 match each chunk's embedded text, a Markdown boundary chunk's heading path with
 its text; `-v13` was the same stage with keyword search on the chunk text alone.
 Since v13, in text mode the `search`
@@ -1200,7 +1214,8 @@ judge. Each conversation was replayed once; a memory column is the mean over
 several question rounds against its store, and the `user` reference is one run,
 which uses no store and was not run again. The `-v11` rounds used the original
 stores, before the `search` tool's result size limit, its hybrid default (it was
-semantic) and keyword and hybrid matching of the embedded chunk text. The `-v14`
+semantic) and keyword and hybrid matching of the embedded chunk text. All of these
+runs predate the instructions text of `memdrive-beam-session-replay-v16`. The `-v14`
 rounds, at `aebe8b2`, used the same replays' stores
 [restored](#restoring-a-runs-store) in the current index layout; compare with
 them. The 1M stores were restored too but not asked again.

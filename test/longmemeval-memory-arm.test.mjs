@@ -211,12 +211,12 @@ test('a run builds, answers, judges and deletes each question\'s store, and refe
     const oracle = await json(path.join(run, 'questions', 'q1', 'oracle-user.sol-x.r1', 'result.json'));
     assert.deepEqual([oracle.status, oracle.correct, oracle.recordSha256.length], ['answered', true, 64]);
     await assert.rejects(runReferenceArm({ run, arm: 'full-both', model: 'luna-x', ask, judge, profile }), /does not plan full-both/);
-    // A run of an earlier protocol, whose keyword search matched chunk text alone (v3), whose search tool also searched
-    // semantically by default (v2) and returned every hit (v1), still answers the reference arms, which use no tools, but
-    // not the memory arm.
+    // A run of an earlier protocol, whose instructions did not say when to use the drive (v4), whose keyword search also
+    // matched chunk text alone (v3), whose search tool also searched semantically by default (v2) and returned every hit
+    // (v1), still answers the reference arms, which use no tools or SDK instructions, but not the memory arm.
     const manifestFile = path.join(run, 'manifest.json'), current = await json(manifestFile);
     for (const [protocol, arm] of [['memdrive-longmemeval-memory-arm-v1', 'full-user'], ['memdrive-longmemeval-memory-arm-v2', 'full-both'],
-        ['memdrive-longmemeval-memory-arm-v3', 'oracle-user']]) {
+        ['memdrive-longmemeval-memory-arm-v3', 'oracle-user'], ['memdrive-longmemeval-memory-arm-v4', 'full-user']]) {
         await writeFile(manifestFile, JSON.stringify({ ...current, protocol }));
         await assert.rejects(runMemoryArm({ run, connect, ask, judge, profile, ids: ['q1'] }), new RegExp(`made with ${protocol}, an earlier protocol .* prepare a new run directory`));
         await runReferenceArm({ run, arm, model: 'sol-x', ask, judge, profile });
