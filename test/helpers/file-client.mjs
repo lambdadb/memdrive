@@ -20,17 +20,35 @@ function deepMerge(target, patch) {
         target[key] = isPlainObject(target[key]) && isPlainObject(value) ? deepMerge(target[key], value) : value;
     return target;
 }
-// The filter clauses the SDK sends to file listings and tree queries.
-function matches(doc, { bool, queryString }) {
-    if (bool) return bool[0]?.occur === 'should' ? bool.some(clause => matches(doc, clause)) : bool.every(clause => matches(doc, clause));
+/**
+ * Whether a document's text field contains a substring clause's value: code points as they
+ * are, or with `ignoreCase` after simple case folding, which a case-insensitive Unicode
+ * regular expression applies (with the runtime's Unicode version, not LambdaDB's 16.0.0).
+ */
+function containsSubstring(doc, { field, value, ignoreCase }) {
+    const text = doc[field];
+    if (typeof text !== 'string') return false;
+    return ignoreCase ? new RegExp(value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'iu').test(text) : text.includes(value);
+}
+/** The substring clauses of a query or filter, at any depth. */
+const substringClauses = clause => clause?.substring ? [clause.substring] : (clause?.bool ?? []).flatMap(substringClauses);
+// The filter clauses the SDK sends to file listings and tree queries, optionally without their substring clauses.
+function matches(doc, { bool, queryString, substring }, withoutSubstrings = false) {
+    if (bool) return bool[0]?.occur === 'should' ? bool.some(clause => matches(doc, clause, withoutSubstrings))
+        : bool.every(clause => matches(doc, clause, withoutSubstrings));
+    if (substring) return withoutSubstrings || containsSubstring(doc, substring);
     const { query, defaultField, skipSyntax } = queryString;
     if (defaultField === 'kind') return doc.kind === JSON.parse(query);
     if (defaultField === 'id') return skipSyntax ? doc.id === query : doc.id > /^\{(.+) TO \*\}$/.exec(query)[1];
     if (defaultField === 'ancestorPaths') return doc.ancestorPaths?.includes(JSON.parse(query));
-    if (defaultField === 'fileName') return doc.fileName?.includes(/^\/\.\*(.*)\.\*\/$/.exec(query)[1]);
     if (defaultField === 'path') return doc.path === JSON.parse(query);
     throw new Error('Unexpected faceted or path-sorted query filter');
 }
+/** The HTTP 400 messages of LambdaDB's substring budgets, by the budget a test exceeds. */
+const substringBudgets = {
+    terms: '\'substring\' value matches too many index terms; use a longer value',
+    documents: '\'substring\' filter needs to verify too many documents; add more selective filters or use a longer value',
+};
 
 // The path prefix clauses of a search, like LambdaDB: a folder's exact ancestor term or an
 // anchored, escaped path regular expression, a case-sensitive path prefix. Hybrid search
@@ -59,9 +77,35 @@ export function fileClient() {
         collection.createdAt = new Date(collection.createdAt);
         return { collection };
     };
+    // Like LambdaDB, a text field needs analyzers or a substring index, and only a text field takes one.
+    const checkIndexes = indexConfigs => {
+        for (const [field, config] of Object.entries(indexConfigs ?? {})) {
+            if (Object.hasOwn(config, 'substringIndex') && config.type !== 'text') fail(400, `substringIndex is not allowed for ${config.type} field type`);
+            if (config.type === 'text' && config.analyzers?.length === 0 && config.substringIndex !== true)
+                fail(400, `Text field '${field}' must enable at least one index: a nonempty 'analyzers' list or 'substringIndex: true'`);
+        }
+    };
+    /**
+     * Like LambdaDB, refuse a substring clause on a field without a substring index, or with an
+     * invalid value. `fixture.substringBudget(request)` may name a budget the read exceeds
+     * ('terms' or 'documents'), which fails it with LambdaDB's message.
+     */
+    const checkSubstrings = async (state, request, clause) => {
+        const found = substringClauses(clause);
+        for (const { field, value } of found) {
+            if (state.metadata.indexConfigs?.[field]?.substringIndex !== true)
+                fail(400, `Field '${field}' has no 'substringIndex'; it can only be enabled when the collection is created`);
+            if (typeof value !== 'string' || !value || new TextEncoder().encode(value).length > 8192)
+                fail(400, '\'substring\' value must be a nonempty string of at most 8192 UTF-8 bytes');
+        }
+        const budget = found.length ? await fixture.substringBudget?.(request) : undefined;
+        if (budget !== undefined) fail(400, substringBudgets[budget]);
+        return found.length > 0;
+    };
     const client = {
         async createCollection(request) {
             if (collections.has(request.collectionName)) fail(409, 'Collection already exists');
+            checkIndexes(request.indexConfigs);
             collections.set(request.collectionName, {
                 metadata: structuredClone({ ...request, defaultBranchName: 'main', projectName: 'fixture',
                     createdAt: new Date(++generation) }),
@@ -241,6 +285,7 @@ export function fileClient() {
                 async query(request, options) {
                     calls.push({ kind: 'query', request: structuredClone(request) });
                     await fixture.beforeRead?.(request);
+                    await checkSubstrings(state(), request, request.query);
                     const source = [...sourceDocs(request.ref, request.consistentRead).values()];
                     // Tree queries: facets with LambdaDB's semantics.
                     if (request.facets !== undefined) {
@@ -278,7 +323,8 @@ export function fileClient() {
                         // chunks sharing a term with the query; otherwise the query is ignored. Hybrid
                         // fuses the semantic arm, every chunk here, with the keyword arm ranked first.
                         if (keyword) {
-                            const indexed = state().metadata.indexConfigs?.[keyword.defaultField]?.type === 'text';
+                            const config = state().metadata.indexConfigs?.[keyword.defaultField];
+                            const indexed = config?.type === 'text' && config.analyzers?.length !== 0;
                             const wanted = terms(keyword.query);
                             const matched = candidates.filter(doc => indexed
                                 && (!fixture.matchTerms || [...terms(doc[keyword.defaultField])].some(term => wanted.has(term))));
@@ -316,9 +362,10 @@ export function fileClient() {
                         && (request.sort[0].id === 'desc' || request.fields.include.includes('body'))) {
                         const override = await fixture.findTextQuery?.(request, options);
                         if (override !== undefined) return override;
-                        function matches(doc, { bool, queryString }) {
+                        function matches(doc, { bool, queryString, substring }) {
                             if (bool) return bool[0].occur === 'should'
                                 ? bool.some(clause => matches(doc, clause)) : bool.every(clause => matches(doc, clause));
+                            if (substring) return containsSubstring(doc, substring);
                             const { query, defaultField, skipSyntax } = queryString;
                             if (defaultField === 'kind') return doc.kind === JSON.parse(query);
                             if (defaultField === 'id') return skipSyntax ? doc.id === query : doc.id > /^\{(.+) TO \*\}$/.exec(query)[1];
@@ -337,7 +384,6 @@ export function fileClient() {
                             if (defaultField === 'kind') return doc.kind === JSON.parse(query);
                             if (defaultField === 'id') return doc.id > /^\{(.+) TO \*\}$/.exec(query)[1];
                             if (defaultField === 'ancestorPaths') return doc.ancestorPaths?.includes(JSON.parse(query));
-                            if (defaultField === 'fileName') return doc.fileName?.includes(query.slice(3, -3));
                             throw new Error('Unexpected indexed list filter');
                         })).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
                         return response(docs.slice(0, request.size), request.fields);
@@ -366,13 +412,27 @@ export function fileClient() {
                             } catch { /* Native tokens are scoped to the original request. */ }
                             if (!after) fail(400, 'Invalid document list pageToken');
                         }
+                        const narrowed = await checkSubstrings(state(), request, request.filter);
                         const size = Math.min(request.size, fixture.listPageSize ?? request.size);
-                        const docs = [...sourceDocs(request.ref, request.consistentRead).values()].filter(doc => matches(doc, request.filter)
+                        // Like LambdaDB, a substring filter checks candidates in order and ends the
+                        // page early, possibly empty, after `fixture.substringChecks` of them; the
+                        // token continues after the last one checked.
+                        const checks = narrowed ? fixture.substringChecks ?? Infinity : Infinity;
+                        const candidates = [...sourceDocs(request.ref, request.consistentRead).values()].filter(doc => matches(doc, request.filter, true)
                             && (!after || sort(doc, after) > 0)).sort(sort);
-                        const selected = docs.slice(0, size);
+                        const selected = [];
+                        let position, checked = 0;
+                        for (const doc of candidates) {
+                            if (selected.length === size || checked === checks) break;
+                            checked++;
+                            if (!matches(doc, request.filter)) continue;
+                            selected.push(doc);
+                            position = doc;
+                        }
+                        if (checked === checks) position = candidates[checked - 1];
                         const native = response(selected, request.fields);
-                        if (docs.length > selected.length) {
-                            const { path, id } = selected.at(-1);
+                        if (position && candidates.slice(candidates.indexOf(position) + 1).some(doc => checked === checks || matches(doc, request.filter))) {
+                            const { path, id } = position;
                             native.nextPageToken = Buffer.from(JSON.stringify({ key: scope, position: { path, id } })).toString('base64url');
                         }
                         return native;

@@ -44,11 +44,12 @@ Collector/answer models, prompts, query limits, judge settings and run-code hash
 are not corpus compatibility requirements. Changes that alter stored originals
 or storage settings reject reuse and require a different corpus. The public
 `open()` operation also validates MemDrive's stored format on every reuse: a
-corpus ingested before keyword search matched the embedded chunk text has the
-SDK's earlier chunk index layout, fails to open with `INCOMPATIBLE_STORE` and is
+corpus ingested before the SDK's current index layout (keyword search on the
+embedded chunk text, and substring indexes on original bodies and filenames)
+has an earlier index layout, fails to open with `INCOMPATIBLE_STORE` and is
 ingested again into a new corpus directory after cleanup, which deletes its
 collections natively. Its files are `.txt`, whose embedded text is their own
-text, so retrieval is otherwise unchanged.
+text, and retrieval uses only search, so it is otherwise unchanged.
 Readiness state records the SDK-assigned file IDs in original order after
 readback. Deletion state and ingestion HTTP receipts live alongside that
 mapping. Cleanup leaves the immutable manifest intact.
@@ -307,14 +308,17 @@ answers the memory arm and `full-user` on a stratified subset. Both commands
 skip recorded work and resume after an interruption; a recorded failure (an
 answer or judgment that failed, or a question whose store failed to build twice)
 stays recorded, so delete its directory or `memory.json` to ask it again.
-The run protocol is `memdrive-longmemeval-memory-arm-v5`, whose memory arm
+The run protocol is `memdrive-longmemeval-memory-arm-v6`, whose `findText`
+reads only the originals that LambdaDB selects through a substring index, so its
+pages can end at other hits and fewer of them are empty, whose memory arm
 sends the SDK's current `fileToolInstructions`, which says when to use the drive
 without being asked (including recording with `write`, which this read-only arm
 does not offer), whose keyword and
 hybrid search match each chunk's embedded text (a Markdown boundary chunk's
 heading path with its text), whose search tool searches in hybrid mode when the
 model gives no `mode` and keeps its results within the tools' result size limit;
-`memory` refuses a run directory of the earlier `-v4` (the earlier
+`memory` refuses a run directory of the earlier `-v5` (`findText` reading every
+original in scope), `-v4` (also the earlier
 instructions text), `-v3` (also keyword search on the
 chunk text alone), `-v2` (also semantic by default) or `-v1` (also without the
 size limit) and
@@ -339,7 +343,7 @@ prompts. It used an unmerged earlier form of this runner (protocol
 `search` tool searched in semantic mode by default and
 returned every ranked hit. The memory arm answered in two rounds and its
 accuracy is their mean; each reference arm answered once. The run predates the
-instructions text of `memdrive-longmemeval-memory-arm-v5`.
+instructions text of `memdrive-longmemeval-memory-arm-v5` and the substring indexes of `-v6`.
 
 | Questions | Memory arm | `full-user` | `full-both` | `oracle-user` |
 | --- | --- | --- | --- | --- |

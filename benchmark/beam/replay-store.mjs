@@ -8,8 +8,8 @@ import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileToolError, HTTPClient, LambdaDBClient, MemDrive } from '@functional-systems/memdrive';
 
-// v3 stores use the SDK's `files-v2` layout; those created before keyword search matched the embedded chunk text have
-// the earlier chunk index layout, which the SDK destroys but no longer opens. Ledgers of earlier protocols name stores this
+// v3 stores use the SDK's `files-v2` layout; those created before the substring indexes on original bodies and
+// filenames have an earlier index layout, which the SDK destroys but no longer opens. Ledgers of earlier protocols name stores this
 // SDK can neither open nor destroy: v2 a `files-v1` store, v1 a `files-v0` store with a
 // publication journal.
 export const storeProtocol = 'memdrive-beam-session-replay-store-v3';

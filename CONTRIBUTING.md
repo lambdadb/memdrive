@@ -99,7 +99,7 @@ and deletes isolated test collections, including a structured-text store. Use a
 dedicated test project; missing settings fail rather than silently skipping. The
 publication workflow runs the live suite against the exact installed tarball.
 The default suite creates stores, forks them, writes on forks and on main,
-reads, lists files and counts folders with `tree` right after writing, searches and matches text, appends by path to a new file and to that file, creates a file by a decomposed (NFD) path, finds it by the composed (NFC) path and a decomposed filename substring and refuses a second file at the composed path, checks that a batch stores nothing before its `beforeWrite` callback returns, then stores exactly the plan it was shown, and nothing when the callback throws, checkpoints a fork and rolls it back to
+reads, lists files and counts folders with `tree` right after writing, searches and matches text, appends by path to a new file and to that file, lists files by ASCII and Korean filename substrings on main, a fork, a checkpoint and a latest view, including after a move, checks that LambdaDB's substring filters select the one original of 20 that holds a `findText` literal (one page without `next`, with no read sent again without the filter) and the one matching filename for `list`, creates a file by a decomposed (NFD) path, finds it by the composed (NFC) path and a decomposed filename substring and refuses a second file at the composed path, checks that a batch stores nothing before its `beforeWrite` callback returns, then stores exactly the plan it was shown, and nothing when the callback throws, checkpoints a fork and rolls it back to
 that checkpoint, deletes the refs it created (deleting a fork before its latest
 checkpoint), and destroys every store, confirming each collection's deletion
 with a native not-found response.
@@ -116,9 +116,12 @@ store reads the latest checkpoint view before its first checkpoint (one 404
 from the alias, then main), right after checkpointed writes, and during and
 after checkpointed writes whose tag creation and alias move are observed and
 the last alias move fails.
-`MEMDRIVE_RUN_LIVE_FIND_TEXT_TESTS=1` verifies literal matching, live and
-checkpoint cursors and continued scans across multiple native query pages in an
-isolated collection. Document unperformed checks accurately.
+`MEMDRIVE_RUN_LIVE_FIND_TEXT_TESTS=1` verifies literal matching, including case
+pairs that tell simple from full case folding, LambdaDB's selection of the
+matching originals on main, a fork, a checkpoint and a latest view, live and
+checkpoint cursors, a batch larger than the inline response limit and the
+reads sent without the substring filter when LambdaDB refuses a one-character
+literal, in an isolated collection. Document unperformed checks accurately.
 
 The [model tool-use harness](benchmark/tool-use/README.md) consumes the shared
 SDK tool catalog in an in-process host with explicit allowlists, main-only tools

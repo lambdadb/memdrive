@@ -28,10 +28,17 @@ test('live file store writes main and forks, searches, lists, checkpoints and ro
     for (const key of required) assert(process.env[key]?.trim(), `Missing live configuration: ${key}`);
     assert(!/[\r\n]/.test(process.env.LAMBDADB_PROJECT_API_KEY.trim()), 'Expected a single project API key.');
     const httpClient = new HTTPClient();
-    let collectionCreations = 0;
+    let collectionCreations = 0, queries = 0, listings = 0;
+    /** The number of documents each native list response returned, in request order. */
+    const listedDocuments = [];
     httpClient.addHook('response', (response, request) => {
         const { pathname } = new URL(request.url);
         if (request.method === 'POST' && pathname.endsWith('/collections')) collectionCreations++;
+        if (request.method === 'POST' && pathname.endsWith('/query')) queries++;
+        if (request.method === 'POST' && pathname.endsWith('/docs/list')) {
+            listings++;
+            listedDocuments.push(response.ok ? response.clone().json().then(body => body.docs?.length) : undefined);
+        }
         // Log only the failing operation, without hostname, query, headers or body.
         if (!response.ok && response.status !== 404)
             t.diagnostic(`${request.method} ${pathname} -> HTTP ${response.status}`);
@@ -117,7 +124,7 @@ test('live file store writes main and forks, searches, lists, checkpoints and ro
         const grouped = await listAll(reopened, { at, prefix: '/notes/', delimiter: '/', limit: 1 });
         assert.deepEqual(grouped, { files: [reference(original)], prefixes: ['/notes/sub/'] });
         assert.deepEqual((await listAll(reopened, { at, prefix: '/notes/', nameContains: 'also' })).files, [reference(nested)]);
-        // A parser-sensitive substring: LambdaDB narrows by its run "draft", the SDK checks the rest.
+        // LambdaDB matches the whole substring through the filename's substring index, punctuation included.
         assert.deepEqual(await listAll(reopened, { at, prefix: '/notes/', nameContains: '"draft":*?', delimiter: '/', limit: 1 }),
             { files: [reference(original)], prefixes: ['/notes/sub/'] });
         assert.deepEqual((await listAll(reopened, { at, nameContains: '"draft":*?.md' })).files, [reference(original)]);
@@ -413,9 +420,12 @@ test('live file store writes main and forks, searches, lists, checkpoints and ro
 
         // Keyword and hybrid search match the embedded text: a heading word that a Markdown chunk's text does not
         // contain finds it on main, on a fork and on a checkpoint, which share the store's index configuration.
-        // The embedded text holds the store's only text index; chunk content is stored unindexed for results and reranking.
+        // The embedded text holds the store's only analyzed text index; chunk content is stored unindexed for results and
+        // reranking, and original bodies and filenames have substring indexes alone.
         const { indexConfigs } = (await client.collection(name).get(options())).collection;
-        assert.deepEqual([indexConfigs.embeddingText, Object.hasOwn(indexConfigs, 'content')], [{ type: 'text', analyzers: ['standard'] }, false]);
+        const substringOnly = { type: 'text', analyzers: [], substringIndex: true };
+        assert.deepEqual([indexConfigs.embeddingText, Object.hasOwn(indexConfigs, 'content'), indexConfigs.body, indexConfigs.fileName],
+            [{ type: 'text', analyzers: ['standard'] }, false, substringOnly, substringOnly]);
         const tableText = `| month | tally |\n|---|---|\n${'| May | 12 |\n'.repeat(30)}`;
         const headed = `# Brimstone ledger\n\n${'Opening synthetic remarks. '.repeat(20)}\n\n${tableText}`;
         const ledger = await main.write({ op: 'create', path: '/headings/ledger.md', content: headed }, options());
@@ -434,6 +444,47 @@ test('live file store writes main and forks, searches, lists, checkpoints and ro
         assert.deepEqual(await main.deleteFork({ at: headings }, options()), { at: headings });
         assert.deepEqual(await main.deleteCheckpoint({ at: headingsKept }, options()), { at: headingsKept });
         t.diagnostic('A heading word found a Markdown chunk without it by keyword and hybrid search on main, a fork and a checkpoint.');
+
+        // LambdaDB selects the files whose name contains a list's nameContains, case-sensitively, through the
+        // filename's substring index, on main, a fork, a checkpoint and the fork's latest checkpoint, including
+        // after a move changed a name.
+        const named = await main.write({ operations: ['/names/plan-회의록.md', '/names/Plan.md', '/names/회의.txt', '/names/agenda.md']
+            .map(path => ({ op: 'create', path, content: '' })) }, options());
+        const names = { kind: 'fork', name: 'names' }, namesKept = { kind: 'checkpoint', name: 'names-kept' };
+        assert.deepEqual(await main.fork({ name: 'names' }, options()), { at: names });
+        await main.write({ at: names, op: 'update', fileId: named[3].fileId, newPath: '/names/회의-agenda.md' }, options());
+        assert.deepEqual(await main.checkpoint({ at: names, name: 'names-kept' }, options()), { at: namesKept });
+        const listed = async (view, nameContains) => (await listAll(main, { ...view, prefix: '/names/', nameContains, limit: 1 })).files.map(file => file.path);
+        for (const view of [{}, { at: names }, { at: namesKept }, { at: { kind: 'latest', fork: 'names' } }]) {
+            const moved = view.at !== undefined;
+            const label = view.at?.kind ?? 'main';
+            assert.deepEqual(await listed(view, 'plan'), ['/names/plan-회의록.md'], label);
+            assert.deepEqual(await listed(view, 'Plan'), ['/names/Plan.md'], label);
+            assert.deepEqual(await listed(view, '회의'), ['/names/plan-회의록.md', ...(moved ? ['/names/회의-agenda.md'] : []), '/names/회의.txt'], label);
+            assert.deepEqual(await listed(view, 'agenda'), [moved ? '/names/회의-agenda.md' : '/names/agenda.md'], label);
+            assert.deepEqual(await listed(view, '.md'), moved ? ['/names/Plan.md', '/names/plan-회의록.md', '/names/회의-agenda.md']
+                : ['/names/Plan.md', '/names/agenda.md', '/names/plan-회의록.md'], label);
+        }
+        assert.deepEqual(await main.deleteFork({ at: names }, options()), { at: names });
+        assert.deepEqual(await main.deleteCheckpoint({ at: namesKept }, options()), { at: namesKept });
+        t.diagnostic('nameContains found ASCII and Korean filename substrings case-sensitively on main, a fork, a checkpoint and a latest view.');
+
+        // LambdaDB accepts the substring filters: with 20 originals in scope, more than one findText batch reads,
+        // the one that contains a literal comes back in a single page without next only when LambdaDB selected it
+        // (reading every original would end the first page after 16 of them, with next). The scan is the upper bound
+        // and one batch, without a retry. list sends one request, and LambdaDB answers it with the one matching
+        // original: without its selection the page would hold all 20, which the SDK's own comparison would hide.
+        const selection = await main.write({ operations: Array.from({ length: 20 }, (_, index) => ({ op: 'create',
+            path: `/selection/${index === 13 ? 'periwinkle' : 'plain'}-${index}.md`, content: index === 13 ? 'A periwinkle-4471 marker.' : `Plain note ${index}.` })) }, options());
+        let sent = queries;
+        const selected = await main.findText({ query: 'PERIWINKLE-4471', prefix: '/selection/' }, options());
+        assert.deepEqual([selected.hits.map(hit => [hit.fileId, hit.content]), selected.next, queries - sent],
+            [[[selection[13].fileId, 'periwinkle-4471']], undefined, 2]);
+        sent = listings;
+        assert.deepEqual((await main.list({ prefix: '/selection/', nameContains: 'periwinkle' }, options())).files.map(file => file.fileId),
+            [selection[13].fileId]);
+        assert.deepEqual(await Promise.all(listedDocuments.slice(sent)), [1]);
+        t.diagnostic('LambdaDB selected the one matching original of 20 for findText and the one matching filename for list.');
 
         await MemDrive.destroy({ client, name }, options());
         await assert.rejects(main.read({ path: '/main.txt' }, options()), { code: 'STORE_NOT_FOUND', status: 404 });

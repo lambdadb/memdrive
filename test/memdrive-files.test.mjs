@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createRequire } from 'node:module';
 import { create, createFileTools, destroy, fileToolError, open } from '@functional-systems/memdrive';
-import { fileClient } from './helpers/file-client.mjs';
+import { fileClient, nativeError } from './helpers/file-client.mjs';
 
 // The CommonJS build is a separate SDK copy with its own branch queues, so it
 // races this module's writers the way another process would.
@@ -270,23 +270,30 @@ test('write results are the list entries of the written files with their stored 
     }
 });
 
-test('managed stores index only the embedded chunk text, leave chunk content and original bodies unindexed and reject other index shapes', async () => {
+test('managed stores analyze only the embedded chunk text, index original bodies and filenames for substrings alone, and reject other index shapes', async () => {
     const fixture = fileClient();
     const drive = await create({ client: fixture.client, name: 'workspace', textSearch: { analyzers: ['english'] } });
     const configs = () => fixture.collections.get('workspace').metadata.indexConfigs;
-    assert.equal(Object.hasOwn(configs(), 'body'), false);
+    const substringOnly = { type: 'text', analyzers: [], substringIndex: true };
+    assert.deepEqual([configs().body, configs().fileName], [substringOnly, substringOnly]);
     assert.equal(Object.hasOwn(configs(), 'content'), false);
     assert.deepEqual(configs().embeddingText, { type: 'text', analyzers: ['english'] });
-    // Unindexed originals still round-trip and serve literal scans, including Korean text.
+    // Originals round-trip and serve literal scans and filename filters, including Korean text.
     await drive.fork({ name: 'research' });
     const content = '회의록: 한글 검색과 한글 원문';
     const file = await drive.write({ at: research, ...request('/notes/회의.md', content) });
     assert.equal((await drive.read({ at: research, fileId: file.fileId })).content, content);
     assert.deepEqual((await drive.findText({ at: research, query: '한글' })).hits.map(hit => hit.range.start), [5, 12]);
+    assert.deepEqual(paths(await drive.list({ at: research, nameContains: '회의' })), ['/notes/회의.md']);
     const original = structuredClone(configs());
     for (const change of [
         indexes => { indexes.body = { type: 'text', analyzers: ['english'] }; },
         indexes => { indexes.body = { type: 'keyword' }; },
+        indexes => { delete indexes.body; },
+        indexes => { indexes.body = { ...substringOnly, analyzers: ['standard'] }; },
+        indexes => { indexes.fileName = { type: 'keyword' }; },
+        indexes => { indexes.fileName = { type: 'text', analyzers: ['standard'] }; },
+        indexes => { delete indexes.fileName; },
         indexes => { indexes.content = { type: 'text', analyzers: ['english'] }; },
         indexes => { indexes.content = { type: 'keyword' }; },
         indexes => { indexes.embeddingText = { type: 'keyword' }; },
@@ -300,30 +307,39 @@ test('managed stores index only the embedded chunk text, leave chunk content and
     assert.deepEqual((await open({ client: { ...fixture.client }, name: 'workspace' }).then(store => store.describe())).textSearch, { analyzers: ['english'] });
 });
 
-test('a managed store of the earlier chunk index layout fails to open, and destroy still deletes it', async () => {
+test('managed stores of both earlier index layouts fail to open, and destroy still deletes them', async () => {
     const fixture = fileClient();
     const { client } = fixture;
     await create({ client, name: 'current' });
-    const { embeddingText, ...unindexed } = fixture.collections.get('current').metadata.indexConfigs;
+    const { embeddingText, body, fileName, ...unindexed } = fixture.collections.get('current').metadata.indexConfigs;
     assert.deepEqual(embeddingText, { type: 'text', analyzers: ['standard'] });
     const layout = (collectionName, indexConfigs) => client.createCollection({ ...fixture.collections.get('current').metadata, collectionName, indexConfigs });
-    // Earlier stores indexed chunk content for keyword search and left the embedded text unindexed.
-    await layout('earlier', { ...unindexed, content: { type: 'text', analyzers: ['standard'] } });
-    const earlier = { code: 'INCOMPATIBLE_STORE', message: 'The file store uses an earlier chunk index layout; create a new store and write its files again.' };
-    await assert.rejects(open({ client, name: 'earlier' }), earlier);
-    await assert.rejects(separateCopy.open({ client, name: 'earlier' }), earlier);
-    // Destroy accepts only that layout; both indexes, neither, or any other difference is still refused.
+    // Earlier stores indexed fileName as a keyword and left original bodies unindexed. The
+    // earliest also indexed chunk content for keyword search and left the embedded text unindexed.
+    const earlierOriginals = { ...unindexed, fileName: { type: 'keyword' } };
+    await layout('earlier', { ...earlierOriginals, embeddingText });
+    await layout('earliest', { ...earlierOriginals, content: { type: 'text', analyzers: ['standard'] } });
+    const earlier = { code: 'INCOMPATIBLE_STORE', message: 'The file store uses an earlier index layout; create a new store and write its files again.' };
+    for (const name of ['earlier', 'earliest']) {
+        await assert.rejects(open({ client, name }), earlier, name);
+        await assert.rejects(separateCopy.open({ client, name }), earlier, name);
+    }
+    // Destroy accepts only those layouts; both chunk indexes, neither, or any other difference is still refused.
     const generic = { code: 'INCOMPATIBLE_STORE', message: 'The collection is not a compatible MemDrive file store.' };
-    await layout('both', { ...unindexed, embeddingText, content: { type: 'text', analyzers: ['standard'] } });
-    await layout('neither', unindexed);
-    await layout('foreign', { ...unindexed, content: { type: 'text', analyzers: ['standard'] }, body: { type: 'keyword' } });
-    for (const name of ['both', 'neither', 'foreign']) {
+    await layout('both', { ...earlierOriginals, embeddingText, content: { type: 'text', analyzers: ['standard'] } });
+    await layout('neither', earlierOriginals);
+    await layout('foreign', { ...earlierOriginals, content: { type: 'text', analyzers: ['standard'] }, body: { type: 'keyword' } });
+    // Current originals with the earliest chunk indexes never existed.
+    await layout('mixed', { ...unindexed, body, fileName, content: { type: 'text', analyzers: ['standard'] } });
+    for (const name of ['both', 'neither', 'foreign', 'mixed']) {
         await assert.rejects(open({ client, name }), generic);
         await assert.rejects(destroy({ client, name }), generic);
         assert(fixture.collections.has(name));
     }
-    await destroy({ client, name: 'earlier' });
-    assert.equal(fixture.collections.has('earlier'), false);
+    for (const name of ['earlier', 'earliest']) {
+        await destroy({ client, name });
+        assert.equal(fixture.collections.has(name), false);
+    }
 });
 
 test('keyword and hybrid search match the embedded text: heading words find a Markdown chunk on main, forks and checkpoints, through the drive and the tool', async () => {
@@ -641,10 +657,11 @@ test('list returns files and folders in one path-ordered sequence with consisten
     assert.equal(listings(fixture.calls).at(-1).request.filter.bool[1].queryString.query, '"/notes/archive/\\"quoted\\"/"');
     assert.deepEqual((await drive.list({ at: research, prefix: '/notes/arch', nameContains: 'archive' })).files, []);
     assert.deepEqual(paths(await drive.list({ at: research, prefix: '/notes/', nameContains: 'alpha' })), ['/notes/archive/alpha.txt']);
-    assert.equal(listings(fixture.calls).at(-1).request.filter.bool[2].queryString.query, '/.*alpha.*/');
-    // The longest run of letters, digits and spaces narrows the native match; the SDK checks the rest.
-    await drive.list({ at: research, nameContains: '"x":*? Bx [' });
-    assert.equal(listings(fixture.calls).at(-1).request.filter.bool[1].queryString.query, '/.* Bx .*/');
+    assert.deepEqual(listings(fixture.calls).at(-1).request.filter.bool[2], { substring: { field: 'fileName', value: 'alpha' }, occur: 'filter' });
+    // LambdaDB matches the whole substring literally and case-sensitively, punctuation included.
+    assert.deepEqual(paths(await drive.list({ at: research, nameContains: '[x]*?.' })),
+        ['/notes/B [x]*?.md', '/notes/archive/B [x]*?.txt', '/notesish/B [x]*?.txt']);
+    assert.deepEqual(listings(fixture.calls).at(-1).request.filter.bool[1], { substring: { field: 'fileName', value: '[x]*?.' }, occur: 'filter' });
 
     for (const { request } of listings(fixture.calls).slice(before)) {
         const { size, filter, ...native } = request;
@@ -702,8 +719,10 @@ test('list fills pages across more than 1000 originals, including filtered and g
     const last = await drive.list(first.next);
     assert.deepEqual([paths(last), last.next], [[names.at(-1), direct, other], undefined]);
 
-    // Native pages may contain fewer records than requested while more remain.
+    // Native pages may contain fewer records than requested while more remain. LambdaDB
+    // refuses the substring clause here, so the listing reads every original in scope.
     fixture.listPageSize = 64;
+    fixture.substringBudget = () => 'terms';
     const before = listings(fixture.calls).length;
     const grouped = await drive.list({ prefix: '/notes/', nameContains: '*?', delimiter: '/', limit: 1 });
     assert.deepEqual([paths(grouped), grouped.prefixes], [[], ['/notes/sub/']]);
@@ -774,6 +793,180 @@ test('a native token for a maximum-length path can anchor a continuation', async
     const page = await drive.list({ limit: 1 });
     assert.deepEqual(paths(page), [path]);
     assert.deepEqual(await drive.list(page.next), { files: [second], prefixes: [] });
+});
+
+test('list narrows by a case-sensitive filename substring, non-ASCII included, and follows native pages that end early', async () => {
+    const fixture = fileClient();
+    const { client, calls } = fixture;
+    const drive = await create({ client, name: 'workspace' });
+    const names = ['/a/회의록-1.md', '/a/plan.md', '/a/회의-2.md', '/b/notes.md', '/b/회의록.txt', '/c/Plan.md', '/c/일정.md', '/d/회 의.md'];
+    fixture.seedFiles('workspace', 'main', names);
+    const all = async request => {
+        const pages = [];
+        for (let page = await drive.list(request); ; page = await drive.list(page.next)) {
+            pages.push(...paths(page));
+            if (!page.next) return pages;
+        }
+    };
+    const korean = ['/a/회의-2.md', '/a/회의록-1.md', '/b/회의록.txt'];
+    assert.deepEqual(await all({ nameContains: '회의' }), korean);
+    assert.deepEqual(listings(calls).at(-1).request.filter.bool, [
+        { queryString: { query: '"file"', defaultField: 'kind' }, occur: 'filter' },
+        { substring: { field: 'fileName', value: '회의' }, occur: 'filter' },
+    ]);
+    assert.deepEqual(await all({ nameContains: 'plan' }), ['/a/plan.md']);
+    // Without a filename substring, requests carry no substring clause.
+    await drive.list();
+    assert.equal(listings(calls).at(-1).request.filter.bool.some(clause => clause.substring), false);
+
+    // LambdaDB checks two candidates per page here, so pages end early, some empty, with a token.
+    fixture.substringChecks = 2;
+    for (const limit of [1, 2, 100]) {
+        const before = listings(calls).length;
+        assert.deepEqual(await all({ nameContains: '회의', limit }), korean, `limit ${limit}`);
+        assert.deepEqual(await all({ prefix: '/a/', nameContains: '회의', delimiter: '/', limit }), korean.slice(0, 2), `limit ${limit}`);
+        assert(listings(calls).slice(before).some(({ request }) => request.pageToken !== undefined), `limit ${limit}`);
+    }
+    const empty = await drive.list({ nameContains: '일정' });
+    assert.deepEqual(paths(empty), ['/c/일정.md']);
+    // A native page without documents but with a token is followed only for a substring listing.
+    fixture.substringChecks = undefined;
+    fixture.listDocs = ({ pageToken }) => ({ isDocsInline: true, total: 0, docs: [], ...(pageToken === undefined ? { nextPageToken: 'checked' } : {}) });
+    await assert.rejects(drive.list(), { code: 'INVALID_RESULT', message: 'Native file listing did not make progress.' });
+    const before = listings(calls).length;
+    assert.deepEqual(await drive.list({ nameContains: '회의' }), { files: [], prefixes: [] });
+    assert.deepEqual(listings(calls).slice(before).map(({ request }) => request.pageToken), [undefined, 'checked']);
+    // A repeated token still fails.
+    fixture.listDocs = ({ pageToken }) => ({ isDocsInline: true, total: 0, docs: [], nextPageToken: pageToken ?? 'checked' });
+    await assert.rejects(drive.list({ nameContains: '회의' }), { code: 'INVALID_RESULT', message: 'Native file listing did not make progress.' });
+});
+
+test('list reads without the substring clause when LambdaDB answers its first request with HTTP 400, whatever the message, and fails on a later page', async () => {
+    const fixture = fileClient();
+    const { client, calls } = fixture;
+    const drive = await create({ client, name: 'workspace' });
+    fixture.seedFiles('workspace', 'main', ['/a-plan.md', '/b.md', '/c-plan.md', '/d.md', '/e-plan.md']);
+    const narrowed = call => call.request.filter.bool.some(clause => clause.substring);
+    const sent = before => listings(calls).slice(before).map(call => [narrowed(call) ? 'substring' : 'all', call.request.pageToken === undefined ? 'start' : 'token']);
+    const reference = await drive.list({ nameContains: 'plan' });
+    assert.deepEqual(paths(reference), ['/a-plan.md', '/c-plan.md', '/e-plan.md']);
+    // LambdaDB refuses a listing's substring filter for its index-term budget; it sends a listing the
+    // verification message only while a substring delete is pending, which the SDK never issues, and
+    // the SDK recognizes that message too.
+    for (const budget of ['terms', 'documents']) {
+        fixture.substringBudget = () => budget;
+        const before = listings(calls).length;
+        assert.deepEqual(await drive.list({ nameContains: 'plan' }), reference, budget);
+        assert.deepEqual(sent(before), [['substring', 'start'], ['all', 'start']], budget);
+    }
+    fixture.substringBudget = undefined;
+    // The fallback does not depend on the message: a 400 with an unknown one falls back alike.
+    let before = listings(calls).length;
+    fixture.beforeRead = request => { if (request.filter.bool.some(clause => clause.substring)) throw nativeError(400, 'A reworded refusal'); };
+    assert.deepEqual(await drive.list({ nameContains: 'plan' }), reference);
+    assert.deepEqual(sent(before), [['substring', 'start'], ['all', 'start']]);
+    // When the request without the clause fails too, its error is reported.
+    fixture.beforeRead = request => {
+        throw request.filter.bool.some(clause => clause.substring) ? nativeError(400, 'First refusal') : nativeError(400, 'Second refusal');
+    };
+    const failed = await drive.list({ nameContains: 'plan' }).catch(error => error);
+    assert.deepEqual([failed.code, failed.status, failed.cause?.message], ['DATABASE_ERROR', 400, 'Second refusal']);
+    // Any other status fails at once, and a listing without a filename substring sends no clause to drop.
+    before = listings(calls).length;
+    fixture.beforeRead = () => { throw nativeError(503, 'Unavailable'); };
+    await assert.rejects(drive.list({ nameContains: 'plan' }), { code: 'DATABASE_ERROR', status: 503 });
+    fixture.beforeRead = () => { throw nativeError(400, 'Invalid filter'); };
+    await assert.rejects(drive.list(), { code: 'DATABASE_ERROR', status: 400 });
+    assert.equal(listings(calls).length - before, 2);
+    fixture.beforeRead = undefined;
+
+    // After a native page was read, a budget refusal fails the call.
+    fixture.listPageSize = 1;
+    fixture.substringBudget = request => request.pageToken === undefined ? undefined : 'terms';
+    await assert.rejects(drive.list({ nameContains: 'plan' }), { code: 'DATABASE_ERROR', status: 400 });
+    fixture.substringBudget = undefined;
+
+    // On the first request of a continuation, a 400 drops the anchor first, then the clause,
+    // and a third 400 fails the call.
+    const first = await drive.list({ nameContains: 'plan', limit: 1 });
+    const second = await drive.list(first.next);
+    assert.deepEqual(paths(second), ['/c-plan.md']);
+    const { t: anchor } = JSON.parse(Buffer.from(second.next.cursor.slice(3), 'base64url'));
+    assert.equal(typeof anchor, 'string');
+    fixture.substringBudget = () => 'terms';
+    before = listings(calls).length;
+    assert.deepEqual(paths(await drive.list(second.next)), ['/e-plan.md']);
+    assert.deepEqual(sent(before).slice(0, 3), [['substring', 'token'], ['substring', 'start'], ['all', 'start']]);
+    const encode = value => `l2.${Buffer.from(JSON.stringify(value)).toString('base64url')}`;
+    const rejected = { ...second.next, cursor: encode({ ...JSON.parse(Buffer.from(second.next.cursor.slice(3), 'base64url')), t: 'unusable-anchor' }) };
+    before = listings(calls).length;
+    assert.deepEqual(paths(await drive.list(rejected)), ['/e-plan.md']);
+    assert.deepEqual(sent(before).slice(0, 3), [['substring', 'token'], ['substring', 'start'], ['all', 'start']]);
+    fixture.substringBudget = undefined;
+    // A rejected anchor alone costs one request, and the clause stays.
+    before = listings(calls).length;
+    assert.deepEqual(paths(await drive.list(rejected)), ['/e-plan.md']);
+    assert.deepEqual(sent(before).slice(0, 2), [['substring', 'token'], ['substring', 'start']]);
+    before = listings(calls).length;
+    fixture.beforeRead = () => { throw nativeError(400, 'Refused'); };
+    await assert.rejects(drive.list(second.next), { code: 'DATABASE_ERROR', status: 400 });
+    fixture.beforeRead = undefined;
+    assert.deepEqual(sent(before), [['substring', 'token'], ['substring', 'start'], ['all', 'start']]);
+});
+
+test('a listing that fell back continues without the substring clause from its anchor in later calls', async () => {
+    const fixture = fileClient();
+    const { client, calls } = fixture;
+    const drive = await create({ client, name: 'workspace' });
+    const names = Array.from({ length: 40 }, (_, index) => `/n/${String(index).padStart(2, '0')}${index % 3 ? '' : '-plan'}.md`);
+    fixture.seedFiles('workspace', 'main', names);
+    fixture.listPageSize = 4;
+    const decode = cursor => JSON.parse(Buffer.from(cursor.slice(3), 'base64url'));
+    const narrowed = call => call.request.filter.bool.some(clause => clause.substring);
+    // LambdaDB refuses the clause on every request, as for a filename substring over the index-term budget.
+    fixture.substringBudget = () => 'terms';
+    const files = [];
+    let page = await drive.list({ nameContains: 'plan', limit: 2 });
+    let anchored = 0;
+    for (;;) {
+        files.push(...paths(page));
+        if (!page.next) break;
+        const cursor = decode(page.next.cursor);
+        assert.equal(cursor.w, true);
+        const before = listings(calls).length;
+        page = await drive.list(page.next);
+        const sent = listings(calls).slice(before);
+        // A continuation makes no clause attempt and starts from its anchor, not from the start of the scope.
+        assert.equal(sent.some(narrowed), false);
+        assert.equal(sent[0].request.pageToken, cursor.t);
+        if (cursor.t !== undefined) anchored++;
+    }
+    assert.deepEqual(files, names.filter(path => path.includes('plan')));
+    assert(anchored >= 4, `${anchored} anchored continuations`);
+    // Reading from the anchors, the whole listing stays close to one pass over the native pages.
+    assert(listings(calls).filter(call => !narrowed(call)).length <= 2 * Math.ceil(names.length / 4), `${listings(calls).length} native reads`);
+    fixture.substringBudget = undefined;
+
+    // A fallback mark is valid only as true and only with a filename substring.
+    const first = await drive.list({ nameContains: 'plan', limit: 2 });
+    const encode = value => ({ at: first.next.at, cursor: `l2.${Buffer.from(JSON.stringify(value)).toString('base64url')}` });
+    for (const value of [{ ...decode(first.next.cursor), n: '', w: true }, { ...decode(first.next.cursor), w: false }, { ...decode(first.next.cursor), w: 1 }])
+        await assert.rejects(drive.list(encode(value)), { code: 'LIST_CURSOR_UNAVAILABLE' }, JSON.stringify(value));
+    // A cursor of a listing that read with the clause carries no mark.
+    assert.equal(Object.hasOwn(decode(first.next.cursor), 'w'), false);
+});
+
+test('a substring listing anchors its cursor where no file it checked can be skipped', async () => {
+    const fixture = fileClient();
+    const drive = await create({ client: fixture.client, name: 'workspace' });
+    fixture.seedFiles('workspace', 'main', ['/a-plan.md', '/b.md', '/c.md', '/d-plan.md']);
+    // The first native page ends after checking /b.md; its token continues after it.
+    fixture.substringChecks = 2;
+    const first = await drive.list({ nameContains: 'plan', limit: 1 });
+    assert.deepEqual(paths(first), ['/a-plan.md']);
+    // A file created between the returned entry and that token is still listed next.
+    fixture.seedFiles('workspace', 'main', ['/aa-plan.md']);
+    assert.deepEqual(paths(await drive.list(first.next)), ['/aa-plan.md']);
 });
 
 test('list cursors are stateless tokens that continue on a fresh drive object and stay bound to their view, store and criteria', async t => {

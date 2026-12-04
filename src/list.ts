@@ -77,10 +77,11 @@ export function fileLister(handle: Handle, name: string, schema: MetadataSchema,
         let criteria: Criteria;
         let position: Position | undefined;
         let pageToken: string | undefined;
+        let fellBack = false;
         if ('cursor' in request) {
             requireInput(Object.keys(request).length === 1 && typeof request.cursor === 'string', 'Pass only cursor when continuing a listing.');
             const value = decodeToken(token, request.cursor);
-            if (!value || !keysOnly(value, ['d', 'a', 'p', 'n', 'dl', 'l', 'k', 'i', 't']) || value.d !== store || !validAt(value.a))
+            if (!value || !keysOnly(value, ['d', 'a', 'p', 'n', 'dl', 'l', 'k', 'i', 't', 'w']) || value.d !== store || !validAt(value.a))
                 throw cursorUnavailable();
             if (!sameAt(value.a, at))
                 throw new MemDriveError('CURSOR_VIEW_MISMATCH', 'This cursor belongs to another view. Forward the returned next request unchanged, including its at.');
@@ -89,9 +90,11 @@ export function fileLister(handle: Handle, name: string, schema: MetadataSchema,
                     ...(value.dl === undefined ? {} : { delimiter: value.dl as '/' }) });
             } catch (cause) { throw cursorUnavailable(cause); }
             // A file position has a path and an original ID; a folder position, only with a delimiter, ends in '/'.
-            const { k: key, i: id, t: anchor } = value;
+            const { k: key, i: id, t: anchor, w: without } = value;
             if (anchor !== undefined && (!validNativeToken(anchor) || anchor.length > maximumAnchorLength)) throw cursorUnavailable();
+            if (without !== undefined && (without !== true || !criteria.nameContains)) throw cursorUnavailable();
             pageToken = anchor;
+            fellBack = without === true;
             if (id === undefined ? criteria.delimiter === undefined || typeof key !== 'string' || !key.endsWith('/') || !validPath(key.slice(0, -1))
                 : typeof id !== 'string' || !originalPattern.test(id) || !validPath(key)) throw cursorUnavailable();
             position = { key: key as string, ...(id === undefined ? {} : { id: id as string }) };
@@ -102,15 +105,13 @@ export function fileLister(handle: Handle, name: string, schema: MetadataSchema,
         const { prefix, nameContains, delimiter, limit } = criteria;
         const ancestor = prefixAncestor(prefix);
         const clauses = [{ queryString: { query: '"file"', defaultField: 'kind' }, occur: 'filter' }, ...ancestorFilter(ancestor)];
-        // The longest run of letters, digits and spaces narrows the native match;
-        // parser-sensitive text stays out of the regex, and the literal comparison
-        // below applies the whole substring.
-        const run = (nameContains.match(/[A-Za-z0-9 ]+/g) ?? []).reduce((longest, part) => part.length > longest.length ? part : longest, '').slice(0, 128);
-        if (run) clauses.push({ queryString: { query: `/.*${run}.*/`, defaultField: 'fileName' }, occur: 'filter' });
+        // LambdaDB selects the originals whose stored filename contains the substring,
+        // case-sensitively like the literal comparison below, which still applies it.
+        const nameClause = { substring: { field: 'fileName', value: nameContains }, occur: 'filter' };
         // The delimiter and local filters can consume several originals per entry.
         const minimumSize = delimiter || nameContains || prefix !== ancestor ? 100 : 1;
         const scope = { ...viewRead(ref), size: Math.min(1000, Math.max(limit + 1, minimumSize)),
-            sort: [{ path: 'asc' as const }], fields, filter: { bool: clauses } };
+            sort: [{ path: 'asc' as const }], fields };
         const result: ListFilesResult = { files: [], prefixes: [] };
         const emittedFiles = new Set<string>();
         let previous: Position | undefined;
@@ -119,25 +120,42 @@ export function fileLister(handle: Handle, name: string, schema: MetadataSchema,
         // An anchor on an incoming cursor is advisory. A rejected token can be
         // bypassed from the same exact public position, including after upgrades.
         let resume = pageToken !== undefined;
+        // Whether requests carry the substring clause, and whether a native page was read.
+        // A listing that dropped its clause after LambdaDB refused it continues without it
+        // in every later call: its cursor records that, so a continuation sends no request
+        // that would be refused again, and its anchor, a token issued for requests without
+        // the clause, stays usable.
+        let narrowed = nameContains !== '' && !fellBack;
+        let started = false;
         for (;;) {
             let response;
             try {
-                response = await nativeRequest(() => handle.docs.list({ ...scope, ...(pageToken === undefined ? {} : { pageToken }) },
-                    nativeOptions(signal)), signal);
+                response = await nativeRequest(() => handle.docs.list({ ...scope, filter: { bool: narrowed ? [...clauses, nameClause] : clauses },
+                    ...(pageToken === undefined ? {} : { pageToken }) }, nativeOptions(signal)), signal);
             } catch (cause) {
                 const error = databaseError(cause, 'Could not list files.');
-                if (!resume || error.status !== 400) throw error;
-                resume = false;
+                // Before any page was read, an HTTP 400 drops the anchor first, then the
+                // substring clause, which only saves reads and is expected to be refused
+                // when it exceeds a server budget; the call then reads every original in
+                // scope. Each is dropped at most once, so a third 400 fails the call, as
+                // does any error after a page was read.
+                if (started || error.status !== 400) throw error;
+                if (resume) resume = false;
+                else if (narrowed) narrowed = false;
+                else throw error;
                 pageToken = undefined;
                 continue;
             }
             resume = false;
+            started = true;
             checkAbort(signal);
             const docs = resultDocs(response, name, scope.size);
             const next: unknown = response.nextPageToken;
             if (response.isDocsInline !== true || response.total !== docs.length)
                 throw new MemDriveError('INVALID_RESULT', 'Listing returned an incomplete document page.');
-            if (next !== undefined && (!validNativeToken(next) || next === pageToken || !docs.length))
+            // A substring filter ends a page early, possibly empty, when LambdaDB reaches
+            // its verification budget; the token continues where the check stopped.
+            if (next !== undefined && (!validNativeToken(next) || next === pageToken || (!docs.length && !narrowed)))
                 throw new MemDriveError('INVALID_RESULT', 'Native file listing did not make progress.');
 
             const seen = new Set<string>();
@@ -168,7 +186,8 @@ export function fileLister(handle: Handle, name: string, schema: MetadataSchema,
                     result.next = { at: { ...at }, cursor: encodeToken(token, { d: store, a: at, p: prefix, n: nameContains,
                         ...(delimiter === undefined ? {} : { dl: delimiter }), l: limit, k: last.key,
                         ...(last.id === undefined ? {} : { i: last.id }),
-                        ...(anchor === undefined || anchor.length > maximumAnchorLength ? {} : { t: anchor }) }) };
+                        ...(anchor === undefined || anchor.length > maximumAnchorLength ? {} : { t: anchor }),
+                        ...(nameContains && !narrowed ? { w: true } : {}) }) };
                     return result;
                 }
                 if (entry.id === undefined) result.prefixes.push(entry.key);
@@ -183,7 +202,9 @@ export function fileLister(handle: Handle, name: string, schema: MetadataSchema,
             if (next === undefined) return result;
             // Advance the anchor when this native page ends at the last visible
             // file or inside its folder. No new visible entries can fall in between.
-            if (last && previous && (last.id === undefined ? previous.key.startsWith(last.key)
+            // A substring page's token can lie past originals checked after its last
+            // document, so such pages keep the anchor of the page they were read from.
+            if (!narrowed && last && previous && (last.id === undefined ? previous.key.startsWith(last.key)
                 : previous.key === last.key && previous.id === last.id)) anchor = next;
             pageToken = next;
         }

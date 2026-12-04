@@ -241,9 +241,12 @@ named semantic as the default. Protocol `memdrive-tool-use-v21` runs used guide
 text that qualified statements with a text mode and said what external-vector
 search lacks, with the same tool definitions. Protocol `memdrive-tool-use-v22`
 runs sent the earlier `fileToolInstructions`, which said what the drive is but
-not when to use it, with the same tool definitions and guide. None
+not when to use it, with the same tool definitions and guide. Protocol
+`memdrive-tool-use-v23` runs read every fixture original in scope in
+`findText`, whose pages could then end at other hits or be empty, with the same
+hits and tool definitions. None
 of them validates the current wording, catalog and scoring (protocol
-`memdrive-tool-use-v23`). `--instruction` independently
+`memdrive-tool-use-v24`). `--instruction` independently
 selects `server` (default), `workflow` (additional developer workflow text), or
 `user` (an explicit reminder appended to the task). Workflow injection approximates
 a loaded bundled skill; skill discovery/loading itself is not tested. Compare
@@ -399,7 +402,7 @@ published with `merge` after a `diff` review, `conflict` expected
 The `retrieval` group measures one concern directly: a model used to local file
 tools may keep repeating literal `findText` where ranked `search` fits. Stored
 wording often differs from the question, so a literal search misses, and a
-`findText` without `prefix` or `filter` scans every original of the view. The
+`findText` without `prefix` or `filter` searches every original of the view. The
 two paraphrase tasks create that mismatch; `enumerate` is the control where an
 unscoped `findText` is the right tool, so avoiding `findText` everywhere is not
 rewarded. No model result for these scenarios is recorded in this repository; a

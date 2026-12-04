@@ -8,7 +8,8 @@ import type { CheckpointAt, DriveFile, FileAt, FileFilter, FindTextRequest, Find
 import { decodeToken, encodeToken } from './cursor-tokens.js';
 import { lineCounter } from './read-range.js';
 
-type Clause = ReturnType<typeof compileFilter> | { queryString: { query: string; defaultField: string; skipSyntax?: boolean }; occur: string };
+type Clause = ReturnType<typeof compileFilter> | { queryString: { query: string; defaultField: string; skipSyntax?: boolean }; occur: string }
+    | { substring: { field: string; value: string; ignoreCase: boolean }; occur: string };
 type Resume = { id: string; offset: number; fingerprint?: string };
 type Criteria = { query: string; prefix: string; filter?: FileFilter | undefined; limit: number };
 type Scan = Criteria & {
@@ -135,19 +136,31 @@ export function fileTextFinder(handle: Handle, name: string, schema: MetadataSch
 
     /**
      * Read up to `size` originals in ID order, or the last one for a live upper bound.
-     * The native client downloads offloaded (`docsUrl`) results; a response that is
-     * still not inline or disagrees with its total is never treated as complete.
+     * With `literal`, LambdaDB selects only originals whose `body` contains it under
+     * simple case folding, the folding of the local match. The clause only saves reads:
+     * a request that carried it and is answered with HTTP 400, expected when it exceeds
+     * a server budget, is sent once more without it, and the local match alone selects;
+     * a failure of that request is reported. The native client downloads offloaded
+     * (`docsUrl`) results; a response that is still not inline or disagrees with its
+     * total is never treated as complete.
      */
-    async function originals(ref: ViewRef, clauses: Clause[], size: number, signal?: AbortSignal, upperBound = false) {
+    async function originals(ref: ViewRef, clauses: Clause[], size: number, signal?: AbortSignal,
+        { upperBound = false, literal }: { upperBound?: boolean; literal?: string } = {}) {
+        const send = (bool: Clause[]) => nativeRequest(() => handle.query({
+            ...viewRead(ref), size, sort: [{ id: upperBound ? 'desc' : 'asc' }],
+            fields: { include: upperBound ? fileEntryFields : [...fileEntryFields, 'body'] },
+            query: { bool },
+        }, nativeOptions(signal)), signal);
+        const failed = (cause: unknown) => databaseError(cause, 'Could not read file originals for text matching.');
         let response;
         try {
-            response = await nativeRequest(() => handle.query({
-                ...viewRead(ref), size, sort: [{ id: upperBound ? 'desc' : 'asc' }],
-                fields: { include: upperBound ? fileEntryFields : [...fileEntryFields, 'body'] },
-                query: { bool: clauses },
-            }, nativeOptions(signal)), signal);
+            response = await send(literal === undefined ? clauses
+                : [...clauses, { substring: { field: 'body', value: literal, ignoreCase: true }, occur: 'filter' }]);
         } catch (cause) {
-            throw databaseError(cause, 'Could not read file originals for text matching.');
+            const error = failed(cause);
+            if (literal === undefined || error.status !== 400) throw error;
+            try { response = await send(clauses); }
+            catch (retryCause) { throw failed(retryCause); }
         }
         checkAbort(signal);
         const docs = resultDocs(response, name, size);
@@ -201,7 +214,8 @@ export function fileTextFinder(handle: Handle, name: string, schema: MetadataSch
         let examined = 0;
         if (resume) {
             // Continue inside exactly the file the previous page stopped in. Its own
-            // query keeps originals inserted before it out of this page.
+            // query keeps originals inserted before it out of this page; the ID alone
+            // selects it, so the query needs no substring clause.
             const exact = { queryString: { query: resume.id, defaultField: 'id', skipSyntax: true }, occur: 'filter' };
             const [doc] = await originals(ref, [...clauses, exact], 1, signal);
             if (!doc) throw unavailable();
@@ -221,7 +235,7 @@ export function fileTextFinder(handle: Handle, name: string, schema: MetadataSch
         // One batch fills the rest of the page. Originals fetched after a stop are
         // refetched by the next page, so none is skipped.
         const size = filesPerPage - examined;
-        const docs = await originals(ref, [...clauses, ...afterId(after)], size, signal);
+        const docs = await originals(ref, [...clauses, ...afterId(after)], size, signal, { literal: scan.query });
         for (const doc of docs) {
             const file = decodeFile(doc, schema);
             const id = originalId(file.fileId);
@@ -257,7 +271,9 @@ export function fileTextFinder(handle: Handle, name: string, schema: MetadataSch
                 const bound = boundRef(at);
                 const scan = { ...criteria, ref, ...(bound === undefined ? {} : { incarnation: await incarnation(bound, signal) }) };
                 if (isSnapshot(ref)) return page(scan, signal);
-                const [last] = await originals(ref, criteria.clauses, 1, signal, true);
+                // The bound is the last original in scope, whether or not it contains the
+                // literal, so a file that gains it during the scan is found up to the bound.
+                const [last] = await originals(ref, criteria.clauses, 1, signal, { upperBound: true });
                 if (!last) return { result: { hits: [], consistency: 'live' } };
                 const upper = originalId(decodeFileEntry(last, schema).fileId);
                 return page({ ...scan, upper }, signal);
