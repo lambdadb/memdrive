@@ -9,9 +9,12 @@ import { get_encoding } from 'tiktoken';
 import { createFileTools, fileToolError, getFileToolDefinitions } from '@functional-systems/memdrive';
 import { openAI as openAITransport, requestFailure } from '../openai.mjs';
 
-// v16: LambdaDB selects the originals that findText reads, and the files that list reads for nameContains, through
+// v17: LambdaDB selects the originals that findText reads, and the files that list reads for nameContains, through
 // substring indexes, so findText pages can end at other hits and fewer of them are empty; hits and list results are
-// unchanged. Stores of v15 and earlier have an earlier index layout, which the SDK no longer opens.
+// unchanged. Stores of v16 and earlier have an earlier index layout, which the SDK no longer opens.
+// v16: with --instructions sdk (the default), the SDK's fileToolInstructions says when to use the drive without being
+// asked (read /preferences.md before the first answer, search before answering, record each user message with write);
+// the tool definitions and the store layout are unchanged.
 // v15: keyword and hybrid search match each chunk's embedded text, a Markdown chunk's heading path with its text, instead
 // of the chunk text alone; stores of v14 and earlier have the earlier chunk index layout, which the SDK no longer opens.
 // v14: in text mode the search tool searches in hybrid mode when the model gives no mode, and its description and
@@ -31,14 +34,15 @@ import { openAI as openAITransport, requestFailure } from '../openai.mjs';
 // `list`, and returned each written file's content; v2 offered six tools without
 // `tree` and an unordered, eventual `list`; v1 used 16 tools with an `at` view
 // selector and published forks with merge. Their runs are not comparable.
-export const protocol = 'memdrive-beam-session-replay-v16';
+export const protocol = 'memdrive-beam-session-replay-v17';
 /**
  * Replay protocols whose retained stores the question stage reads: from v3 on, stores share one document layout. Stores
- * created under v15 and earlier have an earlier index layout and open only after cleanup and a restore.
+ * created under v16 and earlier have an earlier index layout and open only after cleanup and a restore.
  */
 export const readableProtocols = Object.freeze(['memdrive-beam-session-replay-v3', 'memdrive-beam-session-replay-v4', 'memdrive-beam-session-replay-v5',
     'memdrive-beam-session-replay-v6', 'memdrive-beam-session-replay-v7', 'memdrive-beam-session-replay-v8', 'memdrive-beam-session-replay-v9', 'memdrive-beam-session-replay-v11',
-    'memdrive-beam-session-replay-v12', 'memdrive-beam-session-replay-v13', 'memdrive-beam-session-replay-v14', 'memdrive-beam-session-replay-v15', protocol]);
+    'memdrive-beam-session-replay-v12', 'memdrive-beam-session-replay-v13', 'memdrive-beam-session-replay-v14', 'memdrive-beam-session-replay-v15',
+    'memdrive-beam-session-replay-v16', protocol]);
 /** The SDK's whole agent catalog, in its documented order. `--guide off` leaves out `guide`. */
 export const toolNames = Object.freeze(['guide', 'read', 'tree', 'list', 'search', 'findText', 'write']);
 export const guideSettings = Object.freeze(['on', 'off']);

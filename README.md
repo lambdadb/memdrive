@@ -1227,9 +1227,9 @@ with `by` or `time` fails with `INVALID_INPUT` before any storage request, so th
 agent cannot name itself or date its writes. Results carry the attribution fields
 unchanged.
 
-Tool names, descriptions and schemas are the only text every client delivers to
-a model, so the descriptions carry everything ordinary use needs, including when
-to use each tool: `write`, for example, says what to save and not to wait to be
+Tool names, descriptions and schemas are the text every client delivers to a
+model once it has loaded the tools, so the descriptions carry everything
+ordinary use needs, including when to use each tool: `write`, for example, says what to save and not to wait to be
 asked. `write` offers `append`, says it adds content as a new
 paragraph at the end of a file without reading it, says that replacing a file's whole content needs
 the version from a read that returned all of it and to reread on
@@ -1308,12 +1308,19 @@ it for how answers are given, so whoever can write it changes later answers:
 another user of a shared drive, whose lines are then applied as the user's,
 another agent, or an import that contains a root `preferences.md`. A host that
 needs to prevent this must control writes to that path.
-`fileToolInstructions` is an optional, short, transport-neutral supplement
-for server instructions, which clients may drop or shorten. It says what the
-drive is and how the tools relate (search and read before writing, update rather
-than duplicate). It mentions only searching and reading before writing and names
-no tool that only some hosts offer, such as `tree`, `findText` or `guide`, so a
-host can send it with any subset that can search and read. A host that writes or
+`fileToolInstructions` is the text a host sends with the tools, as the
+server's instructions (MCP `instructions`) or as a system or developer message.
+It says what the drive is and when to use it without being asked: read
+`/preferences.md` before the first answer, search before answering anything the
+user may have said before, record what the user says in each message with
+`write`, and search and read before writing, updating the file it read instead
+of creating a duplicate.
+Clients that load tools on demand show a model only the server's instructions
+and tool names until the model loads a tool, so these behaviors have to be in
+the instructions; a client that drops server instructions leaves a model with
+tool names only. The tool descriptions keep the detailed rules. The text names
+no tool except `write`; read-only hosts, such as the repository's BEAM question
+stage and LongMemEval memory arm, send the same text. A host that writes or
 extends its own instructions should name only the tools it offers. `guide()` returns the
 index of topics, and `guide({ topic })` returns the selected topic. Both return
 the exported versioned text without reading drive files.
@@ -1377,7 +1384,7 @@ checkpoint retention and store lifecycle remain host operations outside this
 catalog. List and findText cursors are self-contained and continue on a new
 client of the same store. Transport formatting, hosted Markdown/capacity/reranker
 policies, instruction delivery and telemetry remain host responsibilities;
-instructions a host sends should name only the tools it offers. Tool
+instructions a host writes itself should name only the tools it offers. Tool
 availability and fetching the guide do not establish which instructions a model
 followed.
 

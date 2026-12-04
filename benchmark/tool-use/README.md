@@ -155,15 +155,15 @@ on the hosted runner stays in temporary storage for the lifetime of the job.
 
 | Delivery | Model-visible content | Observation |
 | --- | --- | --- |
-| `none` | SDK tool descriptions and short server instructions | Baseline without full guide text |
+| `none` | SDK tool descriptions and server instructions | Baseline without full guide text |
 | `tool` | Same descriptions plus the optional SDK `guide` index/topic tool | Record index and topic calls |
 | `resource` | Host lists and reads the index and every topic resource, then injects their unchanged text | Record **host** resource reads; this is not an autonomous model fetch |
 
 All channels use the same exported guide version and the same tool
 descriptions, which carry what ordinary use needs, including when to save. The
-server instructions are the SDK's `fileToolInstructions`, which relate the tools
-without naming `tree`, `findText` or `guide`, plus the benchmark's authorization and reporting
-sentence. The current unreleased guide text keeps version 7 (the guide version
+server instructions are the SDK's `fileToolInstructions`, which says when to use
+the drive without being asked and name no tool except `write`, plus the
+benchmark's authorization and reporting sentence. The current unreleased guide text keeps version 7 (the guide version
 changes only in release pull requests) and is reference for unusual cases, not
 required reading. It has two topics, `retrieval` and `editing`, described by
 when to read them. Earlier guide-7 texts asked the model to read the guide
@@ -240,10 +240,13 @@ mode when the model gave no `mode`, with a `search` description and schema that
 named semantic as the default. Protocol `memdrive-tool-use-v21` runs used guide
 text that qualified statements with a text mode and said what external-vector
 search lacks, with the same tool definitions. Protocol `memdrive-tool-use-v22`
-runs read every fixture original in scope in `findText`, whose pages could then
-end at other hits or be empty, with the same hits and tool definitions. None
+runs sent the earlier `fileToolInstructions`, which said what the drive is but
+not when to use it, with the same tool definitions and guide. Protocol
+`memdrive-tool-use-v23` runs read every fixture original in scope in
+`findText`, whose pages could then end at other hits or be empty, with the same
+hits and tool definitions. None
 of them validates the current wording, catalog and scoring (protocol
-`memdrive-tool-use-v23`). `--instruction` independently
+`memdrive-tool-use-v24`). `--instruction` independently
 selects `server` (default), `workflow` (additional developer workflow text), or
 `user` (an explicit reminder appended to the task). Workflow injection approximates
 a loaded bundled skill; skill discovery/loading itself is not tested. Compare

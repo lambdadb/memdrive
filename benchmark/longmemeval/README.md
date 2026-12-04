@@ -308,14 +308,18 @@ answers the memory arm and `full-user` on a stratified subset. Both commands
 skip recorded work and resume after an interruption; a recorded failure (an
 answer or judgment that failed, or a question whose store failed to build twice)
 stays recorded, so delete its directory or `memory.json` to ask it again.
-The run protocol is `memdrive-longmemeval-memory-arm-v5`, whose `findText`
+The run protocol is `memdrive-longmemeval-memory-arm-v6`, whose `findText`
 reads only the originals that LambdaDB selects through a substring index, so its
-pages can end at other hits and fewer of them are empty, whose keyword and
+pages can end at other hits and fewer of them are empty, whose memory arm
+sends the SDK's current `fileToolInstructions`, which says when to use the drive
+without being asked (including recording with `write`, which this read-only arm
+does not offer), whose keyword and
 hybrid search match each chunk's embedded text (a Markdown boundary chunk's
 heading path with its text), whose search tool searches in hybrid mode when the
 model gives no `mode` and keeps its results within the tools' result size limit;
-`memory` refuses a run directory of the earlier `-v4` (`findText` reading every
-original in scope), `-v3` (also keyword search on the
+`memory` refuses a run directory of the earlier `-v5` (`findText` reading every
+original in scope), `-v4` (also the earlier
+instructions text), `-v3` (also keyword search on the
 chunk text alone), `-v2` (also semantic by default) or `-v1` (also without the
 size limit) and
 asks for a new one, while `reference`, which uses no tools, still continues
@@ -338,7 +342,8 @@ prompts. It used an unmerged earlier form of this runner (protocol
 `memdrive-longmemeval-stage1-v1`, on the SDK of `main` at `cd21d4c`), whose
 `search` tool searched in semantic mode by default and
 returned every ranked hit. The memory arm answered in two rounds and its
-accuracy is their mean; each reference arm answered once.
+accuracy is their mean; each reference arm answered once. The run predates the
+instructions text of `memdrive-longmemeval-memory-arm-v5` and the substring indexes of `-v6`.
 
 | Questions | Memory arm | `full-user` | `full-both` | `oracle-user` |
 | --- | --- | --- | --- | --- |

@@ -73,7 +73,7 @@ test('tool descriptions carry when to use each tool, the data rule and abstentio
         assert.doesNotMatch(text, /call guide|read the guide|guide\(\)|before (?:exploring|retrieval|saving|that activity)/i);
 });
 
-test('write keeps standing instructions and stated preferences in /preferences.md and read asks for it first; the instructions do not mention it', () => {
+test('write keeps standing instructions and stated preferences in /preferences.md and read asks for it first', () => {
     const [read, write] = getFileToolDefinitions({ tools: ['read', 'write'] });
     const save = 'Save what the user says they want in your answers always or from now on, and what they say they prefer, '
         + 'in /preferences.md, one per line, replacing the line when the user changes one, and nothing else in that file.';
@@ -90,7 +90,7 @@ test('write keeps standing instructions and stated preferences in /preferences.m
         /save facts, plans and decisions in other files\./, /It is an ordinary file that the user can read and edit like any other\./,
         /such as a changed plan or preference, the later one is current; in \/preferences\.md, replace the changed line instead\./])
         assert.match(editing, substance);
-    assert.doesNotMatch(fileToolInstructions, /preferences\.md|standing instructions/);
+    assert.doesNotMatch(fileToolInstructions, /standing instructions/);
 });
 
 test('write records what the user says in the day\'s journal file, keeps documents under /people/, /companies/, /projects/ or /knowledge/, checks the subject of other files, offers append and returns files without content', () => {
@@ -123,7 +123,7 @@ test('write records what the user says in the day\'s journal file, keeps documen
     assert.doesNotMatch(managed.description, /Outside \/preferences\.md|appended to a file|if known/, 'text mode no longer has the unplaced entry sentence');
     // The new wording appears only in the write description and the editing topic.
     const wording = /end of a file|append|new entry|earlier entr|correct or current|if known|Outside \/preferences|without its content|journal|\/knowledge\/|\/projects\/|\/people\/|\/companies\/|default paths|same subject|first lines/i;
-    assert.doesNotMatch(fileToolInstructions, /\bentr(?:y|ies)\b|preferences\.md|append|journal|knowledge|projects|people|companies/);
+    assert.doesNotMatch(fileToolInstructions, /\bentr(?:y|ies)\b|append|journal|knowledge|projects|people|companies/);
     for (const tool of getFileToolDefinitions({ tools: ['guide', 'read', 'tree', 'list', 'search', 'findText'] }))
         assert.doesNotMatch(tool.description, wording, tool.name);
     assert.doesNotMatch(fileToolGuideTopics.retrieval.content, wording);
@@ -507,6 +507,15 @@ test('write wrapper validates its envelope, forwards cancellation and preserves 
         error: { code: 'TOOL_EXECUTION_FAILED', message: 'The file tool could not complete.' } });
 });
 
+test('the instructions say when to use the drive without being asked', () => {
+    // Clients that load tools on demand show a model these instructions and the tool names only, so each of the
+    // three session behaviors has to be in this text and not only in the tool descriptions.
+    for (const behavior of [/at the start, before your first answer, read \/preferences\.md/,
+        /before answering anything the user may have told you before, search the drive/,
+        /record what the user says in each message with the write tool/])
+        assert.match(fileToolInstructions, behavior);
+});
+
 test('guide index and both topics share immutable content without accessing the drive', async () => {
     const { fixture, drive } = await setup();
     const tools = createFileTools({ drive, tools: ['guide'] });
@@ -514,11 +523,11 @@ test('guide index and both topics share immutable content without accessing the 
     const index = await tools.execute('guide', {});
     assert.equal(index.version, '7');
     assert(index.content.length < 2500);
-    assert(fileToolInstructions.length > 0 && fileToolInstructions.length <= 500);
+    assert(fileToolInstructions.length > 0 && fileToolInstructions.length <= 600);
     assert(!index.content.includes(fileToolInstructions), 'the index does not repeat the instructions');
-    assert.match(fileToolInstructions, /Search and read before writing/);
-    // The instructions mention only searching and reading before writing and name no tool only some hosts offer.
-    assert.doesNotMatch(fileToolInstructions, /\b(?:guide|tree|list|findText|write)\b/);
+    assert.match(fileToolInstructions, /Search and read before you write/);
+    // The instructions name write, which recording needs, and no other tool.
+    assert.doesNotMatch(fileToolInstructions, /\b(?:guide|tree|list|findText)\b/);
     const text = JSON.stringify({ index, fileToolGuideTopics });
     assert.doesNotMatch(text, /\bfork|rollback|\bmerge\(|\bat\b:|kind: "|listCheckpoints|history\(/i);
     // Journal entries keep the user's wording with only what makes them understandable alone; requested documents are the agent's text.
