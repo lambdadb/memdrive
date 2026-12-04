@@ -277,9 +277,10 @@ test('the write schema offers append by exactly one of path or fileId with nonem
     const [managed] = getFileToolDefinitions({ tools: ['write'] });
     const schema = managed.inputSchema;
     assert.deepEqual(schema.properties.op.enum, ['create', 'update', 'append', 'delete']);
-    const appendOf = list => list.filter(option => option.properties?.op?.const === 'append');
-    const [single] = appendOf(schema.oneOf), [batched] = appendOf(schema.properties.operations.items.oneOf);
-    assert.deepEqual(single, batched);
+    // The single and batch forms share one append schema through $defs.
+    const single = schema.$defs.append;
+    assert.deepEqual(schema.oneOf.filter(option => option.$ref === '#/$defs/append'), [{ $ref: '#/$defs/append', required: ['op', 'content'] }]);
+    assert.deepEqual(schema.properties.operations.items.oneOf.filter(option => option.$ref === '#/$defs/append'), [{ $ref: '#/$defs/append' }]);
     assert.deepEqual([Object.keys(single.properties), single.required, single.additionalProperties, single.oneOf],
         [['op', 'fileId', 'path', 'content'], ['op', 'content'], false, [{ required: ['fileId'] }, { required: ['path'] }]]);
     assert.deepEqual([single.properties.content.type, single.properties.content.minLength], ['string', 1]);

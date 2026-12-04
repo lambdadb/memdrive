@@ -84,6 +84,28 @@ test('every catalog schema compiles under strict Ajv', () => {
     for (const { inputSchema } of getFileToolDefinitions({ tools: names })) ajv.compile(inputSchema);
 });
 
+test('write defines each operation schema once and the single and batch forms resolve to the same operations', () => {
+    const [write, read, list, findText] = getFileToolDefinitions({ tools: ['write', 'read', 'list', 'findText'] }).map(tool => tool.inputSchema);
+    const text = JSON.stringify(write);
+    // One schema per operation: its op const appears once in the whole schema.
+    for (const op of ['create', 'update', 'append', 'delete'])
+        assert.equal(text.split(`"const":"${op}"`).length, 2, `one ${op} schema`);
+    const resolve = branch => {
+        assert.match(branch.$ref, /^#\/\$defs\/[a-z]+$/);
+        return write.$defs[branch.$ref.slice('#/$defs/'.length)];
+    };
+    const single = write.oneOf.filter(branch => branch.$ref), batch = write.properties.operations.items.oneOf;
+    assert.deepEqual(single.map(resolve), batch.map(resolve), 'both forms offer the same operations in the same order');
+    assert.deepEqual(single.map(resolve), Object.values(write.$defs));
+    // The single form repeats each operation's required list beside its reference, and its last branch is the batch.
+    assert.deepEqual(single.map(branch => branch.required), single.map(branch => resolve(branch).required));
+    assert.deepEqual(write.oneOf.at(-1), { required: ['operations'], maxProperties: 1 });
+    assert.equal(write.oneOf.length, single.length + 1);
+    // The read, list and findText unions declare no properties of their own: the top-level properties hold them once.
+    for (const [name, schema] of [['read', read], ['list', list], ['findText', findText]])
+        for (const branch of schema.oneOf) assert.equal(branch.properties, undefined, name);
+});
+
 test('static and drive-bound definitions are identical for every selection', async () => {
     const fixture = fileClient();
     const drive = await MemDrive.create({ client: fixture.client, name: 'schema-fixture' });

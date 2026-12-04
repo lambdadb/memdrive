@@ -308,7 +308,9 @@ answers the memory arm and `full-user` on a stratified subset. Both commands
 skip recorded work and resume after an interruption; a recorded failure (an
 answer or judgment that failed, or a question whose store failed to build twice)
 stays recorded, so delete its directory or `memory.json` to ask it again.
-The run protocol is `memdrive-longmemeval-memory-arm-v6`, whose `findText`
+The run protocol is `memdrive-longmemeval-memory-arm-v7`, whose read-only tool
+schemas say which `read`, `list` and `findText` properties go together instead
+of repeating each property in their unions, whose `findText`
 reads only the originals that LambdaDB selects through a substring index, so its
 pages can end at other hits and fewer of them are empty, whose memory arm
 sends the SDK's current `fileToolInstructions`, which says when to use the drive
@@ -317,8 +319,9 @@ does not offer), whose keyword and
 hybrid search match each chunk's embedded text (a Markdown boundary chunk's
 heading path with its text), whose search tool searches in hybrid mode when the
 model gives no `mode` and keeps its results within the tools' result size limit;
-`memory` refuses a run directory of the earlier `-v5` (`findText` reading every
-original in scope), `-v4` (also the earlier
+`memory` refuses a run directory of the earlier `-v6` (the repeated schemas,
+with the same descriptions and accepted inputs), `-v5` (also `findText` reading
+every original in scope), `-v4` (also the earlier
 instructions text), `-v3` (also keyword search on the
 chunk text alone), `-v2` (also semantic by default) or `-v1` (also without the
 size limit) and
@@ -343,7 +346,7 @@ prompts. It used an unmerged earlier form of this runner (protocol
 `search` tool searched in semantic mode by default and
 returned every ranked hit. The memory arm answered in two rounds and its
 accuracy is their mean; each reference arm answered once. The run predates the
-instructions text of `memdrive-longmemeval-memory-arm-v5` and the substring indexes of `-v6`.
+instructions text of `memdrive-longmemeval-memory-arm-v5`, the substring indexes of `-v6` and the shared tool schemas of `-v7`.
 
 | Questions | Memory arm | `full-user` | `full-both` | `oracle-user` |
 | --- | --- | --- | --- | --- |

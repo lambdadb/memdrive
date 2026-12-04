@@ -385,19 +385,18 @@ test('the tool texts state the version rule; other descriptions do not mention i
         .map(tool => [tool.name, tool]));
     assert.match(managed.write.description, /update, move or delete by fileId after reading the original; to replace its whole content, pass the version from a read that returned all of it\. Append/);
     assert.match(managed.write.description, /reread on EDIT_CONFLICT, or on FILE_CHANGED, which means the file changed after that read\./);
-    const { properties, oneOf } = managed.write.inputSchema;
-    const [, update, ...rest] = oneOf;
+    // The single and batch forms share one schema per operation through $defs.
+    const { properties, $defs: { create, update, append, delete: remove } } = managed.write.inputSchema;
     // Only update takes a version in the tools, and only the single-operation property list says where it comes from.
-    const remove = rest.find(schema => schema.properties?.op?.const === 'delete');
     assert.deepEqual([properties.version, update.properties.version].map(schema => schema.type), ['string', 'string']);
     assert.equal(update.required.includes('version'), false);
     assert.equal(Object.hasOwn(remove.properties, 'version'), false, 'delete has no version');
-    assert.equal(Object.hasOwn(oneOf[0].properties, 'version'), false, 'create has no version');
+    assert.equal(Object.hasOwn(create.properties, 'version'), false, 'create has no version');
     assert.equal(JSON.stringify(managed.write.inputSchema).split('the result of your create').length, 2, 'one source description');
     for (const tool of Object.values(managed).filter(tool => tool.name !== 'write'))
         assert.doesNotMatch(tool.description, /version|FILE_CHANGED/, tool.name);
     assert.equal(managed.write.inputSchema.properties.version.description, 'Update only: from a whole read or the result of your create or replacement. Required with content.');
-    assert.equal(managed.write.inputSchema.oneOf[1].properties.version.description, 'Required with content.');
-    assert.equal(managed.write.inputSchema.oneOf.find(schema => schema.properties?.op?.const === 'append').properties.version, undefined);
+    assert.equal(update.properties.version.description, 'Required with content.');
+    assert.equal(append.properties.version, undefined);
     assert.match(fileToolGuideTopics.editing.content, /Replacing a file's whole content requires the version/);
 });
