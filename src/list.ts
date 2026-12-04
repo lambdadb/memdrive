@@ -1,7 +1,7 @@
 import { isObject, keysOnly } from './config.js';
 import { checkAbort, databaseError, MemDriveError, nativeOptions, nativeRequest, operationOptions, requireInput } from './errors.js';
 import { decodeFileEntry, fileEntryFields, normalizedPath, originalId, resultDocs, validPath } from './records.js';
-import { ancestorFilter, substringBudgetExceeded, viewRead, type Handle, type ViewRef, type WithoutAt } from './storage-reads.js';
+import { ancestorFilter, viewRead, type Handle, type ViewRef, type WithoutAt } from './storage-reads.js';
 import { decodeToken, encodeToken } from './cursor-tokens.js';
 import type { FileAt, ListFilesRequest, ListFilesResult, MetadataSchema, RequestOptions } from './types.js';
 
@@ -121,10 +121,10 @@ export function fileLister(handle: Handle, name: string, schema: MetadataSchema,
         // bypassed from the same exact public position, including after upgrades.
         let resume = pageToken !== undefined;
         // Whether requests carry the substring clause, and whether a native page was read.
-        // A listing whose clause LambdaDB refused for a server budget continues without
-        // it in every later call: its cursor records that, so a continuation sends no
-        // request that would be refused again, and its anchor, a token issued for
-        // requests without the clause, stays usable.
+        // A listing that dropped its clause after LambdaDB refused it continues without it
+        // in every later call: its cursor records that, so a continuation sends no request
+        // that would be refused again, and its anchor, a token issued for requests without
+        // the clause, stays usable.
         let narrowed = nameContains !== '' && !fellBack;
         let started = false;
         for (;;) {
@@ -134,14 +134,15 @@ export function fileLister(handle: Handle, name: string, schema: MetadataSchema,
                     ...(pageToken === undefined ? {} : { pageToken }) }, nativeOptions(signal)), signal);
             } catch (cause) {
                 const error = databaseError(cause, 'Could not list files.');
-                // Before any page was read, a substring clause over a server budget is
-                // dropped together with the anchor, which was issued for requests that
-                // carried it, and the call reads every original in scope. A rejected
-                // anchor alone is dropped first, and the request without it can still
-                // fall back. After a page was read, either failure fails the call.
-                if (!started && narrowed && substringBudgetExceeded(error)) narrowed = false;
-                else if (!resume || error.status !== 400) throw error;
-                resume = false;
+                // Before any page was read, an HTTP 400 drops the anchor first, then the
+                // substring clause, which only saves reads and is expected to be refused
+                // when it exceeds a server budget; the call then reads every original in
+                // scope. Each is dropped at most once, so a third 400 fails the call, as
+                // does any error after a page was read.
+                if (started || error.status !== 400) throw error;
+                if (resume) resume = false;
+                else if (narrowed) narrowed = false;
+                else throw error;
                 pageToken = undefined;
                 continue;
             }

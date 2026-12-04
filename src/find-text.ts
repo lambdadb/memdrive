@@ -3,7 +3,7 @@ import { checkAbort, databaseError, MemDriveError, nativeOptions, nativeRequest,
 import { compileFilter } from './filter.js';
 import { forkOf, prefixAncestor, sameAt, validAt, validPathPrefix } from './list.js';
 import { decodeFile, decodeFileEntry, fileEntryFields, fingerprintOf, normalizedPath, originalId, resultDocs, validPath, validText } from './records.js';
-import { afterId, ancestorFilter, substringBudgetExceeded, viewRead, type Handle, type ViewRef, type WithoutAt } from './storage-reads.js';
+import { afterId, ancestorFilter, viewRead, type Handle, type ViewRef, type WithoutAt } from './storage-reads.js';
 import type { CheckpointAt, DriveFile, FileAt, FileFilter, FindTextRequest, FindTextResult, ForkAt, MetadataSchema, RequestOptions } from './types.js';
 import { decodeToken, encodeToken } from './cursor-tokens.js';
 import { lineCounter } from './read-range.js';
@@ -137,10 +137,12 @@ export function fileTextFinder(handle: Handle, name: string, schema: MetadataSch
     /**
      * Read up to `size` originals in ID order, or the last one for a live upper bound.
      * With `literal`, LambdaDB selects only originals whose `body` contains it under
-     * simple case folding, the folding of the local match; when the clause exceeds a
-     * server budget, the same request is sent without it and the local match alone
-     * selects. The native client downloads offloaded (`docsUrl`) results; a response
-     * that is still not inline or disagrees with its total is never treated as complete.
+     * simple case folding, the folding of the local match. The clause only saves reads:
+     * a request that carried it and is answered with HTTP 400, expected when it exceeds
+     * a server budget, is sent once more without it, and the local match alone selects;
+     * a failure of that request is reported. The native client downloads offloaded
+     * (`docsUrl`) results; a response that is still not inline or disagrees with its
+     * total is never treated as complete.
      */
     async function originals(ref: ViewRef, clauses: Clause[], size: number, signal?: AbortSignal,
         { upperBound = false, literal }: { upperBound?: boolean; literal?: string } = {}) {
@@ -156,7 +158,7 @@ export function fileTextFinder(handle: Handle, name: string, schema: MetadataSch
                 : [...clauses, { substring: { field: 'body', value: literal, ignoreCase: true }, occur: 'filter' }]);
         } catch (cause) {
             const error = failed(cause);
-            if (literal === undefined || !substringBudgetExceeded(error)) throw error;
+            if (literal === undefined || error.status !== 400) throw error;
             try { response = await send(clauses); }
             catch (retryCause) { throw failed(retryCause); }
         }

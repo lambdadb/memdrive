@@ -208,7 +208,7 @@ test('batched findText pages equal the one-original-per-query reference over the
     assert.equal(fixture.calls.slice(before).filter(call => call.kind === 'query').length, 3);
 });
 
-test('findText reads without the substring clause, request by request, only when LambdaDB refuses it for a budget', async () => {
+test('findText reads a batch again without the substring clause when LambdaDB answers it with HTTP 400, whatever the message', async () => {
     const { fixture, drive } = await setup();
     const files = await drive.write({ at, operations: ['Needle needle', 'hay', 'NEEDLE'].map((content, index) =>
         ({ op: 'create', path: `/${index}.txt`, content })) });
@@ -226,7 +226,7 @@ test('findText reads without the substring clause, request by request, only when
     assert.deepEqual(reference.reads, [['desc', 'all'], ['asc', 'substring']]);
     assert.deepEqual(reference.result.hits.map(hit => [hit.fileId, hit.range.start]).sort(), [
         [files[0].fileId, 0], [files[0].fileId, 7], [files[2].fileId, 0]].sort());
-    // Each budget message is recognized.
+    // LambdaDB's budget refusals, the expected causes, fall back.
     for (const budget of ['terms', 'documents']) {
         const batch = await reads(request, () => budget);
         assert.deepEqual(batch.reads, [['desc', 'all'], ['asc', 'substring'], ['asc', 'all']], budget);
@@ -237,17 +237,30 @@ test('findText reads without the substring clause, request by request, only when
     const snapshot = await reads({ ...request, at: saved }, () => 'terms');
     assert.deepEqual(snapshot.reads, [['asc', 'substring'], ['asc', 'all']]);
     assert.deepEqual(snapshot.result.hits, reference.result.hits);
-    // Any other rejection fails as before, without a second request.
-    const before = fixture.calls.length;
-    fixture.beforeRead = () => { throw nativeError(400, 'Invalid query'); };
-    await assert.rejects(drive.findText(request), { code: 'DATABASE_ERROR', status: 400 });
-    fixture.beforeRead = undefined;
-    assert.equal(fixture.calls.slice(before).filter(call => call.kind === 'query').length, 1);
-    // A refusal of the request sent without the clause fails it.
-    fixture.substringBudget = () => 'terms';
-    fixture.beforeRead = native => { if (!native.query.bool.some(clause => clause.substring)) throw nativeError(503, 'Unavailable'); };
+    // The fallback does not depend on the message: a 400 with an unknown one falls back alike.
+    const filtered = native => native.query.bool.some(clause => clause.substring);
+    fixture.beforeRead = native => { if (filtered(native)) throw nativeError(400, 'A reworded refusal'); };
+    const reworded = await reads(request);
+    assert.deepEqual([reworded.reads, reworded.result], [[['desc', 'all'], ['asc', 'substring'], ['asc', 'all']], reference.result]);
+    // When the request without the clause fails too, its error is reported, a 400 or another status.
+    for (const [status, message] of [[400, 'Second refusal'], [503, 'Unavailable']]) {
+        fixture.beforeRead = native => {
+            if (native.sort[0].id === 'asc') throw filtered(native) ? nativeError(400, 'First refusal') : nativeError(status, message);
+        };
+        const failed = await drive.findText(request).catch(error => error);
+        assert.deepEqual([failed.code, failed.status, failed.cause?.message], ['DATABASE_ERROR', status, message]);
+    }
+    // Any other status of the request with the clause fails at once.
+    let before = fixture.calls.length;
+    fixture.beforeRead = native => { if (filtered(native)) throw nativeError(503, 'Unavailable'); };
     await assert.rejects(drive.findText(request), { code: 'DATABASE_ERROR', status: 503 });
-    fixture.substringBudget = fixture.beforeRead = undefined;
+    assert.deepEqual(fixture.calls.slice(before).filter(call => call.kind === 'query').map(call => filtered(call.request)), [false, true]);
+    // A 400 of the upper bound, which carries no clause, fails at once as before.
+    before = fixture.calls.length;
+    fixture.beforeRead = native => { if (native.sort[0].id === 'desc') throw nativeError(400, 'Invalid query'); };
+    await assert.rejects(drive.findText(request), { code: 'DATABASE_ERROR', status: 400 });
+    assert.equal(fixture.calls.slice(before).filter(call => call.kind === 'query').length, 1);
+    fixture.beforeRead = undefined;
 });
 
 test('a batched findText page validates its native batch and never resumes a deleted file', async () => {

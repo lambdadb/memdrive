@@ -841,7 +841,7 @@ test('list narrows by a case-sensitive filename substring, non-ASCII included, a
     await assert.rejects(drive.list({ nameContains: '회의' }), { code: 'INVALID_RESULT', message: 'Native file listing did not make progress.' });
 });
 
-test('list reads without the substring clause when LambdaDB refuses it for a budget before the first page, and fails on a later page', async () => {
+test('list reads without the substring clause when LambdaDB answers its first request with HTTP 400, whatever the message, and fails on a later page', async () => {
     const fixture = fileClient();
     const { client, calls } = fixture;
     const drive = await create({ client, name: 'workspace' });
@@ -859,10 +859,25 @@ test('list reads without the substring clause when LambdaDB refuses it for a bud
         assert.deepEqual(await drive.list({ nameContains: 'plan' }), reference, budget);
         assert.deepEqual(sent(before), [['substring', 'start'], ['all', 'start']], budget);
     }
-    // Any other rejection fails as before.
     fixture.substringBudget = undefined;
+    // The fallback does not depend on the message: a 400 with an unknown one falls back alike.
+    let before = listings(calls).length;
+    fixture.beforeRead = request => { if (request.filter.bool.some(clause => clause.substring)) throw nativeError(400, 'A reworded refusal'); };
+    assert.deepEqual(await drive.list({ nameContains: 'plan' }), reference);
+    assert.deepEqual(sent(before), [['substring', 'start'], ['all', 'start']]);
+    // When the request without the clause fails too, its error is reported.
+    fixture.beforeRead = request => {
+        throw request.filter.bool.some(clause => clause.substring) ? nativeError(400, 'First refusal') : nativeError(400, 'Second refusal');
+    };
+    const failed = await drive.list({ nameContains: 'plan' }).catch(error => error);
+    assert.deepEqual([failed.code, failed.status, failed.cause?.message], ['DATABASE_ERROR', 400, 'Second refusal']);
+    // Any other status fails at once, and a listing without a filename substring sends no clause to drop.
+    before = listings(calls).length;
+    fixture.beforeRead = () => { throw nativeError(503, 'Unavailable'); };
+    await assert.rejects(drive.list({ nameContains: 'plan' }), { code: 'DATABASE_ERROR', status: 503 });
     fixture.beforeRead = () => { throw nativeError(400, 'Invalid filter'); };
-    await assert.rejects(drive.list({ nameContains: 'plan' }), { code: 'DATABASE_ERROR', status: 400 });
+    await assert.rejects(drive.list(), { code: 'DATABASE_ERROR', status: 400 });
+    assert.equal(listings(calls).length - before, 2);
     fixture.beforeRead = undefined;
 
     // After a native page was read, a budget refusal fails the call.
@@ -871,24 +886,32 @@ test('list reads without the substring clause when LambdaDB refuses it for a bud
     await assert.rejects(drive.list({ nameContains: 'plan' }), { code: 'DATABASE_ERROR', status: 400 });
     fixture.substringBudget = undefined;
 
-    // On the first request of a continuation, a budget refusal drops the clause and the
-    // anchor together; a rejected anchor alone is dropped first, and the request without
-    // it can still fall back.
+    // On the first request of a continuation, a 400 drops the anchor first, then the clause,
+    // and a third 400 fails the call.
     const first = await drive.list({ nameContains: 'plan', limit: 1 });
     const second = await drive.list(first.next);
     assert.deepEqual(paths(second), ['/c-plan.md']);
     const { t: anchor } = JSON.parse(Buffer.from(second.next.cursor.slice(3), 'base64url'));
     assert.equal(typeof anchor, 'string');
     fixture.substringBudget = () => 'terms';
-    let before = listings(calls).length;
+    before = listings(calls).length;
     assert.deepEqual(paths(await drive.list(second.next)), ['/e-plan.md']);
-    assert.deepEqual(sent(before).slice(0, 2), [['substring', 'token'], ['all', 'start']]);
+    assert.deepEqual(sent(before).slice(0, 3), [['substring', 'token'], ['substring', 'start'], ['all', 'start']]);
     const encode = value => `l2.${Buffer.from(JSON.stringify(value)).toString('base64url')}`;
     const rejected = { ...second.next, cursor: encode({ ...JSON.parse(Buffer.from(second.next.cursor.slice(3), 'base64url')), t: 'unusable-anchor' }) };
     before = listings(calls).length;
     assert.deepEqual(paths(await drive.list(rejected)), ['/e-plan.md']);
     assert.deepEqual(sent(before).slice(0, 3), [['substring', 'token'], ['substring', 'start'], ['all', 'start']]);
     fixture.substringBudget = undefined;
+    // A rejected anchor alone costs one request, and the clause stays.
+    before = listings(calls).length;
+    assert.deepEqual(paths(await drive.list(rejected)), ['/e-plan.md']);
+    assert.deepEqual(sent(before).slice(0, 2), [['substring', 'token'], ['substring', 'start']]);
+    before = listings(calls).length;
+    fixture.beforeRead = () => { throw nativeError(400, 'Refused'); };
+    await assert.rejects(drive.list(second.next), { code: 'DATABASE_ERROR', status: 400 });
+    fixture.beforeRead = undefined;
+    assert.deepEqual(sent(before), [['substring', 'token'], ['substring', 'start'], ['all', 'start']]);
 });
 
 test('a listing that fell back continues without the substring clause from its anchor in later calls', async () => {
