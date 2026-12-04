@@ -1395,7 +1395,10 @@ rejects every other name with `TOOL_NOT_ALLOWED`, even though the drive supports
 writes. Descriptions keep their references to related tools in any subset; for
 example, `search` mentions `findText`, `tree` and `list`. Definitions are deeply frozen. Input Schemas describe JSON structure; the
 public SDK owns semantic validation such as UTF-8 limits, paths, declared
-metadata. The `readOnly` flag classifies content
+metadata. The `write` schema defines each operation once under `$defs` and
+refers to it with `$ref` from the single-operation and batch forms, so a host
+must resolve `$ref` within a tool's input schema to offer `write`, as it
+already had to for the `filter` of `search` and `findText`. The `readOnly` flag classifies content
 mutations, not backend credentials.
 
 The host owns authentication, authorization and the selection of the authorized

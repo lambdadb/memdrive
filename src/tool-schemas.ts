@@ -13,9 +13,11 @@ const object = (properties: Record<string, Schema> = {}, required: string[] = []
     ({ type: 'object' as const, properties, additionalProperties: false, required });
 const limit = (maximum: number) => ({ type: 'integer', minimum: 1, maximum });
 const cursorValue = described(string, 'Opaque cursor from the previous result\'s next. Forward next unchanged. A findText cursor becomes unavailable when the file it resumes inside changes or is deleted.');
+// The properties are declared once at the top level; the branches only say which may appear together:
+// a new request without cursor, or cursor alone.
 const continuation = (properties: Record<string, Schema>, required: string[] = []) => ({
     ...object({ ...properties, cursor: cursorValue }),
-    oneOf: [object(properties, required), object({ cursor: cursorValue }, ['cursor'])],
+    oneOf: [{ ...(required.length ? { required } : {}), not: { required: ['cursor'] } }, { required: ['cursor'], maxProperties: 1 }],
 });
 const filter: Schema = { type: 'object', description: 'Filter declared metadata fields with comparisons or nested and/or groups.', oneOf: [
     object({ and: described(array({ $ref: '#/$defs/filter' }), 'Require all child filters to match.') }, ['and']),
@@ -34,7 +36,7 @@ export function fileToolSchemas() {
     const withFilter = <T extends Schema>(schema: T) => ({ ...schema, $defs: { filter } });
     const content = described(string, 'Original text to store. On update, replaces the full content; prefer exact edits for partial changes. On append, the text to add as a new paragraph at the end, after a blank line when the file has text.');
     // Only update takes a version in the tools. The property list of a single operation says where it comes from;
-    // the update schemas of the single and batch forms, which repeat it, say only when it is required.
+    // the update operation schema, shared by the single and batch forms, says only when it is required.
     const version = described(string, 'Update only: from a whole read or the result of your create or replacement. Required with content.');
     const updateVersion = described(string, 'Required with content.');
     const create = object({ op: { type: 'string', const: 'create', description: 'Create a new file by path.' }, path, content, metadata }, ['op', 'path', 'content']);
@@ -46,7 +48,15 @@ export function fileToolSchemas() {
     const remove = object({ op: { type: 'string', const: 'delete', description: 'Delete a file and its chunks by stable fileId.' }, fileId }, ['op', 'fileId']);
     const append = { ...object({ op: { type: 'string', const: 'append', description: 'Add content as a new paragraph at the end of a file by exactly one of path or stable fileId, without reading it. By path, creates the file when the path has none.' },
         fileId, path, content: { ...content, minLength: 1 } }, ['op', 'content']), oneOf: [{ required: ['fileId'] }, { required: ['path'] }] };
-    const operation = { type: 'object', oneOf: [create, update, append, remove] };
+    // Each operation schema is defined once in $defs and referenced by the single and batch forms. Inlined, every
+    // operation appeared three times (in the batch items, in the single-operation union and in that union's batch
+    // branch), which made the write definition that every request carries about 75% larger without changing what it
+    // accepts. The single form's branches also repeat their operation's required list beside the reference: a client
+    // can drop a top-level oneOf and describe it to the model as alternative sets of required parameters taken from
+    // each branch's own required list, without resolving the reference.
+    const operationDefs = { create, update, append, delete: remove };
+    const singleOperations = Object.entries(operationDefs).map(([name, schema]) => ({ $ref: `#/$defs/${name}`, required: schema.required }));
+    const operation = { type: 'object', oneOf: singleOperations.map(({ $ref }) => ({ $ref })) };
     const operations = described(array(operation, 100), 'One to 100 write operations. Not transactional; a failure can leave partial work.');
     const searchProperties = { query: { type: 'string', minLength: 1,
         description: 'Describe what you need for semantic search. For keyword search, supply focused names, identifiers or terms; not a whole conversation. Keyword input is analyzed, not query syntax or an exact-match guarantee.' },
@@ -68,10 +78,10 @@ export function fileToolSchemas() {
         revision: { type: 'string', pattern: '^[0-9a-f]{64}$', description: 'Original revision from read.next. Restart without offset and revision on READ_VERSION_CHANGED.' } };
     return {
         guide: object({ topic: { type: 'string', enum: Object.keys(fileToolGuideTopics), description: 'Detailed guide topic. Omit for the index.', examples: ['editing'] } }),
+        // Exactly one of fileId, path or paths; a paths batch takes no other property.
         read: { ...object({ fileId, path, paths: { ...array(path, 100), uniqueItems: true, description: 'One to 100 distinct absolute paths. Missing files are omitted; range options are unavailable for batches.' }, ...ranges }),
-            oneOf: [object({ fileId, ...ranges }, ['fileId']), object({ path, ...ranges }, ['path']),
-                object({ paths: { ...array(path, 100), uniqueItems: true, description: 'One to 100 distinct absolute paths. Missing files are omitted; range options are unavailable for batches.' } }, ['paths'])],
-            dependencies: { offset: ['revision'] } },
+            oneOf: [{ required: ['fileId'] }, { required: ['path'] }, { required: ['paths'] }],
+            dependencies: { offset: ['revision'], paths: { maxProperties: 1 } } },
         tree: object({ prefix: described(string, 'Folder to describe: an absolute path ending in /. Defaults to /, the whole drive.', ['/projects/']) }),
         list: continuation({ prefix: described(string, 'Absolute path prefix, usually a folder ending in /.', ['/notes/']), nameContains: described(string, 'Case-sensitive literal substring of the filename including its extension, not the directory path.', ['decision.md']), delimiter: { type: 'string', const: '/', description: 'Show each immediate subfolder once as a prefix, in path order with the files, instead of listing its files. Omit for every file below the prefix.' }, limit: { ...limit(1000), description: 'Maximum files and prefixes per page, 1–1000; defaults to 100.' } }),
         search: withFilter({ ...object(searchProperties, ['query']),
@@ -82,6 +92,7 @@ export function fileToolSchemas() {
             filter: { type: 'object', $ref: '#/$defs/filter', description: 'Optional declared-metadata filter; use metadata.<field> names.' }, limit: { ...limit(100), description: 'Maximum literal matches per page, 1–100; defaults to 20. An empty page may still return next.' } }, ['query'])),
         write: { ...object({ ...create.properties, ...updateProperties, version, op: { type: 'string', enum: ['create', 'update', 'append', 'delete'], description: 'Single write operation. Omit when using operations for a batch.' },
             fileId, operations }),
-        oneOf: [create, update, append, remove, object({ operations }, ['operations'])] },
+        oneOf: [...singleOperations, { required: ['operations'], maxProperties: 1 }],
+        $defs: operationDefs },
     };
 }

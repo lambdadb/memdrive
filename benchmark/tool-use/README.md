@@ -244,9 +244,12 @@ runs sent the earlier `fileToolInstructions`, which said what the drive is but
 not when to use it, with the same tool definitions and guide. Protocol
 `memdrive-tool-use-v23` runs read every fixture original in scope in
 `findText`, whose pages could then end at other hits or be empty, with the same
-hits and tool definitions. None
+hits and tool definitions. Protocol `memdrive-tool-use-v24` runs offered input
+schemas that repeated each `write` operation in the single and batch forms and
+each `read`, `list` and `findText` property in their unions, with the same
+descriptions and accepted inputs. None
 of them validates the current wording, catalog and scoring (protocol
-`memdrive-tool-use-v24`). `--instruction` independently
+`memdrive-tool-use-v25`). `--instruction` independently
 selects `server` (default), `workflow` (additional developer workflow text), or
 `user` (an explicit reminder appended to the task). Workflow injection approximates
 a loaded bundled skill; skill discovery/loading itself is not tested. Compare
