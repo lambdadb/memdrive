@@ -1315,7 +1315,7 @@ It says what the drive is and when to use it without being asked: read
 user may have said before, record what the user says in each message with
 `write`, and search and read before writing, updating the file it read instead
 of creating a duplicate.
-Clients that load tools on demand show a model only the server's instructions
+Some clients that load tools on demand show a model only the server's instructions
 and tool names until the model loads a tool, so these behaviors have to be in
 the instructions; a client that drops server instructions leaves a model with
 tool names only. The tool descriptions keep the detailed rules. The text names
@@ -1324,6 +1324,27 @@ stage and LongMemEval memory arm, send the same text. A host that writes or
 extends its own instructions should name only the tools it offers. `guide()` returns the
 index of topics, and `guide({ topic })` returns the selected topic. Both return
 the exported versioned text without reading drive files.
+
+Other clients that load a connector's tools on demand give a model only the
+tool names at the start of a conversation: the server's instructions and the
+tool descriptions reach the model when it looks the tools up, not before. In
+one such client, a model looked the drive's tools up by itself when the user
+asked about something from an earlier conversation, and then followed the
+instructions and descriptions for the rest of the conversation; when the user
+merely stated something, it did not look, so nothing was stored. Neither a
+connector name that says "memory" nor a write tool renamed to describe when to
+use it changed that in that client. Asked why, the model said that it stores
+the user's words in a connected service only when the user asks, and that it
+treats a connector's instructions as guidance rather than as the user's
+request. What did work there was the user's own instruction: one line in the
+user's client-side instructions (personal preferences or project instructions),
+such as `Always use the <connector name> connector as my long-term memory.`,
+made the model store from the first turn, and the instructions and tool descriptions
+then governed what it stored and where. A host that connects through such
+clients should therefore ask the user to add that line when the connector is
+set up, using the name the connector has in the user's client. Clients that
+show a server's instructions from the first turn follow `fileToolInstructions`
+directly.
 
 `fileToolError` preserves SDK error codes, messages, status and details, excludes
 causes and stacks, and masks unexpected errors. It does not retry calls.
