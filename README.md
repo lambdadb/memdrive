@@ -1342,9 +1342,9 @@ such as `Always use the <connector name> connector as my long-term memory.`,
 made the model store from the first turn, and the instructions and tool descriptions
 then governed what it stored and where. A host that connects through such
 clients should therefore ask the user to add that line when the connector is
-set up, using the name the connector has in the user's client. Clients that
-show a server's instructions from the first turn follow `fileToolInstructions`
-directly.
+set up, using the name the connector has in the user's client. In a client
+that showed a server's instructions from the first turn, a model followed
+`fileToolInstructions` without such a line.
 
 `fileToolError` preserves SDK error codes, messages, status and details, excludes
 causes and stacks, and masks unexpected errors. It does not retry calls.
