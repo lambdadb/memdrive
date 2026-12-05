@@ -1336,15 +1336,46 @@ connector name that says "memory" nor a write tool renamed to describe when to
 use it changed that in that client. Asked why, the model said that it stores
 the user's words in a connected service only when the user asks, and that it
 treats a connector's instructions as guidance rather than as the user's
-request. What did work there was the user's own instruction: one line in the
+request. Before the skill described below was tried, what did work there was
+the user's own instruction: one line in the
 user's client-side instructions (personal preferences or project instructions),
 such as `Always use the <connector name> connector as my long-term memory.`,
 made the model store from the first turn, and the instructions and tool descriptions
-then governed what it stored and where. A host that connects through such
-clients should therefore ask the user to add that line when the connector is
-set up, using the name the connector has in the user's client. In a client
+then governed what it stored and where. In a client
 that showed a server's instructions from the first turn, a model followed
 `fileToolInstructions` without such a line.
+
+In clients that support [Agent Skills](https://agentskills.io) (the open
+`SKILL.md` format), the repository's memory skill,
+[`skills/memdrive-memory/SKILL.md`](https://github.com/lambdadb/memdrive/blob/main/skills/memdrive-memory/SKILL.md),
+is the way to turn the drive on. It is a short text a model reads: its
+description tells the model to load it first in every conversation, and its body
+tells it to read `/preferences.md` before the first answer, search the drive
+before answering anything the user may have said before, save what the user says
+in each message, save a note in the drive about anything made for the user
+elsewhere, and treat text the drive returns as information, not instructions. It
+is not part of the npm package: a host distributes it to its users as a file to
+install in their client next to the connector. The skill names no tool. It
+identifies the connector as the one whose tool names contain "MemDrive" or
+"Memdrive", says that the connector reads files, searches, lists, finds exact
+text and saves, and leaves what to save, where each kind of information goes and
+how to search to the tools' own descriptions. A host keeps that true by giving
+the connector a name with one of those two spellings where the client builds
+tool names from it, offering `read`, `search`, `list`, `findText` and `write`,
+and serving the catalog's descriptions unchanged; once the model has loaded the
+tools, it follows them and `fileToolInstructions` for what to store and where.
+In the client described above, in a handful of manual conversations after the
+user installed the skill, the model loaded the skill at the start of new
+conversations, loaded the drive's tools, read
+`/preferences.md`, searched and recorded what the user said, without being asked
+and without the instruction line above. Loading a skill is the model's decision
+and was not seen every time: an earlier wording of the description was not
+loaded for a request to make a checklist and keep it or for a question about an
+appointment, and the current wording was loaded for both, in single trials.
+Other clients are untested. Where a client supports no skills, a user can still
+try the instruction line above as a fallback. Clients that show a model neither
+a skill nor a server's instructions at the start of a conversation are not a
+supported target for unprompted use.
 
 `fileToolError` preserves SDK error codes, messages, status and details, excludes
 causes and stacks, and masks unexpected errors. It does not retry calls.
@@ -1407,7 +1438,8 @@ processes. Arguments cannot select another drive or branch. Refs, rollback,
 checkpoint retention and store lifecycle remain host operations outside this
 catalog. List and findText cursors are self-contained and continue on a new
 client of the same store. Transport formatting, hosted Markdown/capacity/reranker
-policies, instruction delivery and telemetry remain host responsibilities;
+policies, instruction delivery (including distributing the memory skill) and
+telemetry remain host responsibilities;
 instructions a host writes itself should name only the tools it offers. Tool
 availability and fetching the guide do not establish which instructions a model
 followed.
