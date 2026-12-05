@@ -1246,10 +1246,14 @@ entry said and when, without rewriting the earlier one or noting which is
 correct or current, unless the user asks to change the saved text.
 It also says to save a document the user asks the agent to write, keep or
 maintain instead of the journal: under `/people/` when
-it is about a person, `/companies/` when it is about a company,
-`/projects/<name>/` when it belongs to one piece of work, and otherwise under
-`/knowledge/`, one file per subject; and to use these default paths unless the
-user says otherwise or the drive already keeps such files elsewhere.
+it is about a person, one file per person; under `/projects/<name>/` when it is
+something the user is making or doing, such as a plan, a draft or a schedule, in the
+folder of the work it belongs to, even when it is that folder's only file; and
+otherwise under `/knowledge/`, which holds what is known about a subject such as
+a company, a product or a policy, one file per subject; and to use these default
+paths unless the user says otherwise or the drive already keeps such files
+elsewhere, so a drive that already keeps company files under `/companies/` goes
+on using it.
 It asks the agent to name each file it writes outside the journal and
 `/preferences.md` for its subject and begin it with a line saying what it is
 about; files written otherwise, such as imports, need not follow this. Because
@@ -1401,9 +1405,9 @@ The guide describes one drive and main only. Its topics hold procedures and
 explanations the tool descriptions leave out: choosing a search mode, what to do
 when results are missing or too many (including when to drop a search prefix), tree limits, listing pagination, ranged-read
 pages, results cut at the size limit and cursors (`retrieval`); what counts as a duplicate, the default
-layout (the daily journal, `/people/`, `/companies/`, `/projects/<name>/`,
-`/knowledge/`), what belongs in `/preferences.md`, naming other files for their
-subject and confirming it before adding to them, keeping both
+layout (the daily journal, `/people/`, `/projects/<name>/`, `/knowledge/`),
+what belongs in `/preferences.md`, naming other files for their subject and
+confirming it before adding to them, keeping both
 statements when new information conflicts with what is saved (the new
 one as a journal entry with append that also says what
 the earlier one said and when, with its date when it has one, without
