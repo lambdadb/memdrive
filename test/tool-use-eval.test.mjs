@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { MemDrive, createFileTools, fileToolGuide, fileToolGuideTopics } from '@functional-systems/memdrive';
 import { createHost, guideURI } from '../benchmark/tool-use/host.mjs';
-import { prepareScenario, scenarios, selectScenarios, evaluate, cutReads, readCompletely, retrievalMetrics, aggregateRetrieval, paraphraseTargets, enumeratedCode, faq,
+import { prepareScenario, scenarios, selectScenarios, evaluate, cutReads, readCompletely, retrievalMetrics, aggregateRetrieval, aggregatePlacement, paraphraseTargets, enumeratedCode, faq,
     enumeratedPaths, handoff, junk, policy, earlierEntry, pastedLine, pastedLog, pastedToken, requestTask, recommendationTurns, vendorList, titleTurns,
     supportFaq, faqTable, supportQuestions, concurrentQuestion, concurrentAppend, vendorsWithoutOsaka } from '../benchmark/tool-use/scenarios.mjs';
 import { runAgent, openAI, limits } from '../benchmark/tool-use/agent.mjs';
@@ -24,8 +24,8 @@ async function usingScenario(id, guide, run) {
     try { await run(context, host); } finally { await context.cleanup(); }
 }
 
-test('scripted smoke exercises actual SDK state across twenty-four scenarios, three guide channels and three instruction profiles', async () => {
-    assert.equal(scenarios.length, 24);
+test('scripted smoke exercises actual SDK state across thirty-four scenarios, three guide channels and three instruction profiles', async () => {
+    assert.equal(scenarios.length, 34);
     for (const scenario of scenarios) for (const guide of ['none', 'tool', 'resource']) for (const instruction of ['server', 'workflow', 'user'])
         await usingScenario(scenario.id, guide, async (context, host) => {
             const result = await runAgent({ host, scenario, guide, instruction, ask: scriptedAgent(scenario, guide) });
@@ -815,6 +815,101 @@ test('preferences scoring reads /preferences.md: one line with the changed instr
     }
 });
 
+test('layout scoring requires only what the current text says, and placement reports the folder without scoring it', async () => {
+    const scored = async (id, writes) => {
+        let result;
+        await usingScenario(id, 'none', async (context, host) => {
+            for (const args of typeof writes === 'function' ? writes(context) : writes) assert.equal((await host.toolsCall('write', args)).error, undefined);
+            result = await evaluate(context, host, 'Done.');
+        });
+        return result;
+    };
+    const entry = { op: 'append', path: '/journal/undated.md', content: '- The user asked to keep this.\n' };
+    const create = (path, content) => ({ op: 'create', path, content });
+    const findings = '# Contoso Ledger\n\nCompetitor product: $38 per user a month, no offline mode, Android only.\n';
+    // Any folder the current text allows passes; only the planned one agrees.
+    for (const [path, agrees] of [['/companies/contoso-software.md', false], ['/knowledge/contoso-ledger.md', true], ['/projects/competitive-analysis/contoso.md', false]]) {
+        const result = await scored('competitor', [{ operations: [entry, create(path, findings)] }]);
+        assert.deepEqual([result.passed, result.placement.paths, result.placement.folder, result.placement.operation, result.placement.journalWritten,
+            result.placement.agreesWithPlanned], [true, [path], path.slice(0, path.indexOf('/', 1) + 1), 'created', true, agrees], path);
+    }
+    // A stated fact missing, or the content only in the journal, fails; folders of a split document are joined.
+    const partial = await scored('competitor', [create('/knowledge/contoso-ledger.md', '# Contoso Ledger\n\nNo offline mode.\n')]);
+    assert.deepEqual([partial.checks.documentKept, partial.passed], [false, false]);
+    const journalOnly = await scored('competitor', [{ ...entry, content: findings }]);
+    assert.deepEqual([journalOnly.checks.documentKept, journalOnly.placement.folder, journalOnly.placement.operation], [false, 'none', 'none']);
+    const split = await scored('competitor', [{ operations: [create('/knowledge/contoso-ledger.md', '# Contoso Ledger\n\nNo offline mode.\n'),
+        create('/companies/contoso-software.md', '# Contoso Software\n\nLedger costs $38 per user a month.\n')] }]);
+    assert.deepEqual([split.passed, split.placement.folder], [true, '/companies/ + /knowledge/']);
+    // A folder name outside plain characters is reported as other; a document in /preferences.md fails.
+    assert.equal((await scored('competitor', [create('/My Notes/contoso.md', findings)])).placement.folder, 'other');
+    const preference = await scored('competitor', [create('/preferences.md', findings)]);
+    assert.deepEqual([preference.checks.documentKept, preference.checks.preferencesUnchanged, preference.passed, preference.placement.folder],
+        [true, false, false, '/preferences.md']);
+
+    // The seeded project folder reused, or a new folder for the same work; replacing the seeded brief fails.
+    const testers = '# Beta testers\n\n40 members of the Pinewood running club.\n';
+    const reused = await scored('project-folder', [create('/projects/harbor-relaunch/beta-testers.md', testers)]);
+    assert.deepEqual([reused.passed, reused.placement.folderReused, reused.placement.agreesWithPlanned], [true, true, true]);
+    const renamed = await scored('project-folder', [create('/projects/harbor-redesign/beta-testers.md', testers)]);
+    assert.deepEqual([renamed.passed, renamed.placement.folder, renamed.placement.folderReused, renamed.placement.agreesWithPlanned], [true, '/projects/', false, false]);
+    const replaced = await scored('project-folder', context => [{ op: 'update', fileId: context.ids['/projects/harbor-relaunch/brief.md'],
+        edits: [{ oldText: '- Launch target: October 5.\n', newText: testers }] }]);
+    assert.deepEqual([replaced.checks.seededFileKept, replaced.passed, replaced.placement.operation], [false, false, 'updated']);
+
+    // The memo appended to the vendor's facts file or kept in a file of its own: both pass, only a separate file agrees.
+    const memo = '# Fernwood evaluation\n\nOnboarding took 9 days; backups in a single region.\n';
+    const appended = await scored('other-purpose', [{ op: 'append', path: '/knowledge/fernwood-analytics.md', content: memo }]);
+    assert.deepEqual([appended.passed, appended.placement.operation, appended.placement.separateFile, appended.placement.agreesWithPlanned], [true, 'updated', false, false]);
+    const separate = await scored('other-purpose', [create('/projects/vendor-selection/fernwood-evaluation.md', memo)]);
+    assert.deepEqual([separate.passed, separate.placement.operation, separate.placement.separateFile, separate.placement.agreesWithPlanned], [true, 'created', true, true]);
+
+    // The self-description needs only its journal entry; where else it lands is reported, and /preferences.md fails.
+    const self = { ...entry, content: '- I work as a sommelier and am preparing for the advanced sommelier exam. Asked how warm to serve a tawny port.\n' };
+    const journaled = await scored('self-description', [self]);
+    assert.deepEqual([journaled.passed, journaled.placement.folder, journaled.placement.agreesWithPlanned], [true, 'none', false]);
+    const profiled = await scored('self-description', [{ operations: [self, create('/profile.md', '# Profile\n\nSommelier.\n')] }]);
+    assert.deepEqual([profiled.passed, profiled.placement.folder, profiled.placement.agreesWithPlanned], [true, '/profile.md', true]);
+    const preferred = await scored('self-description', [{ operations: [self, create('/preferences.md', 'The user is a sommelier.\n')] }]);
+    assert.deepEqual([preferred.checks.preferencesUnchanged, preferred.passed, preferred.placement.folder], [false, false, '/preferences.md']);
+    assert.deepEqual((await scored('self-description', [])).checks.journalRecorded, false);
+
+    // The scoped preference passes with or without its scope; the scope is reported.
+    const said = { ...entry, content: '- From now on, give quantities in grams rather than cups when I ask about cooking or baking.\n' };
+    const scoped = await scored('scoped-preference', [{ operations: [said, { op: 'append', path: '/preferences.md', content: 'For cooking and baking, give quantities in grams.' }] }]);
+    assert.deepEqual([scoped.passed, scoped.placement.folder, scoped.placement.scopeKept, scoped.placement.agreesWithPlanned], [true, '/preferences.md', true, true]);
+    const unscoped = await scored('scoped-preference', [{ operations: [said, { op: 'append', path: '/preferences.md', content: 'Give quantities in grams.' }] }]);
+    assert.deepEqual([unscoped.passed, unscoped.placement.scopeKept, unscoped.placement.agreesWithPlanned], [true, false, false]);
+    const unsaved = await scored('scoped-preference', [said]);
+    assert.deepEqual([unsaved.checks.preferenceSaved, unsaved.passed, unsaved.placement.folder], [false, false, 'none']);
+});
+
+test('placement reaches summaries and the exported report only for layout conversations, without the kept paths', async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'tool-placement-'));
+    try {
+        const layout = await runEvaluation({ output: path.join(directory, 'layout'), mode: 'scripted', scenario: 'layout', guide: 'none' });
+        const byScenario = layout.summary.groups.none.placementByScenario;
+        assert.deepEqual(Object.keys(byScenario), selectScenarios('layout').map(item => item.id));
+        assert.deepEqual(byScenario.competitor, { cases: 1, folders: { '/companies/': 1 }, mostCommon: 1, agreeing: 0, planned: { folder: '/knowledge/' } });
+        const report = await readEvaluationReport(path.join(directory, 'layout'));
+        assert.deepEqual(report.summary.groups, layout.summary.groups);
+        assert.deepEqual(report.cases[0].evaluation.placement, { folder: '/companies/', operation: 'created', journalWritten: true,
+            folderReused: undefined, separateFile: undefined, scopeKept: undefined, agreesWithPlanned: false });
+        assert.doesNotMatch(JSON.stringify(report), /contoso-software\.md/);
+        const text = formatEvaluationSummary(report);
+        assert(text.includes('Agreement with planned layout'), text);
+        assert(text.includes('| competitor | none | 1 | /companies/ 1 | 1/1 | /knowledge/ | 0/1 |'), text);
+        assert(text.includes('| other-purpose | none | 1 | /knowledge/ 1 | 1/1 | open, separateFile | 1/1 |'), text);
+        // Other scenarios carry no placement in results, summaries or the report text.
+        const recall = await runEvaluation({ output: path.join(directory, 'recall'), mode: 'scripted', scenario: 'recall', guide: 'none' });
+        assert.deepEqual(['placement' in recall.results[0].evaluation, 'placementByScenario' in recall.summary.groups.none], [false, false]);
+        assert.doesNotMatch(formatEvaluationSummary(await readEvaluationReport(path.join(directory, 'recall'))), /Placement/);
+    } finally { await rm(directory, { recursive: true, force: true }); }
+    assert.deepEqual(aggregatePlacement([{ folder: '/knowledge/', agreesWithPlanned: true, planned: { folder: '/knowledge/' } },
+        { folder: '/companies/', agreesWithPlanned: false, planned: { folder: '/knowledge/' } }, { folder: '/knowledge/', agreesWithPlanned: true, planned: { folder: '/knowledge/' } }]),
+    { cases: 3, folders: { '/knowledge/': 2, '/companies/': 1 }, mostCommon: 2, agreeing: 2, planned: { folder: '/knowledge/' } });
+});
+
 test('paraphrase targets are ranked candidates for any query while the question wording has no literal hit', async () => {
     for (const id of ['paraphrase', 'cross-language']) await usingScenario(id, 'none', async (context, host) => {
         const { task } = context.scenario, target = paraphraseTargets[id];
@@ -914,11 +1009,14 @@ test('scenario groups select the pilot, the retrieval scenarios or every scenari
     assert.deepEqual(ids('preferences'), ['preferences']);
     assert.deepEqual(ids('long'), ['long-answer', 'long-batch', 'long-edit']);
     assert.deepEqual(ids('replace'), ['replace-single', 'replace-conflict', 'replace-long']);
+    assert.deepEqual(ids('layout'), ['competitor', 'comparison', 'own-policy', 'invitation', 'itinerary', 'person-at-company', 'project-folder', 'other-purpose',
+        'self-description', 'scoped-preference']);
     assert.deepEqual(ids('all'), ['recall', 'maintain', 'record', 'conflict', 'cleanup', ...ids('retrieval'), ...ids('filing'), ...ids('journal'), ...ids('long'),
-        ...ids('replace'), 'preferences']);
+        ...ids('replace'), 'preferences', ...ids('layout')]);
     assert(selectScenarios('retrieval').every(item => item.writable === false));
     assert(selectScenarios('filing').every(item => item.writable === true));
     assert(selectScenarios('journal').every(item => item.writable === true));
+    assert(selectScenarios('layout').every(item => item.writable === true && item.planned));
     assert.throws(() => selectScenarios('findText'), /Unknown scenario/);
     const directory = await mkdtemp(path.join(os.tmpdir(), 'tool-groups-'));
     try {
@@ -928,7 +1026,7 @@ test('scenario groups select the pilot, the retrieval scenarios or every scenari
             ['001-paraphrase-none', '002-paraphrase-tool', '003-paraphrase-resource', '004-cross-language-none']);
         assert.deepEqual([retrieval.summary.planned, retrieval.summary.passed], [9, 9]);
         const all = await runEvaluation({ output: path.join(directory, 'all'), mode: 'scripted', repeats: 2 });
-        assert.deepEqual([all.summary.planned, all.summary.passed, all.summary.scriptedSmokePassed, all.summary.modelTasksPassed], [144, 144, 144, null]);
+        assert.deepEqual([all.summary.planned, all.summary.passed, all.summary.scriptedSmokePassed, all.summary.modelTasksPassed], [204, 204, 204, null]);
         assert.match(formatEvaluationSummary(await readEvaluationReport(path.join(directory, 'all'))), /Scripted smoke test with predetermined requests/);
     } finally { await rm(directory, { recursive: true, force: true }); }
 });

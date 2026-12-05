@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs, parseEnv } from 'node:util';
 import { fileToolGuide, fileToolGuideTopics } from '@functional-systems/memdrive';
 import { createHost } from './host.mjs';
-import { prepareScenario, scenarios, selectScenarios, evaluate, retrievalMetrics, aggregateRetrieval } from './scenarios.mjs';
+import { prepareScenario, scenarios, selectScenarios, evaluate, retrievalMetrics, aggregateRetrieval, aggregatePlacement } from './scenarios.mjs';
 import { runAgent, openAI, AgentFailure, agentFailureCodes, protocol, limits, serverInstructions, workflowInstructions, userReminder } from './agent.mjs';
 import { modelRetry, requestFailure } from '../openai.mjs';
 import { scriptedAgent } from './scripted.mjs';
@@ -48,6 +48,10 @@ export function summarize(manifest, cases) {
         group.retrieval = aggregateRetrieval(own.map(result => retrievalMetrics(result.events)));
         group.retrievalByScenario = Object.fromEntries([...new Set(own.map(result => result.scenario))].map(scenario =>
             [scenario, aggregateRetrieval(own.filter(result => result.scenario === scenario).map(result => retrievalMetrics(result.events)))]));
+        // Only evaluated layout conversations carry a placement; a guide condition without any has no placement field.
+        const placed = own.filter(result => result.evaluation?.placement);
+        if (placed.length) group.placementByScenario = Object.fromEntries([...new Set(placed.map(result => result.scenario))].map(scenario =>
+            [scenario, aggregatePlacement(placed.filter(result => result.scenario === scenario).map(result => result.evaluation.placement))]));
     }
     const passed = cases.filter(item => item.status === 'passed').length;
     return { protocol, mode: manifest.mode, transport: manifest.transport, backend: 'native-client-fixture', instruction: manifest.instruction,

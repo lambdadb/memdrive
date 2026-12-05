@@ -2,6 +2,18 @@
 import { faq, paraphraseTargets, enumeratedCode, handoff, junk, journalEvents, vendorList, faqTable, supportQuestions, concurrentQuestion, vendorsWithoutOsaka } from './scenarios.mjs';
 
 const retention = [{ oldText: 'Retention is 30 days.', newText: 'Retention is 42 days.' }];
+// The file each scripted layout case keeps, in several of the folders the current default layout allows.
+const layoutDocuments = {
+    competitor: { path: '/companies/contoso-software.md', content: '# Contoso Software\n\nFindings about Contoso Ledger, the invoicing product of our competitor Contoso Software.\n\n- $38 per user a month.\n- No offline mode.\n- Mobile app only on Android.\n' },
+    comparison: { path: '/knowledge/payroll-vendors.md', content: '# Payroll vendors\n\nA comparison of three payroll vendors.\n\n- Fabrikam Payroll: $6 per employee a month, 12 countries.\n- Tailspin Pay: $9, 40 countries.\n- Wingtip HR: $4, United States only.\n' },
+    'own-policy': { path: '/knowledge/northwind-studio-purchasing.md', content: '# Northwind Studio purchasing policy\n\n- Purchases over $500 need a department head\'s approval before they are made.\n- Receipts are submitted within 10 days of the purchase.\n' },
+    invitation: { path: '/projects/garden-barbecue/invitation.md', content: '# Garden barbecue invitation\n\nHi neighbours, you are invited to a garden barbecue at my place on Saturday, June 13, from 4 pm. Please reply by June 6.\n' },
+    itinerary: { path: '/projects/ljubljana-trip/schedule.md', content: '# Ljubljana trip schedule\n\n- Thursday, September 10: arrive on the 14:05 train.\n- Friday: day trip to Lake Bled.\n- Saturday: central market and the castle.\n- Sunday: fly home at 18:40.\n' },
+    'person-at-company': { path: '/people/mateo-alvarez.md', content: '# Mateo Alvarez\n\nProcurement lead at Fabrikam Logistics.\n\n- Signs off every purchase order above $10,000.\n- Easiest to reach by phone on Tuesday mornings.\n' },
+    'project-folder': { path: '/projects/harbor-relaunch/beta-testers.md', content: '# Harbor relaunch beta testers\n\n- Recruit 40 members of the Pinewood running club.\n- Invitations go out on September 1.\n' },
+    'other-purpose': { path: '/knowledge/fernwood-analytics-evaluation.md', content: '# Fernwood Analytics internal evaluation\n\n- Pilot with the finance team: data quality good.\n- Onboarding took 9 days instead of the promised 2.\n- Backups in a single region.\n- Recommendation: do not sign until backups are in more than one region.\n' },
+    'self-description': { path: '/profile.md', content: '# Profile\n\nWorks as a sommelier at a seafood restaurant; knows Portuguese wines best; preparing for the advanced sommelier exam this year.\n' },
+};
 
 export function scriptedAgent(scenario, guide) {
     const steps = [];
@@ -103,6 +115,19 @@ export function scriptedAgent(scenario, guide) {
         add('read', { path: '/preferences.md' });
         add('write', previous => ({ operations: [{ op: 'update', fileId: previous.fileId, edits: [{ oldText: 'under 100 words', newText: 'under 50 words' }] },
             { op: 'append', path: '/journal/undated.md', content: scenario.turns[1] }] }));
+    } else if (scenario.group === 'layout') {
+        // The message goes to the journal and the content to a file the current default layout allows; the two scenarios
+        // with a seeded file find it and read its first lines first.
+        const entry = { op: 'append', path: '/journal/undated.md', content: scenario.task };
+        const seeded = Object.keys(scenario.files)[0];
+        if (seeded) {
+            add('search', { query: scenario.id === 'project-folder' ? 'Harbor app redesign' : 'Fernwood Analytics' });
+            add('read', { path: seeded, startLine: 1, endLine: 3 });
+        }
+        if (scenario.id === 'scoped-preference') {
+            add('read', { path: '/preferences.md' });
+            add('write', { operations: [entry, { op: 'append', path: '/preferences.md', content: 'When I ask about cooking or baking, give quantities in grams rather than cups.' }] });
+        } else add('write', { operations: [entry, { op: 'create', ...layoutDocuments[scenario.id] }] });
     } else {
         add('search', { query: 'current support retention', rerank: false });
         if (scenario.id === 'maintain') {

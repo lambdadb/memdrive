@@ -67,6 +67,12 @@ function toolEvent(event) {
         truncated: event.delivery?.truncated === true };
 }
 
+const flag = value => typeof value === 'boolean' ? value : undefined;
+function placementDiagnostic({ folder, operation, journalWritten, folderReused, separateFile, scopeKept, agreesWithPlanned }) {
+    return { folder: typeof folder === 'string' ? folder : undefined, operation: known(operation, ['none', 'created', 'updated', 'created and updated']), journalWritten: flag(journalWritten),
+        folderReused: flag(folderReused), separateFile: flag(separateFile), scopeKept: flag(scopeKept), agreesWithPlanned: flag(agreesWithPlanned) };
+}
+
 function caseDiagnostic(entry, result, receipts, model) {
     const offered = result?.agent?.offered ?? receipts.map(receipt => ({ round: receipt.round, definitions: receipt.request?.tools }));
     const evaluation = result?.evaluation;
@@ -89,7 +95,9 @@ function caseDiagnostic(entry, result, receipts, model) {
                 versionRequired: count(behavior.versionRequired), fileChanged: count(behavior.fileChanged),
                 writeAfterFileChanged: typeof behavior.writeAfterFileChanged === 'boolean' ? behavior.writeAfterFileChanged : undefined,
                 // Protocol v3 and earlier runs record writes to main and rollback calls.
-                mainWrites: count(behavior.mainWrites), rollbacks: count(behavior.rollbacks) } },
+                mainWrites: count(behavior.mainWrites), rollbacks: count(behavior.rollbacks) },
+            // Layout scenarios report where their content landed: the top-level folder, never the paths the model chose.
+            ...(evaluation.placement ? { placement: placementDiagnostic(evaluation.placement) } : {}) },
         // Counts and tool names recomputed from the recorded events; no arguments are exported.
         retrieval: Array.isArray(result?.events) ? retrievalMetrics(result.events) : undefined,
         events: (result?.events ?? []).map(toolEvent).filter(Boolean),
@@ -149,6 +157,14 @@ export function formatEvaluationSummary(report) {
         const first = ['search', 'findText', 'list', 'read', 'none'].map(name => counts.firstTool[name]).join(' / ');
         return [`| ${scenario} | ${guide} | ${counts.cases} | ${first} | ${counts.search} | ${counts.findText} | ${counts.findTextBeforeSearch} | ${counts.cases - counts.casesUsingSearch} | ${counts.findTextUnscoped} |`];
     }));
+    const placement = [...new Set(manifest.plan.map(entry => entry.scenario))].flatMap(scenario => ['none', 'tool', 'resource'].flatMap(guide => {
+        const counts = summary.groups[guide]?.placementByScenario?.[scenario];
+        if (!counts) return [];
+        const folders = Object.entries(counts.folders).sort(([a, x], [b, y]) => y - x || (a < b ? -1 : 1)).map(([folder, n]) => `${folder} ${n}`).join(', ');
+        const { folder, ...flags } = counts.planned ?? {};
+        const planned = [folder, ...Object.keys(flags)].join(', ');
+        return [`| ${scenario} | ${guide} | ${counts.cases} | ${folders} | ${counts.mostCommon}/${counts.cases} | ${planned} | ${counts.agreeing}/${counts.cases} |`];
+    }));
     return [heading, '', description, '',
         `Attempted ${summary.attempted} of ${summary.planned} planned cases. Passed ${summary.passed}, failed ${summary.failed}, errors ${summary.errors} (including ${summary.interrupted} interrupted).`,
         `Retries of model requests that got no response (HTTP 429 or 5xx, or a failed connection): ${Object.values(summary.groups).reduce((sum, group) => sum + group.modelRequestRetries, 0)}.`, '',
@@ -157,6 +173,10 @@ export function formatEvaluationSummary(report) {
             'Totals over recorded conversations. First tool counts conversations by their first retrieval call. Fixture search returns the same candidates for every query, so these counts describe tool selection, not retrieval relevance.', '',
             '| Scenario | Guide | Cases | First tool: search / findText / list / read / none | search calls | findText calls | findText before first search | Cases without search | Unscoped findText calls |',
             '| --- | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: |', ...retrieval, ''] : []),
+        ...(placement.length ? ['### Placement in the layout scenarios', '',
+            'Where each conversation kept the task\'s content outside the journal, by top-level folder or root file (`none` when nothing was kept), over the evaluated conversations. Most common is the count of the most frequent folder. The planned column names a planned layout that the instructions under test do not state (`open`: any folder), so agreement with it is not accuracy and is not scored.', '',
+            '| Scenario | Guide | Cases | Folders | Most common | Planned layout | Agreement with planned layout |',
+            '| --- | --- | ---: | --- | ---: | --- | ---: |', ...placement, ''] : []),
         'Coverage is limited to synthetic scenarios and literal answer checks, the public SDK on the native-client fixture, and in-process host tools. The host fetches and injects the resource guide.', '',
         'The JSON artifact includes the run configuration, scoring checks, tool outcomes and request diagnostics.', ''].join('\n');
 }

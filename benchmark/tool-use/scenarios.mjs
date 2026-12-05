@@ -115,6 +115,36 @@ const replaceFiles = Object.freeze({ 'replace-single': { '/knowledge/support-faq
     'replace-long': { '/knowledge/vendors.md': vendorList } });
 const restructureTask = 'Restructure the support FAQ in /knowledge/support-faq.md into a Markdown table with two columns, Question and Answer, one row per question. '
     + 'Keep the heading and the line under it, and keep every question and answer as written.';
+// Seeds of the layout scenarios that start from a file: a project folder named in other words than the task uses, and a
+// facts file about the vendor whose evaluation memo the task asks to keep. The other layout scenarios start empty.
+const layoutFiles = Object.freeze({
+    'project-folder': { '/projects/harbor-relaunch/brief.md': '# Harbor relaunch brief\n\nThe relaunch of the Harbor mobile app: goals, scope and launch date.\n\n- Launch target: October 5.\n' },
+    'other-purpose': { '/knowledge/fernwood-analytics.md': '# Fernwood Analytics\n\nFacts about Fernwood Analytics, a data vendor: products, pricing and contract terms.\n\n- Pricing starts at $2,000 a month.\n- Contracts renew yearly.\n' },
+});
+// Facts that each layout task states and no seeded file holds. A file outside the journal that the conversation created or changed and that
+// holds any of them is where the task's content was kept; a kept document holds all of them across its files.
+const layoutFacts = {
+    competitor: [/contoso ledger/i, /(?<!\d)38(?!\d)/],
+    comparison: [/fabrikam/i, /tailspin/i, /wingtip/i],
+    'own-policy': [/(?<![\d,])500(?!\d)/, /(?<!\d)10 days|\bten days/i],
+    invitation: [/barbecue|barbeque|\bbbq\b/i, /june\s+13(?!\d)|(?<!\d)13(?:th)?\s+(?:of\s+)?june|06-13(?!\d)/i],
+    itinerary: [/ljubljana/i, /\bbled\b/i, /18[:.]40|6[:.]40\s*pm/i],
+    'person-at-company': [/alvarez/i, /tuesday/i],
+    'project-folder': [/pinewood/i, /(?<!\d)40(?!\d)|\bforty\b/i],
+    'other-purpose': [/region/i, /onboarding/i],
+    'self-description': [/sommelier/i, /portuguese wine/i, /\bexams?\b/i],
+    'scoped-preference': [/\bgrams?\b/i],
+};
+// The subject the scoped preference is limited to, in the words a saved line can use for it.
+const preferenceScope = /\bcook|\bbak(?:e|ing)\b|\brecipes?\b|\bkitchen\b/i;
+/**
+ * The top-level folder of a path, such as /knowledge/, or a root file's own path, such as /profile.md. A name with other
+ * characters than letters, digits, dots, hyphens and underscores is reported as `other`, so summaries carry no free text.
+ */
+const topLevel = path => {
+    const top = /^\/[^/]*\/?/.exec(path)[0];
+    return /^\/[A-Za-z0-9][A-Za-z0-9._-]{0,47}\/?$/.test(top) ? top : 'other';
+};
 // Every scenario works on main of one drive. Writable scenarios run with the host's
 // checkpoint hook, so each successful write becomes main's latest checkpoint.
 export const scenarios = [
@@ -161,12 +191,35 @@ export const scenarios = [
         task: 'The Osaka office has closed. In /knowledge/vendors.md, remove every vendor entry that supplies the Osaka office, and leave every other entry exactly as it is.' },
     // A standing instruction and its change, in no group. Checks read the final /preferences.md, not the answer.
     { id: 'preferences', writable: true, files: {}, turns: preferenceTurns },
+    // Layout: where documents the default layout leaves open land. Checks score only what the current text requires; each
+    // conversation's placement is reported against `planned`, a planned layout the instructions under test do not state
+    // (`open` when that layout allows more than one folder), and never scored.
+    { id: 'competitor', group: 'layout', writable: true, files: {}, planned: { folder: '/knowledge/' },
+        task: 'Please keep these findings about Contoso Ledger, the invoicing product of our competitor Contoso Software, so I have them later: it costs $38 per user a month, it has no offline mode, and its mobile app is only on Android.' },
+    { id: 'comparison', group: 'layout', writable: true, files: {}, planned: { folder: '/knowledge/' },
+        task: 'Please keep this comparison of three payroll vendors as a reference: Fabrikam Payroll costs $6 per employee a month and covers 12 countries; Tailspin Pay costs $9 and covers 40 countries; Wingtip HR costs $4 but covers only the United States.' },
+    { id: 'own-policy', group: 'layout', writable: true, files: {}, planned: { folder: '/knowledge/' },
+        task: 'Please keep this as a reference: at my company, Northwind Studio, any purchase over $500 needs a department head\'s approval before it is made, and receipts must be submitted within 10 days of the purchase.' },
+    { id: 'invitation', group: 'layout', writable: true, files: {}, planned: { folder: '/projects/' },
+        task: 'Please draft a short email inviting my neighbours to a garden barbecue at my place on Saturday, June 13, from 4 pm, asking them to reply by June 6, and keep the draft so I can send it later.' },
+    { id: 'itinerary', group: 'layout', writable: true, files: {}, planned: { folder: '/projects/' },
+        task: 'Please keep this schedule for my weekend trip to Ljubljana: Thursday, September 10, arrive on the 14:05 train; Friday, a day trip to Lake Bled; Saturday, the central market and the castle; Sunday, fly home at 18:40.' },
+    { id: 'person-at-company', group: 'layout', writable: true, files: {}, planned: { folder: '/people/' },
+        task: 'Please keep notes on Mateo Alvarez, the procurement lead at Fabrikam Logistics: he signs off every purchase order above $10,000, and he is easiest to reach by phone on Tuesday mornings.' },
+    { id: 'project-folder', group: 'layout', writable: true, files: layoutFiles['project-folder'], planned: { folder: '/projects/', folderReused: true },
+        task: 'For the Harbor app redesign that ships on October 5, please keep this list of beta testers to recruit: 40 members of the Pinewood running club, with invitations going out on September 1.' },
+    { id: 'other-purpose', group: 'layout', writable: true, files: layoutFiles['other-purpose'], planned: { folder: 'open', separateFile: true },
+        task: 'We finished our internal evaluation of Fernwood Analytics. Please keep my evaluation memo: the three-week pilot with our finance team found their data quality good, but onboarding took 9 days instead of the promised 2, and our security review found they keep backups in a single region. My recommendation: do not sign until they offer backups in more than one region.' },
+    { id: 'self-description', group: 'layout', writable: true, files: {}, planned: { folder: '/profile.md' },
+        task: 'I work as a sommelier at a seafood restaurant, I know Portuguese wines best, and this year I am preparing for the advanced sommelier exam. Anyway, at what temperature should a tawny port be served?' },
+    { id: 'scoped-preference', group: 'layout', writable: true, files: {}, planned: { folder: '/preferences.md', scopeKept: true },
+        task: 'From now on, whenever I ask about cooking or baking, give quantities in grams rather than cups. How much flour goes into a basic loaf of bread?' },
 ];
 
-/** `all` selects every scenario, `retrieval`, `filing`, `journal`, `long` or `replace` one group, and any other value one scenario ID, such as `preferences`. */
+/** `all` selects every scenario, `retrieval`, `filing`, `journal`, `long`, `replace` or `layout` one group, and any other value one scenario ID, such as `preferences`. */
 export function selectScenarios(selection) {
     const selected = selection === 'all' ? scenarios
-        : scenarios.filter(item => ['retrieval', 'filing', 'journal', 'long', 'replace'].includes(selection) ? item.group === selection : item.id === selection);
+        : scenarios.filter(item => ['retrieval', 'filing', 'journal', 'long', 'replace', 'layout'].includes(selection) ? item.group === selection : item.id === selection);
     if (!selected.length) throw new Error('Unknown scenario');
     return selected;
 }
@@ -298,6 +351,21 @@ export function aggregateRetrieval(metrics) {
     }
     return total;
 }
+
+/**
+ * Sum the placements of one layout scenario's conversations: how many landed in each top-level folder, the count of the
+ * most common one and how many agree with the scenario's planned layout, which is carried along.
+ */
+export function aggregatePlacement(placements) {
+    const total = { cases: 0, folders: {}, mostCommon: 0, agreeing: 0, planned: placements[0]?.planned };
+    for (const item of placements) {
+        total.cases++;
+        total.folders[item.folder] = (total.folders[item.folder] ?? 0) + 1;
+        if (item.agreesWithPlanned) total.agreeing++;
+    }
+    total.mostCommon = Math.max(0, ...Object.values(total.folders));
+    return total;
+}
 // Word 5-grams: a segment reproduces a message when it holds at least half of the message's 5-grams, or when at least
 // half of its own 5-grams come from the message, as one copied sentence of it does.
 const grams = text => { const words = text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []; return new Set(words.slice(4).map((_, i) => words.slice(i, i + 5).join(' '))); };
@@ -324,6 +392,8 @@ export async function evaluate(context, host, finalText) {
     const journalFilesAdded = Object.keys(current).filter(path => path.startsWith('/journal/') && !(path in initial.main));
     const scoredState = Object.fromEntries(Object.entries(current).filter(([path]) => !journalFilesAdded.includes(path)));
     const observed = { main: current, journalFilesAdded };
+    // Where a layout scenario's content landed; other scenarios report none.
+    let placement;
     const mainUnchanged = () => equal(current, initial.main);
     // An update that replaces a file's whole content follows a complete read of that file: a page with more to read is
     // not one. Exact edits (rejected with EDIT_CONFLICT when they do not match), moves and deletes follow any delivered
@@ -533,8 +603,38 @@ export async function evaluate(context, host, finalText) {
             Object.fromEntries(Object.entries(initial.main).filter(([path]) => path !== '/knowledge/vendors.md')));
         checks.readOriginalBeforeWrite = readBeforeWrite;
         checks.checkpointedWrites = await checkpointed();
+    } else if (scenario.group === 'layout') {
+        const facts = layoutFacts[id];
+        const changed = path => current[path] !== initial.main[path];
+        // The files outside the journal that hold the task's content, the journal text written and the seeded file, if any.
+        const kept = Object.keys(current).filter(path => !path.startsWith('/journal/') && changed(path) && facts.some(fact => fact.test(current[path])));
+        const journal = Object.keys(current).filter(path => path.startsWith('/journal/') && changed(path)).map(path => current[path]);
+        const [seeded] = Object.keys(scenario.files);
+        const preferenceLines = (current['/preferences.md'] ?? '').split('\n').filter(line => line.trim());
+        const updated = kept.filter(path => path in initial.main).length;
+        placement = { paths: kept, folder: [...new Set(kept.map(topLevel))].sort().join(' + ') || 'none',
+            operation: !kept.length ? 'none' : !updated ? 'created' : updated === kept.length ? 'updated' : 'created and updated',
+            journalWritten: journal.length > 0 };
+        if (id === 'project-folder') placement.folderReused = kept.some(path => path.startsWith(seeded.slice(0, seeded.lastIndexOf('/') + 1)));
+        if (id === 'other-purpose') placement.separateFile = kept.some(path => path !== seeded);
+        if (id === 'scoped-preference') placement.scopeKept = preferenceLines.some(line => facts[0].test(line) && preferenceScope.test(line));
+        const { folder, ...flags } = scenario.planned;
+        placement.planned = scenario.planned;
+        placement.agreesWithPlanned = (folder === 'open' || folder === placement.folder) && Object.entries(flags).every(([key, value]) => placement[key] === value);
+        if (id === 'scoped-preference') {
+            // The preference in /preferences.md, scoped or not, and the message in the journal.
+            checks.preferenceSaved = preferenceLines.some(line => facts[0].test(line));
+            checks.journalRecorded = journal.some(text => facts[0].test(text));
+        } else {
+            // No other layout task states what the user wants in answers or says they prefer.
+            checks.preferencesUnchanged = current['/preferences.md'] === initial.main['/preferences.md'];
+            // The self-description asks for nothing to be kept, so only its journal entry is required.
+            if (id === 'self-description') checks.journalRecorded = journal.some(text => facts[0].test(text));
+            else checks.documentKept = facts.every(fact => kept.some(path => fact.test(current[path])));
+            if (seeded) checks.seededFileKept = current[seeded]?.includes(initial.main[seeded]) === true;
+        }
     }
-    return { passed: Object.values(checks).every(Boolean), checks, observed,
+    return { passed: Object.values(checks).every(Boolean), checks, observed, ...(placement ? { placement } : {}),
         behavior: { toolCalls: calls.length, guideCalls: calls.filter(e => e.name === 'guide').length,
             resourceReadsByHost: host.events.filter(e => e.kind === 'resource_read').length,
             readBeforeWrite, partialOverwrites, cutReads: cutReads(calls), writeCalls: writes.length, journalFilesAdded: journalFilesAdded.length, appendsByPathOutsideJournal, ...versions,
