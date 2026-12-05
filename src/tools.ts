@@ -95,7 +95,7 @@ const writeDescription = [
     'When the user asks you to write, keep or maintain a document, save it instead of the journal: under /people/ when it is about a person, one file per person; under /projects/<name>/ when it is something the user is making or doing, such as a plan, a draft or a schedule, in the folder of the work it belongs to, even when it is that folder\'s only file; and otherwise under /knowledge/, which holds what is known about a subject such as a company, a product or a policy, one file per subject.',
     'Use these default paths unless the user says otherwise or the drive already keeps such files elsewhere.',
     'Name each file outside the journal and /preferences.md for its subject and begin it with a line saying what it is about.',
-    'Before adding to such a file, read its first lines to confirm it is the same subject and serves the same purpose; when it is not, create a file whose name tells the two apart.',
+    'Before adding to such a file, read its first lines to confirm it is the same subject; when it is not, create a file whose name tells the two apart.',
     'Metadata given on update replaces the whole map.',
     'On CHECKPOINT_WRITE_FAILED nothing from the call was kept; on WRITE_UNCONFIRMED read the affected files before retrying.',
     'The result identifies each file without its content; read the file to see it.',

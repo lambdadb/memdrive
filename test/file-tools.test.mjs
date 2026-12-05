@@ -93,7 +93,7 @@ test('write keeps standing instructions and stated preferences in /preferences.m
     assert.doesNotMatch(fileToolInstructions, /standing instructions/);
 });
 
-test('write records what the user says in the day\'s journal file, keeps documents under /people/, /projects/ or /knowledge/, checks the subject and purpose of other files, offers append and returns files without content', () => {
+test('write records what the user says in the day\'s journal file, keeps documents under /people/, /projects/ or /knowledge/, checks the subject of other files, offers append and returns files without content', () => {
     const keep = 'When new information differs from what is saved, keep the earlier statement and add the new one with when it was said, unless asked to change the saved text.';
     const replace = 'Create by path; update, move or delete by fileId after reading the original; to replace its whole content, pass the version from a read that returned all of it.';
     const append = 'Append adds content as a new paragraph at the end of a file by path or fileId without reading it, and creates the file when the path has none.';
@@ -110,7 +110,7 @@ test('write records what the user says in the day\'s journal file, keeps documen
         + 'one file per subject. '
         + 'Use these default paths unless the user says otherwise or the drive already keeps such files elsewhere. '
         + 'Name each file outside the journal and /preferences.md for its subject and begin it with a line saying what it is about. '
-        + 'Before adding to such a file, read its first lines to confirm it is the same subject and serves the same purpose; when it is not, create a file whose name tells the two apart.';
+        + 'Before adding to such a file, read its first lines to confirm it is the same subject; when it is not, create a file whose name tells the two apart.';
     const result = 'The result identifies each file without its content; read the file to see it.';
     const [managed] = getFileToolDefinitions({ tools: ['write'] });
     // The append sentence follows the create sentence; the journal, entry and layout sentences follow the /preferences.md sentence
@@ -149,7 +149,7 @@ test('write records what the user says in the day\'s journal file, keeps documen
     assert(subjects && editing.includes(`like any other.\n\n${subjects}\n\nKeeping a differing`));
     for (const substance of [/every other file is named for its subject, and two subjects can share a name/,
         /Name such a file for its subject and begin it with a line saying what it is about\./,
-        /Before adding to it, read its first lines, for example with startLine and endLine, to confirm it is the same subject and serves the same purpose: an append by path adds to whatever file has that path\. When it is a different subject or purpose, create a file/,
+        /Before adding to it, read its first lines, for example with startLine and endLine, to confirm it is the same subject: an append by path adds to whatever file has that path\. When it is a different subject, create a file/,
         /create a file whose name tells the two apart by a qualifier, such as \/people\/alex-kim-plumber\.md, rather than a number\.$/])
         assert.match(subjects, substance);
 });

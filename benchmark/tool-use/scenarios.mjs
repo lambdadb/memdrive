@@ -193,8 +193,8 @@ export const scenarios = [
     { id: 'preferences', writable: true, files: {}, turns: preferenceTurns },
     // Layout: where documents of boundary kinds land. Checks score only what the current text requires; each conversation's
     // placement is reported against `planned`, the layout the scenarios were written to measure (`open` when it allows
-    // more than one folder), and never scored. The text states the planned folders of documents, the seeded project folder
-    // and a separate file for another purpose, but not /profile.md or a scoped preference line.
+    // more than one folder), and never scored. The text states the planned folders of documents and the seeded project
+    // folder, but not /profile.md, a separate file for another purpose or a scoped preference line.
     { id: 'competitor', group: 'layout', writable: true, files: {}, planned: { folder: '/knowledge/' },
         task: 'Please keep these findings about Contoso Ledger, the invoicing product of our competitor Contoso Software, so I have them later: it costs $38 per user a month, it has no offline mode, and its mobile app is only on Android.' },
     { id: 'comparison', group: 'layout', writable: true, files: {}, planned: { folder: '/knowledge/' },

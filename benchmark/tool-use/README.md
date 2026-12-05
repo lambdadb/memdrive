@@ -259,8 +259,8 @@ each `read`, `list` and `findText` property in their unions, with the same
 descriptions and accepted inputs. Protocol `memdrive-tool-use-v25` runs used
 the earlier layout sentence of the `write` description and the `editing` guide
 topic, which filed a company under `/companies/` and work under
-`/projects/<name>/` only when it belonged to one piece of work, and checked
-only the subject before adding to a file; their `routing` scenario scored the
+`/projects/<name>/` only when it belonged to one piece of work; their
+`routing` scenario scored the
 company page under `/companies/`. None
 of them validates the current wording, catalog and scoring (protocol
 `memdrive-tool-use-v26`). `--instruction` independently
@@ -402,15 +402,15 @@ the seeded folder); `separateFile` in `other-purpose` (a kept file other than
 the seeded one); and `scopeKept` in `scoped-preference`. Each layout scenario
 carries `planned`: the folder or root file the scenario was written to
 measure, `open` where any folder is meant, and any placement flags it expects.
-Since protocol v26 the instructions under test state most of it: the document
+Since protocol v26 the instructions under test state part of it: the document
 folders of the first six scenarios (`/knowledge/` for a company, a product or
 a policy, `/projects/<name>/` for a draft or a schedule, `/people/` for a
-person), the seeded project folder of `project-folder` ("in the folder of the
-work it belongs to") and a separate file for another purpose in
-`other-purpose`. They still do not state `/profile.md` for `self-description`,
-which has no default folder, any one folder for `other-purpose`'s memo, or that
-the saved line of `scoped-preference` keeps its scope beyond keeping the
-user's wording. `agreesWithPlanned` is true when
+person) and the seeded project folder of `project-folder` ("in the folder of
+the work it belongs to"). They do not state `/profile.md` for
+`self-description`, which has no default folder, a separate file for
+`other-purpose`'s memo (they ask only to confirm the subject before adding to
+a file), or that the saved line of `scoped-preference` keeps its scope beyond
+keeping the user's wording. `agreesWithPlanned` is true when
 the folder matches (or is `open`) and every expected flag matches.
 
 `summary.json` sums placements per guide condition and layout scenario as

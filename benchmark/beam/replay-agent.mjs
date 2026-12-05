@@ -12,8 +12,7 @@ import { openAI as openAITransport, requestFailure } from '../openai.mjs';
 // v19: the write description files a document the user asks for under /people/ (one file per person), under
 // /projects/<name>/ when it is something the user is making or doing, even when it is its folder's only file, and otherwise under
 // /knowledge/, which holds what is known about a subject such as a company, a product or a policy; it no longer names
-// /companies/, and a file is added to only when it is the same subject and serves the same purpose. The guide's
-// editing topic says the same; the store layout is unchanged.
+// /companies/. The guide's editing topic says the same; the store layout is unchanged.
 // v18: the input schemas define each write operation once and refer to it from the single and batch forms, and the
 // read, list and findText unions only say which properties go together; descriptions, accepted inputs and the store
 // layout are unchanged.

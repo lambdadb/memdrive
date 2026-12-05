@@ -1258,9 +1258,8 @@ It asks the agent to name each file it writes outside the journal and
 `/preferences.md` for its subject and begin it with a line saying what it is
 about; files written otherwise, such as imports, need not follow this. Because
 the agent chooses such a path, it also asks the agent to read a file's first
-lines to confirm the subject and purpose before adding to it, and to create a
-file whose name tells the two apart when it is another subject or serves another
-purpose. The SDK reserves and
+lines to confirm the subject before adding to it, and to create a file whose
+name tells the two apart when it is another subject. The SDK reserves and
 validates none of these paths; they are ordinary files.
 
 The default layout has consequences for hosts:
@@ -1408,7 +1407,7 @@ when results are missing or too many (including when to drop a search prefix), t
 pages, results cut at the size limit and cursors (`retrieval`); what counts as a duplicate, the default
 layout (the daily journal, `/people/`, `/projects/<name>/`, `/knowledge/`),
 what belongs in `/preferences.md`, naming other files for their subject and
-confirming the subject and purpose before adding to them, keeping both
+confirming it before adding to them, keeping both
 statements when new information conflicts with what is saved (the new
 one as a journal entry with append that also says what
 the earlier one said and when, with its date when it has one, without
