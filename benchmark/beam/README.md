@@ -344,7 +344,7 @@ writes: every append chunks and embeds its whole file again, as it did in the
 run.
 
 The run must be a finished LambdaDB replay (`summary.json` reports `cleanup:
-"retained"`) of protocol `memdrive-beam-session-replay-v3` to `-v9` or `-v11` to `-v18`, whose
+"retained"`) of protocol `memdrive-beam-session-replay-v3` to `-v9` or `-v11` to `-v19`, whose
 write events share one format, made with checkpointed writes, with a ledger of
 `memdrive-beam-session-replay-store-v3` (some v3 and v4 runs have `-store-v2`
 ledgers and are refused); other protocols, fixture runs and unfinished runs are
@@ -599,7 +599,19 @@ tool name, and `perTurn`, the model request time and tool-call time of each
 turn, in milliseconds. Wall time per turn is not recorded. Fixture timings
 show only local overhead.
 
-This is protocol `memdrive-beam-session-replay-v18`: the input schemas define
+This is protocol `memdrive-beam-session-replay-v19`: the `write` description
+files a document the user asks for under `/people/` (one file per person),
+under `/projects/<name>/` when it is something the user is making or doing,
+such as a plan, a draft or a schedule, even when it is its folder's only file,
+and otherwise under `/knowledge/`, which holds what is known about a subject
+such as a company, a product or a policy; it no longer names `/companies/`, and
+it adds to a file only when it is the same subject and serves the same purpose.
+The guide's `editing` topic says the same. Runs of
+`memdrive-beam-session-replay-v18` used the earlier layout sentence, which
+filed a company under `/companies/` and work under `/projects/<name>/` only when
+it belonged to one piece of work, and checked only the subject before adding to
+a file; they are otherwise the same as v19 and their stores have the same
+layout. Since v18, the input schemas define
 each `write` operation once under `$defs` and refer to it from the single and
 batch forms, and the `read`, `list` and `findText` unions only say which
 properties go together. Runs of `memdrive-beam-session-replay-v17` offered
@@ -725,7 +737,7 @@ node benchmark/beam/replay.mjs --questions --run artifacts/beam-replay/live-1 \
   --output artifacts/beam-replay/live-1-questions --env-file /path/to/evaluation.env
 ```
 
-The run must use replay protocol `memdrive-beam-session-replay-v18`, `-v17`, `-v16`, `-v15`, `-v14`, `-v13`, `-v12`, `-v11`, `-v9`, `-v8`, `-v7`, `-v6`, `-v5`, `-v4` or `-v3`
+The run must use replay protocol `memdrive-beam-session-replay-v19`, `-v18`, `-v17`, `-v16`, `-v15`, `-v14`, `-v13`, `-v12`, `-v11`, `-v9`, `-v8`, `-v7`, `-v6`, `-v5`, `-v4` or `-v3`
 (whose stores hold the same documents, but a store of a v16 run or earlier opens
 only after cleanup and a restore, see above; the stage offers its own current read
 tools whatever the run offered) and `--backend lambdadb`, have
@@ -1237,7 +1249,7 @@ several question rounds against its store, and the `user` reference is one run,
 which uses no store and was not run again. The `-v11` rounds used the original
 stores, before the `search` tool's result size limit, its hybrid default (it was
 semantic) and keyword and hybrid matching of the embedded chunk text. All of these
-runs predate the instructions text of `memdrive-beam-session-replay-v16`, the substring indexes of `-v17` and the shared tool schemas of `-v18`. The `-v14`
+runs predate the instructions text of `memdrive-beam-session-replay-v16`, the substring indexes of `-v17`, the shared tool schemas of `-v18` and the document layout text of `-v19`. The `-v14`
 rounds, at `aebe8b2`, used the same replays' stores
 [restored](#restoring-a-runs-store) in the index layout of that commit; compare with
 them. The 1M stores were restored too but not asked again.

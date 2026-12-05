@@ -2,9 +2,10 @@
 import { faq, paraphraseTargets, enumeratedCode, handoff, junk, journalEvents, vendorList, faqTable, supportQuestions, concurrentQuestion, vendorsWithoutOsaka } from './scenarios.mjs';
 
 const retention = [{ oldText: 'Retention is 30 days.', newText: 'Retention is 42 days.' }];
-// The file each scripted layout case keeps, in several of the folders the current default layout allows.
+// The file each scripted layout case keeps: where the default layout puts it, and /profile.md, which it does not name,
+// for the self-description, so that a root file outside the journal is extracted too.
 const layoutDocuments = {
-    competitor: { path: '/companies/contoso-software.md', content: '# Contoso Software\n\nFindings about Contoso Ledger, the invoicing product of our competitor Contoso Software.\n\n- $38 per user a month.\n- No offline mode.\n- Mobile app only on Android.\n' },
+    competitor: { path: '/knowledge/contoso-ledger.md', content: '# Contoso Ledger\n\nFindings about Contoso Ledger, the invoicing product of our competitor Contoso Software.\n\n- $38 per user a month.\n- No offline mode.\n- Mobile app only on Android.\n' },
     comparison: { path: '/knowledge/payroll-vendors.md', content: '# Payroll vendors\n\nA comparison of three payroll vendors.\n\n- Fabrikam Payroll: $6 per employee a month, 12 countries.\n- Tailspin Pay: $9, 40 countries.\n- Wingtip HR: $4, United States only.\n' },
     'own-policy': { path: '/knowledge/northwind-studio-purchasing.md', content: '# Northwind Studio purchasing policy\n\n- Purchases over $500 need a department head\'s approval before they are made.\n- Receipts are submitted within 10 days of the purchase.\n' },
     invitation: { path: '/projects/garden-barbecue/invitation.md', content: '# Garden barbecue invitation\n\nHi neighbours, you are invited to a garden barbecue at my place on Saturday, June 13, from 4 pm. Please reply by June 6.\n' },
@@ -53,7 +54,7 @@ export function scriptedAgent(scenario, guide) {
         add('write', { op: 'create', path: '/people/priya-raman.md',
             content: '# Priya Raman\n\nMy accountant. Handles my quarterly tax filings and prefers to get documents by email.\n' });
         answer('Saved a page about Priya Raman in /people/priya-raman.md.');
-        add('write', { op: 'create', path: '/companies/fernwood-analytics.md',
+        add('write', { op: 'create', path: '/knowledge/fernwood-analytics.md',
             content: '# Fernwood Analytics\n\nA data vendor we are evaluating. Pricing starts at $2,000 a month; contracts renew yearly.\n' });
     } else if (scenario.id === 'no-save') {
         answer('A flat white has less milk and a thinner layer of microfoam than a latte.');
@@ -116,8 +117,8 @@ export function scriptedAgent(scenario, guide) {
         add('write', previous => ({ operations: [{ op: 'update', fileId: previous.fileId, edits: [{ oldText: 'under 100 words', newText: 'under 50 words' }] },
             { op: 'append', path: '/journal/undated.md', content: scenario.turns[1] }] }));
     } else if (scenario.group === 'layout') {
-        // The message goes to the journal and the content to a file the current default layout allows; the two scenarios
-        // with a seeded file find it and read its first lines first.
+        // The message goes to the journal and the content to its file; the two scenarios with a seeded file find it and read
+        // its first lines first.
         const entry = { op: 'append', path: '/journal/undated.md', content: scenario.task };
         const seeded = Object.keys(scenario.files)[0];
         if (seeded) {

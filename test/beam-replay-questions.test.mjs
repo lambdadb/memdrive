@@ -693,7 +693,7 @@ test('runs without a retained store, ledgers from elsewhere and existing outputs
     const runManifest = await json(path.join(files.run, 'manifest.json'));
     for (const earlier of ['memdrive-beam-session-replay-v1', 'memdrive-beam-session-replay-v2']) {
         await writeFile(path.join(files.run, 'manifest.json'), JSON.stringify({ ...runManifest, protocol: earlier }));
-        await rejected('old-run', {}, new RegExp(`used ${earlier}; the question stage reads only memdrive-beam-session-replay-v3, memdrive-beam-session-replay-v4, memdrive-beam-session-replay-v5, memdrive-beam-session-replay-v6, memdrive-beam-session-replay-v7, memdrive-beam-session-replay-v8, memdrive-beam-session-replay-v9, memdrive-beam-session-replay-v11, memdrive-beam-session-replay-v12, memdrive-beam-session-replay-v13, memdrive-beam-session-replay-v14, memdrive-beam-session-replay-v15, memdrive-beam-session-replay-v16, memdrive-beam-session-replay-v17 and memdrive-beam-session-replay-v18 runs`));
+        await rejected('old-run', {}, new RegExp(`used ${earlier}; the question stage reads only memdrive-beam-session-replay-v3, memdrive-beam-session-replay-v4, memdrive-beam-session-replay-v5, memdrive-beam-session-replay-v6, memdrive-beam-session-replay-v7, memdrive-beam-session-replay-v8, memdrive-beam-session-replay-v9, memdrive-beam-session-replay-v11, memdrive-beam-session-replay-v12, memdrive-beam-session-replay-v13, memdrive-beam-session-replay-v14, memdrive-beam-session-replay-v15, memdrive-beam-session-replay-v16, memdrive-beam-session-replay-v17, memdrive-beam-session-replay-v18 and memdrive-beam-session-replay-v19 runs`));
     }
     await writeFile(path.join(files.run, 'manifest.json'), JSON.stringify({ ...runManifest, protocol: 'memdrive-tool-use-v4' }));
     await rejected('other-run', {}, /Use a BEAM session replay run/);
@@ -708,9 +708,9 @@ test('runs without a retained store, ledgers from elsewhere and existing outputs
     const earlier = await files.stage('v3-run');
     assert.deepEqual([runManifest.protocol, earlier.manifest.run.manifestSha256 === hash(JSON.stringify({ ...runManifest, protocol: 'memdrive-beam-session-replay-v3' })),
         earlier.manifest.run.protocol, earlier.summary.questions.complete, earlier.summary.store.unchanged],
-    ['memdrive-beam-session-replay-v18', true, 'memdrive-beam-session-replay-v3', true, true]);
+    ['memdrive-beam-session-replay-v19', true, 'memdrive-beam-session-replay-v3', true, true]);
     // The stage manifest records the replay protocol of the run it read.
     await writeFile(path.join(files.run, 'manifest.json'), JSON.stringify(runManifest));
     await writeFile(path.join(files.run, 'summary.json'), JSON.stringify(runSummary));
-    assert.equal((await files.stage('v18-run')).manifest.run.protocol, 'memdrive-beam-session-replay-v18');
+    assert.equal((await files.stage('v19-run')).manifest.run.protocol, 'memdrive-beam-session-replay-v19');
 });

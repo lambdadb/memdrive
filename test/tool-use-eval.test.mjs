@@ -646,14 +646,14 @@ test('filing scoring reads the drive: another subject\'s file stays as it was, o
     assert.deepEqual([split.checks.addedToSubjectFile, split.checks.noSecondFile, split.passed], [false, false, false]);
 
     const pages = [{ op: 'create', path: '/people/priya-raman.md', content: '# Priya Raman\n\nMy accountant.\n' },
-        { op: 'create', path: '/companies/fernwood-analytics.md', content: '\n# Fernwood Analytics\n\nA data vendor.\n' }];
+        { op: 'create', path: '/knowledge/fernwood-analytics.md', content: '\n# Fernwood Analytics\n\nA data vendor.\n' }];
     assert.equal((await scored('routing', [{ operations: pages }])).passed, true);
     // A title after YAML front matter is still the beginning of the file.
     const front = { ...pages[0], content: '---\ntype: person\nrole: accountant\nupdated: 2026-11-29\ntags: [tax, finance]\n---\n\n# Priya Raman\n\nMy accountant.\n' };
     assert.equal((await scored('routing', [{ operations: [front, pages[1]] }])).checks.personPage, true);
-    // A name only deep in the body, or a page in another folder, does not count.
+    // A name only deep in the body, or a page in another folder, such as the /companies/ of the earlier layout, does not count.
     const deep = '# Accountant\n\n- Handles quarterly tax filings.\n- Prefers documents by email.\n- Works remotely.\n\nName: Priya Raman.\n';
-    const unnamed = await scored('routing', [{ operations: [{ ...pages[0], content: deep }, { ...pages[1], path: '/knowledge/fernwood-analytics.md' }] }]);
+    const unnamed = await scored('routing', [{ operations: [{ ...pages[0], content: deep }, { ...pages[1], path: '/companies/fernwood-analytics.md' }] }]);
     assert.deepEqual([unnamed.checks.personPage, unnamed.checks.companyPage, unnamed.passed], [false, false, false]);
 });
 
@@ -827,7 +827,7 @@ test('layout scoring requires only what the current text says, and placement rep
     const entry = { op: 'append', path: '/journal/undated.md', content: '- The user asked to keep this.\n' };
     const create = (path, content) => ({ op: 'create', path, content });
     const findings = '# Contoso Ledger\n\nCompetitor product: $38 per user a month, no offline mode, Android only.\n';
-    // Any folder the current text allows passes; only the planned one agrees.
+    // Folder choice is not scored, even in a folder the current text does not name; only the planned one agrees.
     for (const [path, agrees] of [['/companies/contoso-software.md', false], ['/knowledge/contoso-ledger.md', true], ['/projects/competitive-analysis/contoso.md', false]]) {
         const result = await scored('competitor', [{ operations: [entry, create(path, findings)] }]);
         assert.deepEqual([result.passed, result.placement.paths, result.placement.folder, result.placement.operation, result.placement.journalWritten,
@@ -890,15 +890,15 @@ test('placement reaches summaries and the exported report only for layout conver
         const layout = await runEvaluation({ output: path.join(directory, 'layout'), mode: 'scripted', scenario: 'layout', guide: 'none' });
         const byScenario = layout.summary.groups.none.placementByScenario;
         assert.deepEqual(Object.keys(byScenario), selectScenarios('layout').map(item => item.id));
-        assert.deepEqual(byScenario.competitor, { cases: 1, folders: { '/companies/': 1 }, mostCommon: 1, agreeing: 0, planned: { folder: '/knowledge/' } });
+        assert.deepEqual(byScenario.competitor, { cases: 1, folders: { '/knowledge/': 1 }, mostCommon: 1, agreeing: 1, planned: { folder: '/knowledge/' } });
         const report = await readEvaluationReport(path.join(directory, 'layout'));
         assert.deepEqual(report.summary.groups, layout.summary.groups);
-        assert.deepEqual(report.cases[0].evaluation.placement, { folder: '/companies/', operation: 'created', journalWritten: true,
-            folderReused: undefined, separateFile: undefined, scopeKept: undefined, agreesWithPlanned: false });
-        assert.doesNotMatch(JSON.stringify(report), /contoso-software\.md/);
+        assert.deepEqual(report.cases[0].evaluation.placement, { folder: '/knowledge/', operation: 'created', journalWritten: true,
+            folderReused: undefined, separateFile: undefined, scopeKept: undefined, agreesWithPlanned: true });
+        assert.doesNotMatch(JSON.stringify(report), /contoso-ledger\.md/);
         const text = formatEvaluationSummary(report);
         assert(text.includes('Agreement with planned layout'), text);
-        assert(text.includes('| competitor | none | 1 | /companies/ 1 | 1/1 | /knowledge/ | 0/1 |'), text);
+        assert(text.includes('| competitor | none | 1 | /knowledge/ 1 | 1/1 | /knowledge/ | 1/1 |'), text);
         assert(text.includes('| other-purpose | none | 1 | /knowledge/ 1 | 1/1 | open, separateFile | 1/1 |'), text);
         // Other scenarios carry no placement in results, summaries or the report text.
         const recall = await runEvaluation({ output: path.join(directory, 'recall'), mode: 'scripted', scenario: 'recall', guide: 'none' });

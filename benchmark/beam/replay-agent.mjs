@@ -9,6 +9,11 @@ import { get_encoding } from 'tiktoken';
 import { createFileTools, fileToolError, getFileToolDefinitions } from '@functional-systems/memdrive';
 import { openAI as openAITransport, requestFailure } from '../openai.mjs';
 
+// v19: the write description files a document the user asks for under /people/ (one file per person), under
+// /projects/<name>/ when it is something the user is making or doing, even when it is its folder's only file, and otherwise under
+// /knowledge/, which holds what is known about a subject such as a company, a product or a policy; it no longer names
+// /companies/, and a file is added to only when it is the same subject and serves the same purpose. The guide's
+// editing topic says the same; the store layout is unchanged.
 // v18: the input schemas define each write operation once and refer to it from the single and batch forms, and the
 // read, list and findText unions only say which properties go together; descriptions, accepted inputs and the store
 // layout are unchanged.
@@ -37,7 +42,7 @@ import { openAI as openAITransport, requestFailure } from '../openai.mjs';
 // `list`, and returned each written file's content; v2 offered six tools without
 // `tree` and an unordered, eventual `list`; v1 used 16 tools with an `at` view
 // selector and published forks with merge. Their runs are not comparable.
-export const protocol = 'memdrive-beam-session-replay-v18';
+export const protocol = 'memdrive-beam-session-replay-v19';
 /**
  * Replay protocols whose retained stores the question stage reads: from v3 on, stores share one document layout. Stores
  * created under v16 and earlier have an earlier index layout and open only after cleanup and a restore.
@@ -45,7 +50,7 @@ export const protocol = 'memdrive-beam-session-replay-v18';
 export const readableProtocols = Object.freeze(['memdrive-beam-session-replay-v3', 'memdrive-beam-session-replay-v4', 'memdrive-beam-session-replay-v5',
     'memdrive-beam-session-replay-v6', 'memdrive-beam-session-replay-v7', 'memdrive-beam-session-replay-v8', 'memdrive-beam-session-replay-v9', 'memdrive-beam-session-replay-v11',
     'memdrive-beam-session-replay-v12', 'memdrive-beam-session-replay-v13', 'memdrive-beam-session-replay-v14', 'memdrive-beam-session-replay-v15',
-    'memdrive-beam-session-replay-v16', 'memdrive-beam-session-replay-v17', protocol]);
+    'memdrive-beam-session-replay-v16', 'memdrive-beam-session-replay-v17', 'memdrive-beam-session-replay-v18', protocol]);
 /** The SDK's whole agent catalog, in its documented order. `--guide off` leaves out `guide`. */
 export const toolNames = Object.freeze(['guide', 'read', 'tree', 'list', 'search', 'findText', 'write']);
 export const guideSettings = Object.freeze(['on', 'off']);

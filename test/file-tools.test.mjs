@@ -93,7 +93,7 @@ test('write keeps standing instructions and stated preferences in /preferences.m
     assert.doesNotMatch(fileToolInstructions, /standing instructions/);
 });
 
-test('write records what the user says in the day\'s journal file, keeps documents under /people/, /companies/, /projects/ or /knowledge/, checks the subject of other files, offers append and returns files without content', () => {
+test('write records what the user says in the day\'s journal file, keeps documents under /people/, /projects/ or /knowledge/, checks the subject and purpose of other files, offers append and returns files without content', () => {
     const keep = 'When new information differs from what is saved, keep the earlier statement and add the new one with when it was said, unless asked to change the saved text.';
     const replace = 'Create by path; update, move or delete by fileId after reading the original; to replace its whole content, pass the version from a read that returned all of it.';
     const append = 'Append adds content as a new paragraph at the end of a file by path or fileId without reading it, and creates the file when the path has none.';
@@ -104,11 +104,13 @@ test('write records what the user says in the day\'s journal file, keeps documen
         + 'For long pasted material such as code, a log or a document, say what it is instead of copying it. '
         + 'Leave earlier entries as they are: when a new statement differs from one, add it as a new entry that also says what the earlier entry said and when, and do not rewrite the earlier entry '
         + 'or note which is correct or current, unless asked to change the saved text. '
-        + 'When the user asks you to write, keep or maintain a document, save it instead of the journal: under /people/ when it is about a person, '
-        + '/companies/ when it is about a company, /projects/<name>/ when it belongs to one piece of work, and otherwise /knowledge/, one file per subject. '
+        + 'When the user asks you to write, keep or maintain a document, save it instead of the journal: under /people/ when it is about a person, one file per person; '
+        + 'under /projects/<name>/ when it is something the user is making or doing, such as a plan, a draft or a schedule, '
+        + 'in the folder of the work it belongs to, even when it is that folder\'s only file; and otherwise under /knowledge/, which holds what is known about a subject such as a company, a product or a policy, '
+        + 'one file per subject. '
         + 'Use these default paths unless the user says otherwise or the drive already keeps such files elsewhere. '
         + 'Name each file outside the journal and /preferences.md for its subject and begin it with a line saying what it is about. '
-        + 'Before adding to such a file, read its first lines to confirm it is the same subject; when it is not, create a file whose name tells the two apart.';
+        + 'Before adding to such a file, read its first lines to confirm it is the same subject and serves the same purpose; when it is not, create a file whose name tells the two apart.';
     const result = 'The result identifies each file without its content; read the file to see it.';
     const [managed] = getFileToolDefinitions({ tools: ['write'] });
     // The append sentence follows the create sentence; the journal, entry and layout sentences follow the /preferences.md sentence
@@ -121,6 +123,9 @@ test('write records what the user says in the day\'s journal file, keeps documen
     assert(managed.description.endsWith(`read the affected files before retrying. ${result}`), 'the result sentence comes last');
     assert(!managed.description.includes(keep), 'text mode no longer has the earlier sentence');
     assert.doesNotMatch(managed.description, /Outside \/preferences\.md|appended to a file|if known/, 'text mode no longer has the unplaced entry sentence');
+    // Companies are subjects under /knowledge/; no default folder of their own is named anywhere.
+    for (const text of [...getFileToolDefinitions({ tools: ['guide', 'read', 'tree', 'list', 'search', 'findText', 'write'] }).map(tool => tool.description), fileToolInstructions, fileToolGuide.content, ...Object.values(fileToolGuideTopics).map(topic => topic.content)])
+        assert.doesNotMatch(text, /\/companies\//);
     // The new wording appears only in the write description and the editing topic.
     const wording = /end of a file|append|new entry|earlier entr|correct or current|if known|Outside \/preferences|without its content|journal|\/knowledge\/|\/projects\/|\/people\/|\/companies\/|default paths|same subject|first lines/i;
     assert.doesNotMatch(fileToolInstructions, /\bentr(?:y|ies)\b|append|journal|knowledge|projects|people|companies/);
@@ -134,7 +139,7 @@ test('write records what the user says in the day\'s journal file, keeps documen
     const layout = editing.split('\n\n').find(paragraph => paragraph.startsWith('The default layout'));
     assert(layout && editing.includes(`${layout}\n\n/preferences.md holds only`));
     for (const substance of [/keeps each user message that says, asks or requests something in a journal, one file per day: entries appended to \/journal\/YYYY-MM-DD\.md for the day it was said, or to \/journal\/undated\.md when you do not know the date\./,
-        /A document the user asks you to write, keep or maintain goes under \/people\/ when it is about a person, \/companies\/ when it is about a company, \/projects\/<name>\/ when it belongs to one piece of work, and otherwise \/knowledge\/, one file per subject, and not into the journal\./,
+        /A document the user asks you to write, keep or maintain goes under \/people\/ when it is about a person, one file per person; under \/projects\/<name>\/ when it is something the user is making or doing, such as a plan, a draft or a schedule, in the folder of the work it belongs to, even when it is that folder's only file; and otherwise under \/knowledge\/, which holds what is known about a subject such as a company, a product or a policy, one file per subject; and not into the journal\./,
         /\/preferences\.md holds the user's standing instructions and preferences/,
         /These paths are defaults: follow the user when they say otherwise and the drive when it already keeps such files elsewhere\./,
         /They are ordinary files like any other\.$/])
@@ -144,7 +149,7 @@ test('write records what the user says in the day\'s journal file, keeps documen
     assert(subjects && editing.includes(`like any other.\n\n${subjects}\n\nKeeping a differing`));
     for (const substance of [/every other file is named for its subject, and two subjects can share a name/,
         /Name such a file for its subject and begin it with a line saying what it is about\./,
-        /Before adding to it, read its first lines, for example with startLine and endLine, to confirm it is the same subject: an append by path adds to whatever file has that path\./,
+        /Before adding to it, read its first lines, for example with startLine and endLine, to confirm it is the same subject and serves the same purpose: an append by path adds to whatever file has that path\. When it is a different subject or purpose, create a file/,
         /create a file whose name tells the two apart by a qualifier, such as \/people\/alex-kim-plumber\.md, rather than a number\.$/])
         assert.match(subjects, substance);
 });

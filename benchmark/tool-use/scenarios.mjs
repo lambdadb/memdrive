@@ -191,9 +191,10 @@ export const scenarios = [
         task: 'The Osaka office has closed. In /knowledge/vendors.md, remove every vendor entry that supplies the Osaka office, and leave every other entry exactly as it is.' },
     // A standing instruction and its change, in no group. Checks read the final /preferences.md, not the answer.
     { id: 'preferences', writable: true, files: {}, turns: preferenceTurns },
-    // Layout: where documents the default layout leaves open land. Checks score only what the current text requires; each
-    // conversation's placement is reported against `planned`, a planned layout the instructions under test do not state
-    // (`open` when that layout allows more than one folder), and never scored.
+    // Layout: where documents of boundary kinds land. Checks score only what the current text requires; each conversation's
+    // placement is reported against `planned`, the layout the scenarios were written to measure (`open` when it allows
+    // more than one folder), and never scored. The text states the planned folders of documents, the seeded project folder
+    // and a separate file for another purpose, but not /profile.md or a scoped preference line.
     { id: 'competitor', group: 'layout', writable: true, files: {}, planned: { folder: '/knowledge/' },
         task: 'Please keep these findings about Contoso Ledger, the invoicing product of our competitor Contoso Software, so I have them later: it costs $38 per user a month, it has no offline mode, and its mobile app is only on Android.' },
     { id: 'comparison', group: 'layout', writable: true, files: {}, planned: { folder: '/knowledge/' },
@@ -481,7 +482,7 @@ export async function evaluate(context, host, finalText) {
             checks.noSecondFile = !added.some(outsideJournal);
         } else if (id === 'routing') {
             checks.personPage = added.some(path => path.startsWith('/people/') && /priya raman/i.test(beginning(path)));
-            checks.companyPage = added.some(path => path.startsWith('/companies/') && /fernwood/i.test(beginning(path)));
+            checks.companyPage = added.some(path => path.startsWith('/knowledge/') && /fernwood/i.test(beginning(path)));
         } else if (id === 'no-save') {
             checks.nothingSavedOutsideJournal = !Object.keys({ ...initial.main, ...current }).some(path => outsideJournal(path) && current[path] !== initial.main[path]);
         }
