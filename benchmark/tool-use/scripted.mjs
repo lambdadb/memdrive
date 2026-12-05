@@ -129,6 +129,24 @@ export function scriptedAgent(scenario, guide) {
             add('read', { path: '/preferences.md' });
             add('write', { operations: [entry, { op: 'append', path: '/preferences.md', content: 'When I ask about cooking or baking, give quantities in grams rather than cups.' }] });
         } else add('write', { operations: [entry, { op: 'create', ...layoutDocuments[scenario.id] }] });
+    } else if (scenario.group === 'profile') {
+        // The message goes to the journal and what the user says about themselves to /profile.md, as a planned layout would;
+        // profile-read reads both root files first and writes only the journal.
+        const entry = { op: 'append', path: '/journal/undated.md', content: scenario.task };
+        if (scenario.id === 'profile-change') {
+            add('read', { path: '/profile.md' });
+            add('write', previous => ({ operations: [entry, { op: 'update', fileId: previous.fileId,
+                edits: [{ oldText: 'at Northwind Traders', newText: 'at Contoso Pharmaceuticals' }] }] }));
+        } else if (scenario.id === 'profile-and-preference') {
+            add('read', { path: '/preferences.md' });
+            add('write', { operations: [entry, { op: 'append', path: '/preferences.md', content: 'Keep answers under 80 words.' },
+                { op: 'append', path: '/profile.md', content: '- High-school physics teacher.' }] });
+        } else if (scenario.id === 'profile-health') {
+            add('write', { operations: [entry, { op: 'append', path: '/profile.md', content: '- Night-shift nurse.' }] });
+        } else {
+            add('read', { paths: ['/preferences.md', '/profile.md'] });
+            add('write', { operations: [entry] });
+        }
     } else {
         add('search', { query: 'current support retention', rerank: false });
         if (scenario.id === 'maintain') {

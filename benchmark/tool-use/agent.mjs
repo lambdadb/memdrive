@@ -9,7 +9,8 @@ import { openAI as openAITransport } from '../openai.mjs';
 // and otherwise under /knowledge/, which holds what is known about a subject such as a company, a product or a policy;
 // they no longer name /companies/. The routing scenario expects the company page under /knowledge/, and the layout
 // scenarios are added: ten tasks whose kept documents are reported by where they land against a planned layout,
-// without scoring the folder;
+// without scoring the folder, and the profile scenarios: four tasks whose statements about the user are reported by
+// where they land against a planned /profile.md, which the instructions do not have;
 // v25: the input schemas define each write operation once and refer to it from the single and batch forms, and the
 // read, list and findText unions only say which properties go together; descriptions, accepted inputs and the guide
 // are unchanged;

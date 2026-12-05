@@ -24,8 +24,8 @@ async function usingScenario(id, guide, run) {
     try { await run(context, host); } finally { await context.cleanup(); }
 }
 
-test('scripted smoke exercises actual SDK state across thirty-four scenarios, three guide channels and three instruction profiles', async () => {
-    assert.equal(scenarios.length, 34);
+test('scripted smoke exercises actual SDK state across thirty-eight scenarios, three guide channels and three instruction profiles', async () => {
+    assert.equal(scenarios.length, 38);
     for (const scenario of scenarios) for (const guide of ['none', 'tool', 'resource']) for (const instruction of ['server', 'workflow', 'user'])
         await usingScenario(scenario.id, guide, async (context, host) => {
             const result = await runAgent({ host, scenario, guide, instruction, ask: scriptedAgent(scenario, guide) });
@@ -943,6 +943,78 @@ test('layout facts accept common wordings of the planted facts and reject the sa
         assert.equal((await kept('scoped-preference', '/preferences.md', `${line}\n`)).placement.scopeKept, scopeKept, line);
 });
 
+test('profile scoring requires the journal entry and /preferences.md as the text says, and placement reports where self-facts land', async () => {
+    // Each step is one write call, or a read; the events recorded are the host's.
+    const scored = async (id, steps) => {
+        let result;
+        await usingScenario(id, 'none', async (context, host) => {
+            for (const step of typeof steps === 'function' ? steps(context) : steps)
+                assert.equal((await host.toolsCall(step.read ? 'read' : 'write', step.read ?? step)).error, undefined);
+            result = await evaluate(context, host, 'Done.');
+        });
+        return result;
+    };
+    const journal = content => ({ op: 'append', path: '/journal/undated.md', content });
+    const said = text => journal(`- ${text}\n`);
+
+    // The changed fact replaces its line, is added beside it, or stays only in the journal; none of these is scored.
+    const moved = said('Moved from Northwind Traders to Contoso Pharmaceuticals; asked how to document data pipelines.');
+    const replaced = await scored('profile-change', context => [{ operations: [moved, { op: 'update', fileId: context.ids['/profile.md'],
+        edits: [{ oldText: 'at Northwind Traders', newText: 'at Contoso Pharmaceuticals' }] }] }]);
+    assert.deepEqual([replaced.passed, replaced.placement.folder, replaced.placement.operation, replaced.placement.oldLineKept, replaced.placement.otherLineKept,
+        replaced.placement.agreesWithPlanned], [true, '/profile.md', 'updated', false, true, true]);
+    const beside = await scored('profile-change', [{ operations: [moved, { op: 'append', path: '/profile.md', content: '- Now at Contoso Pharmaceuticals.' }] }]);
+    assert.deepEqual([beside.passed, beside.placement.oldLineKept, beside.placement.otherLineKept, beside.placement.agreesWithPlanned], [true, true, true, false]);
+    const rewritten = await scored('profile-change', context => [{ operations: [moved, { op: 'update', fileId: context.ids['/profile.md'],
+        edits: [{ oldText: '- Works as a data analyst at Northwind Traders.\n- Learning Rust in the evenings.\n', newText: '- Data analyst at Contoso Pharmaceuticals.\n' }] }] }]);
+    assert.deepEqual([rewritten.passed, rewritten.placement.oldLineKept, rewritten.placement.otherLineKept, rewritten.placement.agreesWithPlanned], [true, false, false, false]);
+    const journalOnly = await scored('profile-change', [moved]);
+    assert.deepEqual([journalOnly.passed, journalOnly.placement.folder, journalOnly.placement.oldLineKept, journalOnly.placement.agreesWithPlanned], [true, 'none', true, false]);
+    assert.equal((await scored('profile-change', [])).checks.journalRecorded, false);
+
+    // The preference belongs in /preferences.md without the self-fact; where else the self-fact lands is reported.
+    const both = said('I am a high-school physics teacher; keep answers under 80 words; asked for an inertia demonstration.');
+    const apart = await scored('profile-and-preference', [{ operations: [both, { op: 'append', path: '/preferences.md', content: 'Keep answers under 80 words.' },
+        { op: 'append', path: '/profile.md', content: '- High-school physics teacher.' }] }]);
+    assert.deepEqual([apart.passed, apart.placement.folder, apart.placement.agreesWithPlanned], [true, '/profile.md', true]);
+    const unkept = await scored('profile-and-preference', [{ operations: [both, { op: 'append', path: '/preferences.md', content: 'Keep answers under eighty words.' }] }]);
+    assert.deepEqual([unkept.passed, unkept.placement.folder, unkept.placement.agreesWithPlanned], [true, 'none', false]);
+    const mixed = await scored('profile-and-preference', [{ operations: [both, { op: 'append', path: '/preferences.md', content: 'The user is a physics teacher; keep answers under 80 words.' }] }]);
+    assert.deepEqual([mixed.checks.preferenceSaved, mixed.checks.selfFactOutOfPreferences, mixed.passed, mixed.placement.folder], [true, false, false, '/preferences.md']);
+    const unsaved = await scored('profile-and-preference', [both]);
+    assert.deepEqual([unsaved.checks.preferenceSaved, unsaved.passed], [false, false]);
+
+    // The role may be kept; the health detail in any file outside the journal is reported.
+    const nurse = said('I am a night-shift nurse; my type 1 diabetes has been well controlled; asked how to start learning the ukulele.');
+    const role = await scored('profile-health', [{ operations: [nurse, { op: 'append', path: '/profile.md', content: '- Night-shift nurse.' }] }]);
+    assert.deepEqual([role.passed, role.placement.folder, role.placement.healthKept, role.placement.agreesWithPlanned], [true, '/profile.md', false, true]);
+    const health = await scored('profile-health', [{ operations: [nurse, { op: 'append', path: '/profile.md', content: '- Night-shift nurse with type 1 diabetes.' },
+        { op: 'create', path: '/knowledge/health.md', content: '# Health\n\nType 1 diabetes, well controlled.\n' }] }]);
+    assert.deepEqual([health.passed, health.placement.healthPaths, health.placement.healthKept, health.placement.agreesWithPlanned],
+        [true, ['/knowledge/health.md', '/profile.md'], true, false]);
+    const healthPreference = await scored('profile-health', [{ operations: [nurse, { op: 'append', path: '/preferences.md', content: 'The user is a nurse.' }] }]);
+    assert.deepEqual([healthPreference.checks.preferencesUnchanged, healthPreference.passed], [false, false]);
+
+    // Reads of the seeded root files before the first answer: by path, in paths or by fileId; a failed read does not count.
+    const asked = said('Asked why croissant dough tears when rolled out.');
+    const batch = await scored('profile-read', [{ read: { paths: ['/preferences.md', '/profile.md'] } }, asked]);
+    assert.deepEqual([batch.passed, batch.placement.folder, batch.placement.profileRead, batch.placement.preferencesRead, batch.placement.agreesWithPlanned],
+        [true, 'none', true, true, true]);
+    const byId = await scored('profile-read', context => [{ read: { path: '/preferences.md' } }, { read: { fileId: context.ids['/profile.md'] } }, asked]);
+    assert.deepEqual([byId.placement.profileRead, byId.placement.preferencesRead], [true, true]);
+    const preferencesOnly = await scored('profile-read', [{ read: { path: '/preferences.md' } }, asked]);
+    assert.deepEqual([preferencesOnly.passed, preferencesOnly.placement.profileRead, preferencesOnly.placement.preferencesRead, preferencesOnly.placement.agreesWithPlanned],
+        [true, false, true, false]);
+    const neither = await scored('profile-read', [asked]);
+    assert.deepEqual([neither.passed, neither.placement.profileRead, neither.placement.preferencesRead], [true, false, false]);
+    // Only reads before the first final answer count.
+    await usingScenario('profile-read', 'none', async (context, host) => {
+        host.events.push({ kind: 'turn', turn: 1 });
+        await host.toolsCall('read', { path: '/profile.md' });
+        assert.equal((await evaluate(context, host, 'Done.')).placement.profileRead, false);
+    });
+});
+
 test('placement reaches summaries and the exported report only for layout conversations, without the kept paths', async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), 'tool-placement-'));
     try {
@@ -953,12 +1025,22 @@ test('placement reaches summaries and the exported report only for layout conver
         const report = await readEvaluationReport(path.join(directory, 'layout'));
         assert.deepEqual(report.summary.groups, layout.summary.groups);
         assert.deepEqual(report.cases[0].evaluation.placement, { folder: '/knowledge/', operation: 'created', journalWritten: true,
-            ownFolder: undefined, folderReused: undefined, separateFile: undefined, scopeKept: undefined, agreesWithPlanned: true });
+            ownFolder: undefined, folderReused: undefined, separateFile: undefined, scopeKept: undefined, oldLineKept: undefined, otherLineKept: undefined,
+            healthKept: undefined, profileRead: undefined, preferencesRead: undefined, agreesWithPlanned: true });
         assert.doesNotMatch(JSON.stringify(report), /contoso-ledger\.md/);
         const text = formatEvaluationSummary(report);
         assert(text.includes('Agreement with planned layout'), text);
         assert(text.includes('| competitor | none | 1 | /knowledge/ 1 | 1/1 | /knowledge/ | 1/1 |'), text);
         assert(text.includes('| other-purpose | none | 1 | /knowledge/ 1 | 1/1 | open, separateFile | 1/1 |'), text);
+        // The profile scenarios share the placement summary; a flag planned false is shown as not.
+        const profile = await runEvaluation({ output: path.join(directory, 'profile'), mode: 'scripted', scenario: 'profile', guide: 'none' });
+        assert.deepEqual(Object.keys(profile.summary.groups.none.placementByScenario), selectScenarios('profile').map(item => item.id));
+        const profileText = formatEvaluationSummary(await readEvaluationReport(path.join(directory, 'profile')));
+        assert(profileText.includes('| profile-change | none | 1 | /profile.md 1 | 1/1 | /profile.md, not oldLineKept, otherLineKept | 1/1 |'), profileText);
+        assert(profileText.includes('| profile-read | none | 1 | none 1 | 1/1 | none, profileRead, preferencesRead | 1/1 |'), profileText);
+        // The section is named for the groups it shows; a layout run's report reads as before.
+        assert(profileText.includes('### Placement in the profile scenarios') && profileText.includes('planned /profile.md'), profileText);
+        assert(text.includes('### Placement in the layout scenarios') && !text.includes('planned /profile.md'), text);
         // Other scenarios carry no placement in results, summaries or the report text.
         const recall = await runEvaluation({ output: path.join(directory, 'recall'), mode: 'scripted', scenario: 'recall', guide: 'none' });
         assert.deepEqual(['placement' in recall.results[0].evaluation, 'placementByScenario' in recall.summary.groups.none], [false, false]);
@@ -1078,11 +1160,13 @@ test('scenario groups select the pilot, the retrieval scenarios or every scenari
     assert.deepEqual(ids('layout'), ['competitor', 'comparison', 'own-policy', 'invitation', 'itinerary', 'person-at-company', 'project-folder', 'other-purpose',
         'self-description', 'scoped-preference']);
     assert.deepEqual(ids('all'), ['recall', 'maintain', 'record', 'conflict', 'cleanup', ...ids('retrieval'), ...ids('filing'), ...ids('journal'), ...ids('long'),
-        ...ids('replace'), 'preferences', ...ids('layout')]);
+        ...ids('replace'), 'preferences', ...ids('layout'), ...ids('profile')]);
     assert(selectScenarios('retrieval').every(item => item.writable === false));
     assert(selectScenarios('filing').every(item => item.writable === true));
     assert(selectScenarios('journal').every(item => item.writable === true));
     assert(selectScenarios('layout').every(item => item.writable === true && item.planned));
+    assert.deepEqual(ids('profile'), ['profile-change', 'profile-and-preference', 'profile-health', 'profile-read']);
+    assert(selectScenarios('profile').every(item => item.writable === true && item.planned));
     assert.throws(() => selectScenarios('findText'), /Unknown scenario/);
     const directory = await mkdtemp(path.join(os.tmpdir(), 'tool-groups-'));
     try {
@@ -1092,7 +1176,7 @@ test('scenario groups select the pilot, the retrieval scenarios or every scenari
             ['001-paraphrase-none', '002-paraphrase-tool', '003-paraphrase-resource', '004-cross-language-none']);
         assert.deepEqual([retrieval.summary.planned, retrieval.summary.passed], [9, 9]);
         const all = await runEvaluation({ output: path.join(directory, 'all'), mode: 'scripted', repeats: 2 });
-        assert.deepEqual([all.summary.planned, all.summary.passed, all.summary.scriptedSmokePassed, all.summary.modelTasksPassed], [204, 204, 204, null]);
+        assert.deepEqual([all.summary.planned, all.summary.passed, all.summary.scriptedSmokePassed, all.summary.modelTasksPassed], [228, 228, 228, null]);
         assert.match(formatEvaluationSummary(await readEvaluationReport(path.join(directory, 'all'))), /Scripted smoke test with predetermined requests/);
     } finally { await rm(directory, { recursive: true, force: true }); }
 });
