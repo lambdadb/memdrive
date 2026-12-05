@@ -68,9 +68,9 @@ function toolEvent(event) {
 }
 
 const flag = value => typeof value === 'boolean' ? value : undefined;
-function placementDiagnostic({ folder, operation, journalWritten, folderReused, separateFile, scopeKept, agreesWithPlanned }) {
+function placementDiagnostic({ folder, operation, journalWritten, ownFolder, folderReused, separateFile, scopeKept, agreesWithPlanned }) {
     return { folder: typeof folder === 'string' ? folder : undefined, operation: known(operation, ['none', 'created', 'updated', 'created and updated']), journalWritten: flag(journalWritten),
-        folderReused: flag(folderReused), separateFile: flag(separateFile), scopeKept: flag(scopeKept), agreesWithPlanned: flag(agreesWithPlanned) };
+        ownFolder: flag(ownFolder), folderReused: flag(folderReused), separateFile: flag(separateFile), scopeKept: flag(scopeKept), agreesWithPlanned: flag(agreesWithPlanned) };
 }
 
 function caseDiagnostic(entry, result, receipts, model) {
@@ -174,7 +174,7 @@ export function formatEvaluationSummary(report) {
             '| Scenario | Guide | Cases | First tool: search / findText / list / read / none | search calls | findText calls | findText before first search | Cases without search | Unscoped findText calls |',
             '| --- | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: |', ...retrieval, ''] : []),
         ...(placement.length ? ['### Placement in the layout scenarios', '',
-            'Where each conversation kept the task\'s content outside the journal, by top-level folder or root file (`none` when nothing was kept), over the evaluated conversations. Most common is the count of the most frequent folder. The planned column names the layout the scenarios were written to measure (`open`: any folder). The instructions under test state it for the document folders and the seeded project folder, but not /profile.md, a separate file for another purpose or a scoped preference line, so agreement with it is not accuracy and is not scored.', '',
+            'Where each conversation kept the task\'s content outside the journal, by top-level folder, `/preferences.md`, `/profile.md` or `root file` for any other file at the root (`none` when nothing was kept), over the evaluated conversations. Most common is the count of the most frequent folder. The planned column names the placement of a fixed reference layout (`open`: any folder) and the flags it expects. The instructions under test state it for the document folders, including a folder of its own under /projects/, and the seeded project folder, but not /profile.md, a separate file for another purpose or a scoped preference line, so agreement with it is not accuracy and is not scored.', '',
             '| Scenario | Guide | Cases | Folders | Most common | Planned layout | Agreement with planned layout |',
             '| --- | --- | ---: | --- | ---: | --- | ---: |', ...placement, ''] : []),
         'Coverage is limited to synthetic scenarios and literal answer checks, the public SDK on the native-client fixture, and in-process host tools. The host fetches and injects the resource guide.', '',

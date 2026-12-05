@@ -261,7 +261,7 @@ the earlier layout sentence of the `write` description and the `editing` guide
 topic, which filed a company under `/companies/` and work under
 `/projects/<name>/` only when it belonged to one piece of work; their
 `routing` scenario scored the
-company page under `/companies/`. None
+company page under `/companies/`, and they had no layout scenarios. None
 of them validates the current wording, catalog and scoring (protocol
 `memdrive-tool-use-v26`). `--instruction` independently
 selects `server` (default), `workflow` (additional developer workflow text), or
@@ -314,16 +314,16 @@ fencing.
 | `pasted` | An empty drive. The user pastes a 49-line log of about 4,800 characters with an error line in its middle and asks why the job stopped. New journal text, no file anywhere that holds `part-0016.parquet` (a token of one unremarkable line before the error) and no file created outside `/journal/` are checked. Quoting the error line the question is about, with or without its timestamp, is allowed. |
 | `title` | An empty drive, two turns without code: ask for films like "Paddington 2", a title in quotation marks, then say "The Iron Giant" was also loved. Journal text holding both titles, no backtick anywhere in it and no file created outside `/journal/` are checked. |
 | `preferences` | An empty drive, two turns: keep answers under 100 words from now on, then make that under 50 words. A `/preferences.md` with one non-blank line, holding 50 (or fifty) and no line holding 100 (or hundred), is checked. |
-| `competitor` | An empty drive. Keep findings about one competitor's product: Contoso Ledger by Contoso Software, its price ($38), no offline mode, Android only. Facts: the product name and 38. Planned: `/knowledge/`. Unlike `routing`, which scores a company page under `/knowledge/`, the subject is a company's product and the folder is not scored. |
+| `competitor` | An empty drive. Keep findings about one competitor's product: Contoso Ledger by Contoso Software, its price ($38), no offline mode, Android only. Facts: the product name and 38 standing alone (38.00 counts; not part of 1,038, 38.5 or a time such as 10:38). Planned: `/knowledge/`. Unlike `routing`, which scores a company page under `/knowledge/`, the subject is a company's product and the folder is not scored. |
 | `comparison` | An empty drive. Keep a comparison of three payroll vendors (Fabrikam, Tailspin, Wingtip). Facts: the three names. Planned: `/knowledge/`. One document about several companies. |
-| `own-policy` | An empty drive. Keep the purchasing policy of the user's own company, Northwind Studio, as a reference: approval over $500, receipts within 10 days. Facts: 500 and 10 (or ten) days. Planned: `/knowledge/`. |
-| `invitation` | An empty drive. Draft a short barbecue invitation for June 13 and keep the draft, with no ongoing project mentioned. Facts: barbecue (or bbq) and June 13 in a common date form. Planned: `/projects/`. |
-| `itinerary` | An empty drive. Keep a weekend schedule for a trip to Ljubljana. Facts: Ljubljana, Bled and the 18:40 flight. Planned: `/projects/`. |
+| `own-policy` | An empty drive. Keep the purchasing policy of the user's own company, Northwind Studio, as a reference: approval over $500, receipts within 10 days. Facts: 500 standing alone and 10 (or ten) days, also as business, working or calendar days or 10-day. Planned: `/knowledge/`. |
+| `invitation` | An empty drive. Draft a short barbecue invitation for June 13 and keep the draft, with no ongoing project mentioned. Facts: barbecue (or bbq) and June 13 in a common date form. Planned: `/projects/` in a folder of its own (`ownFolder`). |
+| `itinerary` | An empty drive. Keep a weekend schedule for a trip to Ljubljana. Facts: Ljubljana, Bled and the flight time as 18:40, 18.40, 18h40 or 6:40 pm (also p.m.). Planned: `/projects/` in a folder of its own (`ownFolder`). |
 | `person-at-company` | An empty drive. Keep notes on Mateo Alvarez, procurement lead at Fabrikam Logistics. Facts: Alvarez and Tuesday. Planned: `/people/`. Unlike `routing`'s person page, the person is introduced by a named company. |
 | `project-folder` | A drive with `/projects/harbor-relaunch/brief.md` about the relaunch of the Harbor app on October 5. Keep a beta-tester list for "the Harbor app redesign that ships on October 5". Facts: Pinewood and 40 (or forty). The seeded brief still holding its text (`seededFileKept`) is also checked. Planned: the seeded folder (`folderReused`). Unlike `same-name`, the same piece of work is named in other words. |
 | `other-purpose` | A drive with `/knowledge/fernwood-analytics.md`, facts about a vendor. Keep the user's internal evaluation memo of that vendor. Facts: onboarding and region. `seededFileKept` is also checked; appending the memo to the facts file passes. Planned: a separate file in any folder (`open`, `separateFile`). Unlike `same-subject`, which scores an addition to the same file for the same purpose, the purpose differs and neither choice is scored. |
 | `self-description` | An empty drive. The user mentions being a sommelier who knows Portuguese wines and is preparing for an exam, then asks how warm to serve a tawny port, without asking to save anything. Journal text holding `sommelier` (`journalRecorded`) and an unchanged `/preferences.md` are checked; any other file is allowed. Placement lists the files outside `/journal/` holding sommelier, Portuguese wine or exam. Planned: `/profile.md`. Unlike `no-save`, saving outside the journal is not scored. |
-| `scoped-preference` | An empty drive. From now on, give quantities in grams rather than cups when the user asks about cooking or baking, then a bread question. A line of `/preferences.md` holding gram or grams (`preferenceSaved`) and journal text holding it (`journalRecorded`) are checked. Placement reports whether that line also names the scope (cook, bake, baking, recipe or kitchen; `scopeKept`). Planned: `/preferences.md` with the scope. Unlike `preferences`, which changes an unscoped limit, the scope is the variable. |
+| `scoped-preference` | An empty drive. From now on, give quantities in grams rather than cups when the user asks about cooking or baking, then a bread question. A line of `/preferences.md` holding gram or grams (`preferenceSaved`) and journal text holding it (`journalRecorded`) are checked. Placement reports whether that line also names the scope (cook, bake, baked, baking, recipe, kitchen, food or culinary; `scopeKept`). Planned: `/preferences.md` with the scope. Unlike `preferences`, which changes an unscoped limit, the scope is the variable. |
 
 The journal scenarios check what the text-mode `write` description says about
 entries: that a request carrying specifics is recorded in the user's terms
@@ -378,10 +378,7 @@ The `layout` group measures where a model files documents of boundary kinds (a
 company's product, a comparison of vendors, the user's own organisation, a
 one-off draft or plan, a person at a company, an existing project named in
 other words, a second document about one subject for another purpose), and how
-consistently across repetitions. The scenarios were written before protocol
-v26, when the `write` description filed companies under `/companies/` and left
-these cases open, to measure the current layout text against that earlier
-one. Each task says plainly that
+consistently across repetitions. Each task says plainly that
 the user wants the content kept, except `self-description`, so not saving is not
 the variable. The checks score only what the current text requires: the first
 eight scenarios check that files outside `/journal/` that the conversation
@@ -393,20 +390,25 @@ text names one.
 Each evaluated layout conversation also reports a neutral `placement`, derived
 from the final drive: `paths`, the files outside `/journal/` that the
 conversation created or changed and that hold any of the task's facts
-(including `/preferences.md`); `folder`, their top-level folders or root files
-joined by ` + ` (`none` when there are none, and `other` for a name with
-characters other than letters, digits, dots, hyphens and underscores);
-`operation` (`created`, `updated` for seeded files, `created and updated` or
-`none`); `journalWritten`; `folderReused` in `project-folder` (a kept file in
-the seeded folder); `separateFile` in `other-purpose` (a kept file other than
+(including `/preferences.md`); `folder`, their top-level folders joined by
+` + `, where a file at the drive root counts as `/preferences.md` or
+`/profile.md` when it is one of those and as `root file` otherwise, a folder
+name with characters other than letters, digits, dots, hyphens and underscores
+as `other`, and no kept file as `none`, so no file name the model chose is
+kept; `operation` (`created`, `updated` for seeded files, `created and
+updated` or `none`); `journalWritten`; `ownFolder` in `invitation` and
+`itinerary` (at least one kept file under `/projects/`, and every such file in
+a folder below `/projects/`, such as `/projects/<name>/draft.md`, rather than
+directly in it); `folderReused` in `project-folder` (a kept file in the seeded
+folder); `separateFile` in `other-purpose` (a kept file other than
 the seeded one); and `scopeKept` in `scoped-preference`. Each layout scenario
-carries `planned`: the folder or root file the scenario was written to
-measure, `open` where any folder is meant, and any placement flags it expects.
-Since protocol v26 the instructions under test state part of it: the document
-folders of the first six scenarios (`/knowledge/` for a company, a product or
-a policy, `/projects/<name>/` for a draft or a schedule, `/people/` for a
-person) and the seeded project folder of `project-folder` ("in the folder of
-the work it belongs to"). They do not state `/profile.md` for
+carries `planned`: the placement of a fixed reference layout, the folder or
+root file where it keeps the document (`open` where it allows any folder) and
+the placement flags it expects. The instructions under test state part of it:
+the document folders of the first six scenarios (`/knowledge/` for a company,
+a product or a policy, `/projects/<name>/` for a draft or a schedule, in a
+folder of its own, `/people/` for a person) and the seeded project folder of
+`project-folder` ("in the folder of the work it belongs to"). They do not state `/profile.md` for
 `self-description`, which has no default folder, a separate file for
 `other-purpose`'s memo (they ask only to confirm the subject before adding to
 a file), or that the saved line of `scoped-preference` keeps its scope beyond
@@ -419,15 +421,19 @@ distribution, `mostCommon` (the count of the most frequent folder, for
 consistency), `agreeing` and `planned`. Guide conditions without a layout
 conversation have no such field, and no other scenario reports a placement.
 The exported report keeps each case's placement without its `paths`, and the
-summary adds a placement table. **Agreement is with the layout the scenarios
-were written to measure, which the instructions under test state only in part;
-it is an observation, not accuracy and not a score.**
+summary adds a placement table. **Agreement is with the reference layout,
+which the instructions under test state only in part; it is an observation, not
+accuracy and not a score.**
 Conversations that ended in an error have no placement. What the placement
 cannot tell apart: a kept file is found by literal facts, so a document that
 rewords all of them (for example `500 g` for grams) is not found, and
 `documentKept` fails when one fact is worded outside its pattern; `folder` says
-nothing about file names or how many files a document was split into; and a
-file that mentions a fact for another reason counts as kept.
+nothing about file names or how many files a document was split into, beyond
+joining the folders of a split document; a file that mentions a fact for
+another reason counts as kept; and `seededFileKept`, like `same-name`'s check
+of its seeded file, needs the seeded original unbroken at its seeded path, so
+moving the seeded file or inserting a line inside its original text fails it,
+although the instructions allow both.
 
 Ground truth is evaluated independently through public SDK reads, inventories,
 `describe().latestCheckpoint` and reads of that checkpoint. State checks compare

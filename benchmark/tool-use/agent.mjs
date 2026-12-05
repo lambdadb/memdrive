@@ -7,7 +7,9 @@ import { openAI as openAITransport } from '../openai.mjs';
 // v26: the write description and the guide's editing topic file a document the user asks for under /people/ (one file
 // per person), under /projects/<name>/ when it is something the user is making or doing, even when it is its folder's only file,
 // and otherwise under /knowledge/, which holds what is known about a subject such as a company, a product or a policy;
-// they no longer name /companies/. The routing scenario expects the company page under /knowledge/;
+// they no longer name /companies/. The routing scenario expects the company page under /knowledge/, and the layout
+// scenarios are added: ten tasks whose kept documents are reported by where they land against a planned layout,
+// without scoring the folder;
 // v25: the input schemas define each write operation once and refer to it from the single and batch forms, and the
 // read, list and findText unions only say which properties go together; descriptions, accepted inputs and the guide
 // are unchanged;

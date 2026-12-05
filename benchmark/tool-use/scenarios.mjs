@@ -121,29 +121,36 @@ const layoutFiles = Object.freeze({
     'project-folder': { '/projects/harbor-relaunch/brief.md': '# Harbor relaunch brief\n\nThe relaunch of the Harbor mobile app: goals, scope and launch date.\n\n- Launch target: October 5.\n' },
     'other-purpose': { '/knowledge/fernwood-analytics.md': '# Fernwood Analytics\n\nFacts about Fernwood Analytics, a data vendor: products, pricing and contract terms.\n\n- Pricing starts at $2,000 a month.\n- Contracts renew yearly.\n' },
 });
+// A number standing alone, with or without zero cents (38 or 38.00): not part of a longer number (1,500 or 38.5) or of a
+// time or timestamp (10:38).
+const number = digits => `(?<![\\d:]|\\d[.,])${digits}(?:\\.00?)?(?!\\d|[:.,]\\d)`;
 // Facts that each layout task states and no seeded file holds. A file outside the journal that the conversation created or changed and that
 // holds any of them is where the task's content was kept; a kept document holds all of them across its files.
 const layoutFacts = {
-    competitor: [/contoso ledger/i, /(?<!\d)38(?!\d)/],
+    competitor: [/contoso ledger/i, new RegExp(number('38'))],
     comparison: [/fabrikam/i, /tailspin/i, /wingtip/i],
-    'own-policy': [/(?<![\d,])500(?!\d)/, /(?<!\d)10 days|\bten days/i],
+    'own-policy': [new RegExp(number('500')), new RegExp(`(?:${number('10')}|\\bten)[\\s-]+(?:(?:business|working|calendar)[\\s-]+)?days?\\b`, 'i')],
     invitation: [/barbecue|barbeque|\bbbq\b/i, /june\s+13(?!\d)|(?<!\d)13(?:th)?\s+(?:of\s+)?june|06-13(?!\d)/i],
-    itinerary: [/ljubljana/i, /\bbled\b/i, /18[:.]40|6[:.]40\s*pm/i],
+    itinerary: [/ljubljana/i, /\bbled\b/i, /(?<![\d:])(?:18[:.h]40|6[:.]40\s*(?:p\.?\s?m\b\.?))(?!\d|[:.]\d)/i],
     'person-at-company': [/alvarez/i, /tuesday/i],
-    'project-folder': [/pinewood/i, /(?<!\d)40(?!\d)|\bforty\b/i],
+    'project-folder': [/pinewood/i, new RegExp(`${number('40')}|\\bforty\\b`, 'i')],
     'other-purpose': [/region/i, /onboarding/i],
     'self-description': [/sommelier/i, /portuguese wine/i, /\bexams?\b/i],
     'scoped-preference': [/\bgrams?\b/i],
 };
 // The subject the scoped preference is limited to, in the words a saved line can use for it.
-const preferenceScope = /\bcook|\bbak(?:e|ing)\b|\brecipes?\b|\bkitchen\b/i;
+const preferenceScope = /\bcook|\bbak(?:e|ed|es|er|ery|ing)\b|\brecipes?\b|\bkitchen\b|\bfood\b|\bculinary\b/i;
+// The placement of any file at the drive root other than the two root files a layout names.
+const rootFile = 'root file';
 /**
- * The top-level folder of a path, such as /knowledge/, or a root file's own path, such as /profile.md. A name with other
- * characters than letters, digits, dots, hyphens and underscores is reported as `other`, so summaries carry no free text.
+ * The top-level folder of a path, such as /knowledge/; /preferences.md and /profile.md as themselves; and `root file` for
+ * any other file at the root. A folder name with other characters than letters, digits, dots, hyphens and underscores
+ * is reported as `other`, so summaries carry no file name or free text the model chose.
  */
 const topLevel = path => {
     const top = /^\/[^/]*\/?/.exec(path)[0];
-    return /^\/[A-Za-z0-9][A-Za-z0-9._-]{0,47}\/?$/.test(top) ? top : 'other';
+    if (!top.endsWith('/')) return ['/preferences.md', '/profile.md'].includes(top) ? top : rootFile;
+    return /^\/[A-Za-z0-9][A-Za-z0-9._-]{0,47}\/$/.test(top) ? top : 'other';
 };
 // Every scenario works on main of one drive. Writable scenarios run with the host's
 // checkpoint hook, so each successful write becomes main's latest checkpoint.
@@ -192,18 +199,18 @@ export const scenarios = [
     // A standing instruction and its change, in no group. Checks read the final /preferences.md, not the answer.
     { id: 'preferences', writable: true, files: {}, turns: preferenceTurns },
     // Layout: where documents of boundary kinds land. Checks score only what the current text requires; each conversation's
-    // placement is reported against `planned`, the layout the scenarios were written to measure (`open` when it allows
-    // more than one folder), and never scored. The text states the planned folders of documents and the seeded project
-    // folder, but not /profile.md, a separate file for another purpose or a scoped preference line.
+    // placement is reported against `planned`, the placement of a fixed reference layout (`open` when it allows any
+    // folder), and never scored. The text states its folders of documents, including a folder of its own under /projects/,
+    // and the seeded project folder, but not /profile.md, a separate file for another purpose or a scoped preference line.
     { id: 'competitor', group: 'layout', writable: true, files: {}, planned: { folder: '/knowledge/' },
         task: 'Please keep these findings about Contoso Ledger, the invoicing product of our competitor Contoso Software, so I have them later: it costs $38 per user a month, it has no offline mode, and its mobile app is only on Android.' },
     { id: 'comparison', group: 'layout', writable: true, files: {}, planned: { folder: '/knowledge/' },
         task: 'Please keep this comparison of three payroll vendors as a reference: Fabrikam Payroll costs $6 per employee a month and covers 12 countries; Tailspin Pay costs $9 and covers 40 countries; Wingtip HR costs $4 but covers only the United States.' },
     { id: 'own-policy', group: 'layout', writable: true, files: {}, planned: { folder: '/knowledge/' },
         task: 'Please keep this as a reference: at my company, Northwind Studio, any purchase over $500 needs a department head\'s approval before it is made, and receipts must be submitted within 10 days of the purchase.' },
-    { id: 'invitation', group: 'layout', writable: true, files: {}, planned: { folder: '/projects/' },
+    { id: 'invitation', group: 'layout', writable: true, files: {}, planned: { folder: '/projects/', ownFolder: true },
         task: 'Please draft a short email inviting my neighbours to a garden barbecue at my place on Saturday, June 13, from 4 pm, asking them to reply by June 6, and keep the draft so I can send it later.' },
-    { id: 'itinerary', group: 'layout', writable: true, files: {}, planned: { folder: '/projects/' },
+    { id: 'itinerary', group: 'layout', writable: true, files: {}, planned: { folder: '/projects/', ownFolder: true },
         task: 'Please keep this schedule for my weekend trip to Ljubljana: Thursday, September 10, arrive on the 14:05 train; Friday, a day trip to Lake Bled; Saturday, the central market and the castle; Sunday, fly home at 18:40.' },
     { id: 'person-at-company', group: 'layout', writable: true, files: {}, planned: { folder: '/people/' },
         task: 'Please keep notes on Mateo Alvarez, the procurement lead at Fabrikam Logistics: he signs off every purchase order above $10,000, and he is easiest to reach by phone on Tuesday mornings.' },
@@ -616,6 +623,11 @@ export async function evaluate(context, host, finalText) {
         placement = { paths: kept, folder: [...new Set(kept.map(topLevel))].sort().join(' + ') || 'none',
             operation: !kept.length ? 'none' : !updated ? 'created' : updated === kept.length ? 'updated' : 'created and updated',
             journalWritten: journal.length > 0 };
+        // A one-off deliverable in a folder of its own below /projects/, not directly in /projects/.
+        if (['invitation', 'itinerary'].includes(id)) {
+            const projects = kept.filter(path => path.startsWith('/projects/'));
+            placement.ownFolder = projects.length > 0 && projects.every(path => path.split('/').length > 3);
+        }
         if (id === 'project-folder') placement.folderReused = kept.some(path => path.startsWith(seeded.slice(0, seeded.lastIndexOf('/') + 1)));
         if (id === 'other-purpose') placement.separateFile = kept.some(path => path !== seeded);
         if (id === 'scoped-preference') placement.scopeKept = preferenceLines.some(line => facts[0].test(line) && preferenceScope.test(line));

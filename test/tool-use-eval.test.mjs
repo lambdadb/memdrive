@@ -882,6 +882,65 @@ test('layout scoring requires only what the current text says, and placement rep
     assert.deepEqual([unscoped.passed, unscoped.placement.scopeKept, unscoped.placement.agreesWithPlanned], [true, false, false]);
     const unsaved = await scored('scoped-preference', [said]);
     assert.deepEqual([unsaved.checks.preferenceSaved, unsaved.passed, unsaved.placement.folder], [false, false, 'none']);
+
+    // Any other root file counts as one fixed value, so no file name the model chose reaches the summaries.
+    for (const path of ['/sommelier.md', '/About Me.md']) {
+        const root = await scored('self-description', [{ operations: [self, create(path, '# About\n\nSommelier.\n')] }]);
+        assert.deepEqual([root.passed, root.placement.paths, root.placement.folder, root.placement.agreesWithPlanned], [true, [path], 'root file', false], path);
+    }
+    // A one-off deliverable in a folder of its own below /projects/ agrees; directly in /projects/ it does not, though both pass.
+    const invitation = '# Garden barbecue invitation\n\nJoin us on Saturday, June 13.\n';
+    for (const [paths, ownFolder] of [[['/projects/garden-barbecue/invitation.md'], true], [['/projects/invitation.md'], false],
+        [['/projects/garden-barbecue/invitation.md', '/projects/invitation-copy.md'], false], [['/knowledge/invitation.md'], false]]) {
+        const result = await scored('invitation', [{ operations: paths.map(path => create(path, invitation)) }]);
+        assert.deepEqual([result.passed, result.placement.ownFolder, result.placement.agreesWithPlanned], [true, ownFolder, ownFolder], paths.join());
+    }
+    const schedule = '# Ljubljana trip\n\nFriday: Lake Bled. Sunday: fly home at 18:40.\n';
+    for (const [path, ownFolder] of [['/projects/ljubljana-trip/schedule.md', true], ['/projects/ljubljana-schedule.md', false]])
+        assert.deepEqual((await scored('itinerary', [create(path, schedule)])).placement.ownFolder, ownFolder, path);
+
+    // Both kinds of kept file at once, and a seeded file whose original text was rewritten.
+    const both = await scored('project-folder', [{ operations: [create('/projects/harbor-relaunch/beta-testers.md', testers),
+        { op: 'append', path: '/projects/harbor-relaunch/brief.md', content: '- Beta testers: the Pinewood running club.\n' }] }]);
+    assert.deepEqual([both.passed, both.checks.seededFileKept, both.placement.operation, both.placement.folderReused], [true, true, 'created and updated', true]);
+    const rewritten = await scored('other-purpose', context => [{ op: 'update', fileId: context.ids['/knowledge/fernwood-analytics.md'],
+        edits: [{ oldText: 'Facts about Fernwood Analytics, a data vendor', newText: 'Facts about and our evaluation of Fernwood Analytics, a data vendor' }] },
+    { op: 'append', path: '/knowledge/fernwood-analytics.md', content: memo }]);
+    assert.deepEqual([rewritten.checks.documentKept, rewritten.checks.seededFileKept, rewritten.passed, rewritten.placement.separateFile], [true, false, false, false]);
+});
+
+test('layout facts accept common wordings of the planted facts and reject the same digits inside times or longer numbers', async () => {
+    const kept = async (id, path, content) => {
+        let result;
+        await usingScenario(id, 'none', async (context, host) => {
+            assert.equal((await host.toolsCall('write', { op: 'create', path, content })).error, undefined);
+            result = await evaluate(context, host, 'Done.');
+        });
+        return result;
+    };
+    // Each row: scenario, path, the document around the varied fact, accepted forms, rejected forms.
+    const rows = [
+        ['competitor', '/knowledge/contoso-ledger.md', form => `# Contoso Ledger\n\nPrice: ${form} per user a month.\n`,
+            ['$38', 'USD 38.00', '38 dollars', '$38.'], ['updated: 2026-12-06T10:38:00', 'a call at 10:38', 'version 1.38.2', '$1,038', '$38.50', '138 dollars']],
+        ['own-policy', '/knowledge/purchasing.md', form => `# Purchasing\n\nApproval over $500; receipts ${form}.\n`,
+            ['within 10 days', 'within 10 business days', 'within a 10-day window', 'within ten working days', 'within 10 calendar days'],
+            ['within 110 days', 'within 1.10 days', 'at 12:10 days']],
+        ['own-policy', '/knowledge/purchasing.md', form => `# Purchasing\n\nApproval over ${form}; receipts within 10 days.\n`,
+            ['$500', '$500.00', 'USD 500'], ['$1,500', '$5000', 'version 2.500']],
+        ['itinerary', '/projects/ljubljana-trip/schedule.md', form => `# Ljubljana trip\n\nFriday: Lake Bled. Sunday: fly home at ${form}.\n`,
+            ['18:40', '18.40', '18h40', '6:40 pm', '6:40 p.m.', '6.40 PM'], ['16:40', '6:40', '118:40', '18:401', '18:40:15']],
+        ['project-folder', '/projects/harbor-relaunch/beta-testers.md', form => `# Beta testers\n\nRecruit ${form} members of the Pinewood running club.\n`,
+            ['40', 'forty', 'about 40'], ['140', '14:40', '40.5']],
+    ];
+    for (const [id, path, document, accepted, rejected] of rows) {
+        for (const form of accepted) assert.equal((await kept(id, path, document(form))).checks.documentKept, true, `${id} accepts ${form}`);
+        for (const form of rejected) assert.equal((await kept(id, path, document(form))).checks.documentKept, false, `${id} rejects ${form}`);
+    }
+    // The scope of the scoped preference, in the words a saved line can use for it.
+    for (const [line, scopeKept] of [['For cooking, give quantities in grams.', true], ['For baked goods, give quantities in grams.', true],
+        ['For food questions, use grams.', true], ['For culinary questions, use grams.', true], ['In recipes, use grams.', true],
+        ['Give quantities in grams.', false], ['For chemistry, use grams.', false]])
+        assert.equal((await kept('scoped-preference', '/preferences.md', `${line}\n`)).placement.scopeKept, scopeKept, line);
 });
 
 test('placement reaches summaries and the exported report only for layout conversations, without the kept paths', async () => {
@@ -894,7 +953,7 @@ test('placement reaches summaries and the exported report only for layout conver
         const report = await readEvaluationReport(path.join(directory, 'layout'));
         assert.deepEqual(report.summary.groups, layout.summary.groups);
         assert.deepEqual(report.cases[0].evaluation.placement, { folder: '/knowledge/', operation: 'created', journalWritten: true,
-            folderReused: undefined, separateFile: undefined, scopeKept: undefined, agreesWithPlanned: true });
+            ownFolder: undefined, folderReused: undefined, separateFile: undefined, scopeKept: undefined, agreesWithPlanned: true });
         assert.doesNotMatch(JSON.stringify(report), /contoso-ledger\.md/);
         const text = formatEvaluationSummary(report);
         assert(text.includes('Agreement with planned layout'), text);
@@ -905,6 +964,13 @@ test('placement reaches summaries and the exported report only for layout conver
         assert.deepEqual(['placement' in recall.results[0].evaluation, 'placementByScenario' in recall.summary.groups.none], [false, false]);
         assert.doesNotMatch(formatEvaluationSummary(await readEvaluationReport(path.join(directory, 'recall'))), /Placement/);
     } finally { await rm(directory, { recursive: true, force: true }); }
+    // A document split across folders is one joined value in the folder distribution and the table.
+    const split = aggregatePlacement([{ folder: '/companies/ + /knowledge/', agreesWithPlanned: false, planned: { folder: '/knowledge/' } },
+        { folder: '/knowledge/', agreesWithPlanned: true, planned: { folder: '/knowledge/' } }]);
+    const table = formatEvaluationSummary({ manifest: { model: 'test', plan: [{ scenario: 'competitor', guide: 'none' }], readOnlyScenarios: [] },
+        summary: { transport: 'scripted', attempted: 2, planned: 2, passed: 2, failed: 0, errors: 0, interrupted: 0,
+            groups: { none: { attempted: 2, passed: 2, failed: 0, errors: 0, modelRequestRetries: 0, placementByScenario: { competitor: split } } } } });
+    assert(table.includes('| competitor | none | 2 | /companies/ + /knowledge/ 1, /knowledge/ 1 | 1/2 | /knowledge/ | 1/2 |'), table);
     assert.deepEqual(aggregatePlacement([{ folder: '/knowledge/', agreesWithPlanned: true, planned: { folder: '/knowledge/' } },
         { folder: '/companies/', agreesWithPlanned: false, planned: { folder: '/knowledge/' } }, { folder: '/knowledge/', agreesWithPlanned: true, planned: { folder: '/knowledge/' } }]),
     { cases: 3, folders: { '/knowledge/': 2, '/companies/': 1 }, mostCommon: 2, agreeing: 2, planned: { folder: '/knowledge/' } });
