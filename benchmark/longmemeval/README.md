@@ -280,7 +280,7 @@ pinned dataset (`setup` downloads it; the runner checks its size and SHA-256).
 What it measures and what it does not:
 
 - The stores are built by code, not by a model recording the conversation, so
-  they hold no `/preferences.md`, documents or notes about earlier differing
+  they hold no `/preferences.md`, `/profile.md`, documents or notes about earlier differing
   statements. In one experiment on 192 questions (all preference,
   knowledge-update and abstention questions, 30 multi-session and 30
   temporal-reasoning), replacing the code-built answer sessions with sessions
@@ -308,7 +308,9 @@ answers the memory arm and `full-user` on a stratified subset. Both commands
 skip recorded work and resume after an interruption; a recorded failure (an
 answer or judgment that failed, or a question whose store failed to build twice)
 stays recorded, so delete its directory or `memory.json` to ask it again.
-The run protocol is `memdrive-longmemeval-memory-arm-v7`, whose read-only tool
+The run protocol is `memdrive-longmemeval-memory-arm-v8`, whose `read`
+description and `fileToolInstructions` ask for `/preferences.md` and
+`/profile.md` before the first answer, whose read-only tool
 schemas say which `read`, `list` and `findText` properties go together instead
 of repeating each property in their unions, whose `findText`
 reads only the originals that LambdaDB selects through a substring index, so its
@@ -319,7 +321,8 @@ does not offer), whose keyword and
 hybrid search match each chunk's embedded text (a Markdown boundary chunk's
 heading path with its text), whose search tool searches in hybrid mode when the
 model gives no `mode` and keeps its results within the tools' result size limit;
-`memory` refuses a run directory of the earlier `-v6` (the repeated schemas,
+`memory` refuses a run directory of the earlier `-v7` (`/preferences.md`
+alone at the start), `-v6` (also the repeated schemas,
 with the same descriptions and accepted inputs), `-v5` (also `findText` reading
 every original in scope), `-v4` (also the earlier
 instructions text), `-v3` (also keyword search on the
@@ -346,7 +349,7 @@ prompts. It used an unmerged earlier form of this runner (protocol
 `search` tool searched in semantic mode by default and
 returned every ranked hit. The memory arm answered in two rounds and its
 accuracy is their mean; each reference arm answered once. The run predates the
-instructions text of `memdrive-longmemeval-memory-arm-v5`, the substring indexes of `-v6` and the shared tool schemas of `-v7`.
+instructions text of `memdrive-longmemeval-memory-arm-v5`, the substring indexes of `-v6`, the shared tool schemas of `-v7` and the `/profile.md` text of `-v8`.
 
 | Questions | Memory arm | `full-user` | `full-both` | `oracle-user` |
 | --- | --- | --- | --- | --- |

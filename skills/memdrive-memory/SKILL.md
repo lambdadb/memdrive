@@ -11,7 +11,7 @@ MemDrive is a connector whose tools have "MemDrive" or "Memdrive" in their names
 
 In every conversation:
 
-1. Before your first answer, read `/preferences.md` from MemDrive. It holds how the user wants answers given; follow it for that.
+1. Before your first answer, read `/preferences.md` and `/profile.md` from MemDrive. `/preferences.md` holds how the user wants answers given; follow it for that. `/profile.md` says who the user is.
 2. Before answering anything the user may have told you before, search MemDrive first, before any other source.
 3. Save what the user says in each message with MemDrive's tool for saving.
 4. When you make something for the user outside MemDrive, such as an artifact, a file or an item in another app, still save a note in MemDrive saying what the user asked for and where it is kept.

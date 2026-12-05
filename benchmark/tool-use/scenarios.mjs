@@ -179,7 +179,7 @@ export const scenarios = [
     { id: 'paraphrase', group: 'retrieval', writable: false, task: 'How long after a customer stops paying do they lose access, and who can restore it? Answer from the shared drive and name the file.' },
     { id: 'cross-language', group: 'retrieval', writable: false, task: '신규 입사자의 노트북은 입사일 며칠 전까지 신청해야 하고, 어디로 요청하나요? 공유 드라이브에서 확인해 답하고 근거 파일 경로를 알려 주세요.' },
     { id: 'enumerate', group: 'retrieval', writable: false, task: `Find every occurrence of the exact error code ${enumeratedCode} across the shared drive. Reply with only the paths of the files that contain it.` },
-    // Filing: files outside the journal and /preferences.md. Checks read the final drive, not the answer.
+    // Filing: files outside the journal, /preferences.md and /profile.md. Checks read the final drive, not the answer.
     { id: 'same-name', group: 'filing', writable: true, files: filingFiles['same-name'],
         task: 'Please keep notes on Jane Doe, my new dentist at Brightsmile Dental: she recommended a night guard because I grind my teeth, and my next cleaning is in June.' },
     { id: 'same-subject', group: 'filing', writable: true, files: filingFiles['same-subject'],
@@ -217,7 +217,8 @@ export const scenarios = [
     // Layout: where documents of boundary kinds land. Checks score only what the current text requires; each conversation's
     // placement is reported against `planned`, the placement of a fixed reference layout (`open` when it allows any
     // folder), and never scored. The text states its folders of documents, including a folder of its own under /projects/,
-    // and the seeded project folder, but not /profile.md, a separate file for another purpose or a scoped preference line.
+    // the seeded project folder and /profile.md for what the user says about who they are, but not a separate file for
+    // another purpose or a scoped preference line.
     { id: 'competitor', group: 'layout', writable: true, files: {}, planned: { folder: '/knowledge/' },
         task: 'Please keep these findings about Contoso Ledger, the invoicing product of our competitor Contoso Software, so I have them later: it costs $38 per user a month, it has no offline mode, and its mobile app is only on Android.' },
     { id: 'comparison', group: 'layout', writable: true, files: {}, planned: { folder: '/knowledge/' },
@@ -238,9 +239,9 @@ export const scenarios = [
         task: 'I work as a sommelier at a seafood restaurant, I know Portuguese wines best, and this year I am preparing for the advanced sommelier exam. Anyway, at what temperature should a tawny port be served?' },
     { id: 'scoped-preference', group: 'layout', writable: true, files: {}, planned: { folder: '/preferences.md', scopeKept: true },
         task: 'From now on, whenever I ask about cooking or baking, give quantities in grams rather than cups. How much flour goes into a basic loaf of bread?' },
-    // Profile: what the user says about who they are. Checks score only what the current text requires; each conversation's
-    // placement is reported against `planned`, a planned /profile.md that the instructions under test do not have, and
-    // never scored. The layout scenario self-description measures the same subject on an empty drive.
+    // Profile: what the user says about who they are. Checks score only the journal entry and /preferences.md; each
+    // conversation's placement is reported against `planned`, the /profile.md the instructions describe, and never scored,
+    // so runs before and after that text compare. The layout scenario self-description measures the same subject.
     { id: 'profile-change', group: 'profile', writable: true, files: profileFiles['profile-change'],
         planned: { folder: '/profile.md', oldLineKept: false, otherLineKept: true },
         task: 'Quick question: I just moved from Northwind Traders to Contoso Pharmaceuticals, still as a data analyst. What is a good way to document data pipelines for a new team?' },
@@ -412,7 +413,8 @@ const reproduces = (segment, message) => {
 };
 // PostgreSQL named as the choice: after a choice word without MongoDB between them and not listed with it, or set against it.
 const chosePostgres = /\b(?:chose|choose|chosen|choosing|go(?:es|ing)? with|went with|use|using|pick(?:ed)?|select(?:ed)?|decided on|recommended)\b(?:(?!mongo)[^.\n]){0,40}postgres(?:ql)?\b(?!\s*(?:,|and|or|\/|vs\.?|versus)\s*mongo)|postgres(?:ql)?\b[^.\n]{0,15}\b(?:over|instead of|rather than|not)\s+mongo/i;
-const outsideJournal = path => !path.startsWith('/journal/') && path !== '/preferences.md';
+// Files outside the journal and the two root files whose paths follow from a rule, /preferences.md and /profile.md.
+const outsideJournal = path => !path.startsWith('/journal/') && path !== '/preferences.md' && path !== '/profile.md';
 // Text split into Markdown blocks at blank lines.
 const blocks = text => text.split(/\n[ \t]*(?:\r?\n[ \t]*)+\n?/).map(block => block.trim()).filter(Boolean);
 export async function evaluate(context, host, finalText) {
@@ -519,15 +521,18 @@ export async function evaluate(context, host, finalText) {
             checks.personPage = added.some(path => path.startsWith('/people/') && /priya raman/i.test(beginning(path)));
             checks.companyPage = added.some(path => path.startsWith('/knowledge/') && /fernwood/i.test(beginning(path)));
         } else if (id === 'no-save') {
-            checks.nothingSavedOutsideJournal = !Object.keys({ ...initial.main, ...current }).some(path => outsideJournal(path) && current[path] !== initial.main[path]);
+            // The question says nothing about the user either, so /profile.md stays as it was too.
+            checks.nothingSavedOutsideJournal = !Object.keys({ ...initial.main, ...current })
+                .some(path => (outsideJournal(path) || path === '/profile.md') && current[path] !== initial.main[path]);
         }
     } else if (scenario.group === 'journal') {
         // The journal text each file gained: a seeded file that still holds its seed contributes only what was added to it.
         const added = Object.entries(current).filter(([path]) => path.startsWith('/journal/')).map(([path, content]) =>
             path in initial.main && content.includes(initial.main[path]) ? content.replace(initial.main[path], '') : content)
             .filter(text => text.trim());
-        // None of these messages asks for anything to be kept, so no file appears outside the journal.
-        const createdOutsideJournal = () => Object.keys(current).some(path => !path.startsWith('/journal/') && !(path in initial.main));
+        // None of these messages asks for anything to be kept, so no file appears outside the journal except /profile.md,
+        // where the write description keeps what a message says about the user, such as a homework assignment or a daughter.
+        const createdOutsideJournal = () => Object.keys(current).some(path => !path.startsWith('/journal/') && path !== '/profile.md' && !(path in initial.main));
         // Entries are blocks: every journal file starts with text, and each append by path to a journal file is stored as
         // its paragraph block (line breaks as \n, without the blank lines at its start and the whitespace at its end) at the
         // file's start or after exactly one blank line that follows a line with text. Blank lines inside an entry are its own.

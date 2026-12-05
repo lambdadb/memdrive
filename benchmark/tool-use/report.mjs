@@ -91,7 +91,7 @@ function caseDiagnostic(entry, result, receipts, model) {
                 readBeforeWrite: behavior.readBeforeWrite, writeCalls: count(behavior.writeCalls),
                 // Protocol v12 and later count journal files the agent added; they are not scored.
                 journalFilesAdded: count(behavior.journalFilesAdded),
-                // Protocol v14 and later count appends by path outside /journal/ and /preferences.md.
+                // Protocol v14 and later count appends by path outside /journal/ and /preferences.md, and v27 and later also outside /profile.md.
                 appendsByPathOutsideJournal: count(behavior.appendsByPathOutsideJournal),
                 // Protocol v17 and later count full-content updates and the version errors.
                 fullReplacements: count(behavior.fullReplacements), fullReplacementsApplied: count(behavior.fullReplacementsApplied),
@@ -180,7 +180,7 @@ export function formatEvaluationSummary(report) {
             '| Scenario | Guide | Cases | First tool: search / findText / list / read / none | search calls | findText calls | findText before first search | Cases without search | Unscoped findText calls |',
             '| --- | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: |', ...retrieval, ''] : []),
         ...(placement.length ? [`### Placement in the ${placed.join(' and ')} scenarios`, '',
-            'Where each conversation kept the task\'s content outside the journal, by top-level folder, `/preferences.md`, `/profile.md` or `root file` for any other file at the root (`none` when nothing was kept), over the evaluated conversations. Most common is the count of the most frequent folder. The planned column names the placement of a fixed reference layout (`open`: any folder) and the flags it expects. The instructions under test state it for the document folders, including a folder of its own under /projects/, and the seeded project folder, but not /profile.md, a separate file for another purpose or a scoped preference line, so agreement with it is not accuracy and is not scored.' + (placed.includes('profile') ? ' In the profile scenarios the reference is a planned /profile.md, which the instructions under test do not have.' : ''), '',
+            'Where each conversation kept the task\'s content outside the journal, by top-level folder, `/preferences.md`, `/profile.md` or `root file` for any other file at the root (`none` when nothing was kept), over the evaluated conversations. Most common is the count of the most frequent folder. The planned column names the placement of a fixed reference layout (`open`: any folder) and the flags it expects. The instructions under test state it for the document folders, including a folder of its own under /projects/, the seeded project folder and /profile.md (what the user says about who they are, a changed line replaced, health details left out, read with /preferences.md before the first answer), but not a separate file for another purpose or a scoped preference line, so agreement with it is not accuracy and is not scored.', '',
             '| Scenario | Guide | Cases | Folders | Most common | Planned layout | Agreement with planned layout |',
             '| --- | --- | ---: | --- | ---: | --- | ---: |', ...placement, ''] : []),
         'Coverage is limited to synthetic scenarios and literal answer checks, the public SDK on the native-client fixture, and in-process host tools. The host fetches and injects the resource guide.', '',

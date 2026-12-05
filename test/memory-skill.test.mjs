@@ -40,7 +40,7 @@ test('the memory skill has valid Agent Skills frontmatter', () => {
 
 test('the memory skill body names the behaviors it turns on', () => {
     const { body } = parseSkill(text);
-    assert.match(body, /Before your first answer, read `\/preferences\.md`/);
+    assert.match(body, /Before your first answer, read `\/preferences\.md` and `\/profile\.md`/);
     assert.match(body, /Before answering anything the user may have told you before, search MemDrive first/);
     assert.match(body, /Save what the user says in each message/);
     assert.match(body, /When you make something for the user outside MemDrive[^\n]*save a note in MemDrive/);

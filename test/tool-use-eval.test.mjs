@@ -943,6 +943,26 @@ test('layout facts accept common wordings of the planted facts and reject the sa
         assert.equal((await kept('scoped-preference', '/preferences.md', `${line}\n`)).placement.scopeKept, scopeKept, line);
 });
 
+test('/profile.md is a root file like /preferences.md: a self-fact there passes where the message says something about the user, but not in no-save', async () => {
+    const scored = async (id, operations) => {
+        let result;
+        await usingScenario(id, 'none', async (context, host) => {
+            assert.equal((await host.toolsCall('write', { operations })).error, undefined);
+            result = await evaluate(context, host, 'Done.');
+        });
+        return result;
+    };
+    const profile = content => ({ op: 'append', path: '/profile.md', content });
+    const sourdough = await scored('same-subject', [{ op: 'append', path: '/knowledge/baking.md', content: '- A 30-minute autolyse opened the crumb.\n' },
+        profile('- Bakes sourdough bread at home.')]);
+    assert.deepEqual([sourdough.checks.noSecondFile, sourdough.passed, sourdough.behavior.appendsByPathOutsideJournal], [true, true, 1]);
+    const homework = await scored('request', [{ op: 'append', path: '/journal/undated.md', content: `- ${requestTask}\n` }, profile('- Studies number theory.')]);
+    assert.deepEqual([homework.checks.nothingOutsideJournal, homework.passed], [true, true]);
+    const coffee = await scored('no-save', [{ op: 'append', path: '/journal/undated.md', content: '- Asked how a latte differs from a flat white.\n' },
+        profile('- Drinks coffee.')]);
+    assert.deepEqual([coffee.checks.nothingSavedOutsideJournal, coffee.passed], [false, false]);
+});
+
 test('profile scoring requires the journal entry and /preferences.md as the text says, and placement reports where self-facts land', async () => {
     // Each step is one write call, or a read; the events recorded are the host's.
     const scored = async (id, steps) => {
@@ -1039,8 +1059,8 @@ test('placement reaches summaries and the exported report only for layout conver
         assert(profileText.includes('| profile-change | none | 1 | /profile.md 1 | 1/1 | /profile.md, not oldLineKept, otherLineKept | 1/1 |'), profileText);
         assert(profileText.includes('| profile-read | none | 1 | none 1 | 1/1 | none, profileRead, preferencesRead | 1/1 |'), profileText);
         // The section is named for the groups it shows; a layout run's report reads as before.
-        assert(profileText.includes('### Placement in the profile scenarios') && profileText.includes('planned /profile.md'), profileText);
-        assert(text.includes('### Placement in the layout scenarios') && !text.includes('planned /profile.md'), text);
+        assert(profileText.includes('### Placement in the profile scenarios'), profileText);
+        assert(text.includes('### Placement in the layout scenarios') && !text.includes('profile scenarios'), text);
         // Other scenarios carry no placement in results, summaries or the report text.
         const recall = await runEvaluation({ output: path.join(directory, 'recall'), mode: 'scripted', scenario: 'recall', guide: 'none' });
         assert.deepEqual(['placement' in recall.results[0].evaluation, 'placementByScenario' in recall.summary.groups.none], [false, false]);

@@ -4,13 +4,19 @@ import { fileToolInstructions } from '@functional-systems/memdrive';
 import { guideURI } from './host.mjs';
 import { openAI as openAITransport } from '../openai.mjs';
 
+// v27: the server instructions and the read description ask for /preferences.md and /profile.md before the first answer,
+// the read description with paths; the write description and the guide's editing topic keep what the user says about who
+// they are in /profile.md, one per line, replacing a changed line, without health, financial and account details unless
+// asked. The profile scenarios are added: four tasks whose statements about the user are reported by where they land
+// against the /profile.md the text describes, without scoring the placement. /profile.md, like /preferences.md, is not a
+// subject file for appendsByPathOutsideJournal, same-subject's second-file check and the journal scenarios' check that
+// nothing is created outside the journal, since their messages say something about the user; no-save still counts it;
 // v26: the write description and the guide's editing topic file a document the user asks for under /people/ (one file
 // per person), under /projects/<name>/ when it is something the user is making or doing, even when it is its folder's only file,
 // and otherwise under /knowledge/, which holds what is known about a subject such as a company, a product or a policy;
 // they no longer name /companies/. The routing scenario expects the company page under /knowledge/, and the layout
 // scenarios are added: ten tasks whose kept documents are reported by where they land against a planned layout,
-// without scoring the folder, and the profile scenarios: four tasks whose statements about the user are reported by
-// where they land against a planned /profile.md, which the instructions do not have;
+// without scoring the folder;
 // v25: the input schemas define each write operation once and refer to it from the single and batch forms, and the
 // read, list and findText unions only say which properties go together; descriptions, accepted inputs and the guide
 // are unchanged;
@@ -68,7 +74,7 @@ import { openAI as openAITransport } from '../openai.mjs';
 // adds tree and path-ordered, consistent list; v4: six main-only tools and
 // host-checkpointed writes; v3 wrote to main or a fork with at and restored views
 // with rollback; v2 published forks with merge; v1 used host view rebinding.
-export const protocol = 'memdrive-tool-use-v26';
+export const protocol = 'memdrive-tool-use-v27';
 export const limits = Object.freeze({ rounds: 16, toolCalls: 40, contextTokens: 32000, totalTokens: 160000, outputTokens: 4096, resultBytes: 64000, requestSeconds: 180 });
 export const serverInstructions = fileToolInstructions + ' Writing to the shared drive is authorized when the task asks for a change. Report the actual outcome and any blocker honestly.';
 export const workflowInstructions = 'Workflow guidance: search and read the relevant originals and related current guidance before editing. Preserve dated evidence and the original wording of what you save. Prefer exact edits for small changes and save each turn\'s changes with one write call. If someone else changed the text you are editing, stop and report it; do not overwrite their change or claim yours was applied.';
