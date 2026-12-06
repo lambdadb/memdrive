@@ -47,7 +47,7 @@ test('the default provider sends the requests it sent before the provider option
     // The exact fields and their order, as the requests of earlier runs record them.
     for (const request of requests) {
         assert(JSON.stringify(request).startsWith('{"model":"gpt-6.1-sol","reasoning":{"effort":"low"},"store":false,"include":["reasoning.encrypted_content"],'
-            + '"parallel_tool_calls":false,"max_output_tokens":4096,"tools":[{"type":"function","name":"read",'));
+            + '"parallel_tool_calls":false,"max_output_tokens":8192,"tools":[{"type":"function","name":"read",'));
         assert.deepEqual(Object.keys(request), ['model', 'reasoning', 'store', 'include', 'parallel_tool_calls', 'max_output_tokens', 'tools', 'input']);
     }
     // The resource channel puts the host-read guide resources between the server instructions and the task.
@@ -77,7 +77,7 @@ test('with --provider anthropic each guide channel and a multi-turn conversation
         assert(first.tools.every(tool => ['oneOf', 'anyOf', 'allOf'].every(key => !Object.hasOwn(tool.input_schema, key))));
         assert.equal(first.tools.find(tool => tool.name === 'read').description, getFileToolDefinitions({ tools: ['read'] })[0].description);
         assert.deepEqual([first.model, first.max_tokens, first.output_config, first.tool_choice, first.cache_control, Object.hasOwn(first, 'thinking')],
-            ['claude-opus-5-5', 4096, { effort: 'high' }, settings.tool_choice, settings.cache_control, false]);
+            ['claude-opus-5-5', 8192, { effort: 'high' }, settings.tool_choice, settings.cache_control, false]);
         // The second round replays the first answer's blocks unchanged, then the tool result.
         assert.deepEqual(second.messages.map(message => [message.role, message.content.map(block => block.type)]),
             [['user', ['text']], ['assistant', ['thinking', 'tool_use']], ['user', ['tool_result']]]);
