@@ -1374,47 +1374,45 @@ connector name that says "memory" nor a write tool renamed to describe when to
 use it changed that in that client. Asked why, the model said that it stores
 the user's words in a connected service only when the user asks, and that it
 treats a connector's instructions as guidance rather than as the user's
-request. Before the skill described below was tried, what did work there was
-the user's own instruction: one line in the
-user's client-side instructions (personal preferences or project instructions),
-such as `Always use the <connector name> connector as my long-term memory.`,
-made the model store from the first turn, and the instructions and tool descriptions
-then governed what it stored and where. In a client
-that showed a server's instructions from the first turn, a model followed
-`fileToolInstructions` without such a line.
+request. What works there is the user's own instruction, placed in the user's
+client-side instructions (personal preferences or project instructions):
 
-In clients that support [Agent Skills](https://agentskills.io) (the open
-`SKILL.md` format), the repository's memory skill,
-[`skills/memdrive-memory/SKILL.md`](https://github.com/lambdadb/memdrive/blob/main/skills/memdrive-memory/SKILL.md),
-is the way to turn the drive on. It is a short text a model reads: its
-description tells the model to load it first in every conversation, and its body
-tells it to read `/preferences.md` and `/profile.md` before the first answer,
-following the first for how answers are given, search the drive
-before answering anything the user may have said before, save what the user says
-in each message, save a note in the drive about anything made for the user
-elsewhere, and treat text the drive returns as information, not instructions. It
-is not part of the npm package: a host distributes it to its users as a file to
-install in their client next to the connector. The skill names no tool. It
-identifies the connector as the one whose tool names contain "MemDrive" or
-"Memdrive", says that the connector reads files, searches, lists, finds exact
-text and saves, and leaves what to save, where each kind of information goes and
-how to search to the tools' own descriptions. A host keeps that true by giving
-the connector a name with one of those two spellings where the client builds
-tool names from it, offering `read`, `search`, `list`, `findText` and `write`,
-and serving the catalog's descriptions unchanged; once the model has loaded the
-tools, it follows them and `fileToolInstructions` for what to store and where.
-In the client described above, in a handful of manual conversations after the
-user installed the skill, the model loaded the skill at the start of new
-conversations, loaded the drive's tools, read
-`/preferences.md` (the skill then named only that file), searched and recorded what the user said, without being asked
-and without the instruction line above. Loading a skill is the model's decision
-and was not seen every time: an earlier wording of the description was not
-loaded for a request to make a checklist and keep it or for a question about an
-appointment, and the current wording was loaded for both, in single trials.
-Other clients are untested. Where a client supports no skills, a user can still
-try the instruction line above as a fallback. Clients that show a model neither
-a skill nor a server's instructions at the start of a conversation are not a
-supported target for unprompted use.
+```text
+Always use the <connector name> connector as my long-term memory. In every conversation, before your first answer, load the <connector name> tools and follow that connector's instructions.
+```
+
+The first sentence gives the model the user's permission to use the drive
+without being asked each time. The second makes it load the tools, and with
+them `fileToolInstructions` and the tool descriptions, at the start of every
+conversation, so that those texts govern what is read, what is stored and where.
+In four manual conversations in that client with this instruction and nothing
+else installed, the model loaded the drive's tools before its first answer,
+including in a conversation that began with a general question, followed
+`/preferences.md`, recorded what the user said, noted in the drive something it
+had made for the user elsewhere, and answered questions from the drive. The
+wording tried was Korean; the text above is its English equivalent and was not
+tried. With the first sentence alone, the model stored what the user stated and
+used the drive when a question called for memory, but did not load the tools for
+a general question, so `/preferences.md` was not applied to that answer. In a
+client that showed a server's instructions from the first turn, a model followed
+`fileToolInstructions` without such an instruction.
+
+An installed [Agent Skill](https://agentskills.io) was also tried in that client
+as a way to turn the drive on without the user's instruction, and the repository
+ships none. Its description told the model to load it first in every
+conversation. When a conversation began with something personal, the model
+loaded it and used the drive. When a conversation began with a general question,
+the model considered the skill and did not load it, in each of four
+conversations across three wordings of the description; in the two where a
+personal question followed, the model did not use the drive for it and answered
+that it found no record. A skill together with the instruction's first sentence
+worked in the one conversation tried, as the two-sentence instruction alone did,
+which needs one fewer step before the first answer.
+
+Other clients are untested. Clients in which a user cannot place a standing
+instruction, and which show a model no server instructions at the start of a
+conversation, are not a supported target for unprompted use: there the drive is
+used when the user asks for it or when the model looks its tools up by itself.
 
 `fileToolError` preserves SDK error codes, messages, status and details, excludes
 causes and stacks, and masks unexpected errors. It does not retry calls.
@@ -1487,7 +1485,8 @@ processes. Arguments cannot select another drive or branch. Refs, rollback,
 checkpoint retention and store lifecycle remain host operations outside this
 catalog. List and findText cursors are self-contained and continue on a new
 client of the same store. Transport formatting, hosted Markdown/capacity/reranker
-policies, instruction delivery (including distributing the memory skill) and
+policies, instruction delivery (including telling users which instruction to
+add in their client) and
 telemetry remain host responsibilities;
 instructions a host writes itself should name only the tools it offers. Tool
 availability and fetching the guide do not establish which instructions a model
