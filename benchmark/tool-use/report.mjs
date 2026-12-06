@@ -114,6 +114,8 @@ export async function readEvaluationReport(directory) {
     const manifest = await readJSON(path.join(directory, 'manifest.json'));
     if (!manifest) return { version: 1, manifest: null, summary: null, cases: [] };
     const { protocol, mode, transport, model, instruction, backend, node, startedAt, sourceCommit } = manifest;
+    // Manifests before the provider option record none; their model runs used OpenAI.
+    const provider = known(manifest.provider, ['openai', 'anthropic']) ?? null;
     // The runner generates this metadata directly from local inputs and source files.
     const plan = manifest.plan.map(({ id, scenario, guide, repetition }) => ({ id, scenario, guide, repetition }));
     const { rounds, toolCalls, contextTokens, totalTokens, outputTokens, resultBytes, requestSeconds } = manifest.limits;
@@ -134,7 +136,7 @@ export async function readEvaluationReport(directory) {
     const interrupted = cases.filter(result => result.status === 'interrupted').length;
     const summary = { ...summarize(manifest, attempted), interrupted };
     summary.complete = summary.complete && interrupted === 0;
-    return { version: 1, manifest: { protocol, mode, transport, model, instruction, backend, node, startedAt, sourceCommit,
+    return { version: 1, manifest: { protocol, mode, provider, transport, model, instruction, backend, node, startedAt, sourceCommit,
         packageVersion: manifest.package.version, lambdaDBVersion: manifest.package.dependencies['@functional-systems/lambdadb'],
         guideVersion: manifest.guide.version, plan,
         readOnlyScenarios: (manifest.scenarios ?? []).filter(item => item.writable === false && plan.some(entry => entry.scenario === item.id)).map(item => item.id),
@@ -146,8 +148,9 @@ export function formatEvaluationSummary(report) {
     const { manifest, summary } = report;
     const heading = '## Tool-use evaluation';
     if (!manifest) return `${heading}\n\nThe model step produced no readable run manifest. See its log for the startup or timeout outcome.\n`;
-    const description = summary.transport === 'openai-responses'
-        ? `OpenAI Responses model evaluation using ${/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,99}$/.test(manifest.model) ? `\`${manifest.model}\`` : 'the configured model'}.`
+    const modelName = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,99}$/.test(manifest.model) ? `\`${manifest.model}\`` : 'the configured model';
+    const description = summary.transport === 'openai-responses' ? `OpenAI Responses model evaluation using ${modelName}.`
+        : summary.transport === 'anthropic-messages' ? `Claude Messages API model evaluation using ${modelName}.`
         : summary.transport === 'scripted' ? 'Scripted smoke test with predetermined requests.' : 'Injected test transport.';
     const rows = ['none', 'tool', 'resource'].map(guide => {
         const group = summary.groups[guide];

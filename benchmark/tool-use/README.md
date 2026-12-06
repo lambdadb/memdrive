@@ -64,6 +64,11 @@ npm run benchmark:tools -- --mode model --instruction workflow \
   --output artifacts/tool-use/model-workflow
 npm run benchmark:tools -- --mode model --instruction user \
   --output artifacts/tool-use/model-user
+
+# The same conversations on a Claude model (claude-opus-5-5 by default), with
+# ANTHROPIC_API_KEY or an `ant auth login` profile: the layout tasks, every guide channel.
+npm run benchmark:tools -- --mode model --provider anthropic --scenario layout \
+  --guide all --repeats 5 --output artifacts/tool-use/claude-layout
 ```
 
 `--scenario` takes `all` (default, every scenario), `retrieval` (`paraphrase`,
@@ -81,7 +86,8 @@ channels a repetition plans 3 conversations for `recall` or `preferences`, 9 eac
 combinations of thirty-eight scenarios, three guide channels and three instruction
 profiles; run it once per `--instruction` value to cover them.
 
-Model mode uses OpenAI Responses with the explicit model ID, low reasoning,
+Model mode uses OpenAI Responses by default (a Claude model with
+[`--provider anthropic`](#model-provider)) with the explicit model ID, low reasoning,
 `store: false` and sequential tool calls. The default model follows the existing
 LongMemEval configuration. Availability and access still depend on the supplied
 key. The runner validates returned model identity and usage. It does not silently
@@ -118,6 +124,73 @@ an explicit delivery-limit error explaining that the operation already ran.
 The SDK's result limit (40,000 bytes by default) keeps `read` and `search`
 results below this delivery limit, which stays as a backstop for other tools.
 Unknown request usage stays unknown in the summary. Charges are not estimated.
+
+### Model provider
+
+`--provider openai|anthropic` (model mode only) chooses the model API.
+`openai` (default) is the OpenAI Responses transport above, with
+`gpt-6.1-sol` and `LLM_API_KEY`; its requests are those of earlier runs.
+`anthropic` sends the same conversations to the Claude Messages API through
+[`benchmark/anthropic.mjs`](../anthropic.mjs), which uses the official
+`@anthropic-ai/sdk` (a pinned development dependency outside the published
+package), with `claude-opus-5-5` by default (`--model` overrides it). It takes
+`ANTHROPIC_API_KEY` from the environment or the ignored `.env.local` when set,
+and otherwise the SDK's own credentials (`ANTHROPIC_AUTH_TOKEN` or a profile
+from `ant auth login`); it does not need `LLM_API_KEY`. `--effort
+low|medium|high|xhigh|max` overrides the effort, which is otherwise `low`, as
+the benchmark asks of OpenAI. `--provider anthropic` and `--effort` are
+refused in scripted mode, and `--effort` with `openai`.
+
+The transport translates the benchmark's requests without adding text: the
+developer messages (the server instructions, the resource channel's guide
+resources and the workflow profile's guidance) become `system` text blocks in
+order; user messages and tool results become user content, tool results as
+`tool_result` blocks; the model's earlier thinking (with its signature), text
+and `tool_use` blocks are sent back unchanged and in order, as the Responses
+requests send reasoning items back; the offered tools go with their names,
+descriptions and input schemas unchanged, except where an input schema has
+`oneOf`, `anyOf` or `allOf` at its top level (`read`, `list`, `findText` and
+`write`), which the Messages API rejects. Such a tool goes the way Claude's own
+MCP client presents it: one object schema with the top-level properties
+(where the SDK already defines every branch's properties), `required` as the
+top level's plus what every branch requires, the other top-level keywords and
+nested combinators unchanged, and a description that begins with the
+constraint, for example `Input constraint: Provide parameters for exactly one
+of: (fileId) or (path) or (paths).` and a blank line. A branch that excludes a
+property or allows nothing else is stated as `without cursor` or `and nothing
+else`, and each `write` operation by the names its definition requires; a
+branch form the transport cannot state fails the request rather than being
+dropped. The SDK still validates every input. That sentence is part of what the
+Claude model reads and the OpenAI model does not, and the manifest's `request`
+records the flattening as `toolSchemas`. Sequential tool calls become `tool_choice: { type: "auto",
+disable_parallel_tool_use: true }`, effort is `output_config.effort`, and every
+request carries top-level `cache_control: { type: "ephemeral" }`. `thinking`
+is not sent: current Claude models always think and reject turning it off.
+There is no server-side fallback model and no beta header, so a run stays on
+one model, whose identity the runner checks. A response is complete after
+`end_turn`, `tool_use` or `stop_sequence`; any other stop reason, such as
+`max_tokens` or `refusal`, is `MODEL_RESPONSE_INCOMPLETE`, and a block other
+than thinking, text and `tool_use` is `MODEL_OUTPUT_UNSUPPORTED`. The SDK's own
+retries are off and the retry policy above applies, recorded the same way.
+
+The manifest and summary record `provider` (null in scripted mode) and
+`transport` (`anthropic-messages`); a model-mode manifest also records
+`request`, the settings the transport sends besides the model, output budget,
+tools and input, and with `anthropic` the `effort` override and the SDK
+package and version. Both transports count as model measurements
+(`modelTasksPassed`). Usage reports `input_tokens` as the whole prompt,
+uncached, cache writes and cache reads together, so that it is the same
+quantity as OpenAI's, with `cached_tokens` and `cache_creation_tokens` and the
+API's own usage object in the receipt. What is not comparable between
+providers: the tokenizers differ, so token counts and the totals budget are
+not comparable, and the `cl100k_base` request reservation is further from
+Claude's own count; the Claude conversation also carries each response's
+blocks for replay, so the reservation grows faster per round; effort names
+mean different amounts of reasoning on each provider; and current Claude
+models always think, while the OpenAI requests use low reasoning; and four
+tool descriptions begin with an input constraint only on Claude. Adding the
+provider changed no model-visible text, catalog or scoring for either
+provider, so the protocol is unchanged.
 
 ## Run in GitHub Actions
 
@@ -643,5 +716,5 @@ filing, journal, layout and profile checks, the placement summary, guide channel
 enforcement, rejected `at` and checkpoint inputs, host-checkpointed writes, the injected conflict, unchanged resource text, stateless Responses continuation,
 malformed JSON, duplicate calls, budgets, failed requests, delivery limits,
 scoring independence and failure accounting. These tests establish the harness,
-not model performance. A real model run needs `LLM_API_KEY`; live LambdaDB and
+not model performance. A real model run needs `LLM_API_KEY`, or Anthropic credentials with `--provider anthropic`; live LambdaDB and
 MCP wire validation remain separate follow-ups.

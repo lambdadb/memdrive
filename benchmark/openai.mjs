@@ -1,5 +1,6 @@
 // The OpenAI HTTP transport of the BEAM session replay, its question stage and the
-// tool-use benchmark. It records nothing itself: callers record what `onRetry` reports.
+// tool-use benchmark, and the retry policy it shares with the Anthropic transport
+// (`anthropic.mjs`). It records nothing itself: callers record what `onRetry` reports.
 import assert from 'node:assert/strict';
 
 /**
@@ -28,10 +29,14 @@ import assert from 'node:assert/strict';
 export const modelRetry = Object.freeze({ httpStatuses: '429, 500-599',
     fetchFailures: 'any fetch failure with a cause before a response; not an abort or the request timeout',
     delaysMs: Object.freeze([5000, 15000, 45000, 135000]) });
-const retryable = status => status === 429 || (status >= 500 && status <= 599);
+/** Whether `modelRetry` sends a request again after this HTTP status. */
+export const retryable = status => status === 429 || (status >= 500 && status <= 599);
 /** A short fixed code for a failed connection, never its message, which can name addresses or hosts: the network error's code, or FETCH_FAILED. */
-const connectionCode = error => typeof error.cause?.code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(error.cause.code) ? error.cause.code : 'FETCH_FAILED';
-const failed = reason => Object.assign(new Error(`Model request failed: ${reason}`), { code: 'MODEL_REQUEST_ERROR', reason });
+export const connectionCode = error => typeof error?.cause?.code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(error.cause.code) ? error.cause.code : 'FETCH_FAILED';
+/** A request that got no response, for `reason` (`REQUEST_TIMEOUT` or a connection code), as `requestFailure` records it. */
+export const failed = reason => Object.assign(new Error(`Model request failed: ${reason}`), { code: 'MODEL_REQUEST_ERROR', reason });
+/** An HTTP rejection, as `requestFailure` records it; it carries no body, header or message of the service. */
+export const httpFailure = status => Object.assign(new Error(`Model HTTP ${status}`), { code: 'MODEL_HTTP_ERROR', status });
 /**
  * Why an attempt's fetch or body read rejected: `REQUEST_TIMEOUT`, a connection code, or null
  * for the session's abort (its caller's to report) and for anything that is not a network
@@ -57,6 +62,23 @@ export const requestFailure = error => error?.code === 'MODEL_HTTP_ERROR' && Num
     : { code: 'REQUEST_FAILED', ...(error?.code === 'MODEL_REQUEST_ERROR' && typeof error.reason === 'string' ? { cause: error.reason } : {}) };
 
 /**
+ * Run one request under `modelRetry`. Each call of `attempt()` sends it once and resolves to
+ * `{ value }` on success or `{ retry, error }` for a failure the policy sends again (`retry` is
+ * the HTTP status or connection code), and throws any other failure. Before each wait for a retry
+ * `onRetry(retry)` is called, and `wait(ms, signal)` waits; an aborted signal ends the wait and
+ * the request. When the retries are spent, the last `error` is thrown.
+ */
+export async function withRetry(attempt, { signal, onRetry, wait = delay } = {}) {
+    for (let index = 0; ; index++) {
+        const outcome = await attempt();
+        if (!Object.hasOwn(outcome, 'retry')) return outcome.value;
+        if (index === modelRetry.delaysMs.length) throw outcome.error;
+        onRetry?.(outcome.retry);
+        await wait(modelRetry.delaysMs[index], signal);
+    }
+}
+
+/**
  * One OpenAI request per call to `responses` or `chat/completions`, each attempt bounded by
  * `requestSeconds`. Before each wait for a retry `onRetry(entry)` receives the failed
  * attempt's HTTP status (a number) or connection code (a string), and `wait(ms, signal)`
@@ -69,8 +91,7 @@ export function openAI({ key, fetcher = fetch, endpoint = 'responses', requestSe
     assert(Number.isSafeInteger(requestSeconds) && requestSeconds > 0, 'Invalid request timeout');
     return async (request, { signal, onRetry } = {}) => {
         const body = JSON.stringify(request);
-        for (let attempt = 0; ; attempt++) {
-            const last = attempt === modelRetry.delaysMs.length;
+        return withRetry(async () => {
             const timeout = AbortSignal.timeout(requestSeconds * 1000);
             let response;
             try {
@@ -81,10 +102,8 @@ export function openAI({ key, fetcher = fetch, endpoint = 'responses', requestSe
             } catch (error) {
                 const reason = failureReason(error, signal, timeout);
                 if (reason === null) throw error;
-                if (reason === 'REQUEST_TIMEOUT' || last) throw failed(reason);
-                onRetry?.(reason);
-                await wait(modelRetry.delaysMs[attempt], signal);
-                continue;
+                if (reason === 'REQUEST_TIMEOUT') throw failed(reason);
+                return { retry: reason, error: failed(reason) };
             }
             if (response.ok) {
                 let raw;
@@ -94,13 +113,11 @@ export function openAI({ key, fetcher = fetch, endpoint = 'responses', requestSe
                     throw reason === null ? error : failed(reason);
                 }
                 assert(!raw.includes(key), 'Response contained a credential');
-                return JSON.parse(raw);
+                return { value: JSON.parse(raw) };
             }
             // Never record service error bodies, headers, credentials or exception stacks.
-            if (!retryable(response.status) || last)
-                throw Object.assign(new Error(`Model HTTP ${response.status}`), { code: 'MODEL_HTTP_ERROR', status: response.status });
-            onRetry?.(response.status);
-            await wait(modelRetry.delaysMs[attempt], signal);
-        }
+            if (!retryable(response.status)) throw httpFailure(response.status);
+            return { retry: response.status, error: httpFailure(response.status) };
+        }, { signal, onRetry, wait });
     };
 }
