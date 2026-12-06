@@ -385,7 +385,7 @@ test('the tool texts state the version rule; other descriptions do not mention i
         .map(tool => [tool.name, tool]));
     assert.match(managed.write.description, /update, move or delete by fileId after reading the original; to replace its whole content, pass the version from a read that returned all of it\. Append/);
     assert.match(managed.write.description, /reread on EDIT_CONFLICT, or on FILE_CHANGED, which means the file changed after that read\./);
-    // The single and batch forms share one schema per operation through $defs.
+    // The batch items reference one schema per operation in $defs; a single operation uses the top-level properties.
     const { properties, $defs: { create, update, append, delete: remove } } = managed.write.inputSchema;
     // Only update takes a version in the tools, and only the single-operation property list says where it comes from.
     assert.deepEqual([properties.version, update.properties.version].map(schema => schema.type), ['string', 'string']);

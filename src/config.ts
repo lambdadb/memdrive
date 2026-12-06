@@ -7,6 +7,9 @@ export const isObject = (value: unknown): value is Record<string, unknown> => va
     && !Array.isArray(value) && [Object.prototype, null].includes(Object.getPrototypeOf(value));
 export const keysOnly = (value: unknown, keys: string[]): value is Record<string, unknown> =>
     isObject(value) && Object.keys(value).every(key => keys.includes(key));
+/** Whether a write request without its at, by, time and checkpoint is a batch alone or no batch, and its message. */
+export const batchOnly = (body: Record<string, unknown>) => !('operations' in body) || keysOnly(body, ['operations']) && Array.isArray(body.operations);
+export const batchOnlyMessage = 'A batch write accepts only at, by, time, checkpoint and an operations array.';
 
 const formatTag = 'memdrive.format';
 export const format = 'files-v2';

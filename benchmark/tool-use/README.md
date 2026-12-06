@@ -177,10 +177,12 @@ not comparable, and the `cl100k_base` request reservation is further from
 Claude's own count; the Claude conversation also carries each response's
 blocks for replay, so the reservation grows faster per round; effort names
 mean different amounts of reasoning on each provider; and current Claude
-models always think, while the OpenAI requests use low reasoning; and four
-tool descriptions begin with an input constraint only on Claude. Adding the
-provider changed no model-visible text, catalog or scoring for either
-provider, so the protocol is unchanged.
+models always think, while the OpenAI requests use low reasoning. Both
+providers' models read the same tool names, descriptions and input schemas.
+Adding the provider changed no model-visible text, catalog or scoring for the
+OpenAI provider, so the protocol was unchanged; before protocol v30 the Claude
+model read four tool descriptions that began with an input constraint the
+transport added.
 
 ## Run in GitHub Actions
 

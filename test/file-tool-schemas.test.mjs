@@ -77,26 +77,28 @@ const cases = id => {
         ];
     return { valid, invalid };
 };
-// The invalid inputs the schemas accept, because the combination they break is left to the SDK so that no schema has a
-// top-level oneOf, anyOf or allOf: exactly one of fileId, path or paths; cursor alone; a query without cursor; and the
-// fields of one write operation (including an append's nonempty content), or operations alone. A paths batch with
-// another property stays rejected by the schema's dependencies.
-const leftToSdk = id => [
-    ['read', { path: '/one', fileId: id }], ['read', {}],
-    ['list', { cursor: 'opaque', prefix: '/' }], ['list', { cursor: 'opaque', limit: 1 }],
-    ['write', { op: 'update', fileId: id }], ['write', { op: 'delete', fileId: id, content: 'Original' }],
-    ['findText', { cursor: 'opaque', query: 'a' }],
-    ['write', { op: 'update', fileId: id, content: '', edits: [{ oldText: 'a', newText: 'b' }] }],
-    ['write', { op: 'append', content: 'Entry.' }], ['write', { op: 'append', path: '/log', fileId: id, content: 'Entry.' }],
-    ['write', { op: 'append', path: '/log', content: '' }], ['write', { op: 'append', path: '/log' }],
-    ['write', { op: 'append', fileId: id, content: 'Entry.', newPath: '/moved' }], ['read', { startLine: 1 }],
-    ['list', { cursor: 'opaque', delimiter: '/' }], ['findText', {}], ['findText', { prefix: '/notes/' }],
-    ['write', {}], ['write', { op: 'create', path: '/one' }], ['write', { op: 'create', path: '/one', content: 'Original', fileId: id }],
-    ['write', { op: 'create', path: '/one', content: 'Original', newPath: '/two' }], ['write', { op: 'delete' }],
-    ['write', { path: '/one', content: 'Original' }],
-    ['write', { op: 'delete', fileId: id, operations: [{ op: 'delete', fileId: id }] }],
-];
 const ajvOptions = { strict: true, strictRequired: false, allowUnionTypes: true };
+/**
+ * Test-only reference of which properties go together, as the read, list, findText and write schemas stated it at
+ * their top level before leaving it to the SDK so that no schema has a top-level oneOf, anyOf or allOf: exactly one of
+ * fileId, path or paths; a new request without cursor (with query for findText) or cursor alone; and one write
+ * operation's fields or operations alone. The read, list and findText shapes say only which properties go together and
+ * are checked beside the tool's own schema, whose properties did not change; the write shape is complete, a single
+ * operation by its definition under $defs or the batch alone, so it does not depend on the flat top-level properties.
+ */
+const shapeValidators = definitions => {
+    const write = definitions.find(tool => tool.name === 'write')?.inputSchema;
+    const shapes = {
+        read: { type: 'object', oneOf: [{ required: ['fileId'] }, { required: ['path'] }, { required: ['paths'] }] },
+        list: { type: 'object', oneOf: [{ not: { required: ['cursor'] } }, { required: ['cursor'], maxProperties: 1 }] },
+        findText: { type: 'object', oneOf: [{ required: ['query'], not: { required: ['cursor'] } }, { required: ['cursor'], maxProperties: 1 }] },
+        ...(write ? { write: { type: 'object', $defs: write.$defs,
+            oneOf: [...Object.keys(write.$defs).map(name => ({ $ref: `#/$defs/${name}` })),
+                { required: ['operations'], maxProperties: 1, properties: { operations: write.properties.operations } }] } } : {}),
+    };
+    const ajv = new Ajv(ajvOptions);
+    return Object.fromEntries(Object.entries(shapes).map(([name, schema]) => [name, ajv.compile(schema)]));
+};
 
 test('advertised tool schemas accept main-only SDK inputs and reject view selectors, checkpoints and malformed fields', () => {
     const ajv = new Ajv(ajvOptions);
@@ -105,9 +107,9 @@ test('advertised tool schemas accept main-only SDK inputs and reject view select
     const { valid, invalid } = cases('returned-id');
     for (const [name, input] of valid)
         assert(validators[name](input), `${name}: ${JSON.stringify(validators[name].errors)}`);
-    // Every invalid input the schemas accept is one whose combination is left to the SDK, and the schemas reject the rest.
-    const accepted = invalid.filter(([name, input]) => validators[name](input));
-    assert.deepEqual(accepted, leftToSdk('returned-id'));
+    // An invalid input the tool's own schema accepts breaks a combination the reference shape states, left to the SDK.
+    const shape = shapeValidators(definitions);
+    for (const [name, input] of invalid) assert(!validators[name](input) || shape[name]?.(input) === false, `${name}: ${JSON.stringify(input)}`);
     for (const definition of definitions) {
         assert.equal(validators[definition.name]({ drive: 'other' }), false);
         assert(!JSON.stringify(definition.inputSchema).includes('"at"'), `${definition.name} has no view selector`);
@@ -115,7 +117,7 @@ test('advertised tool schemas accept main-only SDK inputs and reject view select
     }
 });
 
-test('the tools accept every valid input and reject every invalid one with INVALID_INPUT, including the combinations the schemas leave to the SDK', async () => {
+test('the tools accept every named valid input and reject every named invalid one with INVALID_INPUT', async () => {
     const drive = await MemDrive.create({ client: fileClient().client, name: 'schema-cases',
         metadataSchema: { topic: { type: 'string' }, year: { type: 'number' }, enabled: { type: 'boolean' } } });
     const [{ fileId }] = await drive.write({ operations: [{ op: 'create', path: '/seed.md', content: 'Original' },
@@ -128,7 +130,71 @@ test('the tools accept every valid input and reject every invalid one with INVAL
     // A valid input may still fail on the drive's state, such as a missing path or an opaque cursor, but not as invalid input.
     for (const [name, input] of valid) assert.notEqual(await outcome(name, input), 'INVALID_INPUT', `${name}: ${JSON.stringify(input)}`);
     for (const [name, input] of invalid) assert.equal(await outcome(name, input), 'INVALID_INPUT', `${name}: ${JSON.stringify(input)}`);
-    assert(leftToSdk(fileId).every(([name, input]) => invalid.some(([other, value]) => other === name && JSON.stringify(value) === JSON.stringify(input))));
+});
+
+// Every subset of a tool's properties, each with every one of its representative values, for read, list, findText and
+// write; a write also takes each op or none, and a few batch items mix the fields of two operations.
+function generated({ id, other, version }) {
+    const product = (values, keys = Object.keys(values)) => Array.from({ length: 2 ** keys.length }, (_, mask) => keys.filter((_, index) => mask & (1 << index)))
+        .flatMap(subset => subset.reduce((inputs, key) => inputs.flatMap(input => values[key].map(value => ({ ...input, [key]: value }))), [{}]));
+    const read = product({ fileId: [id], path: ['/seed.md'], paths: [['/seed.md']], startLine: [1], endLine: [1], maxChars: [20], offset: [0], revision: ['a'.repeat(64)] });
+    const list = product({ prefix: ['/'], nameContains: ['seed'], delimiter: ['/'], limit: [5], cursor: ['opaque'] });
+    const findText = product({ query: ['Orig'], prefix: ['/'], filter: [{ field: 'metadata.topic', op: 'eq', value: 'x' }], limit: [5], cursor: ['opaque'] });
+    const fields = product({ path: ['/new.md'], content: ['New', ''], metadata: [{ topic: 'plan' }], fileId: [id], version: [version], newPath: ['/moved.md'],
+        edits: [[{ oldText: 'Original', newText: 'Changed' }]],
+        operations: [[{ op: 'delete', fileId: other }], [{ op: 'update', fileId: other, content: 'x' }], [{ op: 'append', path: '/log.md', content: 'e' }]] });
+    const write = [undefined, 'create', 'update', 'append', 'delete'].flatMap(op => fields.map(input => op === undefined ? input : { op, ...input }));
+    const items = [{ op: 'create', path: '/b.md', content: 'x', fileId: other }, { op: 'append', path: '/b.md', content: '' }, { op: 'update', fileId: other },
+        { op: 'delete', fileId: other, path: '/x' }, { op: 'update', fileId: other, path: '/x', newPath: '/y' }];
+    return [...read.map(input => ['read', input]), ...list.map(input => ['list', input]), ...findText.map(input => ['findText', input]),
+        ...write.map(input => ['write', input]), ...items.map(item => ['write', { operations: [item] }])];
+}
+
+test('generated inputs: the schemas reject nothing the reference shape accepts, and the tools reject every input it rejects with INVALID_INPUT and no change', async () => {
+    const definitions = getFileToolDefinitions({ tools: names });
+    const ajv = new Ajv(ajvOptions);
+    const schema = Object.fromEntries(definitions.map(tool => [tool.name, ajv.compile(tool.inputSchema)]));
+    const shape = shapeValidators(definitions);
+    const setup = async checkpointed => {
+        const fixture = fileClient();
+        const drive = await MemDrive.create({ client: fixture.client, name: 'generated-inputs', metadataSchema: { topic: { type: 'string' } } });
+        const [seed, other] = await drive.write({ operations: [{ op: 'create', path: '/seed.md', content: 'Original' }, { op: 'create', path: '/other.md', content: 'Other' }] });
+        if (checkpointed) await drive.checkpoint({ name: 'setup' });
+        let turn = 0;
+        const tools = createFileTools({ drive, tools: names, ...(checkpointed ? { checkpoint: () => ({ name: `turn-${++turn}` }) } : {}) });
+        const state = () => JSON.stringify([...fixture.collections], (_, value) => value instanceof Map ? [...value] : value instanceof Set ? [...value] : value);
+        return { tools, state, id: seed.fileId, other: other.fileId, version: (await drive.read({ fileId: seed.fileId })).version };
+    };
+    const outcome = async (tools, name, input) => {
+        try { await tools.execute(name, structuredClone(input)); return 'ok'; } catch (error) { return error.code; }
+    };
+    const counts = {};
+    // The host's checkpoint hook makes reads use the latest checkpoint and every write a checkpointed write.
+    for (const checkpointed of [false, true]) {
+        const shared = await setup(checkpointed);
+        const inputs = generated(shared);
+        for (const [name, input] of inputs) {
+            const label = `${checkpointed ? 'checkpointed ' : ''}${name}: ${JSON.stringify(input)}`;
+            const own = schema[name](input), reference = name === 'write' ? shape.write(input) : own && shape[name](input);
+            counts[name] = (counts[name] ?? 0) + 1;
+            // (a) The tool's schema accepts every input the reference accepts: for write, the flat top-level properties take
+            // every single operation that its definition takes.
+            assert(!reference || own, label);
+            if (!own) continue;
+            if (!reference) {
+                // (b) Left to the SDK: invalid input, with nothing stored.
+                const before = shared.state();
+                assert.equal(await outcome(shared.tools, name, input), 'INVALID_INPUT', label);
+                assert.equal(shared.state(), before, label);
+            } else if (name === 'write') {
+                // (c) A valid shape is not invalid input; a write runs on a fresh drive, so earlier writes cannot change its outcome.
+                const fresh = await setup(checkpointed);
+                const json = JSON.stringify(input).replaceAll(shared.id, fresh.id).replaceAll(shared.other, fresh.other).replaceAll(shared.version, fresh.version);
+                assert.notEqual(await outcome(fresh.tools, name, JSON.parse(json)), 'INVALID_INPUT', label);
+            } else assert.notEqual(await outcome(shared.tools, name, input), 'INVALID_INPUT', label);
+        }
+    }
+    assert.deepEqual(counts, { read: 512, list: 64, findText: 64, write: 7690 });
 });
 
 test('every catalog schema compiles under strict Ajv', () => {

@@ -2,7 +2,7 @@ import type { CheckpointAt, CheckpointedWriteResult, ConnectionOptions, CreateFi
     FileStoreDescription, FindTextRequest, ForkAt, LatestAt, ListFilesRequest, TreeRequest, OpenFileStoreOptions, ReadFileRequest, ReadFilesRequest, RequestOptions,
     SearchFilesRequest, WritableAt, WriteFileRequest, WriteOptions } from './types.js';
 import { checkAbort, databaseError, errorSummary, MemDriveError, mutationOptions, nativeOptions, nativeRequest, operationOptions, requireInput } from './errors.js';
-import { isObject, keysOnly, parseStore, snapshotRetentionInDays, storeConfiguration } from './config.js';
+import { batchOnly, batchOnlyMessage, isObject, keysOnly, parseStore, snapshotRetentionInDays, storeConfiguration } from './config.js';
 import { contentHash, decodeFile, normalizedPath, requireActor, requireTime, resultDocs, validFileId, validPath,
     type WriteChange } from './records.js';
 import { branchRef, fetchOriginals, pathQuery, viewRead, type Handle, type ViewRef, type WithoutAt } from './storage-reads.js';
@@ -701,8 +701,7 @@ function store(handle: Handle, description: FileStoreDescription, cursorStore: s
             requireInput(at.kind !== 'checkpoint', 'Checkpoints are read-only. Write to main or a fork.');
             requireInput(at.kind !== 'latest', 'A latest view is read-only. Write to main or a fork.');
             const { checkpoint, by, time, ...body } = rest;
-            requireInput(!('operations' in body) || keysOnly(body, ['operations']) && Array.isArray(body.operations),
-                'A batch write accepts only at, by, time, checkpoint and an operations array.');
+            requireInput(batchOnly(body), batchOnlyMessage);
             requireInput(checkpoint === undefined || keysOnly(checkpoint, ['name']) && validCheckpointName(checkpoint.name),
                 'checkpoint must be { name } with 3–41 letters, digits, underscores or hyphens.');
             const change = { ...(by === undefined ? {} : { by: requireActor(by, 'by') }),

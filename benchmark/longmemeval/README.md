@@ -317,8 +317,7 @@ and whose `search` `query` description asks for what is needed in semantic or
 hybrid search, whose `read`
 description and `fileToolInstructions` ask for `/preferences.md` and
 `/profile.md` before the first answer, whose read-only tool
-schemas say which `read`, `list` and `findText` properties go together instead
-of repeating each property in their unions, whose `findText`
+schemas declare each property once, whose `findText`
 reads only the originals that LambdaDB selects through a substring index, so its
 pages can end at other hits and fewer of them are empty, whose memory arm
 sends the SDK's current `fileToolInstructions`, which says when to use the drive

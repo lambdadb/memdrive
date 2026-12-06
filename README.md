@@ -1456,8 +1456,9 @@ which some clients reject (the Claude Messages API) or rewrite into text of
 their own: each is one object schema, and the SDK, not the schema, rejects
 combinations such as more than one of `read`'s `fileId`, `path` and `paths`, a
 `list` or `findText` `cursor` with other options, a `findText` request without
-`query` or `cursor`, and a single `write` operation with fields its `op` does
-not take, with `INVALID_INPUT` as before. Nested unions stay: the `write`
+`query` or `cursor`, a single `write` operation with fields its `op` does not
+take, and `operations` beside any other field, with `INVALID_INPUT` as before,
+before any check that could answer with another code. Nested unions stay: the `write`
 schema defines each operation once under `$defs` and the `operations` items
 refer to them with `$ref`, so a host must resolve `$ref` within a tool's input
 schema to offer `write`, as it already had to for the `filter` of `search` and

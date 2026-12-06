@@ -33,8 +33,8 @@ const path = { type: 'string', description: 'An absolute file path in the drive.
 export function fileToolSchemas() {
     const withFilter = <T extends Schema>(schema: T) => ({ ...schema, $defs: { filter } });
     const content = described(string, 'Original text to store. On update, replaces the full content; prefer exact edits for partial changes. On append, the text to add as a new paragraph at the end, after a blank line when the file has text.');
-    // Only update takes a version in the tools. The property list of a single operation says where it comes from;
-    // the update operation schema, shared by the single and batch forms, says only when it is required.
+    // Only update takes a version in the tools. The top-level property list of a single operation says where it comes
+    // from; the update operation schema, referenced by the batch items, says only when it is required.
     const version = described(string, 'Update only: from a whole read or the result of your create or replacement. Required with content.');
     const updateVersion = described(string, 'Required with content.');
     const create = object({ op: { type: 'string', const: 'create', description: 'Create a new file by path.' }, path, content, metadata }, ['op', 'path', 'content']);

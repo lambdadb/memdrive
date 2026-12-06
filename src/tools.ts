@@ -1,4 +1,4 @@
-import { isObject, keysOnly } from './config.js';
+import { batchOnly, batchOnlyMessage, isObject, keysOnly } from './config.js';
 import { checkAbort, errorSummary, MemDriveError, operationOptions, requireInput, type ErrorSummary } from './errors.js';
 import { fileToolGuide, fileToolGuideTopics } from './tool-guide.js';
 import type { FileToolGuideTopic } from './tool-guide.js';
@@ -392,6 +392,9 @@ export function createFileTools(options: { drive: FileDrive; tools: readonly Fil
         if (name === 'write') {
             requireInput(!Object.hasOwn(input, 'checkpoint'), 'The host decides checkpoints; omit checkpoint.');
             requireInput(!Object.hasOwn(input, 'by') && !Object.hasOwn(input, 'time'), 'The host supplies by and time; omit them.');
+            // A batch with any other field is invalid input before the checks below, which would otherwise read its items
+            // and could answer VERSION_REQUIRED for an input whose shape is wrong.
+            requireInput(batchOnly(input), batchOnlyMessage);
             const operations: unknown[] = Array.isArray(input.operations) ? input.operations : [input];
             // The SDK also accepts a version on delete; the tools offer it only on update.
             requireInput(operations.every(operation => !isObject(operation) || operation.op === 'update' || !Object.hasOwn(operation, 'version')),
