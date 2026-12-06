@@ -4,6 +4,8 @@ import { fileToolInstructions } from '@functional-systems/memdrive';
 import { guideURI } from './host.mjs';
 import { openAI as openAITransport } from '../openai.mjs';
 
+// v34: the server instructions start with the SDK's fileToolInstructions, which now ask to search before writing and to
+// update the file found instead of creating a duplicate, no longer to read before every write; tool definitions are unchanged;
 // v33: the output budget of one model response is 8,192 tokens instead of 4,096. A Claude model's thinking counts against
 // it, and some long-edit conversations on claude-opus-5-5 ended at 4,096 (MODEL_RESPONSE_INCOMPLETE) while its completed
 // responses to the same task took 2,400 to 3,900; the request reservation (36,096) and the total (164,096), which both
@@ -98,7 +100,7 @@ import { openAI as openAITransport } from '../openai.mjs';
 // adds tree and path-ordered, consistent list; v4: six main-only tools and
 // host-checkpointed writes; v3 wrote to main or a fork with at and restored views
 // with rollback; v2 published forks with merge; v1 used host view rebinding.
-export const protocol = 'memdrive-tool-use-v33';
+export const protocol = 'memdrive-tool-use-v34';
 /**
  * The fixed fields of every model request besides the model, output budget, tools and input. The
  * Anthropic transport translates the same request (see benchmark/anthropic.mjs).
