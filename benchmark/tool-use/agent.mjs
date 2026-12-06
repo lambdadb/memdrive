@@ -4,6 +4,8 @@ import { fileToolInstructions } from '@functional-systems/memdrive';
 import { guideURI } from './host.mjs';
 import { openAI as openAITransport } from '../openai.mjs';
 
+// v29: the write description and the guide's editing topic no longer ask to leave health, financial and account details
+// out of /profile.md; the profile-health scenario, its checks and observations are unchanged;
 // v28: the findText description says its cost grows with the originals that contain the literal but can grow with all
 // originals in scope, as for a one- or two-character literal, instead of with the originals scanned, and the search
 // query description asks for what is needed in semantic or hybrid search instead of semantic search; tool behavior,
@@ -79,7 +81,7 @@ import { openAI as openAITransport } from '../openai.mjs';
 // adds tree and path-ordered, consistent list; v4: six main-only tools and
 // host-checkpointed writes; v3 wrote to main or a fork with at and restored views
 // with rollback; v2 published forks with merge; v1 used host view rebinding.
-export const protocol = 'memdrive-tool-use-v28';
+export const protocol = 'memdrive-tool-use-v29';
 /**
  * The fixed fields of every model request besides the model, output budget, tools and input. The
  * Anthropic transport translates the same request (see benchmark/anthropic.mjs).

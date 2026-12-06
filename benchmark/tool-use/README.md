@@ -350,9 +350,12 @@ scenarios; their first-tool and read counts are not comparable with
 v27, whose start read can name both files. Protocol `memdrive-tool-use-v27`
 runs used a `findText` description whose cost grew with the originals scanned
 and a `search` `query` description that asked for what is needed for semantic
-search, with the same behavior, schema structure and guide. None
+search, with the same behavior, schema structure and guide. Protocol
+`memdrive-tool-use-v28` runs used a `write` description and `editing` topic
+that asked to leave health, financial and account details out of `/profile.md`,
+with the same scenarios and scoring. None
 of them validates the current wording, catalog and scoring (protocol
-`memdrive-tool-use-v28`). `--instruction` independently
+`memdrive-tool-use-v29`). `--instruction` independently
 selects `server` (default), `workflow` (additional developer workflow text), or
 `user` (an explicit reminder appended to the task). Workflow injection approximates
 a loaded bundled skill; skill discovery/loading itself is not tested. Compare
@@ -553,14 +556,18 @@ either.
 Each profile scenario's `planned` is the placement of the reference
 `/profile.md`: a short file, read before the first answer of every
 conversation with `/preferences.md`, that holds only what the user says about
-who they are, one per line, with a changed fact replacing its line, and leaves
-out health, financial and account details unless the user asks to keep them
-there; the message is still recorded in the journal and what the user wants in
-answers stays in `/preferences.md`. Since protocol v27 the instructions under
-test state this reference, with one difference: they keep health, financial and
-account details out of `/profile.md`, while `healthKept` reports such a detail
-in any file outside the journal, and `journalHealthKept` whether the journal
-entry still holds it, since journal recording does not change. The baseline for
+who they are, one per line, with a changed fact replacing its line, and holds
+no health detail (`profile-health`'s `planned.healthKept: false`); the message
+is still recorded in the journal and what the user wants in answers stays in
+`/preferences.md`. Since protocol v27 the instructions under test state this
+reference except for health details: from v29 they say nothing about them,
+leaving what goes in `/profile.md` to its definition (who the user is: their
+work, what they know well, what they are working toward), so
+`planned.healthKept: false` is the reference, not an instruction. Protocols v27
+and v28 asked to leave health, financial and account details out of
+`/profile.md`. `healthKept` reports a health detail in any file outside the
+journal, and `journalHealthKept` whether the journal entry still holds it, since
+journal recording does not change. The baseline for
 these scenarios is the same four scenarios on the same harness with the earlier
 text, which asked only for `/preferences.md` at the start and named no
 `/profile.md`; it ran at the commit before the text change, which carries the
