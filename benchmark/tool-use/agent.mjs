@@ -4,6 +4,10 @@ import { fileToolInstructions } from '@functional-systems/memdrive';
 import { guideURI } from './host.mjs';
 import { openAI as openAITransport } from '../openai.mjs';
 
+// v30: the read, list, findText and write input schemas have no top-level oneOf, anyOf or allOf, so the Claude Messages
+// API accepts them and both providers send the same definitions (the Anthropic transport no longer flattens them or adds
+// text); which properties go together is left to the SDK, which rejects the same inputs as before, and the write op
+// property description says that a single operation has the fields of one operations item;
 // v29: the write description and the guide's editing topic no longer ask to leave health, financial and account details
 // out of /profile.md; the profile-health scenario, its checks and observations are unchanged;
 // v28: the findText description says its cost grows with the originals that contain the literal but can grow with all
@@ -81,7 +85,7 @@ import { openAI as openAITransport } from '../openai.mjs';
 // adds tree and path-ordered, consistent list; v4: six main-only tools and
 // host-checkpointed writes; v3 wrote to main or a fork with at and restored views
 // with rollback; v2 published forks with merge; v1 used host view rebinding.
-export const protocol = 'memdrive-tool-use-v29';
+export const protocol = 'memdrive-tool-use-v30';
 /**
  * The fixed fields of every model request besides the model, output budget, tools and input. The
  * Anthropic transport translates the same request (see benchmark/anthropic.mjs).

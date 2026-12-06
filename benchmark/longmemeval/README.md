@@ -308,15 +308,16 @@ answers the memory arm and `full-user` on a stratified subset. Both commands
 skip recorded work and resume after an interruption; a recorded failure (an
 answer or judgment that failed, or a question whose store failed to build twice)
 stays recorded, so delete its directory or `memory.json` to ask it again.
-The run protocol is `memdrive-longmemeval-memory-arm-v9`, whose `findText`
+The run protocol is `memdrive-longmemeval-memory-arm-v10`, whose `read`,
+`list` and `findText` input schemas have no top-level `oneOf` (the SDK still
+rejects the inputs those unions excluded), whose `findText`
 description says its cost grows with the originals that contain the literal but
 can grow with all originals in scope, as for a one- or two-character literal,
 and whose `search` `query` description asks for what is needed in semantic or
 hybrid search, whose `read`
 description and `fileToolInstructions` ask for `/preferences.md` and
 `/profile.md` before the first answer, whose read-only tool
-schemas say which `read`, `list` and `findText` properties go together instead
-of repeating each property in their unions, whose `findText`
+schemas declare each property once, whose `findText`
 reads only the originals that LambdaDB selects through a substring index, so its
 pages can end at other hits and fewer of them are empty, whose memory arm
 sends the SDK's current `fileToolInstructions`, which says when to use the drive
@@ -325,7 +326,8 @@ does not offer), whose keyword and
 hybrid search match each chunk's embedded text (a Markdown boundary chunk's
 heading path with its text), whose search tool searches in hybrid mode when the
 model gives no `mode` and keeps its results within the tools' result size limit;
-`memory` refuses a run directory of the earlier `-v8` (the `findText`
+`memory` refuses a run directory of the earlier `-v9` (the top-level unions),
+`-v8` (also the `findText`
 cost sentence about the originals scanned and the `search` `query` sentence
 about semantic search alone), `-v7` (also `/preferences.md`
 alone at the start), `-v6` (also the repeated schemas,
@@ -355,7 +357,7 @@ prompts. It used an unmerged earlier form of this runner (protocol
 `search` tool searched in semantic mode by default and
 returned every ranked hit. The memory arm answered in two rounds and its
 accuracy is their mean; each reference arm answered once. The run predates the
-instructions text of `memdrive-longmemeval-memory-arm-v5`, the substring indexes of `-v6`, the shared tool schemas of `-v7`, the `/profile.md` text of `-v8` and the `findText` and `search` `query` text of `-v9`.
+instructions text of `memdrive-longmemeval-memory-arm-v5`, the substring indexes of `-v6`, the shared tool schemas of `-v7`, the `/profile.md` text of `-v8`, the `findText` and `search` `query` text of `-v9` and the schemas without top-level unions of `-v10`.
 
 | Questions | Memory arm | `full-user` | `full-both` | `oracle-user` |
 | --- | --- | --- | --- | --- |

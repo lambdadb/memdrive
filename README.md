@@ -1451,10 +1451,20 @@ rejects every other name with `TOOL_NOT_ALLOWED`, even though the drive supports
 writes. Descriptions keep their references to related tools in any subset; for
 example, `search` mentions `findText`, `tree` and `list`. Definitions are deeply frozen. Input Schemas describe JSON structure; the
 public SDK owns semantic validation such as UTF-8 limits, paths, declared
-metadata. The `write` schema defines each operation once under `$defs` and
-refers to it with `$ref` from the single-operation and batch forms, so a host
-must resolve `$ref` within a tool's input schema to offer `write`, as it
-already had to for the `filter` of `search` and `findText`. The `readOnly` flag classifies content
+metadata. No input schema has `oneOf`, `anyOf` or `allOf` at its top level,
+which some clients reject (the Claude Messages API) or rewrite into text of
+their own: each is one object schema, and the SDK, not the schema, rejects
+combinations such as more than one of `read`'s `fileId`, `path` and `paths`, a
+`list` or `findText` `cursor` with other options, a `findText` request without
+`query` or `cursor`, a single `write` operation with fields its `op` does not
+take, and `operations` beside any other field, with `INVALID_INPUT` as before,
+before any check that could answer with another code. Nested unions stay: the `write`
+schema defines each operation once under `$defs` and the `operations` items
+refer to them with `$ref`, so a host must resolve `$ref` within a tool's input
+schema to offer `write`, as it already had to for the `filter` of `search` and
+`findText`. A host that read the top-level `oneOf` of these schemas, for
+example to list the `write` operations, now finds them under `$defs` or
+`properties.operations.items.oneOf`. The `readOnly` flag classifies content
 mutations, not backend credentials.
 
 The host owns authentication, authorization and the selection of the authorized
