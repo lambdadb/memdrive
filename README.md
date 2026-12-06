@@ -1290,7 +1290,9 @@ result's `notice` carries the rest: what was cut, how to continue and that a
 file must be read completely before its whole content is replaced; the `write`
 description does not repeat it.
 
-`search` names hybrid as its default mode.
+`search` names hybrid as its default mode, and its `query` description asks
+for what the agent needs in semantic or hybrid search and for focused terms in
+keyword search.
 `search` offers `prefix` and says that it limits the search to
 paths starting with it, that the default is the whole drive, to use it only
 when the agent is certain where the information is, and to search again
@@ -1298,6 +1300,11 @@ without it before saying something is not recorded.
 `search` says that when two entries contradict each other
 about the same fact, the agent tells the user both, with when each was
 said, and asks which is correct.
+`findText` says that its cost grows with the originals that contain the
+literal but can grow with all originals in scope, as for a one- or
+two-character literal: LambdaDB can refuse its substring filter, and then every
+original in scope is read
+([Find literal text in originals](#find-literal-text-in-originals)).
 `write` also says to keep what the user says they want in
 answers always or from now on, and what they say they prefer, in
 `/preferences.md`, one per line, replacing a line when the user changes it,

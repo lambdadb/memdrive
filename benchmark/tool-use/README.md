@@ -347,9 +347,12 @@ asked only for `/preferences.md` at the start, a `write` description and
 journal scenarios' check that nothing is created outside the journal, had no
 `documentOutOfProfile` check in the layout scenarios and had no profile
 scenarios; their first-tool and read counts are not comparable with
-v27, whose start read can name both files. None
+v27, whose start read can name both files. Protocol `memdrive-tool-use-v27`
+runs used a `findText` description whose cost grew with the originals scanned
+and a `search` `query` description that asked for what is needed for semantic
+search, with the same behavior, schema structure and guide. None
 of them validates the current wording, catalog and scoring (protocol
-`memdrive-tool-use-v27`). `--instruction` independently
+`memdrive-tool-use-v28`). `--instruction` independently
 selects `server` (default), `workflow` (additional developer workflow text), or
 `user` (an explicit reminder appended to the task). Workflow injection approximates
 a loaded bundled skill; skill discovery/loading itself is not tested. Compare
