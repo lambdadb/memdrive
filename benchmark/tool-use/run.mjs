@@ -9,13 +9,19 @@ import { parseArgs, parseEnv } from 'node:util';
 import { fileToolGuide, fileToolGuideTopics } from '@functional-systems/memdrive';
 import { createHost } from './host.mjs';
 import { prepareScenario, scenarios, selectScenarios, evaluate, retrievalMetrics, aggregateRetrieval, aggregatePlacement } from './scenarios.mjs';
-import { runAgent, openAI, AgentFailure, agentFailureCodes, protocol, limits, serverInstructions, workflowInstructions, userReminder } from './agent.mjs';
+import { runAgent, openAI, AgentFailure, agentFailureCodes, protocol, limits, requestSettings, serverInstructions, workflowInstructions, userReminder } from './agent.mjs';
+import { anthropic, anthropicEfforts, anthropicSettings } from '../anthropic.mjs';
 import { modelRetry, requestFailure } from '../openai.mjs';
 import { scriptedAgent } from './scripted.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const hash = value => createHash('sha256').update(value).digest('hex');
 const writeJSON = (file, value) => writeFile(file, JSON.stringify(value, null, 2) + '\n', { mode: 0o600 });
+/** The model providers of model mode, with each one's default model and the transport a manifest names. */
+const providers = Object.freeze({ openai: Object.freeze({ model: 'gpt-6.1-sol', transport: 'openai-responses' }),
+    anthropic: Object.freeze({ model: 'claude-opus-5-5', transport: 'anthropic-messages' }) });
+/** Transports whose requests reach a model provider: their results are model measurements. */
+const measuredTransports = new Set(Object.values(providers).map(provider => provider.transport));
 async function fingerprint(directory) {
     const result = {};
     for (const entry of await readdir(directory, { withFileTypes: true })) {
@@ -32,7 +38,7 @@ export function summarize(manifest, cases) {
             inputTokens: 0, outputTokens: 0 };
         group.attempted++;
         group[result.status === 'passed' ? 'passed' : result.status === 'failed' ? 'failed' : 'errors']++;
-        group.modelResponses += manifest.transport === 'openai-responses' ? result.receipts.filter(item => item.status === 'completed').length : 0;
+        group.modelResponses += measuredTransports.has(manifest.transport) ? result.receipts.filter(item => item.status === 'completed').length : 0;
         for (const receipt of result.receipts) {
             // A rejected attempt has no usage; receipts of earlier runs record no retries.
             group.modelRequestRetries += Array.isArray(receipt.retries) ? receipt.retries.length : 0;
@@ -54,10 +60,10 @@ export function summarize(manifest, cases) {
             [scenario, aggregatePlacement(placed.filter(result => result.scenario === scenario).map(result => result.evaluation.placement))]));
     }
     const passed = cases.filter(item => item.status === 'passed').length;
-    return { protocol, mode: manifest.mode, transport: manifest.transport, backend: 'native-client-fixture', instruction: manifest.instruction,
+    return { protocol, mode: manifest.mode, provider: manifest.provider ?? null, transport: manifest.transport, backend: 'native-client-fixture', instruction: manifest.instruction,
         planned: manifest.plan.length, attempted: cases.length, complete: cases.length === manifest.plan.length,
         passed, failed: cases.filter(item => item.status === 'failed').length, errors: cases.filter(item => item.status === 'error').length,
-        modelTasksPassed: manifest.transport === 'openai-responses' ? passed : null,
+        modelTasksPassed: measuredTransports.has(manifest.transport) ? passed : null,
         scriptedSmokePassed: manifest.mode === 'scripted' ? passed : null, groups,
         limitations: ['Synthetic scenario task checks with literal final-answer checks, not general model quality or a semantic judge.',
             'Real public SDK on an immediate-visibility native-client fixture; not live LambdaDB retrieval or consistency.',
@@ -66,26 +72,45 @@ export function summarize(manifest, cases) {
             'No MCP wire server/client compatibility, bundled-skill discovery, separate writer processes or automatic conflict resolution is tested; the conflict scenario injects one concurrent write between tool calls.'] };
 }
 
-export async function runEvaluation({ output, mode = 'model', guide = 'all', instruction = 'server', scenario = 'all', repeats = 1,
-    model = 'gpt-6.1-sol', key, askFactory, prepare = prepareScenario }) {
+/**
+ * Run the planned conversations into the new directory `output`. In model mode `provider` picks the
+ * transport: `openai` (OpenAI Responses with `key`) or `anthropic` (the Claude Messages API with
+ * `anthropicKey` when given, else the Anthropic SDK's own credentials, and an optional `effort`);
+ * tests inject `askFactory`, or an Anthropic SDK `anthropicClient` behind the real translation.
+ */
+export async function runEvaluation({ output, mode = 'model', provider = 'openai', guide = 'all', instruction = 'server', scenario = 'all', repeats = 1,
+    model, effort, key, anthropicKey, anthropicClient, askFactory, prepare = prepareScenario }) {
     assert(['model', 'scripted'].includes(mode), 'Invalid mode');
+    assert(Object.hasOwn(providers, provider), 'Use --provider openai or anthropic');
+    assert(effort === undefined || (provider === 'anthropic' && anthropicEfforts.includes(effort)),
+        '--effort takes low, medium, high, xhigh or max and applies only to --provider anthropic');
+    assert(mode === 'model' || (provider === 'openai' && effort === undefined), '--provider and --effort apply only to model mode');
+    model ??= providers[provider].model;
     assert(['all', 'none', 'tool', 'resource'].includes(guide), 'Invalid guide delivery');
     assert(['server', 'workflow', 'user'].includes(instruction), 'Invalid instruction profile');
     assert(Number.isInteger(repeats) && repeats >= 1 && repeats <= 5, 'repeats must be 1..5');
     assert(typeof model === 'string' && model.length > 0 && model.length <= 100, 'Invalid model');
     const selected = selectScenarios(scenario);
     // Validate credentials before creating an artifact directory or any SDK state.
-    const modelAsk = mode === 'model' && !askFactory ? openAI({ key }) : undefined;
+    const claude = mode === 'model' && provider === 'anthropic';
+    const modelAsk = mode !== 'model' || askFactory ? undefined
+        : claude ? anthropic({ client: anthropicClient, key: anthropicKey, effort, requestSeconds: limits.requestSeconds }) : openAI({ key });
     const guides = guide === 'all' ? ['none', 'tool', 'resource'] : [guide];
     const plan = [];
     for (let repetition = 0; repetition < repeats; repetition++) for (const item of selected) for (const delivery of guides)
         plan.push({ id: `${String(plan.length + 1).padStart(3, '0')}-${item.id}-${delivery}`, scenario: item.id, guide: delivery, repetition });
     const sources = { ...await fingerprint(path.join(root, 'benchmark/tool-use')), 'benchmark/openai.mjs': hash(await readFile(path.join(root, 'benchmark/openai.mjs'))),
+        'benchmark/anthropic.mjs': hash(await readFile(path.join(root, 'benchmark/anthropic.mjs'))),
         ...await fingerprint(path.join(root, 'dist/esm')),
         'test/helpers/file-client.mjs': hash(await readFile(path.join(root, 'test/helpers/file-client.mjs'))),
         'package-lock.json': hash(await readFile(path.join(root, 'package-lock.json'))) };
-    const manifest = { protocol, mode, transport: askFactory ? 'injected-test' : mode === 'model' ? 'openai-responses' : 'scripted', model, instruction, plan, limits,
-        retry: modelRetry, startedAt: new Date().toISOString(),
+    const lock = JSON.parse(await readFile(path.join(root, 'package-lock.json'), 'utf8'));
+    const manifest = { protocol, mode, provider: mode === 'model' ? provider : null,
+        transport: askFactory || (claude && anthropicClient) ? 'injected-test' : mode === 'model' ? providers[provider].transport : 'scripted', model, instruction,
+        // What the transport sends besides model, output budget, tools and input; an Anthropic request translates the same request.
+        ...(mode === 'model' ? { request: claude ? anthropicSettings(effort, requestSettings.reasoning.effort) : requestSettings } : {}),
+        ...(claude ? { effort: effort ?? null, modelSdk: { package: '@anthropic-ai/sdk', version: lock.packages['node_modules/@anthropic-ai/sdk']?.version ?? null } } : {}),
+        plan, limits, retry: modelRetry, startedAt: new Date().toISOString(),
         node: process.version, backend: 'native-client-fixture', package: JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8')),
         sourceCommit: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(),
         sources, guide: fileToolGuide, guideTopics: fileToolGuideTopics, prompts: { serverInstructions, workflowInstructions, userReminder }, scenarios };
@@ -154,15 +179,17 @@ export async function runEvaluation({ output, mode = 'model', guide = 'all', ins
 }
 
 async function main() {
-    const { values } = parseArgs({ options: Object.fromEntries(['output', 'mode', 'guide', 'instruction', 'scenario', 'repeats', 'model'].map(key => [key, { type: 'string' }])) });
+    const { values } = parseArgs({ options: Object.fromEntries(['output', 'mode', 'provider', 'effort', 'guide', 'instruction', 'scenario', 'repeats', 'model']
+        .map(key => [key, { type: 'string' }])) });
     assert(values.output, 'Pass --output artifacts/tool-use/<new-run>');
     let local = {};
     try { local = parseEnv(await readFile(path.join(root, '.env.local'), 'utf8')); }
     catch (error) { if (error.code !== 'ENOENT') throw error; }
     const env = { ...local, ...process.env };
-    const { summary } = await runEvaluation({ ...values, repeats: values.repeats === undefined ? 1 : Number(values.repeats), key: env.LLM_API_KEY });
+    const { summary } = await runEvaluation({ ...values, repeats: values.repeats === undefined ? 1 : Number(values.repeats), key: env.LLM_API_KEY,
+        anthropicKey: env.ANTHROPIC_API_KEY });
     console.log(JSON.stringify(summary, null, 2));
     if (summary.failed || summary.errors) process.exitCode = 1;
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href)
-    main().catch(() => { console.error('Tool-use evaluation could not complete. Check arguments, LLM_API_KEY and run receipts; use a new output directory.'); process.exitCode = 1; });
+    main().catch(() => { console.error('Tool-use evaluation could not complete. Check arguments, the provider\'s credentials (LLM_API_KEY for openai; ANTHROPIC_API_KEY or an ant auth login profile for anthropic) and run receipts; use a new output directory.'); process.exitCode = 1; });

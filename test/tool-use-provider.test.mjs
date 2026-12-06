@@ -1,0 +1,115 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { serverInstructions } from '../benchmark/tool-use/agent.mjs';
+import { formatEvaluationSummary, readEvaluationReport } from '../benchmark/tool-use/report.mjs';
+import { runEvaluation, summarize } from '../benchmark/tool-use/run.mjs';
+import { scriptedAgent } from '../benchmark/tool-use/scripted.mjs';
+import { scenarios } from '../benchmark/tool-use/scenarios.mjs';
+
+const usage = { input_tokens: 10, output_tokens: 5, cache_creation_input_tokens: 20, cache_read_input_tokens: 30 };
+
+/**
+ * A stand-in Anthropic SDK client that plays the scripted agent of one scenario and guide: it hands the
+ * script the tool results of the Messages request and answers with a thinking block and the script's
+ * call or answer as Messages API blocks. It keeps every request body.
+ */
+function scriptedClaude(scenario, guide) {
+    const script = scriptedAgent(scenarios.find(item => item.id === scenario), guide), bodies = [];
+    return { bodies, messages: { create: async body => {
+        bodies.push(structuredClone(body));
+        const input = body.messages.flatMap(message => message.role === 'user' ? message.content.filter(block => block.type === 'tool_result')
+            .map(block => ({ type: 'function_call_output', output: block.content })) : []);
+        const { output } = await script({ model: body.model, input });
+        const content = [{ type: 'thinking', thinking: '', signature: `SIG-${bodies.length}` }, ...output.map(item => item.type === 'function_call'
+            ? { type: 'tool_use', id: item.call_id, name: item.name, input: JSON.parse(item.arguments) } : { type: 'text', text: item.content[0].text })];
+        return { id: 'msg_test', type: 'message', role: 'assistant', model: body.model, content, stop_reason: content.at(-1).type === 'tool_use' ? 'tool_use' : 'end_turn',
+            stop_sequence: null, stop_details: null, usage };
+    } } };
+}
+
+async function withDirectory(prefix, body) {
+    const directory = await mkdtemp(path.join(os.tmpdir(), prefix));
+    try { return await body(directory); } finally { await rm(directory, { recursive: true, force: true }); }
+}
+
+test('the default provider sends the requests it sent before the provider option, and records them', () => withDirectory('tool-openai-', async directory => {
+    const requests = [];
+    const run = await runEvaluation({ output: path.join(directory, 'run'), mode: 'model', guide: 'resource', scenario: 'recall',
+        askFactory: (scenario, guide) => {
+            const script = scriptedAgent(scenario, guide);
+            return async (request, options) => { requests.push(structuredClone(request)); return script(request, options); };
+        } });
+    assert.equal(run.summary.passed, 1);
+    // The exact fields and their order, as the requests of earlier runs record them.
+    for (const request of requests) {
+        assert(JSON.stringify(request).startsWith('{"model":"gpt-6.1-sol","reasoning":{"effort":"low"},"store":false,"include":["reasoning.encrypted_content"],'
+            + '"parallel_tool_calls":false,"max_output_tokens":4096,"tools":[{"type":"function","name":"read",'));
+        assert.deepEqual(Object.keys(request), ['model', 'reasoning', 'store', 'include', 'parallel_tool_calls', 'max_output_tokens', 'tools', 'input']);
+    }
+    // The resource channel puts the host-read guide resources between the server instructions and the task.
+    const roles = requests[0].input.map(item => item.role);
+    assert.deepEqual([roles[0], roles.at(-1), roles.length > 2 && roles.slice(1, -1).every(role => role === 'developer')], ['developer', 'user', true]);
+    assert.deepEqual([run.manifest.provider, run.manifest.transport, run.manifest.request, Object.hasOwn(run.manifest, 'modelSdk'), run.summary.provider],
+        ['openai', 'injected-test', { reasoning: { effort: 'low' }, store: false, include: ['reasoning.encrypted_content'], parallel_tool_calls: false }, false, 'openai']);
+    const scripted = await runEvaluation({ output: path.join(directory, 'scripted'), mode: 'scripted', guide: 'none', scenario: 'recall' });
+    assert.deepEqual([scripted.manifest.provider, Object.hasOwn(scripted.manifest, 'request'), scripted.summary.modelTasksPassed], [null, false, null]);
+}));
+
+test('with --provider anthropic each guide channel and a multi-turn conversation run through the Messages API translation', () => withDirectory('tool-claude-', async directory => {
+    const settings = { effort: 'high', tool_choice: { type: 'auto', disable_parallel_tool_use: true }, cache_control: { type: 'ephemeral' }, thinking: 'omitted' };
+    for (const guide of ['none', 'tool', 'resource']) {
+        const client = scriptedClaude('recall', guide);
+        const run = await runEvaluation({ output: path.join(directory, `recall-${guide}`), mode: 'model', provider: 'anthropic', effort: 'high', guide, scenario: 'recall',
+            anthropicClient: client });
+        assert(run.summary.passed === 1 && client.bodies.length >= 2, guide);
+        const [first, second] = client.bodies;
+        // The resource channel's guide resources follow the server instructions as system blocks; the tool channel offers the guide tool.
+        assert.equal(first.system[0].text, serverInstructions);
+        assert.equal(first.system.length > 1, guide === 'resource');
+        assert(first.system.every(block => block.type === 'text' && block.text.length > 0));
+        assert.equal(first.tools.some(tool => tool.name === 'guide'), guide === 'tool');
+        assert.deepEqual([first.model, first.max_tokens, first.output_config, first.tool_choice, first.cache_control, Object.hasOwn(first, 'thinking')],
+            ['claude-opus-5-5', 4096, { effort: 'high' }, settings.tool_choice, settings.cache_control, false]);
+        // The second round replays the first answer's blocks unchanged, then the tool result.
+        assert.deepEqual(second.messages.map(message => [message.role, message.content.map(block => block.type)]),
+            [['user', ['text']], ['assistant', ['thinking', 'tool_use']], ['user', ['tool_result']]]);
+        assert.equal(second.messages[1].content[0].signature, 'SIG-1');
+        assert.deepEqual([run.manifest.provider, run.manifest.transport, run.manifest.model, run.manifest.effort, run.manifest.request, run.manifest.modelSdk],
+            ['anthropic', 'injected-test', 'claude-opus-5-5', 'high', settings, { package: '@anthropic-ai/sdk', version: '1.11.0' }]);
+        const receipt = JSON.parse(await readFile(path.join(directory, `recall-${guide}`, run.manifest.plan[0].id, 'request-0.json'), 'utf8'));
+        assert.deepEqual([receipt.response.usage.input_tokens, receipt.response.output.map(item => item.anthropicBlock.type)], [60, ['thinking', 'tool_use']]);
+    }
+    // Later user turns follow the model's final answer of the earlier turn.
+    const client = scriptedClaude('routing', 'none');
+    const routing = await runEvaluation({ output: path.join(directory, 'routing'), mode: 'model', provider: 'anthropic', guide: 'none', scenario: 'routing',
+        anthropicClient: client });
+    assert.equal(routing.summary.passed, 1);
+    const roles = client.bodies.at(-1).messages.map(message => message.role);
+    assert.deepEqual(roles.filter((role, index) => role === 'user' && roles[index - 1] === 'assistant'
+        && client.bodies.at(-1).messages[index].content[0].type === 'text').length, scenarios.find(item => item.id === 'routing').turns.length - 1);
+    assert.equal(routing.manifest.request.effort, 'low');
+}));
+
+test('the Anthropic transport is a model measurement, and the provider options are refused before anything is contacted', () => withDirectory('tool-provider-', async directory => {
+    const manifest = { mode: 'model', provider: 'anthropic', transport: 'anthropic-messages', plan: [{}], instruction: 'server' };
+    const result = { guide: 'none', scenario: 'recall', status: 'passed', receipts: [{ status: 'completed', response: { usage: { input_tokens: 60, output_tokens: 5 } } }], events: [] };
+    const summary = summarize(manifest, [result]);
+    assert.deepEqual([summary.provider, summary.modelTasksPassed, summary.groups.none.modelResponses], ['anthropic', 1, 1]);
+    assert.match(formatEvaluationSummary({ manifest: { ...manifest, model: 'claude-opus-5-5', plan: [{ guide: 'none', scenario: 'recall' }], readOnlyScenarios: [] },
+        summary: { ...summary, interrupted: 0 } }), /Claude Messages API model evaluation using `claude-opus-5-5`\./);
+
+    let asked = false;
+    const askFactory = () => async () => { asked = true; };
+    for (const [options, reason] of [[{ effort: 'high' }, /applies only to --provider anthropic/], [{ provider: 'anthropic', effort: 'minimal' }, /--effort takes low/],
+        [{ provider: 'gemini' }, /Use --provider openai or anthropic/], [{ mode: 'scripted', provider: 'anthropic' }, /apply only to model mode/]])
+        await assert.rejects(runEvaluation({ output: path.join(directory, 'refused'), mode: 'model', scenario: 'recall', guide: 'none', askFactory, ...options }), reason);
+    assert.equal(asked, false);
+    await assert.rejects(readFile(path.join(directory, 'refused', 'manifest.json')), { code: 'ENOENT' });
+    // Without an injected transport, OpenAI still needs its key; Anthropic does not need LLM_API_KEY.
+    await assert.rejects(runEvaluation({ output: path.join(directory, 'missing-key'), mode: 'model', scenario: 'recall', guide: 'none' }), /LLM_API_KEY/);
+    const report = await readEvaluationReport(directory);
+    assert.equal(report.manifest, null);
+}));

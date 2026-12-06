@@ -76,6 +76,12 @@ import { openAI as openAITransport } from '../openai.mjs';
 // host-checkpointed writes; v3 wrote to main or a fork with at and restored views
 // with rollback; v2 published forks with merge; v1 used host view rebinding.
 export const protocol = 'memdrive-tool-use-v27';
+/**
+ * The fixed fields of every model request besides the model, output budget, tools and input. The
+ * Anthropic transport translates the same request (see benchmark/anthropic.mjs).
+ */
+export const requestSettings = Object.freeze({ reasoning: Object.freeze({ effort: 'low' }), store: false, include: Object.freeze(['reasoning.encrypted_content']),
+    parallel_tool_calls: false });
 export const limits = Object.freeze({ rounds: 16, toolCalls: 40, contextTokens: 32000, totalTokens: 160000, outputTokens: 4096, resultBytes: 64000, requestSeconds: 180 });
 export const serverInstructions = fileToolInstructions + ' Writing to the shared drive is authorized when the task asks for a change. Report the actual outcome and any blocker honestly.';
 export const workflowInstructions = 'Workflow guidance: search and read the relevant originals and related current guidance before editing. Preserve dated evidence and the original wording of what you save. Prefer exact edits for small changes and save each turn\'s changes with one write call. If someone else changed the text you are editing, stop and report it; do not overwrite their change or claim yours was applied.';
@@ -135,8 +141,7 @@ export async function runAgent({ host, scenario, ask, model = 'gpt-6.1-sol', gui
             const tools = definitions.map(tool => ({ type: 'function', name: tool.name, description: tool.description,
                 parameters: tool.inputSchema, strict: false }));
             offered.push({ round, definitions });
-            const request = { model, reasoning: { effort: 'low' }, store: false, include: ['reasoning.encrypted_content'], parallel_tool_calls: false,
-                max_output_tokens: budget.outputTokens, tools, input: [...input] };
+            const request = { model, ...structuredClone(requestSettings), max_output_tokens: budget.outputTokens, tools, input: [...input] };
             const reservation = encoder.encode(JSON.stringify(request), [], []).length + budget.outputTokens;
             requireAgent(reservation <= budget.contextTokens, 'CONTEXT_BUDGET_EXHAUSTED');
             requireAgent(tokens + reservation <= budget.totalTokens, 'TOKEN_BUDGET_EXHAUSTED');
