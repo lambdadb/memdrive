@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import Anthropic from '@anthropic-ai/sdk';
-import { anthropic, messagesRequest } from '../benchmark/anthropic.mjs';
+import { getFileToolDefinitions } from '@functional-systems/memdrive';
+import { anthropic, messagesRequest, messagesTool } from '../benchmark/anthropic.mjs';
 import { delay, requestFailure } from '../benchmark/openai.mjs';
 import { ReplayFailure, runSession } from '../benchmark/beam/replay-agent.mjs';
 
@@ -127,4 +128,49 @@ test('the retry policy is the OpenAI transport\'s: 429, 5xx and failed connectio
     assert.equal(client.calls.length, 1);
     const aborted = await run([new Anthropic.APIUserAbortError()]);
     assert.deepEqual([aborted.error instanceof Anthropic.APIUserAbortError, aborted.calls], [true, 1]);
+});
+
+test('tool schemas with a top-level combinator are sent as one object schema with the constraint first in the description', () => {
+    const definitions = getFileToolDefinitions({ tools: ['guide', 'read', 'tree', 'list', 'search', 'findText', 'write'] });
+    const sent = Object.fromEntries(definitions.map(tool => [tool.name, messagesTool({ name: tool.name, description: tool.description, parameters: tool.inputSchema })]));
+    const original = Object.fromEntries(definitions.map(tool => [tool.name, tool]));
+    // When the SDK's schemas change, these say how the Claude model now reads them.
+    const constraints = {
+        read: 'Input constraint: Provide parameters for exactly one of: (fileId) or (path) or (paths).',
+        list: 'Input constraint: Provide parameters for exactly one of: (without cursor) or (cursor and nothing else).',
+        findText: 'Input constraint: Provide parameters for exactly one of: (query, without cursor) or (cursor and nothing else).',
+        write: 'Input constraint: Provide parameters for exactly one of: (op, path, content) or (op, fileId) or (op, content) or (operations and nothing else).',
+    };
+    for (const [name, tool] of Object.entries(sent)) {
+        assert(['oneOf', 'anyOf', 'allOf'].every(key => !Object.hasOwn(tool.input_schema, key)), name);
+        if (!Object.hasOwn(constraints, name)) {
+            // Without a top-level combinator, a tool goes as it is.
+            assert.equal(JSON.stringify(tool), JSON.stringify({ name, description: original[name].description, input_schema: original[name].inputSchema }), name);
+            continue;
+        }
+        assert.equal(tool.description, `${constraints[name]}\n\n${original[name].description}`, name);
+        assert.deepEqual([Object.keys(tool.input_schema.properties), tool.input_schema.required, tool.input_schema.additionalProperties],
+            [Object.keys(original[name].inputSchema.properties), [], false], name);
+        const { oneOf: _dropped, ...rest } = original[name].inputSchema;
+        assert.deepEqual(tool.input_schema, rest, name);
+    }
+    assert.deepEqual(sent.write.input_schema.properties.operations.items.oneOf, original.write.inputSchema.properties.operations.items.oneOf);
+    assert.deepEqual([sent.read.input_schema.dependencies, sent.search.input_schema.if, sent.search.input_schema.then, sent.write.input_schema.$defs],
+        [original.read.inputSchema.dependencies, original.search.inputSchema.if, original.search.inputSchema.then, original.write.inputSchema.$defs]);
+    // The read-only allowlists get the same definitions, and a request sends the flattened tools.
+    const readOnly = getFileToolDefinitions({ tools: ['read', 'tree', 'list', 'search', 'findText'] });
+    const body = messagesRequest(request([{ role: 'user', content: 'Hi.' }], { tools: readOnly.map(tool => ({ type: 'function', name: tool.name, description: tool.description,
+        parameters: tool.inputSchema, strict: false })) }));
+    assert.deepEqual(body.tools, readOnly.map(tool => sent[tool.name]));
+
+    const object = extra => ({ type: 'object', properties: { a: { type: 'string' }, b: { type: 'string' } }, required: ['b'], ...extra });
+    const flat = (parameters, description = 'Original.') => messagesTool({ name: 't', description, parameters });
+    assert.deepEqual(flat(object({ anyOf: [{ required: ['a'] }, { required: ['a', 'b'] }] })), { name: 't',
+        description: 'Input constraint: Provide parameters for at least one of: (a) or (a, b).\n\nOriginal.', input_schema: object({ required: ['b', 'a'] }) });
+    assert.deepEqual(flat(object({ allOf: [{ required: ['a'] }] })), { name: 't', description: 'Original.', input_schema: object({ required: ['b', 'a'] }) });
+    for (const [branch, reason] of [[{ const: 1 }, /branch with const/], [{ $ref: '#/$defs/missing' }, /resolve the combinator branch reference/],
+        [{ not: { properties: {} } }, /not other than not: \{ required \}/], [{ required: ['a'], maxProperties: 2 }, /maxProperties other than 1/],
+        [{ required: ['c'] }, /names a property the schema lacks: c/]])
+        assert.throws(() => flat(object({ oneOf: [{ required: ['a'] }, branch] })), reason);
+    assert.throws(() => flat(object({ oneOf: [{ required: ['a'] }], anyOf: [{ required: ['b'] }] })), /more than one top-level combinator/);
 });

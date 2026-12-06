@@ -59,7 +59,8 @@ test('the default provider sends the requests it sent before the provider option
 }));
 
 test('with --provider anthropic each guide channel and a multi-turn conversation run through the Messages API translation', () => withDirectory('tool-claude-', async directory => {
-    const settings = { effort: 'high', tool_choice: { type: 'auto', disable_parallel_tool_use: true }, cache_control: { type: 'ephemeral' }, thinking: 'omitted' };
+    const settings = { effort: 'high', tool_choice: { type: 'auto', disable_parallel_tool_use: true }, cache_control: { type: 'ephemeral' }, thinking: 'omitted',
+        toolSchemas: 'a top-level oneOf, anyOf or allOf is flattened into one object schema, and the constraint is stated at the start of the description' };
     for (const guide of ['none', 'tool', 'resource']) {
         const client = scriptedClaude('recall', guide);
         const run = await runEvaluation({ output: path.join(directory, `recall-${guide}`), mode: 'model', provider: 'anthropic', effort: 'high', guide, scenario: 'recall',
@@ -71,6 +72,9 @@ test('with --provider anthropic each guide channel and a multi-turn conversation
         assert.equal(first.system.length > 1, guide === 'resource');
         assert(first.system.every(block => block.type === 'text' && block.text.length > 0));
         assert.equal(first.tools.some(tool => tool.name === 'guide'), guide === 'tool');
+        // The Messages API rejects a top-level combinator; the transport flattens it.
+        assert(first.tools.every(tool => ['oneOf', 'anyOf', 'allOf'].every(key => !Object.hasOwn(tool.input_schema, key))));
+        assert(first.tools.find(tool => tool.name === 'read').description.startsWith('Input constraint: Provide parameters for exactly one of: (fileId) or (path) or (paths).'));
         assert.deepEqual([first.model, first.max_tokens, first.output_config, first.tool_choice, first.cache_control, Object.hasOwn(first, 'thinking')],
             ['claude-opus-5-5', 4096, { effort: 'high' }, settings.tool_choice, settings.cache_control, false]);
         // The second round replays the first answer's blocks unchanged, then the tool result.

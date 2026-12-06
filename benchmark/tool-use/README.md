@@ -147,8 +147,22 @@ resources and the workflow profile's guidance) become `system` text blocks in
 order; user messages and tool results become user content, tool results as
 `tool_result` blocks; the model's earlier thinking (with its signature), text
 and `tool_use` blocks are sent back unchanged and in order, as the Responses
-requests send reasoning items back; the offered tools go with their input
-schemas unchanged. Sequential tool calls become `tool_choice: { type: "auto",
+requests send reasoning items back; the offered tools go with their names,
+descriptions and input schemas unchanged, except where an input schema has
+`oneOf`, `anyOf` or `allOf` at its top level (`read`, `list`, `findText` and
+`write`), which the Messages API rejects. Such a tool goes the way Claude's own
+MCP client presents it: one object schema with the top-level properties
+(where the SDK already defines every branch's properties), `required` as the
+top level's plus what every branch requires, the other top-level keywords and
+nested combinators unchanged, and a description that begins with the
+constraint, for example `Input constraint: Provide parameters for exactly one
+of: (fileId) or (path) or (paths).` and a blank line. A branch that excludes a
+property or allows nothing else is stated as `without cursor` or `and nothing
+else`, and each `write` operation by the names its definition requires; a
+branch form the transport cannot state fails the request rather than being
+dropped. The SDK still validates every input. That sentence is part of what the
+Claude model reads and the OpenAI model does not, and the manifest's `request`
+records the flattening as `toolSchemas`. Sequential tool calls become `tool_choice: { type: "auto",
 disable_parallel_tool_use: true }`, effort is `output_config.effort`, and every
 request carries top-level `cache_control: { type: "ephemeral" }`. `thinking`
 is not sent: current Claude models always think and reject turning it off.
@@ -173,7 +187,8 @@ not comparable, and the `cl100k_base` request reservation is further from
 Claude's own count; the Claude conversation also carries each response's
 blocks for replay, so the reservation grows faster per round; effort names
 mean different amounts of reasoning on each provider; and current Claude
-models always think, while the OpenAI requests use low reasoning. Adding the
+models always think, while the OpenAI requests use low reasoning; and four
+tool descriptions begin with an input constraint only on Claude. Adding the
 provider changed no model-visible text, catalog or scoring for either
 provider, so the protocol is unchanged.
 
