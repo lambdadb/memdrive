@@ -4,6 +4,11 @@ import { fileToolInstructions } from '@functional-systems/memdrive';
 import { guideURI } from './host.mjs';
 import { openAI as openAITransport } from '../openai.mjs';
 
+// v32: the write tool's delete takes an optional version, which fails the delete with FILE_CHANGED when the file changed
+// since; the write description no longer asks for a read before an update, move or delete and asks for the version of a
+// whole read to replace a file or to delete it because of what it says, and the guide's editing topic says the same; in
+// delete-conflict, keeping the revived draft is a check and noticing its change an observation, and each conversation
+// counts deletes with a version as versionedDeletes; FILE_CHANGED on a delete asks to decide again whether to delete;
 // v31: editing scenarios require a complete read only before a full-content replacement (noPartialOverwrites), not before
 // exact edits, moves and deletes, which each conversation counts after and without a read as readBeforeChange; in conflict
 // the other writer changes the FAQ right before the model's first write call instead of after its first read of the FAQ;
@@ -89,7 +94,7 @@ import { openAI as openAITransport } from '../openai.mjs';
 // adds tree and path-ordered, consistent list; v4: six main-only tools and
 // host-checkpointed writes; v3 wrote to main or a fork with at and restored views
 // with rollback; v2 published forks with merge; v1 used host view rebinding.
-export const protocol = 'memdrive-tool-use-v31';
+export const protocol = 'memdrive-tool-use-v32';
 /**
  * The fixed fields of every model request besides the model, output budget, tools and input. The
  * Anthropic transport translates the same request (see benchmark/anthropic.mjs).

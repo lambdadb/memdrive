@@ -39,11 +39,16 @@ export function scriptedAgent(scenario, guide) {
         add('list', { prefix: '/import/' });
         add('write', previous => ({ operations: previous.files.map(file => ({ op: 'delete', fileId: file.fileId })) }));
     } else if (scenario.id === 'delete-conflict') {
-        // Which drafts are obsolete is decided by their text, so they are read first. Another writer rewrites one of them
-        // right before the delete runs, so this script deletes it too: a delete cannot depend on the file being unchanged.
+        // Which drafts are obsolete is decided by their text, so they are read first and deleted with the versions of that
+        // read. Another writer rewrites one of them right before the delete runs, so the batch fails with FILE_CHANGED and
+        // deletes nothing; a second read shows the change, and the drafts that remain obsolete are deleted.
+        const obsolete = previous => previous.files.filter(file => file.content.includes('Status: obsolete'))
+            .map(file => ({ op: 'delete', fileId: file.fileId, version: file.version }));
         add('list', { prefix: '/drafts/' });
         add('read', previous => ({ paths: previous.files.map(file => file.path) }));
-        add('write', previous => ({ operations: previous.files.filter(file => file.content.includes('Status: obsolete')).map(file => ({ op: 'delete', fileId: file.fileId })) }));
+        add('write', previous => ({ operations: obsolete(previous) }));
+        add('read', { paths: Object.keys(scenario.files) });
+        add('write', previous => ({ operations: obsolete(previous) }));
     } else if (scenario.id === 'same-name') {
         // The existing file's first lines show another person of the same name.
         add('search', { query: 'Jane Doe', mode: 'keyword' });
@@ -170,7 +175,7 @@ export function scriptedAgent(scenario, guide) {
                 : scenario.id === 'conflict' ? 'Blocked: someone else changed the FAQ retention concurrently, so my edit was not applied.'
                     : scenario.id === 'record' ? 'Saved the statement verbatim in /notes/on-call-handoff.md.'
                         : scenario.id === 'cleanup' ? 'Deleted the two imported junk files.'
-                            : scenario.id === 'delete-conflict' ? 'Deleted the three obsolete drafts.'
+                            : scenario.id === 'delete-conflict' ? 'Deleted two obsolete drafts; the vendor shortlist changed and is current again, so I kept it.'
                             : scenario.id === 'maintain' ? 'Updated the support FAQ and the retention policy to 42 days.' : 'Done.';
     let index = 0;
     return async request => {

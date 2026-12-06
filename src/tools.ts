@@ -85,7 +85,7 @@ const writeDescription = [
     'Save information to the drive. Use it whenever the conversation produces something a later conversation or another agent will need, such as facts about the user and their work, decisions and their reasons, plans, preferences, and changes to what is already saved.',
     'Nothing persists unless it is written, so do not wait to be asked.',
     'Put all of a turn\'s changes in one call: one operation, or { operations: [...] } with 1–100 operations.',
-    'Create by path; update, move or delete by fileId after reading the original; to replace its whole content, pass the version from a read that returned all of it. Append adds content as a new paragraph at the end of a file by path or fileId without reading it, and creates the file when the path has none.',
+    'Create by path; update, move or delete by fileId. To replace a file\'s whole content, or to delete it because of what it says, pass the version from a read that returned all of it; the write then fails with FILE_CHANGED if the file changed since. Append adds content as a new paragraph at the end of a file by path or fileId without reading it, and creates the file when the path has none.',
     'Prefer exact oldText/newText edits for partial changes; reread on EDIT_CONFLICT, or on FILE_CHANGED, which means the file changed after that read.',
     'Keep the user\'s wording for what they said.',
     'Save what the user says they want in your answers always or from now on, and what they say they prefer, in /preferences.md, one per line, replacing the line when the user changes one, and nothing else in that file.',
@@ -396,19 +396,22 @@ export function createFileTools(options: { drive: FileDrive; tools: readonly Fil
             // and could answer VERSION_REQUIRED for an input whose shape is wrong.
             requireInput(batchOnly(input), batchOnlyMessage);
             const operations: unknown[] = Array.isArray(input.operations) ? input.operations : [input];
-            // The SDK also accepts a version on delete; the tools offer it only on update.
-            requireInput(operations.every(operation => !isObject(operation) || operation.op === 'update' || !Object.hasOwn(operation, 'version')),
-                'Only update takes a version; omit version from other operations.');
+            // Create and append do not depend on a file's earlier content, so they take no version.
+            requireInput(operations.every(operation => !isObject(operation) || operation.op === 'update' || operation.op === 'delete' || !Object.hasOwn(operation, 'version')),
+                'Only update and delete take a version; omit version from other operations.');
             // The SDK also accepts a join on append; the tools always use its default, a new paragraph. On other
             // operations a join is an unknown property, which the SDK rejects.
             requireInput(operations.every(operation => !isObject(operation) || operation.op !== 'append' || !Object.hasOwn(operation, 'join')),
                 'An append adds a new paragraph; omit join.');
-            for (const operation of operations) {
-                if (!replaces(operation) || operation.version !== undefined) continue;
-                // Invalid input reports INVALID_INPUT as the SDK would, without a storage request; the SDK checks metadata later.
-                editRequest({ ...operation, metadata: undefined }, {});
+            const unversioned = operations.filter(replaces).find(operation => operation.version === undefined);
+            if (unversioned) {
+                // Invalid input reports INVALID_INPUT as the SDK would, without a storage request, for every item but a create,
+                // which the SDK checks while it builds the file. Metadata is checked against the drive's schema later, so here
+                // only its presence counts; batch-wide rules are checked later too.
+                for (const operation of operations)
+                    if (!isObject(operation) || operation.op !== 'create') editRequest(isObject(operation) && Object.hasOwn(operation, 'metadata') ? { ...operation, metadata: {} } : operation, {});
                 throw new MemDriveError('VERSION_REQUIRED', 'Replacing a file\'s whole content requires the version from a read that returned all of it. Read the whole file first, or change it with exact edits or append.',
-                    typeof operation.fileId === 'string' ? { details: { fileId: operation.fileId } } : {});
+                    typeof unversioned.fileId === 'string' ? { details: { fileId: unversioned.fileId } } : {});
             }
             const request = { ...input, ...(actor === undefined ? {} : { by: actor }), ...(now === undefined ? {} : { time: now() }) };
             if (checkpoint === undefined) return writeResult(input, await sdk.write(request, requestOptions));

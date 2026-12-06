@@ -7,6 +7,7 @@ const name = 'version-store';
 const mutationKinds = new Set(['upsert', 'update', 'delete', 'tag-create', 'tag-delete', 'alias-create', 'alias-retarget', 'branch-rollback']);
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const changed = { code: 'FILE_CHANGED', message: 'The file changed after the version you read. Read it again and apply your change to its current content.' };
+const changedDelete = { code: 'FILE_CHANGED', message: 'The file changed after the version you read. Read it again and decide again whether to delete it.' };
 const required = 'VERSION_REQUIRED';
 
 async function setup(options = {}) {
@@ -170,7 +171,7 @@ test('update and delete with a current version apply; with an earlier one they f
         assert.deepEqual([error.code, error.message, error.details], [changed.code, changed.message, { fileId: file.fileId, path: '/a.md' }]);
         assert(!JSON.stringify(error.details).includes(theirs.version), 'the error does not hand back the current version');
     }
-    await assert.rejects(drive.write({ op: 'delete', fileId: file.fileId, version: read.version }), changed);
+    await assert.rejects(drive.write({ op: 'delete', fileId: file.fileId, version: read.version }), changedDelete);
     assert.equal(mutations(), before);
     assert.equal((await drive.read({ fileId: file.fileId })).content, 'one two\n\nthree\n');
     // An edit whose oldText still matches is checked against the version too, and applies with the current one.
@@ -210,7 +211,7 @@ test('a batch with one earlier version writes nothing, and a checkpointed write 
     await assert.rejects(drive.write({ operations: [{ op: 'create', path: '/c.md', content: 'C' }, { op: 'update', fileId: a.fileId, version: a.version, content: 'A2' },
         { op: 'update', fileId: b.fileId, version: b.version, content: 'B3' }] }), changed);
     const tags = fixture.collections.get(name).tags.size;
-    await assert.rejects(drive.write({ op: 'delete', fileId: b.fileId, version: b.version, checkpoint: { name: 'turn-1' } }), changed);
+    await assert.rejects(drive.write({ op: 'delete', fileId: b.fileId, version: b.version, checkpoint: { name: 'turn-1' } }), changedDelete);
     assert.deepEqual([mutations(), fixture.collections.get(name).tags.size], [before, tags]);
     assert.deepEqual((await drive.describe()).latestCheckpoint, { at: { kind: 'checkpoint', name: 'setup' } });
     assert.equal(await drive.read({ path: '/c.md' }), null);
@@ -370,33 +371,70 @@ test('two agents in one process: a full replacement after another agent changed 
     const created = await drive.write({ op: 'create', path: '/faq.md', content: seed });
     const read = await a.execute('read', { path: '/faq.md' });
     await b.execute('write', { op: 'append', path: '/faq.md', content: 'Kept.' });
-    // The tools take a version only on update; exact edits with an earlier version are still refused.
-    for (const input of [{ op: 'delete', fileId: created.fileId, version: read.version }, { op: 'append', path: '/faq.md', version: read.version, content: 'x' },
-        { operations: [{ op: 'create', path: '/new.md', content: 'x', version: read.version }] }])
-        await assert.rejects(a.execute('write', input), { code: 'INVALID_INPUT', message: 'Only update takes a version; omit version from other operations.' });
+    // The tools take a version on update and delete, not on create or append; exact edits and deletes with an earlier
+    // version are refused.
+    for (const input of [{ op: 'append', path: '/faq.md', version: read.version, content: 'x' }, { operations: [{ op: 'create', path: '/new.md', content: 'x', version: read.version }] },
+        { op: 'create', path: '/new.md', content: 'x', version: read.version }, { operations: [{ op: 'append', fileId: created.fileId, content: 'x', version: read.version }] }])
+        await assert.rejects(a.execute('write', input), { code: 'INVALID_INPUT', message: 'Only update and delete take a version; omit version from other operations.' });
+    await assert.rejects(a.execute('write', { op: 'delete', fileId: created.fileId, version: read.version }), changedDelete);
     await assert.rejects(a.execute('write', { op: 'update', fileId: created.fileId, version: read.version, edits: [{ oldText: 'Kept.', newText: 'Gone.' }] }), changed);
     assert.equal((await drive.read({ path: '/faq.md' })).content, `${seed}\nKept.\n`);
     await b.execute('write', { op: 'delete', fileId: created.fileId });
     await assert.rejects(a.execute('write', { op: 'update', fileId: created.fileId, version: read.version, content: 'x' }), { code: 'FILE_NOT_FOUND' });
 });
 
+test('the tools delete with an optional version: a matching one deletes, a stale one fails with FILE_CHANGED and keeps the whole batch', async () => {
+    const drive = await MemDrive.create({ client: fileClient().client, name: 'delete-version' });
+    const tools = createFileTools({ drive, tools: ['read', 'write'] });
+    const [a, b] = await drive.write({ operations: [{ op: 'create', path: '/a.md', content: 'Status: obsolete.' }, { op: 'create', path: '/b.md', content: 'Status: obsolete.' }] });
+    const { files: [readA, readB] } = await tools.execute('read', { paths: ['/a.md', '/b.md'] });
+    // Another writer changes /b.md after the read: a batch that deletes both with their versions fails and deletes neither.
+    await drive.write({ op: 'update', fileId: b.fileId, version: readB.version, content: 'Status: current.' });
+    await assert.rejects(tools.execute('write', { operations: [{ op: 'delete', fileId: a.fileId, version: readA.version }, { op: 'delete', fileId: b.fileId, version: readB.version }] }),
+        { ...changedDelete, details: { fileId: b.fileId, path: '/b.md' } });
+    assert.deepEqual((await drive.list({})).files.map(file => file.path), ['/a.md', '/b.md']);
+    // The single-operation form with the matching version deletes; later, a batch deletes /b.md without a version.
+    assert.deepEqual(await tools.execute('write', { op: 'delete', fileId: a.fileId, version: readA.version }), { fileId: a.fileId });
+    // An absent file has no version to compare, so deleting it again with the same version succeeds, as in the SDK.
+    assert.deepEqual(await tools.execute('write', { op: 'delete', fileId: a.fileId, version: readA.version }), { fileId: a.fileId });
+    assert.deepEqual(await tools.execute('write', { operations: [{ op: 'delete', fileId: b.fileId }] }), [{ fileId: b.fileId }]);
+    assert.deepEqual((await drive.list({})).files, []);
+});
+
+test('a batch with an invalid update, delete or append item fails with INVALID_INPUT before VERSION_REQUIRED for a sibling replacement', async () => {
+    const drive = await MemDrive.create({ client: fileClient().client, name: 'version-order' });
+    const tools = createFileTools({ drive, tools: ['write'] });
+    const [a, b] = await drive.write({ operations: [{ op: 'create', path: '/a.md', content: 'A' }, { op: 'create', path: '/b.md', content: 'B' }] });
+    const replacement = { op: 'update', fileId: b.fileId, content: 'x' };
+    for (const sibling of [{ op: 'delete', fileId: a.fileId, version: 123 }, { op: 'delete', fileId: 'bad' }, { op: 'append', path: '/a.md', content: '' },
+        { op: 'update', fileId: a.fileId }])
+        await assert.rejects(tools.execute('write', { operations: [sibling, replacement] }), { code: 'INVALID_INPUT' }, JSON.stringify(sibling));
+    // Valid siblings leave VERSION_REQUIRED, which names the replacement.
+    await assert.rejects(tools.execute('write', { operations: [{ op: 'delete', fileId: a.fileId }, replacement] }), { code: 'VERSION_REQUIRED', details: { fileId: b.fileId } });
+});
+
 test('the tool texts state the version rule; other descriptions do not mention it', () => {
     const managed = Object.fromEntries(getFileToolDefinitions({ tools: ['read', 'list', 'search', 'findText', 'write'] })
         .map(tool => [tool.name, tool]));
-    assert.match(managed.write.description, /update, move or delete by fileId after reading the original; to replace its whole content, pass the version from a read that returned all of it\. Append/);
+    assert.match(managed.write.description, /update, move or delete by fileId\. To replace a file's whole content, or to delete it because of what it says, pass the version from a read that returned all of it; the write then fails with FILE_CHANGED if the file changed since\. Append/);
     assert.match(managed.write.description, /reread on EDIT_CONFLICT, or on FILE_CHANGED, which means the file changed after that read\./);
     // The batch items reference one schema per operation in $defs; a single operation uses the top-level properties.
     const { properties, $defs: { create, update, append, delete: remove } } = managed.write.inputSchema;
-    // Only update takes a version in the tools, and only the single-operation property list says where it comes from.
-    assert.deepEqual([properties.version, update.properties.version].map(schema => schema.type), ['string', 'string']);
+    // Update and delete take a version in the tools, and only the single-operation property list says where it comes from.
+    assert.deepEqual([properties.version, update.properties.version, remove.properties.version].map(schema => schema.type), ['string', 'string', 'string']);
     assert.equal(update.required.includes('version'), false);
-    assert.equal(Object.hasOwn(remove.properties, 'version'), false, 'delete has no version');
+    assert.equal(remove.required.includes('version'), false);
+    assert.equal(remove.properties.version.description, 'Optional, from a whole read: the delete then fails with FILE_CHANGED if the file changed after it.');
     assert.equal(Object.hasOwn(create.properties, 'version'), false, 'create has no version');
     assert.equal(JSON.stringify(managed.write.inputSchema).split('the result of your create').length, 2, 'one source description');
     for (const tool of Object.values(managed).filter(tool => tool.name !== 'write'))
         assert.doesNotMatch(tool.description, /version|FILE_CHANGED/, tool.name);
-    assert.equal(managed.write.inputSchema.properties.version.description, 'Update only: from a whole read or the result of your create or replacement. Required with content.');
+    assert.equal(managed.write.inputSchema.properties.version.description, 'Update or delete: from a whole read or the result of your create or replacement. Required with content.');
     assert.equal(update.properties.version.description, 'Required with content.');
     assert.equal(append.properties.version, undefined);
     assert.match(fileToolGuideTopics.editing.content, /Replacing a file's whole content requires the version/);
+    assert.match(fileToolGuideTopics.editing.content, /a delete takes the same version when what the file says decides it\./);
+    assert.match(fileToolGuideTopics.editing.content, /Files chosen by where they are need no read; for files chosen by what they say, pass the version from a read that returned the whole file, or delete without one when no read did\./);
+    assert.match(fileToolGuideTopics.editing.content, /so read it again and reapply your change, or decide again whether to delete the file\./);
+    assert.doesNotMatch(managed.write.description, /after reading the original/);
 });
