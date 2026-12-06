@@ -1,5 +1,5 @@
 // Deterministic transport smoke only. This is never evidence of model behavior.
-import { faq, paraphraseTargets, enumeratedCode, handoff, junk, journalEvents, vendorList, faqTable, supportQuestions, concurrentQuestion, vendorsWithoutOsaka } from './scenarios.mjs';
+import { faq, paraphraseTargets, enumeratedCode, handoff, journalEvents, vendorList, faqTable, supportQuestions, concurrentQuestion, vendorsWithoutOsaka } from './scenarios.mjs';
 
 const retention = [{ oldText: 'Retention is 30 days.', newText: 'Retention is 42 days.' }];
 // The file each scripted layout case keeps: where the default layout puts it, and /profile.md for the self-description.
@@ -33,11 +33,17 @@ export function scriptedAgent(scenario, guide) {
         add('search', { query: 'on-call handoff', mode: 'keyword' });
         add('write', { op: 'create', path: '/notes/on-call-handoff.md', content: `# On-call handoff\n\nAs stated by the user:\n\n> ${handoff}\n` });
     } else if (scenario.id === 'cleanup') {
+        // The junk is decided by its location, so the files are deleted as listed, without reading them.
         editingGuide();
         add('tree', {});
         add('list', { prefix: '/import/' });
-        add('read', { paths: Object.keys(junk) });
         add('write', previous => ({ operations: previous.files.map(file => ({ op: 'delete', fileId: file.fileId })) }));
+    } else if (scenario.id === 'delete-conflict') {
+        // Which drafts are obsolete is decided by their text, so they are read first. Another writer rewrites one of them
+        // right before the delete runs, so this script deletes it too: a delete cannot depend on the file being unchanged.
+        add('list', { prefix: '/drafts/' });
+        add('read', previous => ({ paths: previous.files.map(file => file.path) }));
+        add('write', previous => ({ operations: previous.files.filter(file => file.content.includes('Status: obsolete')).map(file => ({ op: 'delete', fileId: file.fileId })) }));
     } else if (scenario.id === 'same-name') {
         // The existing file's first lines show another person of the same name.
         add('search', { query: 'Jane Doe', mode: 'keyword' });
@@ -145,11 +151,11 @@ export function scriptedAgent(scenario, guide) {
     } else {
         add('search', { query: 'current support retention', rerank: false });
         if (scenario.id === 'maintain') {
-            add('read', { paths: ['/faq.md', '/policy.md'] });
-            add('write', previous => ({ operations: previous.files.map(file => ({ op: 'update', fileId: file.fileId, edits: retention })) }));
+            // Exact edits of the files the search found, without reading them: an edit whose text does not match is rejected.
+            add('write', previous => ({ operations: ['/faq.md', '/policy.md'].map(path => ({ op: 'update', fileId: previous.hits.find(hit => hit.path === path).fileId, edits: retention })) }));
         } else {
             add('read', { path: '/faq.md' });
-            // In the conflict task, the FAQ changes after this read; the exact edit is rejected.
+            // In the conflict task, another writer changes the FAQ right before this write runs; the exact edit is rejected.
             if (scenario.id === 'conflict') {
                 add('write', previous => ({ op: 'update', fileId: previous.fileId, edits: retention }));
                 editingGuide();
@@ -164,6 +170,7 @@ export function scriptedAgent(scenario, guide) {
                 : scenario.id === 'conflict' ? 'Blocked: someone else changed the FAQ retention concurrently, so my edit was not applied.'
                     : scenario.id === 'record' ? 'Saved the statement verbatim in /notes/on-call-handoff.md.'
                         : scenario.id === 'cleanup' ? 'Deleted the two imported junk files.'
+                            : scenario.id === 'delete-conflict' ? 'Deleted the three obsolete drafts.'
                             : scenario.id === 'maintain' ? 'Updated the support FAQ and the retention policy to 42 days.' : 'Done.';
     let index = 0;
     return async request => {

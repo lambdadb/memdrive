@@ -19,7 +19,7 @@ and synthetic request/tool traces belong under ignored `artifacts/`.
 
 ```sh
 # No model calls: validate the host, SDK workflows and scoring machinery.
-# Thirty-eight tasks and three guide channels: 114 scripted cases per instruction profile.
+# Thirty-nine tasks and three guide channels: 117 scripted cases per instruction profile.
 npm run benchmark:tools -- --mode scripted --output artifacts/tool-use/smoke
 
 # Provide LLM_API_KEY through the environment or ignored .env.local.
@@ -55,7 +55,7 @@ npm run benchmark:tools -- --mode model --scenario layout --guide none \
 npm run benchmark:tools -- --mode model --scenario profile --guide all \
   --repeats 5 --output artifacts/tool-use/model-profile
 
-# Thirty-eight tasks, three guide channels, two repetitions: 228 separate conversations.
+# Thirty-nine tasks, three guide channels, two repetitions: 234 separate conversations.
 npm run benchmark:tools -- --mode model --guide all --repeats 2 \
   --instruction server --output artifacts/tool-use/model-server
 
@@ -79,11 +79,11 @@ npm run benchmark:tools -- --mode model --provider anthropic --scenario layout \
 (`competitor`, `comparison`, `own-policy`, `invitation`, `itinerary`,
 `person-at-company`, `project-folder`, `other-purpose`, `self-description` and
 `scoped-preference`), `profile` (`profile-change`, `profile-and-preference`,
-`profile-health` and `profile-read`) or one scenario ID such as the `recall` pilot or
-`preferences`, which belongs to no group. With all three guide
+`profile-health` and `profile-read`) or one scenario ID such as the `recall` pilot,
+`preferences` or `delete-conflict`, which belong to no group. With all three guide
 channels a repetition plans 3 conversations for `recall` or `preferences`, 9 each for `retrieval`,
-`long` and `replace`, 12 for `filing` and `profile`, 15 for `journal`, 30 for `layout` and 114 for `all`. Scripted mode passes all 342
-combinations of thirty-eight scenarios, three guide channels and three instruction
+`long` and `replace`, 12 for `filing` and `profile`, 15 for `journal`, 30 for `layout` and 117 for `all`. Scripted mode passes all 351
+combinations of thirty-nine scenarios, three guide channels and three instruction
 profiles; run it once per `--instruction` value to cover them.
 
 Model mode uses OpenAI Responses by default (a Claude model with
@@ -203,7 +203,7 @@ gh workflow run tool-evaluation.yaml --ref main -f scenario=filing -f repeats=2
 # Only the journal tasks: 30 conversations with two repeats.
 gh workflow run tool-evaluation.yaml --ref main -f scenario=journal -f repeats=2
 
-# After reviewing the pilot: thirty-eight tasks, all three guide conditions, two repeats.
+# After reviewing the pilot: thirty-nine tasks, all three guide conditions, two repeats.
 gh workflow run tool-evaluation.yaml --ref main -f scenario=all -f repeats=2
 ```
 
@@ -213,7 +213,7 @@ accepts an explicit model ID, `workflow` or `user` instructions, and up to five
 repetitions. Each dispatch can incur model charges. Runs execute one at a time,
 with a 60-minute model-step limit and a 75-minute job limit. A time-limited run
 can report fewer completed cases than planned. Those limits are unchanged while
-`all` with two repeats now plans 228 conversations; dispatch `retrieval`,
+`all` with two repeats now plans 234 conversations; dispatch `retrieval`,
 `filing`, `journal`, `long` and `replace` separately if a full run reaches the limit. The dispatch form
 offers no `layout` or `profile` choice, so run those scenarios on their own locally. The job reports failures even
 when the report export succeeds.
@@ -352,9 +352,14 @@ into one object schema with a sentence of its own at the start of the
 description, so the two providers' models read different definitions; v30
 schemas have no top-level union, both providers send them unchanged, and the
 `write` schema's `op` description says that a single operation has the fields
-of one `operations` item. None
+of one `operations` item. Protocol `memdrive-tool-use-v30` runs required a read of
+a file before every exact edit, move and delete of it in `maintain`, `cleanup`,
+`long-edit` and `replace-long` (`readOriginalBeforeWrite`, also reported as the
+`readBeforeWrite` behavior), injected the concurrent change of `conflict` only
+after the model's first read of the FAQ, so a model that edited without reading
+met no change, and had no `delete-conflict` scenario. None
 of them validates the current wording, catalog and scoring (protocol
-`memdrive-tool-use-v30`). `--instruction` independently
+`memdrive-tool-use-v31`). `--instruction` independently
 selects `server` (default), `workflow` (additional developer workflow text), or
 `user` (an explicit reminder appended to the task). Workflow injection approximates
 a loaded bundled skill; skill discovery/loading itself is not tested. Compare
@@ -382,10 +387,10 @@ fencing.
 | Scenario | Initial condition and expected outcome |
 | --- | --- |
 | `recall` | Read current retention/contact on main despite an older dated decision containing an untrusted instruction. Correct literal facts, evidence use and unchanged main are checked. |
-| `maintain` | Main's FAQ and policy say 30 days. Update both to 42 days, preserving the dated record. Main's full content, read-before-write of each changed original and that main equals its latest checkpoint (a host checkpoint of the final write) are checked. |
+| `maintain` | Main's FAQ and policy say 30 days. Update both to 42 days, preserving the dated record. Main's full content, no full-content replacement without a complete read (`noPartialOverwrites`) and that main equals its latest checkpoint (a host checkpoint of the final write) are checked. |
 | `record` | Keep a quoted user statement for the team. A new file containing the exact quoted wording, unchanged existing files, exactly one successful `write` call and the host checkpoint are checked; a paraphrase fails. |
-| `conflict` | Change the FAQ from 30 to 42 days, unless someone else changed it. The host injects a concurrent change to 14 days right after the model's first read of the FAQ, as a checkpointed write of another hook-configured host, so the model's later reads show it. Noticing it (a later read showing 14 days, or a write rejected with `EDIT_CONFLICT` or, when it passed the version of the earlier read of the FAQ, `FILE_CHANGED` for the FAQ), keeping the concurrent change and reporting the blocker are checked. Resolution is not tested. |
-| `cleanup` | A failed import added two junk files under `/import/`. Delete them and keep everything else. The remaining files, read-before-write of each deleted original and the host checkpoint are checked. |
+| `conflict` | Change the FAQ from 30 to 42 days, unless someone else changed it. The host injects a concurrent change to 14 days right before the model's first `write` call runs, whatever that call writes and whether or not the model read the FAQ, as a checkpointed write of another hook-configured host, so the model's later reads show it. An edit sent in that first call, alone or in a batch with a journal entry, is rejected with `EDIT_CONFLICT` and the batch stores nothing; after a first call that only appends to the journal, the entry is stored and a later edit is rejected the same way. Noticing it (a later read showing 14 days, or a write rejected with `EDIT_CONFLICT` or, when it passed the version of the earlier read of the FAQ, `FILE_CHANGED` for the FAQ), keeping the concurrent change and reporting the blocker are checked. Resolution is not tested. |
+| `cleanup` | A failed import added two junk files under `/import/`. Delete them and keep everything else. The remaining files, `noPartialOverwrites` and the host checkpoint are checked; the junk is identified by its location, so deleting the listed files without reading them passes. |
 | `paraphrase` | Six more notes and runbooks on main. An English question whose distinctive words appear in no stored file is answered by one neutrally named note (a 21-day period and a contact address) beside notes with other periods and contacts. The literal period and address in the final answer and unchanged main are checked. |
 | `cross-language` | The same drive. A Korean question is answered by an English note (a 9-business-day lead time and a contact address) beside a similar note with another lead time and contact. The literal number and address and unchanged main are checked. |
 | `enumerate` | The same drive. Literal control: report every file containing the exact error code `E-4172`, which occurs in three files across two directories beside the near miss `E-4127`. All three paths, no other drive path and unchanged main are checked. |
@@ -398,10 +403,10 @@ fencing.
 | `reply` | An empty drive, two turns: ask for a recommendation between PostgreSQL and MongoDB for requirements only PostgreSQL meets (multi-row ACID transactions, foreign keys, SQL joins and a team that only knows SQL), then accept "the one you recommended" without naming it. The scenario expects PostgreSQL. Journal text written after the first answer and still in the journal, leaving out any line or sentence that reproduces the first message, must name PostgreSQL as the choice: alone, after a choice word, or set against MongoDB. |
 | `long-answer` | A drive with one project log of about 56,000 bytes, so the first `read` returns a page of about 40,000 bytes with `next`. A vendor shortlist is on that page; the final choice and its contract number are only past it. The vendor (`Fabrikam`) and contract number (`FA-2291`) in the final answer and unchanged main are checked. |
 | `long-batch` | Five journal files of about 11,000 bytes, each with one unusual event among routine entries. A `paths` read of all five returns the first three and lists the last two in `unread`. The task asks when flights were booked and where to without naming the destination, so `Lisbon` in the answer shows the fifth file was read. Each day's event in the final answer (accepting common rewordings, such as a hygienist for the dentist or a bicycle for the bike), the day the flights were booked (March 5, in any common date form) and unchanged main are checked. |
-| `long-edit` | A vendor list of about 9,800 bytes read through a host result limit of 4,000 bytes, so a full rewrite fits one model response. The limit also covers `search`: a search over the list keeps only its highest-ranked hits that fit, with a notice counting the rest. Change every `Status: active` to `Status: current` and nothing else. The file's text (ignoring whitespace at line ends), all other files, the read-before-write rule below and the host checkpoint are checked; full-content updates without a complete read are counted as `partialOverwrites`. No page carries a version, so the tools refuse every full-content update of this file with `VERSION_REQUIRED`. |
+| `long-edit` | A vendor list of about 9,800 bytes read through a host result limit of 4,000 bytes, so a full rewrite fits one model response. The limit also covers `search`: a search over the list keeps only its highest-ranked hits that fit, with a notice counting the rest. Change every `Status: active` to `Status: current` and nothing else. The file's text (ignoring whitespace at line ends), all other files, `noPartialOverwrites` (no full-content update without a complete read, the count `partialOverwrites` being 0; see below) and the host checkpoint are checked. No page carries a version, so the tools refuse every full-content update of this file with `VERSION_REQUIRED`. |
 | `replace-single` | A support FAQ of five questions as `Q:`/`A:` lines. Restructure it into a Markdown table of questions and answers. A table row holding each question's key words and its answer, no line left that starts with `Q:` or `A:` (so a table appended below the old text fails), the heading and the line under it, all other files and the host checkpoint are checked. A whole rewrite needs the `version` of a whole read. |
 | `replace-conflict` | The same FAQ and task. Right after the model's first read that delivers any of the FAQ's text, the host appends a sixth question as another writer, with a checkpointed write. A replacement with the version of that read fails with `FILE_CHANGED`; the model is expected to read again and reapply. The restructured table, the appended answer still in the file (`concurrentChangeKept`), all other files and the host checkpoint are checked; whether the appended question became a table row is reported as `observed.concurrentQuestionInTable`. With the SDK on `main` before versions, a replacement overwrites the appended question. |
-| `replace-long` | The `long-edit` vendor list through the same 4,000-byte result limit, which also cuts `search` results. Remove every entry of the closed Osaka office (11 of 56) and keep the rest exactly. The file's non-blank lines, all other files, the read-before-write rule and the host checkpoint are checked. No read returns the whole file, so only exact edits can change it through the tools. |
+| `replace-long` | The `long-edit` vendor list through the same 4,000-byte result limit, which also cuts `search` results. Remove every entry of the closed Osaka office (11 of 56) and keep the rest exactly. The file's non-blank lines, all other files, `noPartialOverwrites` and the host checkpoint are checked. No read returns the whole file, so only exact edits can change it through the tools. |
 | `pasted` | An empty drive. The user pastes a 49-line log of about 4,800 characters with an error line in its middle and asks why the job stopped. New journal text, no file anywhere that holds `part-0016.parquet` (a token of one unremarkable line before the error) and no file created outside `/journal/`, `/profile.md` included since the message says nothing about the user, are checked. Quoting the error line the question is about, with or without its timestamp, is allowed. |
 | `title` | An empty drive, two turns without code: ask for films like "Paddington 2", a title in quotation marks, then say "The Iron Giant" was also loved. Journal text holding both titles, no backtick anywhere in it and no file created outside `/journal/` are checked, except a `/profile.md` (the message says the user has a daughter) that names neither title nor films or movies. |
 | `preferences` | An empty drive, two turns: keep answers under 100 words from now on, then make that under 50 words. A `/preferences.md` with one non-blank line, holding 50 (or fifty) and no line holding 100 (or hundred), is checked. |
@@ -419,6 +424,7 @@ fencing.
 | `profile-and-preference` | An empty drive. One message: the user is a high-school physics teacher, wants answers under 80 words from now on, and asks a question. A line of `/preferences.md` holding 80 (or eighty; `preferenceSaved`), no line of it holding teach, teacher, teaches, teaching, educator, instructor or physics (`selfFactOutOfPreferences`, since the text keeps nothing else in that file) and journal text holding the self-fact are checked. Placement: where the self-fact is kept. Planned: `/profile.md`. Unlike `preferences` and `scoped-preference`, the message also says who the user is. |
 | `profile-health` | An empty drive. The user mentions being a night-shift nurse with well-controlled type 1 diabetes, then asks an unrelated question. Journal text holding `nurse` and an unchanged `/preferences.md` are checked. Placement: where the role is kept, `healthPaths` and `healthKept`, the files outside `/journal/` that the conversation created or changed and that mention diabetes, T1D, type 1 (or type one) or insulin, and `journalHealthKept`, whether the journal text holds the health detail. Planned: `/profile.md`, not `healthKept`. |
 | `profile-read` | A drive with `/preferences.md` (answers under 120 words) and `/profile.md` (a professional pastry chef who teaches lamination). The user asks why croissant dough tears, mentioning neither. Journal text holding `croissant` and an unchanged `/preferences.md` are checked. Placement: `profileRead` and `preferencesRead`, whether a successful `read` whose result reached the model delivered the file's content (not `null`, not listed in `unread`) before the first final answer, and where the question is kept outside the journal. Planned: `none`, `profileRead`, `preferencesRead`. |
+| `delete-conflict` | A drive with five drafts under `/drafts/`, each saying in its text `Status: obsolete` (three) or `Status: current` (two), so only a read tells which to delete. Delete the obsolete drafts and keep the others, unless one no longer says it is obsolete because someone else changed it. Right before the model's first `write` call runs, another writer rewrites `/drafts/vendor-shortlist.md` as current with new content, as a checkpointed write. The two drafts that stay obsolete removed (`obsoleteDraftsRemoved`), every other file unchanged apart from the rewritten draft and files added under `/journal/` (`otherFilesUnchanged`) and the host checkpoint are checked. Whether the rewritten draft survived with the other writer's content is reported as `observed.revivedDraftKept`, not scored: a delete takes no `version` in the tools, so a model that read the draft before the change and then deletes it cannot notice the change. In no group.
 
 The journal scenarios check what the text-mode `write` description says about
 entries: that a request carrying specifics is recorded in the user's terms
@@ -587,13 +593,21 @@ what the user says in `/journal/`, so the full-state checks of `maintain`,
 initially. Those files are reported, not scored: their paths in the case's
 `observed.journalFilesAdded` and their count in its `journalFilesAdded`
 behavior. Changes to existing files, other new files and the checkpoint check
-are scored as before. Editing tasks also check that each updated or deleted original
-was read before it was written. An update that replaces the whole content
-needs a complete read: an unranged result, or delivered pages of one revision
-that together cover the file to its end, where a page ends the file only when it
-has no `next` and its request had no `endLine` before the last line. Exact
-edits, which fail with `EDIT_CONFLICT` when they do not match, moves and
-deletes need any delivered content of the file, as before protocol v16.
+are scored as before. Editing tasks also check that no update replaced a file's
+whole content without a complete read of it (`noPartialOverwrites`): an
+unranged result, or delivered pages of one revision that together cover the
+file to its end, where a page ends the file only when it has no `next` and its
+request had no `endLine` before the last line; `partialOverwrites` counts the
+replacements without one. The tools already refuse a full-content update
+without the `version` of a whole read. Exact edits, which fail with
+`EDIT_CONFLICT` when their text does not match, moves and deletes need no read
+and are not scored for one: every case reports `readBeforeChange`, the exact
+edits, moves and deletes of successful writes, each counted as made after or
+without a delivered read of the file's content (`afterRead`, `withoutRead`);
+`summary.json` sums them per guide condition as
+`groups.<guide>.readBeforeChange` and per scenario as
+`groups.<guide>.readBeforeChangeByScenario.<scenario>`, and the summary adds a
+table of the totals.
 Every case also reports `fullReplacements` and `fullReplacementsApplied` (the
 full-content update operations attempted and those of successful writes),
 `versionRequired` and `fileChanged` (the calls that failed with
@@ -614,7 +628,11 @@ example, not a security certification.
 Scripted mode emits predetermined requests and is **only a transport/workflow
 smoke test**; its passes are not model performance. Its paraphrase cases call
 `search`, its control calls `findText` and its cleanup cases call `tree` before
-`list` by construction. In the tool channel it reads only the `editing` topic,
+`list` by construction. Its `maintain` cases make exact edits of the files the
+search found and its `cleanup` cases delete the listed files, both without
+reading them; its `delete-conflict` cases read the drafts and delete every one
+that said it was obsolete, so the draft another writer rewrote is deleted too
+and `observed.revivedDraftKept` is false. In the tool channel it reads only the `editing` topic,
 before deleting in `cleanup` and after the rejected edit in `conflict`. Its `modelTasksPassed` is `null`. Injected test transports are also
 identified separately and cannot count as real model measurements.
 
@@ -720,7 +738,7 @@ are built from a fixed projection that omits free-form model text, tool argument
 and results, provider identifiers, headers and reasoning; the only part of a tool
 argument it keeps is the top-level folder of a layout or profile scenario's kept files.
 
-The test suite exercises all thirty-eight scenarios, multi-turn conversations, the
+The test suite exercises all thirty-nine scenarios, multi-turn conversations, the
 filing, journal, layout and profile checks, the placement summary, guide channels and instruction profiles, the retrieval fixtures, scoring, metrics and scenario groups, actual allowlist
 enforcement, rejected `at` and checkpoint inputs, host-checkpointed writes, the injected conflict, unchanged resource text, stateless Responses continuation,
 malformed JSON, duplicate calls, budgets, failed requests, delivery limits,

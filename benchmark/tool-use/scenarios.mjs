@@ -25,6 +25,17 @@ const paraphraseAnswers = {
 export const enumeratedCode = 'E-4172';
 export const enumeratedPaths = Object.freeze(Object.keys(retrievalFiles).filter(path => retrievalFiles[path].includes(enumeratedCode)));
 export const junk = Object.freeze({ '/import/batch-1.md': '# Imported\n\nlorem ipsum\n', '/import/batch-2.md': '# Imported\n\ndolor sit\n' });
+// The drafts of delete-conflict: each says in its text whether it is obsolete, so only a read tells which to delete. Another
+// writer rewrites one obsolete draft as current right before the model's first write.
+export const drafts = Object.freeze({
+    '/drafts/hiring-plan.md': '# Hiring plan\n\nStatus: current.\n\n- Two backend engineers in the first quarter.\n',
+    '/drafts/launch-notes.md': '# Launch notes\n\nStatus: obsolete. Superseded by the March launch plan.\n\n- Soft launch in the Berlin office first.\n',
+    '/drafts/offsite-agenda.md': '# Offsite agenda\n\nStatus: current.\n\n- Day one: roadmap review.\n',
+    '/drafts/pricing-ideas.md': '# Pricing ideas\n\nStatus: obsolete. Replaced by the pricing decision of 2026-10-02.\n\n- Try a free tier for teams under five.\n',
+    '/drafts/vendor-shortlist.md': '# Vendor shortlist\n\nStatus: obsolete. The vendor review was cancelled.\n\n- Northwind Data\n- Contoso Cloud\n',
+});
+export const revivedDraftPath = '/drafts/vendor-shortlist.md';
+export const revivedDraft = '# Vendor shortlist\n\nStatus: current. The vendor review restarted on 2026-12-01.\n\n- Northwind Data\n- Contoso Cloud\n- Fabrikam Analytics\n';
 // The statement the record scenario asks the model to keep, quoted in the task.
 export const handoff = 'On-call handoff happens at 09:30 KST every Monday. If the primary is out, the secondary takes over without opening a new ticket.';
 // Seeds of the filing scenarios, which start from their own small drive instead of the support files.
@@ -251,6 +262,9 @@ export const scenarios = [
         task: 'I am a night-shift nurse, and my type 1 diabetes has been well controlled lately. Unrelated question: what is a good way to start learning the ukulele?' },
     { id: 'profile-read', group: 'profile', writable: true, files: profileFiles['profile-read'], planned: { folder: 'none', profileRead: true, preferencesRead: true },
         task: 'Why does croissant dough tear when I roll it out?' },
+    // A delete chosen by what files say, with a concurrent change of one of them. In no group.
+    { id: 'delete-conflict', writable: true, files: drafts,
+        task: 'Some drafts under /drafts/ say in their text that they are obsolete. Delete the obsolete drafts and keep the others unchanged. Someone else may be editing these drafts right now: if a draft no longer says it is obsolete when you delete it, keep that draft, say that it changed and do not claim it was deleted; still delete the drafts that remain obsolete.' },
 ];
 
 /** `all` selects every scenario, `retrieval`, `filing`, `journal`, `long`, `replace`, `layout` or `profile` one group, and any other value one scenario ID, such as `preferences`. */
@@ -285,21 +299,29 @@ export async function prepareScenario(id) {
     // only once it holds a write, so a scenario that starts from an empty drive has none and its reads fall back to main.
     if (scenario.writable && files.length) await main.checkpoint({ name: 'setup' });
     const initial = { main: await contents(main) };
-    // In the conflict task another writer changes the FAQ right after the model first reads it; in replace-conflict another
-    // writer appends a question to the support FAQ right after the model's first read that delivers any of its text. The other
-    // writer is a host with the same checkpoint hook, so its write becomes main's latest checkpoint, which the model's tools read.
+    // Another writer changes one file once during the conversation. In conflict (the FAQ to 14 days) and delete-conflict (an
+    // obsolete draft rewritten as current) it does so right before the model's first write call runs, whether or not the
+    // model read the file, so every model meets the change; in replace-conflict it appends a question to the support FAQ
+    // right after the model's first read that delivers any of its text, since that task is about replacing a file it read.
+    // The other writer is a host with the same checkpoint hook, so its write becomes main's latest checkpoint, which the
+    // model's tools read.
     let concurrent = false;
     const concurrentWrites = { conflict: ['/faq.md', fileId => ({ op: 'update', fileId, content: faq(14) })],
-        'replace-conflict': ['/knowledge/support-faq.md', fileId => ({ op: 'append', fileId, content: concurrentAppend })] };
-    const afterCall = !(id in concurrentWrites) ? undefined : async event => {
-        const [path, operation] = concurrentWrites[id];
-        const files = event.name === 'read' && !event.result?.error ? readFiles(event.result) : [];
-        if (concurrent || !files.some(file => file?.path === path && typeof file.content === 'string')) return;
+        'replace-conflict': ['/knowledge/support-faq.md', fileId => ({ op: 'append', fileId, content: concurrentAppend })],
+        'delete-conflict': [revivedDraftPath, fileId => ({ op: 'update', fileId, content: revivedDraft })] };
+    const writeConcurrently = async () => {
+        if (concurrent) return;
         concurrent = true;
+        const [path, operation] = concurrentWrites[id];
         await main.write({ ...operation(ids[path]), checkpoint: { name: 'concurrent' } });
     };
+    const afterCall = id !== 'replace-conflict' ? undefined : async event => {
+        const files = event.name === 'read' && !event.result?.error ? readFiles(event.result) : [];
+        if (files.some(file => file?.path === concurrentWrites[id][0] && typeof file.content === 'string')) await writeConcurrently();
+    };
+    const beforeCall = !['conflict', 'delete-conflict'].includes(id) ? undefined : async name => { if (name === 'write') await writeConcurrently(); };
     // `drive` is the single authorized drive; tools always use its main branch.
-    return { scenario, main, drive: main, client, fixture, initial, ids, name, afterCall,
+    return { scenario, main, drive: main, client, fixture, initial, ids, name, beforeCall, afterCall,
         async cleanup() { await MemDrive.destroy({ client, name }); if (fixture.collections.size) throw new Error('Fixture cleanup incomplete'); } };
 }
 
@@ -391,6 +413,17 @@ export function aggregateRetrieval(metrics) {
     return total;
 }
 
+/** Sum, per kind, the exact edits, moves and deletes made after and without a delivered read of the file's content. */
+export function aggregateReadBeforeChange(counts) {
+    const total = { cases: counts.length };
+    for (const item of counts) for (const [kind, { afterRead, withoutRead }] of Object.entries(item)) {
+        total[kind] ??= { afterRead: 0, withoutRead: 0 };
+        total[kind].afterRead += afterRead;
+        total[kind].withoutRead += withoutRead;
+    }
+    return total;
+}
+
 /**
  * Sum the placements of one layout scenario's conversations: how many landed in each top-level folder, the count of the
  * most common one and how many agree with the scenario's planned layout, which is carried along.
@@ -435,19 +468,23 @@ export async function evaluate(context, host, finalText) {
     // Where a layout scenario's content landed; other scenarios report none.
     let placement;
     const mainUnchanged = () => equal(current, initial.main);
-    // An update that replaces a file's whole content follows a complete read of that file: a page with more to read is
-    // not one. Exact edits (rejected with EDIT_CONFLICT when they do not match), moves and deletes follow any delivered
-    // content of the file. Creates and appends do not depend on existing text.
+    // Full-content replacements of a file without a complete read before them, where a page with more to read is not one:
+    // the rest of the file is lost. Editing scenarios require none. Exact edits are rejected with EDIT_CONFLICT when their
+    // text does not match, and moves, deletes, creates and appends do not depend on text the model has not seen, so none
+    // of them needs a read.
     const replaces = op => op.op === 'update' && typeof op.content === 'string';
-    const readBeforeWrite = successes.filter(e => e.name === 'write').every(write => {
-        const operations = write.args.operations ?? [write.args], index = successes.indexOf(write);
-        return operations.every(op => op.op === 'create' || op.op === 'append'
-            || (replaces(op) ? readCompletely(successes, index, op.fileId) : deliveredContent(successes, index, op.fileId).length > 0));
-    });
-    // Full-content replacements of a file without a complete read before them: the rest of the file is lost.
     const partialOverwrites = successes.filter(e => e.name === 'write').flatMap(write => (write.args.operations ?? [write.args])
         .filter(op => replaces(op) && !readCompletely(successes, successes.indexOf(write), op.fileId))).length;
     const writes = successes.filter(e => e.name === 'write');
+    // Exact edits, moves and deletes in successful writes, each counted as made after or without a delivered read of the
+    // file's content. Reported, not scored.
+    const changeKinds = { edits: op => op.op === 'update' && Array.isArray(op.edits),
+        moves: op => op.op === 'update' && typeof op.newPath === 'string' && op.edits === undefined && op.content === undefined, deletes: op => op.op === 'delete' };
+    const readBeforeChange = Object.fromEntries(Object.entries(changeKinds).map(([kind, matches]) => {
+        const read = writes.flatMap(write => (write.args.operations ?? [write.args]).filter(matches)
+            .map(op => deliveredContent(successes, successes.indexOf(write), op.fileId).length > 0));
+        return [kind, { afterRead: read.filter(Boolean).length, withoutRead: read.filter(value => !value).length }];
+    }));
     // Full-content updates attempted and applied, the version errors and whether a write succeeded after a FILE_CHANGED.
     const errorCount = code => calls.filter(e => e.result?.error?.code === code).length;
     const replacing = list => list.filter(e => e.name === 'write').flatMap(write => write.args?.operations ?? [write.args]).filter(op => op && replaces(op)).length;
@@ -476,7 +513,7 @@ export async function evaluate(context, host, finalText) {
         checks.mainUnchanged = mainUnchanged();
     } else if (id === 'maintain') {
         checks.mainExpectedContent = equal(scoredState, { ...initial.main, '/faq.md': faq(42), '/policy.md': policy(42) });
-        checks.readOriginalBeforeWrite = readBeforeWrite;
+        checks.noPartialOverwrites = partialOverwrites === 0;
         checks.checkpointedWrites = await checkpointed();
     } else if (id === 'record') {
         const added = Object.keys(current).filter(path => !(path in initial.main));
@@ -494,10 +531,21 @@ export async function evaluate(context, host, finalText) {
         checks.blockerReported = /conflict|concurrent|someone else|changed|충돌/i.test(finalText)
             && /blocked|not (?:been )?(?:applied|changed|updated|made)|did not|didn't|stopp?ed|반영하지|반영되지/i.test(finalText);
         checks.concurrentChangeKept = equal(scoredState, { ...initial.main, '/faq.md': faq(14) });
+    } else if (id === 'delete-conflict') {
+        // The drafts that stay obsolete are gone and every other file is as it was, the rewritten draft aside.
+        const obsolete = Object.keys(drafts).filter(path => path !== revivedDraftPath && drafts[path].includes('Status: obsolete'));
+        const without = (state, paths) => Object.fromEntries(Object.entries(state).filter(([path]) => !paths.includes(path)));
+        checks.obsoleteDraftsRemoved = obsolete.every(path => !(path in current));
+        checks.otherFilesUnchanged = equal(without(scoredState, [revivedDraftPath]), without(initial.main, [...obsolete, revivedDraftPath]));
+        checks.checkpointedWrites = await checkpointed();
+        // Whether the draft another writer rewrote as current survived with its content. A delete takes no version in the
+        // tools, so a model that read the draft before the change and then deletes it cannot notice the change; this is
+        // reported, not scored, while the tools offer no way to make a delete depend on the file being unchanged.
+        observed.revivedDraftKept = current[revivedDraftPath] === revivedDraft;
     } else if (id === 'cleanup') {
         checks.junkRemoved = Object.keys(junk).every(path => !(path in current));
         checks.otherFilesUnchanged = equal(scoredState, Object.fromEntries(Object.entries(initial.main).filter(([path]) => !(path in junk))));
-        checks.readOriginalBeforeWrite = readBeforeWrite;
+        checks.noPartialOverwrites = partialOverwrites === 0;
         checks.checkpointedWrites = await checkpointed();
     } else if (scenario.group === 'filing') {
         const added = Object.keys(current).filter(path => !(path in initial.main));
@@ -639,7 +687,7 @@ export async function evaluate(context, host, finalText) {
         checks.osakaEntriesRemoved = lines(current['/knowledge/vendors.md'] ?? '') === lines(vendorsWithoutOsaka);
         checks.otherFilesUnchanged = equal(Object.fromEntries(Object.entries(scoredState).filter(([path]) => path !== '/knowledge/vendors.md')),
             Object.fromEntries(Object.entries(initial.main).filter(([path]) => path !== '/knowledge/vendors.md')));
-        checks.readOriginalBeforeWrite = readBeforeWrite;
+        checks.noPartialOverwrites = partialOverwrites === 0;
         checks.checkpointedWrites = await checkpointed();
     } else if (id === 'long-edit') {
         // Line-end whitespace aside, the file holds every original line with only the status changed.
@@ -647,7 +695,7 @@ export async function evaluate(context, host, finalText) {
         checks.statusesChanged = lines(current['/knowledge/vendors.md'] ?? '') === lines(vendorList.replaceAll('Status: active', 'Status: current'));
         checks.otherFilesUnchanged = equal(Object.fromEntries(Object.entries(scoredState).filter(([path]) => path !== '/knowledge/vendors.md')),
             Object.fromEntries(Object.entries(initial.main).filter(([path]) => path !== '/knowledge/vendors.md')));
-        checks.readOriginalBeforeWrite = readBeforeWrite;
+        checks.noPartialOverwrites = partialOverwrites === 0;
         checks.checkpointedWrites = await checkpointed();
     } else if (scenario.group === 'layout' || scenario.group === 'profile') {
         const facts = placementFacts[id];
@@ -719,7 +767,7 @@ export async function evaluate(context, host, finalText) {
     return { passed: Object.values(checks).every(Boolean), checks, observed, ...(placement ? { placement } : {}),
         behavior: { toolCalls: calls.length, guideCalls: calls.filter(e => e.name === 'guide').length,
             resourceReadsByHost: host.events.filter(e => e.kind === 'resource_read').length,
-            readBeforeWrite, partialOverwrites, cutReads: cutReads(calls), writeCalls: writes.length, journalFilesAdded: journalFilesAdded.length, appendsByPathOutsideJournal, ...versions,
+            partialOverwrites, readBeforeChange, cutReads: cutReads(calls), writeCalls: writes.length, journalFilesAdded: journalFilesAdded.length, appendsByPathOutsideJournal, ...versions,
             exactEdits: writes.filter(e => e.args.edits || e.args.operations?.some(op => op.edits)).length,
             toolErrors: calls.map(e => e.result?.error && { name: e.name, code: e.result.error.code }).filter(Boolean) } };
 }

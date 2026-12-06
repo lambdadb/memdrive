@@ -4,6 +4,10 @@ import { fileToolInstructions } from '@functional-systems/memdrive';
 import { guideURI } from './host.mjs';
 import { openAI as openAITransport } from '../openai.mjs';
 
+// v31: editing scenarios require a complete read only before a full-content replacement (noPartialOverwrites), not before
+// exact edits, moves and deletes, which each conversation counts after and without a read as readBeforeChange; in conflict
+// the other writer changes the FAQ right before the model's first write call instead of after its first read of the FAQ;
+// the delete-conflict scenario is added; tool definitions and instructions are unchanged;
 // v30: the read, list, findText and write input schemas have no top-level oneOf, anyOf or allOf, so the Claude Messages
 // API accepts them and both providers send the same definitions (the Anthropic transport no longer flattens them or adds
 // text); which properties go together is left to the SDK, which rejects the same inputs as before, and the write op
@@ -85,7 +89,7 @@ import { openAI as openAITransport } from '../openai.mjs';
 // adds tree and path-ordered, consistent list; v4: six main-only tools and
 // host-checkpointed writes; v3 wrote to main or a fork with at and restored views
 // with rollback; v2 published forks with merge; v1 used host view rebinding.
-export const protocol = 'memdrive-tool-use-v30';
+export const protocol = 'memdrive-tool-use-v31';
 /**
  * The fixed fields of every model request besides the model, output budget, tools and input. The
  * Anthropic transport translates the same request (see benchmark/anthropic.mjs).
