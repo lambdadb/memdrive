@@ -1378,23 +1378,29 @@ request. What works there is the user's own instruction, placed in the user's
 client-side instructions (personal preferences or project instructions):
 
 ```text
-Always use the <connector name> connector as my long-term memory. In every conversation, before your first answer, load the <connector name> tools and follow that connector's instructions.
+At the start of every conversation, load the <connector name> tools and use them as my long-term memory, the way that connector's instructions say.
 ```
 
-The first sentence gives the model the user's permission to use the drive
-without being asked each time. The second makes it load the tools, and with
-them `fileToolInstructions` and the tool descriptions, at the start of every
-conversation, so that those texts govern what is read, what is stored and where.
-In four manual conversations in that client with this instruction and nothing
-else installed, the model loaded the drive's tools before its first answer,
-including in a conversation that began with a general question, followed
-`/preferences.md`, recorded what the user said, noted in the drive something it
-had made for the user elsewhere, and answered questions from the drive. The
-wording tried was Korean; the text above is its English equivalent and was not
-tried. With the first sentence alone, the model stored what the user stated and
-used the drive when a question called for memory, but did not load the tools for
-a general question, so `/preferences.md` was not applied to that answer. In a
-client that showed a server's instructions from the first turn, a model followed
+The sentence is the user's own request to use the drive without being asked each
+time. It makes the model load the tools, and with them `fileToolInstructions`
+and the tool descriptions, at the start of every conversation, so that those
+texts govern what is read, what is stored and where; and what it hands to the
+connector's instructions is how those tools are used, nothing wider. In two
+manual conversations in that client with this instruction and nothing else
+installed, one of three messages that began with a general question and one that
+began with a stated fact, the model loaded the drive's tools before its first
+answer, read `/preferences.md` and followed it, recorded what the user said and
+answered a later question from the drive. The wording tried was Korean; the text
+above is its English equivalent and was not tried. An earlier, longer wording in
+two sentences (always use the connector as long-term memory; in every
+conversation, before the first answer, load its tools and follow the connector's
+instructions) behaved the same way in four conversations, in one of which the
+model also noted in the drive something it had made for the user elsewhere. A
+shorter instruction that only said to always use the connector as long-term
+memory was not enough: the model stored what the user stated and used the drive
+when a question called for memory, but did not load the tools for a general
+question, so `/preferences.md` was not applied to that answer. In a client that
+showed a server's instructions from the first turn, a model followed
 `fileToolInstructions` without such an instruction.
 
 An installed [Agent Skill](https://agentskills.io) was also tried in that client
@@ -1405,9 +1411,9 @@ loaded it and used the drive. When a conversation began with a general question,
 the model considered the skill and did not load it, in each of four
 conversations across three wordings of the description; in the two where a
 personal question followed, the model did not use the drive for it and answered
-that it found no record. A skill together with the instruction's first sentence
-worked in the one conversation tried, as the two-sentence instruction alone did,
-which needs one fewer step before the first answer.
+that it found no record. A skill together with the shorter instruction worked in
+the one conversation tried, as the instruction above does alone, with one fewer
+step before the first answer.
 
 Other clients are untested. Clients in which a user cannot place a standing
 instruction, and which show a model no server instructions at the start of a
