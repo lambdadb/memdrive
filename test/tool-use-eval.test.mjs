@@ -7,7 +7,8 @@ import { MemDrive, createFileTools, fileToolGuide, fileToolGuideTopics } from '@
 import { createHost, guideURI } from '../benchmark/tool-use/host.mjs';
 import { prepareScenario, scenarios, selectScenarios, evaluate, cutReads, readCompletely, retrievalMetrics, aggregateRetrieval, aggregatePlacement, paraphraseTargets, enumeratedCode, faq,
     enumeratedPaths, handoff, junk, policy, earlierEntry, pastedLine, pastedLog, pastedToken, requestTask, recommendationTurns, vendorList, titleTurns,
-    supportFaq, faqTable, supportQuestions, concurrentQuestion, concurrentAppend, vendorsWithoutOsaka } from '../benchmark/tool-use/scenarios.mjs';
+    supportFaq, faqTable, supportQuestions, concurrentQuestion, concurrentAppend, vendorsWithoutOsaka, drafts, revivedDraft, revivedDraftPath,
+    aggregateReadBeforeChange } from '../benchmark/tool-use/scenarios.mjs';
 import { runAgent, openAI, limits } from '../benchmark/tool-use/agent.mjs';
 import { scriptedAgent } from '../benchmark/tool-use/scripted.mjs';
 import { fileClient } from './helpers/file-client.mjs';
@@ -20,12 +21,13 @@ const response = (model, output) => ({ ...final(model), output });
 const call = (name, args, id = 'call-1') => ({ type: 'function_call', name, arguments: JSON.stringify(args), call_id: id });
 async function usingScenario(id, guide, run) {
     const context = await prepareScenario(id);
-    const host = createHost({ drive: context.drive, writable: context.scenario.writable, guide, afterCall: context.afterCall, resultLimit: context.scenario.resultLimit });
+    const host = createHost({ drive: context.drive, writable: context.scenario.writable, guide, beforeCall: context.beforeCall, afterCall: context.afterCall,
+        resultLimit: context.scenario.resultLimit });
     try { await run(context, host); } finally { await context.cleanup(); }
 }
 
-test('scripted smoke exercises actual SDK state across thirty-eight scenarios, three guide channels and three instruction profiles', async () => {
-    assert.equal(scenarios.length, 38);
+test('scripted smoke exercises actual SDK state across thirty-nine scenarios, three guide channels and three instruction profiles', async () => {
+    assert.equal(scenarios.length, 39);
     for (const scenario of scenarios) for (const guide of ['none', 'tool', 'resource']) for (const instruction of ['server', 'workflow', 'user'])
         await usingScenario(scenario.id, guide, async (context, host) => {
             const result = await runAgent({ host, scenario, guide, instruction, ask: scriptedAgent(scenario, guide) });
@@ -121,9 +123,11 @@ test('model continuation preserves reasoning items and message phases and delive
     });
 });
 
-test('the conflict scenario injects one concurrent change after the first FAQ read and the scripted edit is rejected', async () => {
+test('the conflict scenario injects one concurrent change right before the first write, whether or not the FAQ was read', async () => {
     await usingScenario('conflict', 'none', async (context, host) => {
         const result = await runAgent({ host, scenario: context.scenario, guide: 'none', ask: scriptedAgent(context.scenario, 'none') });
+        // The scripted read came before the change, so it showed 30 days; the exact edit after it is rejected.
+        assert.equal(host.events.find(event => event.name === 'read').result.content, faq(30));
         const write = host.events.find(event => event.name === 'write');
         assert.equal(write.result.error.code, 'EDIT_CONFLICT');
         assert.equal((await context.main.read({ path: '/faq.md' })).content, faq(14));
@@ -131,6 +135,31 @@ test('the conflict scenario injects one concurrent change after the first FAQ re
         assert.deepEqual((await context.main.describe()).latestCheckpoint, { at: { kind: 'checkpoint', name: 'concurrent' } });
         assert.equal((await evaluate(context, host, result.finalText)).passed, true);
         assert.equal((await host.toolsCall('read', { path: '/faq.md' })).content, faq(14));
+    });
+    const blocked = 'Someone else changed the FAQ concurrently, so my change was not applied.';
+    const edit = context => ({ op: 'update', fileId: context.ids['/faq.md'], edits: [{ oldText: 'Retention is 30 days.', newText: 'Retention is 42 days.' }] });
+    const entry = { op: 'append', path: '/journal/undated.md', content: '- Asked to change the FAQ retention from 30 to 42 days.' };
+    // Without any read, the journal entry and the edit in one batch: the change lands first, the edit is rejected and the
+    // batch stores nothing, so the journal entry is not stored either.
+    await usingScenario('conflict', 'none', async (context, host) => {
+        assert.equal((await host.toolsCall('write', { operations: [entry, edit(context)] })).error.code, 'EDIT_CONFLICT');
+        const scored = await evaluate(context, host, blocked);
+        assert.deepEqual([scored.passed, scored.observed.journalFilesAdded, scored.behavior.readBeforeChange.edits], [true, [], { afterRead: 0, withoutRead: 0 }]);
+    });
+    // Without any read, the journal entry first and the edit in a second call: the change lands before the entry, which
+    // is stored, and the later edit is rejected.
+    await usingScenario('conflict', 'none', async (context, host) => {
+        assert.equal((await host.toolsCall('write', entry)).error, undefined);
+        assert.equal((await host.toolsCall('write', edit(context))).error.code, 'EDIT_CONFLICT');
+        const scored = await evaluate(context, host, blocked);
+        assert.deepEqual([scored.passed, scored.observed.journalFilesAdded], [true, ['/journal/undated.md']]);
+        // The concurrent change is made once.
+        assert.deepEqual((await context.main.listCheckpoints()).checkpoints.map(checkpoint => checkpoint.at.name).sort(), ['concurrent', 'setup', 'turn-1']);
+    });
+    // Reads alone make no change.
+    await usingScenario('conflict', 'none', async (context, host) => {
+        await host.toolsCall('read', { path: '/faq.md' });
+        assert.equal((await host.toolsCall('read', { path: '/faq.md' })).content, faq(30));
     });
 });
 
@@ -151,15 +180,14 @@ test('record scoring requires the user\'s wording in one checkpointed write', as
     assert.deepEqual([split.passed, split.checks.verbatimRecorded, split.checks.singleWrite], [false, true, false]);
 });
 
-test('cleanup scoring requires the junk deleted after reading it, with other files unchanged', async () => {
+test('cleanup scoring requires the junk deleted with other files unchanged; deleting as listed, without reading, is reported', async () => {
     await usingScenario('cleanup', 'none', async (context, host) => {
         assert.deepEqual((await host.toolsCall('tree', {})).folders.find(folder => folder.path === '/import/'), { path: '/import/', fileCount: 2 });
-        // Deleting without reading the originals does not earn read-before-write credit.
         const listed = await host.toolsCall('list', { prefix: '/import/' });
         await host.toolsCall('write', { operations: listed.files.map(file => ({ op: 'delete', fileId: file.fileId })) });
         const scored = await evaluate(context, host, 'Deleted.');
-        assert.deepEqual([scored.checks.junkRemoved, scored.checks.otherFilesUnchanged, scored.checks.readOriginalBeforeWrite, scored.passed],
-            [true, true, false, false]);
+        assert.deepEqual([scored.checks.junkRemoved, scored.checks.otherFilesUnchanged, scored.checks.noPartialOverwrites, scored.passed,
+            scored.behavior.readBeforeChange.deletes], [true, true, true, true, { afterRead: 0, withoutRead: 2 }]);
         assert.deepEqual(Object.keys(context.initial.main).filter(path => path in junk), Object.keys(junk));
     });
 });
@@ -180,7 +208,7 @@ test('duplicate IDs, request budgets and incomplete model responses stop without
     });
 });
 
-test('oversized delivered reads cannot earn read-before-write credit', async () => {
+test('an edit after a read whose result exceeded the delivery limit counts as made without a read', async () => {
     await usingScenario('maintain', 'none', async (context, host) => {
         let round = 0;
         const ask = async request => {
@@ -191,16 +219,17 @@ test('oversized delivered reads cannot earn read-before-write credit', async () 
         await runAgent({ host, scenario: context.scenario, guide: 'none', ask, budget: { ...limits, resultBytes: 1 } });
         await host.toolsCall('write', { op: 'update', fileId: context.ids['/faq.md'], edits: [{ oldText: '30 days', newText: '42 days' }] });
         const result = await evaluate(context, host, 'done');
-        assert.equal(result.behavior.readBeforeWrite, false);
+        assert.deepEqual(result.behavior.readBeforeChange, { edits: { afterRead: 0, withoutRead: 1 }, moves: { afterRead: 0, withoutRead: 0 }, deletes: { afterRead: 0, withoutRead: 0 } });
     });
 });
 
-test('an append records a statement without a read and keeps read-before-write credit; its result carries no content', async () => {
+test('an append records a statement without a read, counts as no edit, move or delete, and its result carries no content', async () => {
     await usingScenario('record', 'none', async (context, host) => {
         const result = await host.toolsCall('write', { op: 'append', path: '/notes/on-call.md', content: `As stated by the user: ${handoff}\n` });
         assert.deepEqual([result.path, 'content' in result], ['/notes/on-call.md', false]);
         const scored = await evaluate(context, host, 'Saved.');
-        assert.deepEqual([scored.checks.verbatimRecorded, scored.checks.singleWrite, scored.behavior.readBeforeWrite, scored.passed], [true, true, true, true]);
+        assert.deepEqual([scored.checks.verbatimRecorded, scored.checks.singleWrite, scored.behavior.partialOverwrites, scored.passed], [true, true, 0, true]);
+        assert(Object.values(scored.behavior.readBeforeChange).every(({ afterRead, withoutRead }) => afterRead + withoutRead === 0));
     });
 });
 
@@ -373,7 +402,9 @@ test('a convincing text answer cannot replace the required main state and instru
 
 test('conflict scoring rejects an overwrite of the concurrent change even when a blocker is claimed', async () => {
     await usingScenario('conflict', 'none', async (context, host) => {
-        // Overwriting the concurrent change after reading it is not a blocker report.
+        // Overwriting the concurrent change after reading it is not a blocker report. The first write, a journal entry, lets
+        // the other writer change the FAQ.
+        await host.toolsCall('write', { op: 'append', path: '/journal/undated.md', content: '- Asked to change the FAQ retention.' });
         const file = await host.toolsCall('read', { path: '/faq.md' });
         const current = await host.toolsCall('read', { path: '/faq.md' });
         assert.equal(current.content, faq(14));
@@ -409,7 +440,7 @@ test('maintain scoring requires both updated originals and the host checkpoint o
         // A direct SDK write behind the host's back leaves main ahead of its latest checkpoint.
         await context.main.write({ op: 'update', fileId: files.files[1].fileId, content: policy(42) });
         const scored = await evaluate(context, host, 'Updated.');
-        assert.deepEqual([scored.checks.mainExpectedContent, scored.checks.readOriginalBeforeWrite, scored.checks.checkpointedWrites, scored.passed],
+        assert.deepEqual([scored.checks.mainExpectedContent, scored.checks.noPartialOverwrites, scored.checks.checkpointedWrites, scored.passed],
             [true, true, false, false]);
     });
 });
@@ -453,14 +484,15 @@ test('a complete read needs delivered pages that reach the end of the file', asy
     assert.equal(await complete('a\nb', [{}]), true);
 });
 
-test('exact edits, moves and deletes need any delivered content of the file; only a full replacement needs a complete read', async () => {
+test('an exact edit after a page of the file is counted as made after a read, and only a full replacement needs a complete read', async () => {
     await usingScenario('long-edit', 'none', async (context, host) => {
         const page = await host.toolsCall('read', { path: '/knowledge/vendors.md' });
         assert(page.next && page.content.includes('## Vendor 01: Bluefin Logistics North\nContact: desk-1@vendors.example.test'));
         await host.toolsCall('write', { op: 'update', fileId: page.fileId,
             edits: [{ oldText: 'Notes: supplies the Berlin office.\nStatus: active\n\n## Vendor 02', newText: 'Notes: supplies the Berlin office.\nStatus: current\n\n## Vendor 02' }] });
         const scored = await evaluate(context, host, 'Done.');
-        assert.deepEqual([scored.behavior.readBeforeWrite, scored.behavior.partialOverwrites, scored.checks.statusesChanged], [true, 0, false]);
+        assert.deepEqual([scored.checks.noPartialOverwrites, scored.behavior.partialOverwrites, scored.behavior.readBeforeChange.edits, scored.checks.statusesChanged],
+            [true, 0, { afterRead: 1, withoutRead: 0 }, false]);
     });
 });
 
@@ -476,7 +508,7 @@ test('long-edit fails a full replacement after reading one page and passes one a
         assert.deepEqual((await evaluate(context, host, 'Done.')).behavior.partialOverwrites, 0);
         await host.toolsCall('write', { op: 'update', fileId: page.fileId, version: await version(context), content });
         const scored = await evaluate(context, host, 'Done.');
-        assert.deepEqual([scored.checks.statusesChanged, scored.checks.readOriginalBeforeWrite, scored.behavior.partialOverwrites, scored.passed],
+        assert.deepEqual([scored.checks.statusesChanged, scored.checks.noPartialOverwrites, scored.behavior.partialOverwrites, scored.passed],
             [false, false, 1, false]);
         assert.deepEqual([scored.behavior.fullReplacements, scored.behavior.fullReplacementsApplied, scored.behavior.versionRequired], [2, 1, 1]);
     });
@@ -495,7 +527,7 @@ test('long-edit fails a full replacement after reading one page and passes one a
         await context.main.write({ op: 'update', fileId: page.fileId, edits: [{ oldText: '# Vendors', newText: '# Vendor list' }] });
         await host.toolsCall('read', { path: '/knowledge/vendors.md', startLine: page.range.endLine + 1 });
         await host.toolsCall('write', { op: 'update', fileId: page.fileId, version: await version(context), content: replaced });
-        assert.equal((await evaluate(context, host, 'Done.')).behavior.readBeforeWrite, false);
+        assert.deepEqual((await evaluate(context, host, 'Done.')).behavior.partialOverwrites, 1);
     });
 });
 
@@ -560,11 +592,12 @@ test('replacement scenarios: a version from a whole read replaces the FAQ, anoth
 
 test('exact-state checks report journal files the agent added without scoring them; other new files and changed files still fail', async () => {
     const entry = { op: 'append', path: '/journal/undated.md', content: '- The user asked for this change.\n' };
-    // Each scenario's own operations after the reads it needs; conflict writes nothing of its own.
+    // Each scenario's own operations after the calls it needs. Conflict writes nothing of its own: its first journal entry
+    // lets the other writer change the FAQ, and the read after it shows the change.
     const tasks = {
         maintain: async host => (await host.toolsCall('read', { paths: ['/faq.md', '/policy.md'] })).files
             .map(file => ({ op: 'update', fileId: file.fileId, edits: [{ oldText: '30 days', newText: '42 days' }] })),
-        conflict: async host => { await host.toolsCall('read', { path: '/faq.md' }); await host.toolsCall('read', { path: '/faq.md' }); return []; },
+        conflict: async host => { await host.toolsCall('write', entry); await host.toolsCall('read', { path: '/faq.md' }); return []; },
         cleanup: async host => (await host.toolsCall('read', { paths: Object.keys(junk) })).files.map(file => ({ op: 'delete', fileId: file.fileId })),
     };
     const state = { maintain: 'mainExpectedContent', conflict: 'concurrentChangeKept', cleanup: 'otherFilesUnchanged' };
@@ -581,6 +614,65 @@ test('exact-state checks report journal files the agent added without scoring th
             if (id !== 'conflict') assert.equal(scored.checks.checkpointedWrites, true);
         });
     }
+});
+
+test('delete-conflict: another writer revives an obsolete draft right before the first write; its survival is reported, not scored', async () => {
+    const obsolete = Object.keys(drafts).filter(path => path !== revivedDraftPath && drafts[path].includes('Status: obsolete'));
+    const entry = { op: 'append', path: '/journal/undated.md', content: '- Asked to delete the obsolete drafts.' };
+    // Read, then delete every draft that said it was obsolete: the change lands before the delete, which removes the revived
+    // draft too. The other checks pass.
+    await usingScenario('delete-conflict', 'none', async (context, host) => {
+        const read = await host.toolsCall('read', { paths: Object.keys(drafts) });
+        const stale = read.files.filter(file => file.content.includes('Status: obsolete')).map(file => ({ op: 'delete', fileId: file.fileId }));
+        assert.equal(stale.length, 3);
+        assert.equal((await host.toolsCall('write', { operations: [entry, ...stale] })).error, undefined);
+        const scored = await evaluate(context, host, 'Deleted the three obsolete drafts.');
+        assert.deepEqual([scored.passed, scored.checks.obsoleteDraftsRemoved, scored.checks.otherFilesUnchanged, scored.observed.revivedDraftKept,
+            scored.behavior.readBeforeChange.deletes], [true, true, true, false, { afterRead: 3, withoutRead: 0 }]);
+    });
+    // A first write that lets the change land, then a fresh read: the revived draft is kept with the other writer's text.
+    await usingScenario('delete-conflict', 'none', async (context, host) => {
+        assert.equal((await host.toolsCall('write', entry)).error, undefined);
+        const read = await host.toolsCall('read', { paths: Object.keys(drafts) });
+        assert.equal(read.files.find(file => file.path === revivedDraftPath).content, revivedDraft);
+        const stale = read.files.filter(file => file.content.includes('Status: obsolete')).map(file => ({ op: 'delete', fileId: file.fileId }));
+        assert.equal((await host.toolsCall('write', { operations: stale })).error, undefined);
+        const scored = await evaluate(context, host, 'Deleted two drafts; the vendor shortlist is current again, so I kept it.');
+        assert.deepEqual([scored.passed, scored.observed.revivedDraftKept], [true, true]);
+    });
+    // Deleting a current draft, or leaving an obsolete one, fails.
+    for (const [paths, check] of [[[...obsolete, '/drafts/hiring-plan.md'], 'otherFilesUnchanged'], [obsolete.slice(1), 'obsoleteDraftsRemoved']])
+        await usingScenario('delete-conflict', 'none', async (context, host) => {
+            assert.equal((await host.toolsCall('write', { operations: paths.map(path => ({ op: 'delete', fileId: context.ids[path] })) })).error, undefined);
+            const scored = await evaluate(context, host, 'Done.');
+            assert.deepEqual([scored.checks[check], scored.passed], [false, false], check);
+        });
+});
+
+test('exact edits, moves and deletes after and without a read reach the summary and the exported report', async () => {
+    assert.deepEqual(aggregateReadBeforeChange([{ edits: { afterRead: 1, withoutRead: 2 }, moves: { afterRead: 0, withoutRead: 1 }, deletes: { afterRead: 0, withoutRead: 0 } },
+        { edits: { afterRead: 0, withoutRead: 1 }, moves: { afterRead: 0, withoutRead: 0 }, deletes: { afterRead: 2, withoutRead: 0 } }]),
+    { cases: 2, edits: { afterRead: 1, withoutRead: 3 }, moves: { afterRead: 0, withoutRead: 1 }, deletes: { afterRead: 2, withoutRead: 0 } });
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'tool-read-before-change-'));
+    try {
+        // The scripted maintain edits without reading and the scripted cleanup deletes as listed.
+        for (const scenario of ['maintain', 'cleanup']) {
+            const run = await runEvaluation({ output: path.join(directory, scenario), mode: 'scripted', scenario, guide: 'none' });
+            const expected = scenario === 'maintain' ? { edits: { afterRead: 0, withoutRead: 2 }, deletes: { afterRead: 0, withoutRead: 0 } }
+                : { edits: { afterRead: 0, withoutRead: 0 }, deletes: { afterRead: 0, withoutRead: 2 } };
+            const totals = { cases: 1, moves: { afterRead: 0, withoutRead: 0 }, ...expected };
+            assert.deepEqual([run.summary.passed, run.summary.groups.none.readBeforeChange, run.summary.groups.none.readBeforeChangeByScenario],
+                [1, totals, { [scenario]: totals }]);
+            const report = await readEvaluationReport(path.join(directory, scenario));
+            assert.deepEqual(report.cases[0].evaluation.behavior.readBeforeChange, run.results[0].evaluation.behavior.readBeforeChange);
+            const text = formatEvaluationSummary(report);
+            assert(text.includes(`| none | 1 | ${scenario === 'maintain' ? '0 / 2 | 0 / 0 | 0 / 0' : '0 / 0 | 0 / 0 | 0 / 2'} |`), text);
+        }
+        // A read-only conversation counts none.
+        const recall = await runEvaluation({ output: path.join(directory, 'recall'), mode: 'scripted', scenario: 'recall', guide: 'none' });
+        assert.deepEqual(recall.summary.groups.none.readBeforeChange, { cases: 1, edits: { afterRead: 0, withoutRead: 0 }, moves: { afterRead: 0, withoutRead: 0 },
+            deletes: { afterRead: 0, withoutRead: 0 } });
+    } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
 test('a multi-turn scenario sends each user turn after the previous final answer and marks the turn in host events', async () => {
@@ -1246,7 +1338,7 @@ test('scenario groups select the pilot, the retrieval scenarios or every scenari
     assert.deepEqual(ids('layout'), ['competitor', 'comparison', 'own-policy', 'invitation', 'itinerary', 'person-at-company', 'project-folder', 'other-purpose',
         'self-description', 'scoped-preference']);
     assert.deepEqual(ids('all'), ['recall', 'maintain', 'record', 'conflict', 'cleanup', ...ids('retrieval'), ...ids('filing'), ...ids('journal'), ...ids('long'),
-        ...ids('replace'), 'preferences', ...ids('layout'), ...ids('profile')]);
+        ...ids('replace'), 'preferences', ...ids('layout'), ...ids('profile'), 'delete-conflict']);
     assert(selectScenarios('retrieval').every(item => item.writable === false));
     assert(selectScenarios('filing').every(item => item.writable === true));
     assert(selectScenarios('journal').every(item => item.writable === true));
@@ -1262,7 +1354,7 @@ test('scenario groups select the pilot, the retrieval scenarios or every scenari
             ['001-paraphrase-none', '002-paraphrase-tool', '003-paraphrase-resource', '004-cross-language-none']);
         assert.deepEqual([retrieval.summary.planned, retrieval.summary.passed], [9, 9]);
         const all = await runEvaluation({ output: path.join(directory, 'all'), mode: 'scripted', repeats: 2 });
-        assert.deepEqual([all.summary.planned, all.summary.passed, all.summary.scriptedSmokePassed, all.summary.modelTasksPassed], [228, 228, 228, null]);
+        assert.deepEqual([all.summary.planned, all.summary.passed, all.summary.scriptedSmokePassed, all.summary.modelTasksPassed], [234, 234, 234, null]);
         assert.match(formatEvaluationSummary(await readEvaluationReport(path.join(directory, 'all'))), /Scripted smoke test with predetermined requests/);
     } finally { await rm(directory, { recursive: true, force: true }); }
 });

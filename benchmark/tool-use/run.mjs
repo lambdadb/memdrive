@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs, parseEnv } from 'node:util';
 import { fileToolGuide, fileToolGuideTopics } from '@functional-systems/memdrive';
 import { createHost } from './host.mjs';
-import { prepareScenario, scenarios, selectScenarios, evaluate, retrievalMetrics, aggregateRetrieval, aggregatePlacement } from './scenarios.mjs';
+import { prepareScenario, scenarios, selectScenarios, evaluate, retrievalMetrics, aggregateRetrieval, aggregatePlacement, aggregateReadBeforeChange } from './scenarios.mjs';
 import { runAgent, openAI, AgentFailure, agentFailureCodes, protocol, limits, requestSettings, serverInstructions, workflowInstructions, userReminder } from './agent.mjs';
 import { anthropic, anthropicEfforts, anthropicSettings } from '../anthropic.mjs';
 import { modelRetry, requestFailure } from '../openai.mjs';
@@ -54,6 +54,13 @@ export function summarize(manifest, cases) {
         group.retrieval = aggregateRetrieval(own.map(result => retrievalMetrics(result.events)));
         group.retrievalByScenario = Object.fromEntries([...new Set(own.map(result => result.scenario))].map(scenario =>
             [scenario, aggregateRetrieval(own.filter(result => result.scenario === scenario).map(result => retrievalMetrics(result.events)))]));
+        // Evaluated conversations of protocol v31 and later count their exact edits, moves and deletes after and without a read.
+        const counted = own.filter(result => result.evaluation?.behavior?.readBeforeChange);
+        if (counted.length) {
+            group.readBeforeChange = aggregateReadBeforeChange(counted.map(result => result.evaluation.behavior.readBeforeChange));
+            group.readBeforeChangeByScenario = Object.fromEntries([...new Set(counted.map(result => result.scenario))].map(scenario =>
+                [scenario, aggregateReadBeforeChange(counted.filter(result => result.scenario === scenario).map(result => result.evaluation.behavior.readBeforeChange))]));
+        }
         // Only evaluated layout conversations carry a placement; a guide condition without any has no placement field.
         const placed = own.filter(result => result.evaluation?.placement);
         if (placed.length) group.placementByScenario = Object.fromEntries([...new Set(placed.map(result => result.scenario))].map(scenario =>
@@ -127,7 +134,7 @@ export async function runEvaluation({ output, mode = 'model', provider = 'openai
         try {
             context = await prepare(entry.scenario);
             result.initial = context.initial;
-            host = createHost({ drive: context.drive, writable: context.scenario.writable, guide: entry.guide, afterCall: context.afterCall,
+            host = createHost({ drive: context.drive, writable: context.scenario.writable, guide: entry.guide, beforeCall: context.beforeCall, afterCall: context.afterCall,
                 resultLimit: context.scenario.resultLimit });
             const transport = askFactory ? askFactory(context.scenario, entry.guide)
                 : mode === 'scripted' ? scriptedAgent(context.scenario, entry.guide) : modelAsk;

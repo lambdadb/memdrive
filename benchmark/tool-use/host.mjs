@@ -13,10 +13,11 @@ const reads = ['read', 'tree', 'list', 'search', 'findText'];
 // tasks the host, not the model, makes every write a checkpointed write named
 // turn-<n>, so a failed write leaves main at its latest checkpoint. A counter is
 // unique here only because every conversation gets a fresh store; a real host
-// needs names unique across restarts. `afterCall`
-// lets a scenario act as a concurrent writer between tool calls. `resultLimit`, when a
+// needs names unique across restarts. `beforeCall` and `afterCall`
+// let a scenario act as a concurrent writer between tool calls: right before a call
+// runs, or right after its result is recorded. `resultLimit`, when a
 // scenario sets it, replaces the SDK's default limit of a read or search result.
-export function createHost({ drive, writable, guide, afterCall, resultLimit }) {
+export function createHost({ drive, writable, guide, beforeCall, afterCall, resultLimit }) {
     const events = [];
     let turn = 0;
     const tools = createFileTools({ drive, tools: [...(guide === 'tool' ? ['guide'] : []), ...reads, ...(writable ? ['write'] : [])],
@@ -35,6 +36,7 @@ export function createHost({ drive, writable, guide, afterCall, resultLimit }) {
         },
         async toolsCall(name, args, { signal } = {}) {
             let result;
+            await beforeCall?.(name, args);
             try { result = await tools.execute(name, args, { signal }); }
             catch (error) { result = fileToolError(error); }
             const event = { kind: 'tool', name, args: structuredClone(args), result: structuredClone(result) };

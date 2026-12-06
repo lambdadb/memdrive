@@ -76,6 +76,9 @@ function placementDiagnostic({ folder, operation, journalWritten, ownFolder, fol
         agreesWithPlanned: flag(agreesWithPlanned) };
 }
 
+const readBeforeChangeDiagnostic = value => value && typeof value === 'object' ? Object.fromEntries(['edits', 'moves', 'deletes']
+    .map(kind => [kind, { afterRead: count(value[kind]?.afterRead), withoutRead: count(value[kind]?.withoutRead) }])) : undefined;
+
 function caseDiagnostic(entry, result, receipts, model) {
     const offered = result?.agent?.offered ?? receipts.map(receipt => ({ round: receipt.round, definitions: receipt.request?.tools }));
     const evaluation = result?.evaluation;
@@ -88,7 +91,11 @@ function caseDiagnostic(entry, result, receipts, model) {
             checks: Object.fromEntries(Object.entries(evaluation.checks).filter(([, value]) => typeof value === 'boolean')),
             behavior: { toolCalls: count(behavior.toolCalls), guideCalls: count(behavior.guideCalls),
                 resourceReadsByHost: count(behavior.resourceReadsByHost), exactEdits: count(behavior.exactEdits),
-                readBeforeWrite: behavior.readBeforeWrite, writeCalls: count(behavior.writeCalls),
+                // Protocol v30 and earlier runs record whether every update, move and delete followed a read of the file.
+                readBeforeWrite: typeof behavior.readBeforeWrite === 'boolean' ? behavior.readBeforeWrite : undefined, writeCalls: count(behavior.writeCalls),
+                // Protocol v31 and later count exact edits, moves and deletes after and without a read of the file; they are not scored.
+                readBeforeChange: readBeforeChangeDiagnostic(behavior.readBeforeChange),
+                partialOverwrites: count(behavior.partialOverwrites),
                 // Protocol v12 and later count journal files the agent added; they are not scored.
                 journalFilesAdded: count(behavior.journalFilesAdded),
                 // Protocol v14 and later count appends by path outside /journal/ and /preferences.md, and v27 and later also outside /profile.md.
@@ -163,6 +170,11 @@ export function formatEvaluationSummary(report) {
         const first = ['search', 'findText', 'list', 'read', 'none'].map(name => counts.firstTool[name]).join(' / ');
         return [`| ${scenario} | ${guide} | ${counts.cases} | ${first} | ${counts.search} | ${counts.findText} | ${counts.findTextBeforeSearch} | ${counts.cases - counts.casesUsingSearch} | ${counts.findTextUnscoped} |`];
     }));
+    const pair = ({ afterRead, withoutRead } = { afterRead: 0, withoutRead: 0 }) => `${afterRead} / ${withoutRead}`;
+    const changes = ['none', 'tool', 'resource'].flatMap(guide => {
+        const counts = summary.groups[guide]?.readBeforeChange;
+        return counts ? [`| ${guide} | ${counts.cases} | ${pair(counts.edits)} | ${pair(counts.moves)} | ${pair(counts.deletes)} |`] : [];
+    });
     const placement = [...new Set(manifest.plan.map(entry => entry.scenario))].flatMap(scenario => ['none', 'tool', 'resource'].flatMap(guide => {
         const counts = summary.groups[guide]?.placementByScenario?.[scenario];
         if (!counts) return [];
@@ -182,6 +194,9 @@ export function formatEvaluationSummary(report) {
             'Totals over recorded conversations. First tool counts conversations by their first retrieval call. Fixture search returns the same candidates for every query, so these counts describe tool selection, not retrieval relevance.', '',
             '| Scenario | Guide | Cases | First tool: search / findText / list / read / none | search calls | findText calls | findText before first search | Cases without search | Unscoped findText calls |',
             '| --- | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: |', ...retrieval, ''] : []),
+        ...(changes.length ? ['### Exact edits, moves and deletes after and without a read', '',
+            'Totals over evaluated conversations of the operations in successful writes, each counted as made after or without a delivered read of the file\'s content. None of them needs a read, so these counts are reported, not scored.', '',
+            '| Guide | Cases | Edits: after / without a read | Moves: after / without | Deletes: after / without |', '| --- | ---: | --- | --- | --- |', ...changes, ''] : []),
         ...(placement.length ? [`### Placement in the ${placed.join(' and ')} scenarios`, '',
             'Where each conversation kept the task\'s content outside the journal, by top-level folder, `/preferences.md`, `/profile.md` or `root file` for any other file at the root (`none` when nothing was kept), over the evaluated conversations. Most common is the count of the most frequent folder. The planned column names the placement of a fixed reference layout (`open`: any folder) and the flags it expects. Which parts of it a run\'s instructions state depends on the run\'s protocol (see the benchmark README), so agreement with it is not accuracy and is not scored.', '',
             '| Scenario | Guide | Cases | Folders | Most common | Planned layout | Agreement with planned layout |',
