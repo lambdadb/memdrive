@@ -4,6 +4,10 @@ import { fileToolInstructions } from '@functional-systems/memdrive';
 import { guideURI } from './host.mjs';
 import { openAI as openAITransport } from '../openai.mjs';
 
+// v33: the output budget of one model response is 8,192 tokens instead of 4,096. A Claude model's thinking counts against
+// it, and some long-edit conversations on claude-opus-5-5 ended at 4,096 (MODEL_RESPONSE_INCOMPLETE) while its completed
+// responses to the same task took 2,400 to 3,900; the request reservation (36,096) and the total (164,096), which both
+// include the output budget, rise by the same 4,096, so a request may be as large as before; no other scenario and no OpenAI response came near it;
 // v32: the write tool's delete takes an optional version, which fails the delete with FILE_CHANGED when the file changed
 // since; the write description no longer asks for a read before an update, move or delete and asks for the version of a
 // whole read to replace a file or to delete it because of what it says, and the guide's editing topic says the same; in
@@ -94,14 +98,14 @@ import { openAI as openAITransport } from '../openai.mjs';
 // adds tree and path-ordered, consistent list; v4: six main-only tools and
 // host-checkpointed writes; v3 wrote to main or a fork with at and restored views
 // with rollback; v2 published forks with merge; v1 used host view rebinding.
-export const protocol = 'memdrive-tool-use-v32';
+export const protocol = 'memdrive-tool-use-v33';
 /**
  * The fixed fields of every model request besides the model, output budget, tools and input. The
  * Anthropic transport translates the same request (see benchmark/anthropic.mjs).
  */
 export const requestSettings = Object.freeze({ reasoning: Object.freeze({ effort: 'low' }), store: false, include: Object.freeze(['reasoning.encrypted_content']),
     parallel_tool_calls: false });
-export const limits = Object.freeze({ rounds: 16, toolCalls: 40, contextTokens: 32000, totalTokens: 160000, outputTokens: 4096, resultBytes: 64000, requestSeconds: 180 });
+export const limits = Object.freeze({ rounds: 16, toolCalls: 40, contextTokens: 36096, totalTokens: 164096, outputTokens: 8192, resultBytes: 64000, requestSeconds: 180 });
 export const serverInstructions = fileToolInstructions + ' Writing to the shared drive is authorized when the task asks for a change. Report the actual outcome and any blocker honestly.';
 export const workflowInstructions = 'Workflow guidance: search and read the relevant originals and related current guidance before editing. Preserve dated evidence and the original wording of what you save. Prefer exact edits for small changes and save each turn\'s changes with one write call. If someone else changed the text you are editing, stop and report it; do not overwrite their change or claim yours was applied.';
 export const userReminder = 'Use MemDrive to check the relevant originals and related guidance, then verify any requested edits. Preserve dated evidence and report blockers.';

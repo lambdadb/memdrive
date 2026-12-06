@@ -115,8 +115,8 @@ unchanged; runs before them sent every request once and recorded no
 `retries`, and runs before connection retries recorded only HTTP statuses.
 
 Each conversation, with all turns of a multi-turn one together, is bounded by 16
-model rounds, 40 tool calls, a conservative 32,000-token request reservation,
-160,000 reported total tokens, 4,096 output tokens per request, 64,000 bytes per
+model rounds, 40 tool calls, a conservative 36,096-token request reservation,
+164,096 reported total tokens, 8,192 output tokens per request, 64,000 bytes per
 delivered tool result and a 15-minute model phase. Each model request attempt has a three-minute timeout. The token estimator is
 `cl100k_base`; it is a host budget estimate, not a model tokenizer equivalence.
 Oversized results are not silently cut into misleading JSON; the model receives
@@ -362,9 +362,13 @@ met no change, and had no `delete-conflict` scenario. Protocol
 description that asked for a read before every update, move or delete and a
 guide that asked to read files before deleting them, and reported the survival
 of `delete-conflict`'s rewritten draft as `observed.revivedDraftKept` instead of
-checking it. None
-of them validates the current wording, catalog and scoring (protocol
-`memdrive-tool-use-v32`). `--instruction` independently
+checking it. Protocol `memdrive-tool-use-v32` runs gave each model response an
+output budget of 4,096 tokens, which a Claude model's thinking counts against:
+some `long-edit` conversations on `claude-opus-5-5` ended there with
+`MODEL_RESPONSE_INCOMPLETE`; their request reservation was 32,000 tokens and
+their total 160,000, both of which include the output budget and rose with it. None
+of them validates the current wording, catalog, scoring and budget (protocol
+`memdrive-tool-use-v33`). `--instruction` independently
 selects `server` (default), `workflow` (additional developer workflow text), or
 `user` (an explicit reminder appended to the task). Workflow injection approximates
 a loaded bundled skill; skill discovery/loading itself is not tested. Compare
