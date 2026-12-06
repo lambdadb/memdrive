@@ -21,73 +21,22 @@ const carried = 'anthropicBlock';
  * the effort (the override, else the request's reasoning effort), the tool choice for a request
  * that forbids parallel tool calls, automatic prompt caching, the thinking setting, which is left
  * out because current Claude models always think and reject turning it off, and how tool input
- * schemas with a top-level combinator are sent (see `messagesTool`).
+ * schemas are sent (see `messagesTool`).
  */
 export const anthropicSettings = (effort, requestEffort = 'low') => ({ effort: effort ?? requestEffort,
     tool_choice: { type: 'auto', disable_parallel_tool_use: true }, cache_control: { type: 'ephemeral' }, thinking: 'omitted',
-    toolSchemas: 'a top-level oneOf, anyOf or allOf is flattened into one object schema, and the constraint is stated at the start of the description' });
-
-const combinators = ['oneOf', 'anyOf', 'allOf'];
-const leads = { oneOf: 'exactly one of', anyOf: 'at least one of' };
+    toolSchemas: 'unchanged; a tool with a top-level oneOf, anyOf or allOf fails the request' });
 
 /**
- * One branch of a top-level combinator as the description states it and the names it requires.
- * Only the branch forms the SDK's file tools use are accepted; anything else fails rather than
- * dropping a constraint unnoticed: `required`; `not: { required }` (stated as "without <names>");
- * `maxProperties: 1` (stated as "and nothing else"); and a `$ref` into the schema's own `$defs`,
- * whose definition contributes its `required` names. A referenced definition narrows properties
- * the top level already defines more broadly (the `write` operations each fix `op` to one value
- * and require one of their fields): the flat schema keeps the top level's definitions and the
- * SDK still validates every input, as it does behind a Claude MCP client, which presents these
- * tools the same way.
- */
-function branch(entry, schema) {
-    assert(entry && typeof entry === 'object' && !Array.isArray(entry), 'A combinator branch must be an object schema');
-    const unknown = Object.keys(entry).filter(key => !['required', 'not', 'maxProperties', '$ref'].includes(key));
-    assert.equal(unknown.length, 0, `Cannot state a combinator branch with ${unknown.join(', ')} in a tool description`);
-    const required = [...(entry.required ?? [])];
-    if (entry.$ref !== undefined) {
-        const name = /^#\/\$defs\/([^/]+)$/.exec(entry.$ref)?.[1];
-        const definition = name && schema.$defs?.[name];
-        assert(definition && typeof definition === 'object', `Cannot resolve the combinator branch reference ${entry.$ref}`);
-        for (const property of Object.keys(definition.properties ?? {}))
-            assert(Object.hasOwn(schema.properties ?? {}, property), `The definition ${name} has a property the top level lacks: ${property}`);
-        required.push(...(definition.required ?? []).filter(property => !required.includes(property)));
-    }
-    const excluded = entry.not === undefined ? [] : entry.not.required;
-    assert(entry.not === undefined || (Object.keys(entry.not).length === 1 && Array.isArray(excluded)), 'Cannot state a combinator branch with a not other than not: { required }');
-    assert(entry.maxProperties === undefined || entry.maxProperties === 1, 'Cannot state a combinator branch with a maxProperties other than 1');
-    for (const property of [...required, ...excluded])
-        assert(Object.hasOwn(schema.properties ?? {}, property), `A combinator branch names a property the schema lacks: ${property}`);
-    const named = [...required, ...(excluded.length ? [`without ${excluded.join(', ')}`] : [])].join(', ');
-    return { text: `(${entry.maxProperties === 1 ? `${named || 'nothing'} and nothing else` : named})`, required };
-}
-
-/**
- * A Responses function tool as a Messages API tool: name, description and input schema unchanged,
- * except that the Messages API rejects `oneOf`, `anyOf` and `allOf` at the top level of an input
- * schema. Such a schema is sent as one object schema, as Claude's own MCP client presents these
- * tools: the top-level properties (where the SDK already defines every branch's properties),
- * `required` as the top level's plus the names every branch requires (any branch, for `allOf`),
- * every other top-level keyword kept and nested combinators untouched; the description then begins
- * with the constraint, `Input constraint: Provide parameters for exactly one of: (a, b) or (c).`
- * (`at least one of` for `anyOf`, nothing for `allOf`), listing each distinct branch once.
+ * A Responses function tool as a Messages API tool, with its name, description and input schema
+ * unchanged. The Messages API rejects `oneOf`, `anyOf` and `allOf` at the top level of an input
+ * schema; the SDK's file tools have none, and a tool that has one fails here, naming the tool,
+ * rather than being rewritten into text the OpenAI model does not read.
  */
 export function messagesTool(tool) {
-    const schema = tool.parameters, kinds = combinators.filter(key => Object.hasOwn(schema ?? {}, key));
-    const plain = { name: tool.name, ...(tool.description === undefined ? {} : { description: tool.description }) };
-    if (!kinds.length) return { ...plain, input_schema: schema };
-    assert.equal(kinds.length, 1, `Cannot flatten more than one top-level combinator in ${tool.name}`);
-    const [kind] = kinds;
-    assert(schema.type === 'object' && Array.isArray(schema[kind]) && schema[kind].length > 0, `Cannot flatten the top-level ${kind} of ${tool.name}`);
-    const branches = schema[kind].map(entry => branch(entry, schema));
-    const shared = kind === 'allOf' ? [...new Set(branches.flatMap(item => item.required))]
-        : branches[0].required.filter(property => branches.every(item => item.required.includes(property)));
-    const flat = { ...schema, required: [...new Set([...(schema.required ?? []), ...shared])] };
-    delete flat[kind];
-    const sentence = kind === 'allOf' ? null
-        : `Input constraint: Provide parameters for ${leads[kind]}: ${[...new Set(branches.map(item => item.text))].join(' or ')}.`;
-    return { ...plain, ...(sentence === null ? {} : { description: tool.description === undefined ? sentence : `${sentence}\n\n${tool.description}` }), input_schema: flat };
+    for (const key of ['oneOf', 'anyOf', 'allOf'])
+        assert(!Object.hasOwn(tool.parameters ?? {}, key), `The input schema of ${tool.name} has a top-level ${key}, which the Messages API rejects`);
+    return { name: tool.name, ...(tool.description === undefined ? {} : { description: tool.description }), input_schema: tool.parameters };
 }
 
 /**

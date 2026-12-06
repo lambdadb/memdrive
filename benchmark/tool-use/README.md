@@ -148,21 +148,11 @@ order; user messages and tool results become user content, tool results as
 `tool_result` blocks; the model's earlier thinking (with its signature), text
 and `tool_use` blocks are sent back unchanged and in order, as the Responses
 requests send reasoning items back; the offered tools go with their names,
-descriptions and input schemas unchanged, except where an input schema has
-`oneOf`, `anyOf` or `allOf` at its top level (`read`, `list`, `findText` and
-`write`), which the Messages API rejects. Such a tool goes the way Claude's own
-MCP client presents it: one object schema with the top-level properties
-(where the SDK already defines every branch's properties), `required` as the
-top level's plus what every branch requires, the other top-level keywords and
-nested combinators unchanged, and a description that begins with the
-constraint, for example `Input constraint: Provide parameters for exactly one
-of: (fileId) or (path) or (paths).` and a blank line. A branch that excludes a
-property or allows nothing else is stated as `without cursor` or `and nothing
-else`, and each `write` operation by the names its definition requires; a
-branch form the transport cannot state fails the request rather than being
-dropped. The SDK still validates every input. That sentence is part of what the
-Claude model reads and the OpenAI model does not, and the manifest's `request`
-records the flattening as `toolSchemas`. Sequential tool calls become `tool_choice: { type: "auto",
+descriptions and input schemas unchanged, so both providers' models read the
+same definitions. The Messages API rejects an input schema with `oneOf`,
+`anyOf` or `allOf` at its top level; the SDK's file tools have none, and a tool
+that has one fails the request with an assertion naming it rather than being
+rewritten. The manifest's `request` records this as `toolSchemas`. Sequential tool calls become `tool_choice: { type: "auto",
 disable_parallel_tool_use: true }`, effort is `output_config.effort`, and every
 request carries top-level `cache_control: { type: "ephemeral" }`. `thinking`
 is not sent: current Claude models always think and reject turning it off.
@@ -353,9 +343,16 @@ and a `search` `query` description that asked for what is needed for semantic
 search, with the same behavior, schema structure and guide. Protocol
 `memdrive-tool-use-v28` runs used a `write` description and `editing` topic
 that asked to leave health, financial and account details out of `/profile.md`,
-with the same scenarios and scoring. None
+with the same scenarios and scoring. Protocol `memdrive-tool-use-v29` runs, and
+the Claude runs of v27 and v28, offered `read`, `list`, `findText` and `write`
+input schemas with a top-level `oneOf`, which the Anthropic transport flattened
+into one object schema with a sentence of its own at the start of the
+description, so the two providers' models read different definitions; v30
+schemas have no top-level union, both providers send them unchanged, and the
+`write` schema's `op` description says that a single operation has the fields
+of one `operations` item. None
 of them validates the current wording, catalog and scoring (protocol
-`memdrive-tool-use-v29`). `--instruction` independently
+`memdrive-tool-use-v30`). `--instruction` independently
 selects `server` (default), `workflow` (additional developer workflow text), or
 `user` (an explicit reminder appended to the task). Workflow injection approximates
 a loaded bundled skill; skill discovery/loading itself is not tested. Compare
