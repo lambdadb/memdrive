@@ -1348,8 +1348,11 @@ It says what the drive is and when to use it without being asked: read
 `/preferences.md` and `/profile.md` before the first answer and follow
 `/preferences.md`, search before answering anything the
 user may have said before, record what the user says in each message with
-`write`, and search and read before writing, updating the file it read instead
-of creating a duplicate.
+`write`, and search before writing, updating the file it finds instead of
+creating a duplicate. It does not ask for a read before every write: the `write`
+description asks for one where a change depends on a file's text, such as a
+whole-content replacement. A host that embeds `fileToolInstructions` in its own
+instructions sends the new text with this version.
 Some clients that load tools on demand show a model only the server's instructions
 and tool names until the model loads a tool, so these behaviors have to be in
 the instructions; a client that drops server instructions leaves a model with

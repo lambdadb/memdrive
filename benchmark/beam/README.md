@@ -344,7 +344,7 @@ writes: every append chunks and embeds its whole file again, as it did in the
 run.
 
 The run must be a finished LambdaDB replay (`summary.json` reports `cleanup:
-"retained"`) of protocol `memdrive-beam-session-replay-v3` to `-v9` or `-v11` to `-v24`, whose
+"retained"`) of protocol `memdrive-beam-session-replay-v3` to `-v9` or `-v11` to `-v25`, whose
 write events share one format, made with checkpointed writes, with a ledger of
 `memdrive-beam-session-replay-store-v3` (some v3 and v4 runs have `-store-v2`
 ledgers and are refused); other protocols, fixture runs and unfinished runs are
@@ -508,7 +508,7 @@ per-session values. A turn is one user utterance.
 - `createsAfterLookup`, `createsWithoutLookup`: creates, including appends that
   created their file, in successful `write` calls that came after, or before,
   the session's first successful `search`, `findText`, `list` or `read` call.
-  The SDK instructions ask to search and read before writing;
+  The SDK instructions ask to search before writing;
 - `noSuccessfulWrite` (per session) and `sessionsWithoutWrite` (total);
 - `filesAfter`: files in the inventory after the session, null when the
   observation failed; `finalFiles` is the last session's value;
@@ -599,7 +599,12 @@ tool name, and `perTurn`, the model request time and tool-call time of each
 turn, in milliseconds. Wall time per turn is not recorded. Fixture timings
 show only local overhead.
 
-This is protocol `memdrive-beam-session-replay-v24`: the `write` tool's
+This is protocol `memdrive-beam-session-replay-v25`: with `--instructions sdk`
+the SDK's `fileToolInstructions` ask to search before writing and to update the
+file found instead of creating a duplicate, no longer to read before every
+write. Runs of `memdrive-beam-session-replay-v24` sent the earlier sentence;
+they are otherwise the same as v25 and their stores have the same layout. Since
+v24, the `write` tool's
 `delete` takes an optional `version`, which fails the delete with
 `FILE_CHANGED` when the file changed since; the `write` description no longer
 asks for a read before an update, move or delete and asks for the version of a
@@ -770,7 +775,7 @@ node benchmark/beam/replay.mjs --questions --run artifacts/beam-replay/live-1 \
   --output artifacts/beam-replay/live-1-questions --env-file /path/to/evaluation.env
 ```
 
-The run must use replay protocol `memdrive-beam-session-replay-v24`, `-v23`, `-v22`, `-v21`, `-v20`, `-v19`, `-v18`, `-v17`, `-v16`, `-v15`, `-v14`, `-v13`, `-v12`, `-v11`, `-v9`, `-v8`, `-v7`, `-v6`, `-v5`, `-v4` or `-v3`
+The run must use replay protocol `memdrive-beam-session-replay-v25`, `-v24`, `-v23`, `-v22`, `-v21`, `-v20`, `-v19`, `-v18`, `-v17`, `-v16`, `-v15`, `-v14`, `-v13`, `-v12`, `-v11`, `-v9`, `-v8`, `-v7`, `-v6`, `-v5`, `-v4` or `-v3`
 (whose stores hold the same documents, but a store of a v16 run or earlier opens
 only after cleanup and a restore, see above; the stage offers its own current read
 tools whatever the run offered) and `--backend lambdadb`, have
@@ -883,7 +888,11 @@ unjudged (failed or with a failed judge request). Compare classes separately.
 Injected test transports report `measured: false`. With `--amendments on`
 (default) the stage also judges amended rubric items and reports
 `amendedScores` beside `scores`; see [amendments](#amendments). The stage
-protocol is `memdrive-beam-replay-questions-v20`: the `read`, `list` and
+protocol is `memdrive-beam-replay-questions-v21`: with `--answer-policy-file`
+and a run that had the SDK instructions, the answers' developer message starts
+with the current `fileToolInstructions`, which ask to search before writing, no
+longer to read before every write; `-v20` was the same stage with the earlier
+sentence. Since v20, the `read`, `list` and
 `findText` input schemas have no top-level `oneOf`, and the SDK still rejects
 the inputs those unions excluded; `-v19` was the same stage with the unions.
 Since v19, the `findText` description
@@ -1295,7 +1304,7 @@ several question rounds against its store, and the `user` reference is one run,
 which uses no store and was not run again. The `-v11` rounds used the original
 stores, before the `search` tool's result size limit, its hybrid default (it was
 semantic) and keyword and hybrid matching of the embedded chunk text. All of these
-runs predate the instructions text of `memdrive-beam-session-replay-v16`, the substring indexes of `-v17`, the shared tool schemas of `-v18`, the document layout text of `-v19`, the `/profile.md` text of `-v20`, the `findText` and `search` `query` text of `-v21` and the `/profile.md` text without the health sentence of `-v22`, the schemas without top-level unions of `-v23` and the delete `version` and write description of `-v24`. The `-v14`
+runs predate the instructions text of `memdrive-beam-session-replay-v16`, the substring indexes of `-v17`, the shared tool schemas of `-v18`, the document layout text of `-v19`, the `/profile.md` text of `-v20`, the `findText` and `search` `query` text of `-v21` and the `/profile.md` text without the health sentence of `-v22`, the schemas without top-level unions of `-v23` and the delete `version` and write description of `-v24` and the instructions sentence of `-v25`. The `-v14`
 rounds, at `aebe8b2`, used the same replays' stores
 [restored](#restoring-a-runs-store) in the index layout of that commit; compare with
 them. The 1M stores were restored too but not asked again.

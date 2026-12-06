@@ -25,6 +25,8 @@ import { answerRules, developerText, referenceFrames, sessionBlock, turnText, wi
 import { assertOwner, findStore, lambdadbConnection } from '../beam/replay-store.mjs';
 import { modelRetry, requestFailure } from '../openai.mjs';
 
+// v11: the memory arm's developer message, the SDK's fileToolInstructions, now asks to search before writing and to update
+// the file found, no longer to read before every write; the tool definitions are unchanged.
 // v10: the read, list and findText input schemas have no top-level oneOf; which properties go together is left to the
 // SDK, which rejects the same inputs.
 // v9: the findText description says its cost grows with the originals that contain the literal but can grow with all
@@ -44,12 +46,12 @@ import { modelRetry, requestFailure } from '../openai.mjs';
 // instead of the chunk text alone; v3: in text mode the search tool searches in hybrid mode when the model gives no
 // mode, and its description and schema say so; v2: each search tool result keeps its ranked hits within the tools' result size limit (40,000 bytes of JSON),
 // with a notice counting the lowest-ranked hits left out; v1 returned every ranked hit. The reference arms use no
-// tools, so they also resume and read v1 to v9 runs.
-const runProtocol = 'memdrive-longmemeval-memory-arm-v10';
+// tools, so they also resume and read v1 to v10 runs.
+const runProtocol = 'memdrive-longmemeval-memory-arm-v11';
 const referenceProtocols = Object.freeze(['memdrive-longmemeval-memory-arm-v1', 'memdrive-longmemeval-memory-arm-v2',
     'memdrive-longmemeval-memory-arm-v3', 'memdrive-longmemeval-memory-arm-v4', 'memdrive-longmemeval-memory-arm-v5',
     'memdrive-longmemeval-memory-arm-v6', 'memdrive-longmemeval-memory-arm-v7', 'memdrive-longmemeval-memory-arm-v8',
-    'memdrive-longmemeval-memory-arm-v9', runProtocol]);
+    'memdrive-longmemeval-memory-arm-v9', 'memdrive-longmemeval-memory-arm-v10', runProtocol]);
 const storeProtocol = 'memdrive-longmemeval-journal-store-v1';
 const questionTypes = Object.freeze(['single-session-user', 'single-session-assistant', 'single-session-preference', 'multi-session',
     'temporal-reasoning', 'knowledge-update']);

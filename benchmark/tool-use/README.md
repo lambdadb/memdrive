@@ -366,9 +366,12 @@ checking it. Protocol `memdrive-tool-use-v32` runs gave each model response an
 output budget of 4,096 tokens, which a Claude model's thinking counts against:
 some `long-edit` conversations on `claude-opus-5-5` ended there with
 `MODEL_RESPONSE_INCOMPLETE`; their request reservation was 32,000 tokens and
-their total 160,000, both of which include the output budget and rose with it. None
+their total 160,000, both of which include the output budget and rose with it.
+Protocol `memdrive-tool-use-v33` runs sent server instructions whose
+`fileToolInstructions` asked to search and read before writing and to update
+the file read, with the same tool definitions and scoring. None
 of them validates the current wording, catalog, scoring and budget (protocol
-`memdrive-tool-use-v33`). `--instruction` independently
+`memdrive-tool-use-v34`). `--instruction` independently
 selects `server` (default), `workflow` (additional developer workflow text), or
 `user` (an explicit reminder appended to the task). Workflow injection approximates
 a loaded bundled skill; skill discovery/loading itself is not tested. Compare

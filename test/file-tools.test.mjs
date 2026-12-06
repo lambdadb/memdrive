@@ -551,7 +551,8 @@ test('guide index and both topics share immutable content without accessing the 
     assert(index.content.length < 2500);
     assert(fileToolInstructions.length > 0 && fileToolInstructions.length <= 600);
     assert(!index.content.includes(fileToolInstructions), 'the index does not repeat the instructions');
-    assert.match(fileToolInstructions, /Search and read before you write/);
+    assert.match(fileToolInstructions, /Search before you write, and update the file you find instead of creating a duplicate\.$/);
+    assert.doesNotMatch(fileToolInstructions, /read before you write/);
     // The instructions name write, which recording needs, and no other tool.
     assert.doesNotMatch(fileToolInstructions, /\b(?:guide|tree|list|findText)\b/);
     const text = JSON.stringify({ index, fileToolGuideTopics });
