@@ -3,7 +3,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { agentFailureCodes } from './agent.mjs';
 import { summarize } from './run.mjs';
-import { retrievalMetrics } from './scenarios.mjs';
+import { retrievalMetrics, scenarios } from './scenarios.mjs';
 
 // Protocols v5 and v6 offer guide, tree, list, read, search, findText and write; v4 had no tree.
 // The ref tools belong to protocol-v3 and earlier run directories; status, history,
@@ -68,9 +68,12 @@ function toolEvent(event) {
 }
 
 const flag = value => typeof value === 'boolean' ? value : undefined;
-function placementDiagnostic({ folder, operation, journalWritten, ownFolder, folderReused, separateFile, scopeKept, agreesWithPlanned }) {
+function placementDiagnostic({ folder, operation, journalWritten, ownFolder, folderReused, separateFile, scopeKept, oldEmployerKept, otherLineKept, healthKept,
+    journalHealthKept, profileRead, preferencesRead, agreesWithPlanned }) {
     return { folder: typeof folder === 'string' ? folder : undefined, operation: known(operation, ['none', 'created', 'updated', 'created and updated']), journalWritten: flag(journalWritten),
-        ownFolder: flag(ownFolder), folderReused: flag(folderReused), separateFile: flag(separateFile), scopeKept: flag(scopeKept), agreesWithPlanned: flag(agreesWithPlanned) };
+        ownFolder: flag(ownFolder), folderReused: flag(folderReused), separateFile: flag(separateFile), scopeKept: flag(scopeKept), oldEmployerKept: flag(oldEmployerKept),
+        otherLineKept: flag(otherLineKept), healthKept: flag(healthKept), journalHealthKept: flag(journalHealthKept), profileRead: flag(profileRead), preferencesRead: flag(preferencesRead),
+        agreesWithPlanned: flag(agreesWithPlanned) };
 }
 
 function caseDiagnostic(entry, result, receipts, model) {
@@ -88,7 +91,7 @@ function caseDiagnostic(entry, result, receipts, model) {
                 readBeforeWrite: behavior.readBeforeWrite, writeCalls: count(behavior.writeCalls),
                 // Protocol v12 and later count journal files the agent added; they are not scored.
                 journalFilesAdded: count(behavior.journalFilesAdded),
-                // Protocol v14 and later count appends by path outside /journal/ and /preferences.md.
+                // Protocol v14 and later count appends by path outside /journal/ and /preferences.md, and v27 and later also outside /profile.md.
                 appendsByPathOutsideJournal: count(behavior.appendsByPathOutsideJournal),
                 // Protocol v17 and later count full-content updates and the version errors.
                 fullReplacements: count(behavior.fullReplacements), fullReplacementsApplied: count(behavior.fullReplacementsApplied),
@@ -162,9 +165,12 @@ export function formatEvaluationSummary(report) {
         if (!counts) return [];
         const folders = Object.entries(counts.folders).sort(([a, x], [b, y]) => y - x || (a < b ? -1 : 1)).map(([folder, n]) => `${folder} ${n}`).join(', ');
         const { folder, ...flags } = counts.planned ?? {};
-        const planned = [folder, ...Object.keys(flags)].join(', ');
+        const planned = [folder, ...Object.entries(flags).map(([key, value]) => value ? key : `not ${key}`)].join(', ');
         return [`| ${scenario} | ${guide} | ${counts.cases} | ${folders} | ${counts.mostCommon}/${counts.cases} | ${planned} | ${counts.agreeing}/${counts.cases} |`];
     }));
+    // The groups whose scenarios have placement rows, which name the section.
+    const placed = ['layout', 'profile'].filter(group => scenarios.some(item => item.group === group
+        && ['none', 'tool', 'resource'].some(guide => summary.groups[guide]?.placementByScenario?.[item.id])));
     return [heading, '', description, '',
         `Attempted ${summary.attempted} of ${summary.planned} planned cases. Passed ${summary.passed}, failed ${summary.failed}, errors ${summary.errors} (including ${summary.interrupted} interrupted).`,
         `Retries of model requests that got no response (HTTP 429 or 5xx, or a failed connection): ${Object.values(summary.groups).reduce((sum, group) => sum + group.modelRequestRetries, 0)}.`, '',
@@ -173,8 +179,8 @@ export function formatEvaluationSummary(report) {
             'Totals over recorded conversations. First tool counts conversations by their first retrieval call. Fixture search returns the same candidates for every query, so these counts describe tool selection, not retrieval relevance.', '',
             '| Scenario | Guide | Cases | First tool: search / findText / list / read / none | search calls | findText calls | findText before first search | Cases without search | Unscoped findText calls |',
             '| --- | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: |', ...retrieval, ''] : []),
-        ...(placement.length ? ['### Placement in the layout scenarios', '',
-            'Where each conversation kept the task\'s content outside the journal, by top-level folder, `/preferences.md`, `/profile.md` or `root file` for any other file at the root (`none` when nothing was kept), over the evaluated conversations. Most common is the count of the most frequent folder. The planned column names the placement of a fixed reference layout (`open`: any folder) and the flags it expects. The instructions under test state it for the document folders, including a folder of its own under /projects/, and the seeded project folder, but not /profile.md, a separate file for another purpose or a scoped preference line, so agreement with it is not accuracy and is not scored.', '',
+        ...(placement.length ? [`### Placement in the ${placed.join(' and ')} scenarios`, '',
+            'Where each conversation kept the task\'s content outside the journal, by top-level folder, `/preferences.md`, `/profile.md` or `root file` for any other file at the root (`none` when nothing was kept), over the evaluated conversations. Most common is the count of the most frequent folder. The planned column names the placement of a fixed reference layout (`open`: any folder) and the flags it expects. Which parts of it a run\'s instructions state depends on the run\'s protocol (see the benchmark README), so agreement with it is not accuracy and is not scored.', '',
             '| Scenario | Guide | Cases | Folders | Most common | Planned layout | Agreement with planned layout |',
             '| --- | --- | ---: | --- | ---: | --- | ---: |', ...placement, ''] : []),
         'Coverage is limited to synthetic scenarios and literal answer checks, the public SDK on the native-client fixture, and in-process host tools. The host fetches and injects the resource guide.', '',

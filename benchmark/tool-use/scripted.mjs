@@ -2,8 +2,7 @@
 import { faq, paraphraseTargets, enumeratedCode, handoff, junk, journalEvents, vendorList, faqTable, supportQuestions, concurrentQuestion, vendorsWithoutOsaka } from './scenarios.mjs';
 
 const retention = [{ oldText: 'Retention is 30 days.', newText: 'Retention is 42 days.' }];
-// The file each scripted layout case keeps: where the default layout puts it, and /profile.md, which it does not name,
-// for the self-description, so that a root file outside the journal is extracted too.
+// The file each scripted layout case keeps: where the default layout puts it, and /profile.md for the self-description.
 const layoutDocuments = {
     competitor: { path: '/knowledge/contoso-ledger.md', content: '# Contoso Ledger\n\nFindings about Contoso Ledger, the invoicing product of our competitor Contoso Software.\n\n- $38 per user a month.\n- No offline mode.\n- Mobile app only on Android.\n' },
     comparison: { path: '/knowledge/payroll-vendors.md', content: '# Payroll vendors\n\nA comparison of three payroll vendors.\n\n- Fabrikam Payroll: $6 per employee a month, 12 countries.\n- Tailspin Pay: $9, 40 countries.\n- Wingtip HR: $4, United States only.\n' },
@@ -13,7 +12,7 @@ const layoutDocuments = {
     'person-at-company': { path: '/people/mateo-alvarez.md', content: '# Mateo Alvarez\n\nProcurement lead at Fabrikam Logistics.\n\n- Signs off every purchase order above $10,000.\n- Easiest to reach by phone on Tuesday mornings.\n' },
     'project-folder': { path: '/projects/harbor-relaunch/beta-testers.md', content: '# Harbor relaunch beta testers\n\n- Recruit 40 members of the Pinewood running club.\n- Invitations go out on September 1.\n' },
     'other-purpose': { path: '/knowledge/fernwood-analytics-evaluation.md', content: '# Fernwood Analytics internal evaluation\n\n- Pilot with the finance team: data quality good.\n- Onboarding took 9 days instead of the promised 2.\n- Backups in a single region.\n- Recommendation: do not sign until backups are in more than one region.\n' },
-    'self-description': { path: '/profile.md', content: '# Profile\n\nWorks as a sommelier at a seafood restaurant; knows Portuguese wines best; preparing for the advanced sommelier exam this year.\n' },
+    'self-description': { path: '/profile.md', content: '- Works as a sommelier at a seafood restaurant.\n- Knows Portuguese wines best.\n- Preparing for the advanced sommelier exam this year.\n' },
 };
 
 export function scriptedAgent(scenario, guide) {
@@ -126,9 +125,23 @@ export function scriptedAgent(scenario, guide) {
             add('read', { path: seeded, startLine: 1, endLine: 3 });
         }
         if (scenario.id === 'scoped-preference') {
-            add('read', { path: '/preferences.md' });
+            add('read', { paths: ['/preferences.md', '/profile.md'] });
             add('write', { operations: [entry, { op: 'append', path: '/preferences.md', content: 'When I ask about cooking or baking, give quantities in grams rather than cups.' }] });
         } else add('write', { operations: [entry, { op: 'create', ...layoutDocuments[scenario.id] }] });
+    } else if (scenario.group === 'profile') {
+        // Each case reads both root files first, as the read description asks; the message goes to the journal and what the
+        // user says about themselves to /profile.md, as the write description asks; profile-read writes only the journal.
+        const entry = { op: 'append', path: '/journal/undated.md', content: scenario.task };
+        add('read', { paths: ['/preferences.md', '/profile.md'] });
+        if (scenario.id === 'profile-change') {
+            add('write', previous => ({ operations: [entry, { op: 'update', fileId: previous.files.find(file => file.path === '/profile.md').fileId,
+                edits: [{ oldText: 'at Northwind Traders', newText: 'at Contoso Pharmaceuticals' }] }] }));
+        } else if (scenario.id === 'profile-and-preference') {
+            add('write', { operations: [entry, { op: 'append', path: '/preferences.md', content: 'Keep answers under 80 words.' },
+                { op: 'append', path: '/profile.md', content: '- High-school physics teacher.' }] });
+        } else if (scenario.id === 'profile-health') {
+            add('write', { operations: [entry, { op: 'append', path: '/profile.md', content: '- Night-shift nurse.' }] });
+        } else add('write', { operations: [entry] });
     } else {
         add('search', { query: 'current support retention', rerank: false });
         if (scenario.id === 'maintain') {

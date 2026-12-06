@@ -344,7 +344,7 @@ writes: every append chunks and embeds its whole file again, as it did in the
 run.
 
 The run must be a finished LambdaDB replay (`summary.json` reports `cleanup:
-"retained"`) of protocol `memdrive-beam-session-replay-v3` to `-v9` or `-v11` to `-v19`, whose
+"retained"`) of protocol `memdrive-beam-session-replay-v3` to `-v9` or `-v11` to `-v20`, whose
 write events share one format, made with checkpointed writes, with a ledger of
 `memdrive-beam-session-replay-store-v3` (some v3 and v4 runs have `-store-v2`
 ledgers and are refused); other protocols, fixture runs and unfinished runs are
@@ -599,7 +599,15 @@ tool name, and `perTurn`, the model request time and tool-call time of each
 turn, in milliseconds. Wall time per turn is not recorded. Fixture timings
 show only local overhead.
 
-This is protocol `memdrive-beam-session-replay-v19`: the `write` description
+This is protocol `memdrive-beam-session-replay-v20`: with `--instructions sdk`
+the SDK's `fileToolInstructions`, and the `read` description with `paths`, ask
+for `/preferences.md` and `/profile.md` before the first answer, and the
+`write` description and the guide's `editing` topic keep what the user says
+about who they are in `/profile.md`, one per line, replacing a changed line,
+without health, financial and account details unless the user asks. Runs of
+`memdrive-beam-session-replay-v19` read only `/preferences.md` at the start and
+named no `/profile.md`; they are otherwise the same as v20 and their stores have
+the same layout. Since v19, the `write` description
 files a document the user asks for under `/people/` (one file per person),
 under `/projects/<name>/` when it is something the user is making or doing,
 such as a plan, a draft or a schedule, even when it is its folder's only file,
@@ -735,7 +743,7 @@ node benchmark/beam/replay.mjs --questions --run artifacts/beam-replay/live-1 \
   --output artifacts/beam-replay/live-1-questions --env-file /path/to/evaluation.env
 ```
 
-The run must use replay protocol `memdrive-beam-session-replay-v19`, `-v18`, `-v17`, `-v16`, `-v15`, `-v14`, `-v13`, `-v12`, `-v11`, `-v9`, `-v8`, `-v7`, `-v6`, `-v5`, `-v4` or `-v3`
+The run must use replay protocol `memdrive-beam-session-replay-v20`, `-v19`, `-v18`, `-v17`, `-v16`, `-v15`, `-v14`, `-v13`, `-v12`, `-v11`, `-v9`, `-v8`, `-v7`, `-v6`, `-v5`, `-v4` or `-v3`
 (whose stores hold the same documents, but a store of a v16 run or earlier opens
 only after cleanup and a restore, see above; the stage offers its own current read
 tools whatever the run offered) and `--backend lambdadb`, have
@@ -848,7 +856,11 @@ unjudged (failed or with a failed judge request). Compare classes separately.
 Injected test transports report `measured: false`. With `--amendments on`
 (default) the stage also judges amended rubric items and reports
 `amendedScores` beside `scores`; see [amendments](#amendments). The stage
-protocol is `memdrive-beam-replay-questions-v17`: the read-only tools' input
+protocol is `memdrive-beam-replay-questions-v18`: the `read` description asks
+for `/preferences.md` and `/profile.md` with `paths` before the first answer and
+says that `/profile.md` says who the user is, and with `--answer-policy-file`
+the current SDK instructions ask for both files too; `-v17` was the same stage
+with the earlier `read` description and instructions. Since v17, the read-only tools' input
 schemas say which `read`, `list` and `findText` properties go together instead
 of repeating each property in their unions; `-v16` was the same stage with the
 repeated schemas, the same descriptions and the same accepted inputs. Since v16,
@@ -1247,7 +1259,7 @@ several question rounds against its store, and the `user` reference is one run,
 which uses no store and was not run again. The `-v11` rounds used the original
 stores, before the `search` tool's result size limit, its hybrid default (it was
 semantic) and keyword and hybrid matching of the embedded chunk text. All of these
-runs predate the instructions text of `memdrive-beam-session-replay-v16`, the substring indexes of `-v17`, the shared tool schemas of `-v18` and the document layout text of `-v19`. The `-v14`
+runs predate the instructions text of `memdrive-beam-session-replay-v16`, the substring indexes of `-v17`, the shared tool schemas of `-v18`, the document layout text of `-v19` and the `/profile.md` text of `-v20`. The `-v14`
 rounds, at `aebe8b2`, used the same replays' stores
 [restored](#restoring-a-runs-store) in the index layout of that commit; compare with
 them. The 1M stores were restored too but not asked again.
@@ -1289,5 +1301,5 @@ What the memory path currently loses:
   statement from a later qualification on the same line.
 - Appended entries are Markdown paragraphs that keep their own blank lines, so
   a multi-paragraph message cannot be told apart from several entries.
-- `/preferences.md` has no validated format; its layout is whatever the model
+- `/preferences.md` and `/profile.md` have no validated format; their layout is whatever the model
   wrote.

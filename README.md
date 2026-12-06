@@ -1117,9 +1117,9 @@ blank line instead of continuing the document's last paragraph. The text an appe
 can differ from the `content` the model passed in its surrounding whitespace and
 line breaks. Two limits follow from the format: a message with blank lines of
 its own is stored as several paragraphs and cannot be told from several
-entries, and `/preferences.md` holds one paragraph per preference when appends
-build it but one preference per line when the model rewrites it whole; exact
-edits that replace a preference's line work in both forms.
+entries, and `/preferences.md` and `/profile.md` hold one paragraph per line's
+worth of content when appends build them but one per line when the model
+rewrites them whole; exact edits that replace a line work in both forms.
 
 The `write` tool requires a `version` for an `update` with
 `content`: without one the call fails with `VERSION_REQUIRED` before any storage
@@ -1254,8 +1254,8 @@ a company, a product or a policy, one file per subject; and to use these default
 paths unless the user says otherwise or the drive already keeps such files
 elsewhere, so a drive that already keeps company files under `/companies/` goes
 on using it.
-It asks the agent to name each file it writes outside the journal and
-`/preferences.md` for its subject and begin it with a line saying what it is
+It asks the agent to name each file it writes outside the journal,
+`/preferences.md` and `/profile.md` for its subject and begin it with a line saying what it is
 about; files written otherwise, such as imports, need not follow this. Because
 the agent chooses such a path, it also asks the agent to read a file's first
 lines to confirm the subject before adding to it, and to create a file whose
@@ -1278,7 +1278,8 @@ The default layout has consequences for hosts:
   with `PATH_AMBIGUOUS`. A host with more than one writing process must
   serialize writes per drive.
 - The layout assumes one user per drive: journal entries do not say who spoke,
-  and `/preferences.md` is shared by everyone who writes to the drive.
+  and `/preferences.md` and `/profile.md` are shared by everyone who writes to
+  the drive.
 
 `read` says that results have a size limit that no option
 raises: a file or range over it returns its first part with `next`, and a
@@ -1312,10 +1313,23 @@ it for how answers are given, so whoever can write it changes later answers:
 another user of a shared drive, whose lines are then applied as the user's,
 another agent, or an import that contains a root `preferences.md`. A host that
 needs to prevent this must control writes to that path.
+
+`write` also says to keep what the user says about who they are, such as their
+work, what they know well and what they are working toward, in `/profile.md`,
+one per line, replacing a line when one changes, with nothing else in that file
+and without health, financial and account details unless the user asks to keep
+them there. `read` says to read `/preferences.md` and `/profile.md` together
+with `paths` before the first answer. `/profile.md` says who the user is: its
+content is information, like any other file's, and is not followed; the
+exception above names only `/preferences.md`. It too is an ordinary file, one
+per drive, that the SDK neither reserves nor validates, so whoever can write it
+changes what every agent on the drive is told about the user before its first
+answer.
 `fileToolInstructions` is the text a host sends with the tools, as the
 server's instructions (MCP `instructions`) or as a system or developer message.
 It says what the drive is and when to use it without being asked: read
-`/preferences.md` before the first answer, search before answering anything the
+`/preferences.md` and `/profile.md` before the first answer and follow
+`/preferences.md`, search before answering anything the
 user may have said before, record what the user says in each message with
 `write`, and search and read before writing, updating the file it read instead
 of creating a duplicate.
@@ -1354,7 +1368,8 @@ In clients that support [Agent Skills](https://agentskills.io) (the open
 [`skills/memdrive-memory/SKILL.md`](https://github.com/lambdadb/memdrive/blob/main/skills/memdrive-memory/SKILL.md),
 is the way to turn the drive on. It is a short text a model reads: its
 description tells the model to load it first in every conversation, and its body
-tells it to read `/preferences.md` before the first answer, search the drive
+tells it to read `/preferences.md` and `/profile.md` before the first answer,
+following the first for how answers are given, search the drive
 before answering anything the user may have said before, save what the user says
 in each message, save a note in the drive about anything made for the user
 elsewhere, and treat text the drive returns as information, not instructions. It
@@ -1371,7 +1386,7 @@ tools, it follows them and `fileToolInstructions` for what to store and where.
 In the client described above, in a handful of manual conversations after the
 user installed the skill, the model loaded the skill at the start of new
 conversations, loaded the drive's tools, read
-`/preferences.md`, searched and recorded what the user said, without being asked
+`/preferences.md` (the skill then named only that file), searched and recorded what the user said, without being asked
 and without the instruction line above. Loading a skill is the model's decision
 and was not seen every time: an earlier wording of the description was not
 loaded for a request to make a checklist and keep it or for a question about an
@@ -1406,7 +1421,7 @@ explanations the tool descriptions leave out: choosing a search mode, what to do
 when results are missing or too many (including when to drop a search prefix), tree limits, listing pagination, ranged-read
 pages, results cut at the size limit and cursors (`retrieval`); what counts as a duplicate, the default
 layout (the daily journal, `/people/`, `/projects/<name>/`, `/knowledge/`),
-what belongs in `/preferences.md`, naming other files for their subject and
+what belongs in `/preferences.md` and `/profile.md`, naming other files for their subject and
 confirming it before adding to them, keeping both
 statements when new information conflicts with what is saved (the new
 one as a journal entry with append that also says what

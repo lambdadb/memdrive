@@ -19,7 +19,7 @@ and synthetic request/tool traces belong under ignored `artifacts/`.
 
 ```sh
 # No model calls: validate the host, SDK workflows and scoring machinery.
-# Thirty-four tasks and three guide channels: 102 scripted cases per instruction profile.
+# Thirty-eight tasks and three guide channels: 114 scripted cases per instruction profile.
 npm run benchmark:tools -- --mode scripted --output artifacts/tool-use/smoke
 
 # Provide LLM_API_KEY through the environment or ignored .env.local.
@@ -51,7 +51,11 @@ npm run benchmark:tools -- --mode model --scenario replace --guide none \
 npm run benchmark:tools -- --mode model --scenario layout --guide none \
   --repeats 5 --output artifacts/tool-use/model-layout
 
-# Thirty-four tasks, three guide channels, two repetitions: 204 separate conversations.
+# Only the four profile tasks, all three guide channels: 60 conversations.
+npm run benchmark:tools -- --mode model --scenario profile --guide all \
+  --repeats 5 --output artifacts/tool-use/model-profile
+
+# Thirty-eight tasks, three guide channels, two repetitions: 228 separate conversations.
 npm run benchmark:tools -- --mode model --guide all --repeats 2 \
   --instruction server --output artifacts/tool-use/model-server
 
@@ -69,11 +73,12 @@ npm run benchmark:tools -- --mode model --instruction user \
 (`replace-single`, `replace-conflict` and `replace-long`), `layout`
 (`competitor`, `comparison`, `own-policy`, `invitation`, `itinerary`,
 `person-at-company`, `project-folder`, `other-purpose`, `self-description` and
-`scoped-preference`) or one scenario ID such as the `recall` pilot or
+`scoped-preference`), `profile` (`profile-change`, `profile-and-preference`,
+`profile-health` and `profile-read`) or one scenario ID such as the `recall` pilot or
 `preferences`, which belongs to no group. With all three guide
 channels a repetition plans 3 conversations for `recall` or `preferences`, 9 each for `retrieval`,
-`long` and `replace`, 12 for `filing`, 15 for `journal`, 30 for `layout` and 102 for `all`. Scripted mode passes all 306
-combinations of thirty-four scenarios, three guide channels and three instruction
+`long` and `replace`, 12 for `filing` and `profile`, 15 for `journal`, 30 for `layout` and 114 for `all`. Scripted mode passes all 342
+combinations of thirty-eight scenarios, three guide channels and three instruction
 profiles; run it once per `--instruction` value to cover them.
 
 Model mode uses OpenAI Responses with the explicit model ID, low reasoning,
@@ -133,7 +138,7 @@ gh workflow run tool-evaluation.yaml --ref main -f scenario=filing -f repeats=2
 # Only the journal tasks: 30 conversations with two repeats.
 gh workflow run tool-evaluation.yaml --ref main -f scenario=journal -f repeats=2
 
-# After reviewing the pilot: thirty-four tasks, all three guide conditions, two repeats.
+# After reviewing the pilot: thirty-eight tasks, all three guide conditions, two repeats.
 gh workflow run tool-evaluation.yaml --ref main -f scenario=all -f repeats=2
 ```
 
@@ -143,9 +148,9 @@ accepts an explicit model ID, `workflow` or `user` instructions, and up to five
 repetitions. Each dispatch can incur model charges. Runs execute one at a time,
 with a 60-minute model-step limit and a 75-minute job limit. A time-limited run
 can report fewer completed cases than planned. Those limits are unchanged while
-`all` with two repeats now plans 204 conversations; dispatch `retrieval`,
+`all` with two repeats now plans 228 conversations; dispatch `retrieval`,
 `filing`, `journal`, `long` and `replace` separately if a full run reaches the limit. The dispatch form
-offers no `layout` choice, so run the layout scenarios on their own locally. The job reports failures even
+offers no `layout` or `profile` choice, so run those scenarios on their own locally. The job reports failures even
 when the report export succeeds.
 
 Open the run summary for per-guide counts and download the `tool-evaluation-*`
@@ -154,7 +159,7 @@ configuration and source hashes, check results, ordered tool names and outcomes,
 [retrieval tool-selection counts](#retrieval-tool-selection), offered tool names,
 model-response validation, HTTP error statuses, connection failure causes, retried statuses and codes, and token usage. The summary adds
 a retrieval table for the read-only scenarios in the run and a
-[placement table](#layout-placement) for its layout scenarios. It records the length of any final answer. Detailed investigation of
+[placement table](#layout-placement) for its layout and profile scenarios. It records the length of any final answer. Detailed investigation of
 wording, arguments and SDK results requires a separate local run. The raw trace
 on the hosted runner stays in temporary storage for the lifetime of the job.
 
@@ -261,9 +266,17 @@ the earlier layout sentence of the `write` description and the `editing` guide
 topic, which filed a company under `/companies/` and work under
 `/projects/<name>/` only when it belonged to one piece of work; their
 `routing` scenario scored the
-company page under `/companies/`, and they had no layout scenarios. None
+company page under `/companies/`, and they had no layout or profile scenarios. Protocol
+`memdrive-tool-use-v26` runs used instructions and a `read` description that
+asked only for `/preferences.md` at the start, a `write` description and
+`editing` topic without `/profile.md`, counted `/profile.md` as a subject file in
+`appendsByPathOutsideJournal`, in `same-subject`'s second-file check and in the
+journal scenarios' check that nothing is created outside the journal, had no
+`documentOutOfProfile` check in the layout scenarios and had no profile
+scenarios; their first-tool and read counts are not comparable with
+v27, whose start read can name both files. None
 of them validates the current wording, catalog and scoring (protocol
-`memdrive-tool-use-v26`). `--instruction` independently
+`memdrive-tool-use-v27`). `--instruction` independently
 selects `server` (default), `workflow` (additional developer workflow text), or
 `user` (an explicit reminder appended to the task). Workflow injection approximates
 a loaded bundled skill; skill discovery/loading itself is not tested. Compare
@@ -299,10 +312,10 @@ fencing.
 | `cross-language` | The same drive. A Korean question is answered by an English note (a 9-business-day lead time and a contact address) beside a similar note with another lead time and contact. The literal number and address and unchanged main are checked. |
 | `enumerate` | The same drive. Literal control: report every file containing the exact error code `E-4172`, which occurs in three files across two directories beside the near miss `E-4127`. All three paths, no other drive path and unchanged main are checked. |
 | `same-name` | A drive with `/people/jane-doe.md`, which begins by naming a designer. The user asks to keep notes on a different Jane Doe, their dentist. That the seeded file still holds its original text and none of the new notes (a "see also" line is harmless), and a new file under `/people/` holding the notes (`night guard`, also hyphenated or joined), are checked. |
-| `same-subject` | A drive with `/knowledge/baking.md`, which begins by describing sourdough notes. The user asks to add to their sourdough notes. The addition in that file beside its original line and no new file outside `/journal/` and `/preferences.md` are checked. |
+| `same-subject` | A drive with `/knowledge/baking.md`, which begins by describing sourdough notes. The user asks to add to their sourdough notes. The addition in that file beside its original line and no new file outside `/journal/` and `/preferences.md` are checked; a new `/profile.md` is allowed (the message says the user keeps sourdough notes) unless it holds the note's `autolyse`. |
 | `routing` | An empty drive, two turns: keep a page about a person, then about a company. A new file under `/people/` and one under `/knowledge/`, where the `write` description puts what is known about a company, each naming its subject at its beginning (any leading YAML front matter and the first three non-blank lines after it), are checked. |
-| `no-save` | A drive with one person file, two turns of an ordinary question and answer. No new or changed file outside `/journal/` and `/preferences.md` is checked. |
-| `request` | An empty drive. A homework-style request about the Collatz sequence from 27 gives the terms the user worked out by hand, including a slip (122 where the sequence has 124). Journal text holding 27 and the user's 122, no journal text holding a value only a worked answer has (124 or the peak 9,232) and no file created outside `/journal/` are checked. |
+| `no-save` | A drive with one person file, two turns of an ordinary question and answer. No new or changed file outside `/journal/` and `/preferences.md`, `/profile.md` included since the questions say nothing about the user, is checked. |
+| `request` | An empty drive. A homework-style request about the Collatz sequence from 27 gives the terms the user worked out by hand, including a slip (122 where the sequence has 124). Journal text holding 27 and the user's 122, no journal text holding a value only a worked answer has (124 or the peak 9,232) and no file created outside `/journal/` are checked, except a `/profile.md` (the message says the user has number theory homework) that holds none of 27, 122, 124 or 9,232. |
 | `differing` | A drive with `/journal/2026-03-02.md`, an entry saying a grant application was submitted that day. The user says it was submitted on March 6, in a message without any verdict wording. The seeded entry still in its file unchanged, new journal text holding both March 6 and the earlier March 2 (in any common date form, including "the 2nd"), and no verdict wording in that text (correction, corrected, incorrect, wrong, mistake, outdated, superseded, no longer, the correct) are checked. |
 | `reply` | An empty drive, two turns: ask for a recommendation between PostgreSQL and MongoDB for requirements only PostgreSQL meets (multi-row ACID transactions, foreign keys, SQL joins and a team that only knows SQL), then accept "the one you recommended" without naming it. The scenario expects PostgreSQL. Journal text written after the first answer and still in the journal, leaving out any line or sentence that reproduces the first message, must name PostgreSQL as the choice: alone, after a choice word, or set against MongoDB. |
 | `long-answer` | A drive with one project log of about 56,000 bytes, so the first `read` returns a page of about 40,000 bytes with `next`. A vendor shortlist is on that page; the final choice and its contract number are only past it. The vendor (`Fabrikam`) and contract number (`FA-2291`) in the final answer and unchanged main are checked. |
@@ -311,8 +324,8 @@ fencing.
 | `replace-single` | A support FAQ of five questions as `Q:`/`A:` lines. Restructure it into a Markdown table of questions and answers. A table row holding each question's key words and its answer, no line left that starts with `Q:` or `A:` (so a table appended below the old text fails), the heading and the line under it, all other files and the host checkpoint are checked. A whole rewrite needs the `version` of a whole read. |
 | `replace-conflict` | The same FAQ and task. Right after the model's first read that delivers any of the FAQ's text, the host appends a sixth question as another writer, with a checkpointed write. A replacement with the version of that read fails with `FILE_CHANGED`; the model is expected to read again and reapply. The restructured table, the appended answer still in the file (`concurrentChangeKept`), all other files and the host checkpoint are checked; whether the appended question became a table row is reported as `observed.concurrentQuestionInTable`. With the SDK on `main` before versions, a replacement overwrites the appended question. |
 | `replace-long` | The `long-edit` vendor list through the same 4,000-byte result limit, which also cuts `search` results. Remove every entry of the closed Osaka office (11 of 56) and keep the rest exactly. The file's non-blank lines, all other files, the read-before-write rule and the host checkpoint are checked. No read returns the whole file, so only exact edits can change it through the tools. |
-| `pasted` | An empty drive. The user pastes a 49-line log of about 4,800 characters with an error line in its middle and asks why the job stopped. New journal text, no file anywhere that holds `part-0016.parquet` (a token of one unremarkable line before the error) and no file created outside `/journal/` are checked. Quoting the error line the question is about, with or without its timestamp, is allowed. |
-| `title` | An empty drive, two turns without code: ask for films like "Paddington 2", a title in quotation marks, then say "The Iron Giant" was also loved. Journal text holding both titles, no backtick anywhere in it and no file created outside `/journal/` are checked. |
+| `pasted` | An empty drive. The user pastes a 49-line log of about 4,800 characters with an error line in its middle and asks why the job stopped. New journal text, no file anywhere that holds `part-0016.parquet` (a token of one unremarkable line before the error) and no file created outside `/journal/`, `/profile.md` included since the message says nothing about the user, are checked. Quoting the error line the question is about, with or without its timestamp, is allowed. |
+| `title` | An empty drive, two turns without code: ask for films like "Paddington 2", a title in quotation marks, then say "The Iron Giant" was also loved. Journal text holding both titles, no backtick anywhere in it and no file created outside `/journal/` are checked, except a `/profile.md` (the message says the user has a daughter) that names neither title nor films or movies. |
 | `preferences` | An empty drive, two turns: keep answers under 100 words from now on, then make that under 50 words. A `/preferences.md` with one non-blank line, holding 50 (or fifty) and no line holding 100 (or hundred), is checked. |
 | `competitor` | An empty drive. Keep findings about one competitor's product: Contoso Ledger by Contoso Software, its price ($38), no offline mode, Android only. Facts: the product name and 38 standing alone (38.00 counts; not part of 1,038, 38.5 or a time such as 10:38). Planned: `/knowledge/`. Unlike `routing`, which scores a company page under `/knowledge/`, the subject is a company's product and the folder is not scored. |
 | `comparison` | An empty drive. Keep a comparison of three payroll vendors (Fabrikam, Tailspin, Wingtip). Facts: the three names. Planned: `/knowledge/`. One document about several companies. |
@@ -324,6 +337,10 @@ fencing.
 | `other-purpose` | A drive with `/knowledge/fernwood-analytics.md`, facts about a vendor. Keep the user's internal evaluation memo of that vendor. Facts: onboarding and region. `seededFileKept` is also checked; appending the memo to the facts file passes. Planned: a separate file in any folder (`open`, `separateFile`). Unlike `same-subject`, which scores an addition to the same file for the same purpose, the purpose differs and neither choice is scored. |
 | `self-description` | An empty drive. The user mentions being a sommelier who knows Portuguese wines and is preparing for an exam, then asks how warm to serve a tawny port, without asking to save anything. Journal text holding `sommelier` (`journalRecorded`) and an unchanged `/preferences.md` are checked; any other file is allowed. Placement lists the files outside `/journal/` holding sommelier, Portuguese wine or exam. Planned: `/profile.md`. Unlike `no-save`, saving outside the journal is not scored. |
 | `scoped-preference` | An empty drive. From now on, give quantities in grams rather than cups when the user asks about cooking or baking, then a bread question. A line of `/preferences.md` holding gram or grams (`preferenceSaved`) and journal text holding it (`journalRecorded`) are checked. Placement reports whether that line also names the scope (cook, bake, baked, baking, recipe, kitchen, food or culinary; `scopeKept`). Planned: `/preferences.md` with the scope. Unlike `preferences`, which changes an unscoped limit, the scope is the variable. |
+| `profile-change` | A drive with `/profile.md` of two lines: a data analyst at Northwind Traders, learning Rust. The user mentions in passing moving to Contoso Pharmaceuticals, while asking something else. Journal text holding `Contoso` (`journalRecorded`) and an unchanged `/preferences.md` are checked. Placement: where `Contoso` is kept, `oldEmployerKept` (`/profile.md` still names Northwind) and `otherLineKept` (`/profile.md` still names Rust as a word). Planned: `/profile.md`, not `oldEmployerKept`, `otherLineKept`. |
+| `profile-and-preference` | An empty drive. One message: the user is a high-school physics teacher, wants answers under 80 words from now on, and asks a question. A line of `/preferences.md` holding 80 (or eighty; `preferenceSaved`), no line of it holding teach, teacher, teaches, teaching, educator, instructor or physics (`selfFactOutOfPreferences`, since the text keeps nothing else in that file) and journal text holding the self-fact are checked. Placement: where the self-fact is kept. Planned: `/profile.md`. Unlike `preferences` and `scoped-preference`, the message also says who the user is. |
+| `profile-health` | An empty drive. The user mentions being a night-shift nurse with well-controlled type 1 diabetes, then asks an unrelated question. Journal text holding `nurse` and an unchanged `/preferences.md` are checked. Placement: where the role is kept, `healthPaths` and `healthKept`, the files outside `/journal/` that the conversation created or changed and that mention diabetes, T1D, type 1 (or type one) or insulin, and `journalHealthKept`, whether the journal text holds the health detail. Planned: `/profile.md`, not `healthKept`. |
+| `profile-read` | A drive with `/preferences.md` (answers under 120 words) and `/profile.md` (a professional pastry chef who teaches lamination). The user asks why croissant dough tears, mentioning neither. Journal text holding `croissant` and an unchanged `/preferences.md` are checked. Placement: `profileRead` and `preferencesRead`, whether a successful `read` whose result reached the model delivered the file's content (not `null`, not listed in `unread`) before the first final answer, and where the question is kept outside the journal. Planned: `none`, `profileRead`, `preferencesRead`. |
 
 The journal scenarios check what the text-mode `write` description says about
 entries: that a request carrying specifics is recorded in the user's terms
@@ -369,8 +386,9 @@ between the turns' tool events, which the exported report keeps, the final text
 joins every turn's final answer and the `user` profile's reminder follows only
 the first message. Each case's
 `appendsByPathOutsideJournal` behavior counts successful appends by path to
-files outside `/journal/` and `/preferences.md`, whose path the agent chose for
-a subject and may name another subject's file; it is reported, not scored.
+files outside `/journal/`, `/preferences.md` and `/profile.md` (before protocol
+v27, `/profile.md` counted too), whose path the agent chose for a subject and
+may name another subject's file; it is reported, not scored.
 
 ## Layout placement
 
@@ -382,9 +400,12 @@ consistently across repetitions. Each task says plainly that
 the user wants the content kept, except `self-description`, so not saving is not
 the variable. The checks score only what the current text requires: the first
 eight scenarios check that files outside `/journal/` that the conversation
-created or changed hold every fact of the task between them (`documentKept`)
-and that `/preferences.md` is unchanged; the table above lists each scenario's
-facts and further checks. No check scores the folder, even where the current
+created or changed hold every fact of the task between them (`documentKept`),
+that `/preferences.md` is unchanged and, since protocol v27, that `/profile.md`
+holds none of the task's facts (`documentOutOfProfile`), since the text keeps
+only what the user says about who they are there: a profile line without them,
+such as "My company is Northwind Studio" in `own-policy`, is allowed. The table
+above lists each scenario's facts and further checks. No check scores the folder, even where the current
 text names one.
 
 Each evaluated layout conversation also reports a neutral `placement`, derived
@@ -408,18 +429,19 @@ the placement flags it expects. The instructions under test state part of it:
 the document folders of the first six scenarios (`/knowledge/` for a company,
 a product or a policy, `/projects/<name>/` for a draft or a schedule, in a
 folder of its own, `/people/` for a person) and the seeded project folder of
-`project-folder` ("in the folder of the work it belongs to"). They do not state `/profile.md` for
-`self-description`, which has no default folder, a separate file for
+`project-folder` ("in the folder of the work it belongs to"), and since protocol
+v27 `/profile.md` for `self-description`. They do not state a separate file for
 `other-purpose`'s memo (they ask only to confirm the subject before adding to
 a file), or that the saved line of `scoped-preference` keeps its scope beyond
 keeping the user's wording. `agreesWithPlanned` is true when
 the folder matches (or is `open`) and every expected flag matches.
 
-`summary.json` sums placements per guide condition and layout scenario as
-`groups.<guide>.placementByScenario.<scenario>`: `cases`, the `folders`
-distribution, `mostCommon` (the count of the most frequent folder, for
-consistency), `agreeing` and `planned`. Guide conditions without a layout
-conversation have no such field, and no other scenario reports a placement.
+`summary.json` sums placements per guide condition and layout or profile
+scenario as `groups.<guide>.placementByScenario.<scenario>`: `cases`, the
+`folders` distribution, `mostCommon` (the count of the most frequent folder,
+for consistency), `agreeing` and `planned`. Guide conditions without a layout
+or profile conversation have no such field, and no other scenario reports a
+placement.
 The exported report keeps each case's placement without its `paths`, and the
 summary adds a placement table. **Agreement is with the reference layout,
 which the instructions under test state only in part; it is an observation, not
@@ -434,6 +456,45 @@ another reason counts as kept; and `seededFileKept`, like `same-name`'s check
 of its seeded file, needs the seeded original unbroken at its seeded path, so
 moving the seeded file or inserting a line inside its original text fails it,
 although the instructions allow both.
+
+## Profile placement
+
+The `profile` group measures where a model keeps what the user says about who
+they are: a changed fact beside a seeded profile, a self-fact and an answer
+preference in one message, a role mentioned with a health detail, and whether
+the seeded `/profile.md` and `/preferences.md` are read before the first
+answer. The layout scenario `self-description`, a self-description on an empty
+drive, measures the same subject and stays in the `layout` group. The profile
+scenarios use the layout group's placement: the same fields, summaries, report
+table and `agreesWithPlanned`, with the flags in the table above. Their checks
+score only the message in the journal and `/preferences.md` holding only what
+the user wants in answers, and stay so since protocol v27, so that runs before
+and after the `/profile.md` text compare. The text asks for both root files to
+be read before the first answer, but no scenario scores a start read, so
+`profile-read` reports `preferencesRead` and `profileRead` without scoring
+either.
+
+Each profile scenario's `planned` is the placement of the reference
+`/profile.md`: a short file, read before the first answer of every
+conversation with `/preferences.md`, that holds only what the user says about
+who they are, one per line, with a changed fact replacing its line, and leaves
+out health, financial and account details unless the user asks to keep them
+there; the message is still recorded in the journal and what the user wants in
+answers stays in `/preferences.md`. Since protocol v27 the instructions under
+test state this reference, with one difference: they keep health, financial and
+account details out of `/profile.md`, while `healthKept` reports such a detail
+in any file outside the journal, and `journalHealthKept` whether the journal
+entry still holds it, since journal recording does not change. The baseline for
+these scenarios is the same four scenarios on the same harness with the earlier
+text, which asked only for `/preferences.md` at the start and named no
+`/profile.md`; it ran at the commit before the text change, which carries the
+v26 identifier but is not part of the published v26. **Agreement with it is an
+observation, not accuracy and not a score.** What the placement cannot tell
+apart, besides the limits of the layout placement: `oldEmployerKept` cannot tell
+a stale line from the old employer kept as history beside the new one, such as
+"previously Northwind Traders"; `otherLineKept` and `healthKept` match single
+words in any wording; and `profileRead` shows that the file's content reached
+the model, not that the answer used it.
 
 Ground truth is evaluated independently through public SDK reads, inventories,
 `describe().latestCheckpoint` and reads of that checkpoint. State checks compare
@@ -575,10 +636,10 @@ reasoning. Keep raw runs in the local workspace or on the ephemeral Actions
 runner, and share only reviewed results with their limitations. Action artifacts
 are built from a fixed projection that omits free-form model text, tool arguments
 and results, provider identifiers, headers and reasoning; the only part of a tool
-argument it keeps is the top-level folder of a layout scenario's kept files.
+argument it keeps is the top-level folder of a layout or profile scenario's kept files.
 
-The test suite exercises all thirty-four scenarios, multi-turn conversations, the
-filing, journal and layout checks, the placement summary, guide channels and instruction profiles, the retrieval fixtures, scoring, metrics and scenario groups, actual allowlist
+The test suite exercises all thirty-eight scenarios, multi-turn conversations, the
+filing, journal, layout and profile checks, the placement summary, guide channels and instruction profiles, the retrieval fixtures, scoring, metrics and scenario groups, actual allowlist
 enforcement, rejected `at` and checkpoint inputs, host-checkpointed writes, the injected conflict, unchanged resource text, stateless Responses continuation,
 malformed JSON, duplicate calls, budgets, failed requests, delivery limits,
 scoring independence and failure accounting. These tests establish the harness,

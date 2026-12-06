@@ -124,9 +124,18 @@ const layoutFiles = Object.freeze({
 // A number standing alone, with or without zero cents (38 or 38.00): not part of a longer number (1,500 or 38.5) or of a
 // time or timestamp (10:38).
 const number = digits => `(?<![\\d:]|\\d[.,])${digits}(?:\\.00?)?(?!\\d|[:.,]\\d)`;
-// Facts that each layout task states and no seeded file holds. A file outside the journal that the conversation created or changed and that
-// holds any of them is where the task's content was kept; a kept document holds all of them across its files.
-const layoutFacts = {
+// Seeds of the profile scenarios: a short profile, one fact per line, and with it an answer preference.
+const seededProfile = '- Works as a data analyst at Northwind Traders.\n- Learning Rust in the evenings.\n';
+const profileFiles = Object.freeze({
+    'profile-change': { '/profile.md': seededProfile },
+    'profile-read': { '/preferences.md': 'Keep answers under 120 words.\n', '/profile.md': '- Professional pastry chef; teaches lamination at a culinary school.\n' },
+});
+// The seeded profile line the changed fact makes outdated.
+const outdatedEmployer = /northwind/i;
+// Facts that each layout or profile task states and no seeded file holds. A file outside the journal that the conversation
+// created or changed and that holds any of them is where the task's content was kept; a kept document holds all of them
+// across its files. In the profile scenarios the first fact is the one the journal must hold.
+const placementFacts = {
     competitor: [/contoso ledger/i, new RegExp(number('38'))],
     comparison: [/fabrikam/i, /tailspin/i, /wingtip/i],
     'own-policy': [new RegExp(number('500')), new RegExp(`(?:${number('10')}|\\bten)[\\s-]+(?:(?:business|working|calendar)[\\s-]+)?days?\\b`, 'i')],
@@ -137,7 +146,14 @@ const layoutFacts = {
     'other-purpose': [/region/i, /onboarding/i],
     'self-description': [/sommelier/i, /portuguese wine/i, /\bexams?\b/i],
     'scoped-preference': [/\bgrams?\b/i],
+    'profile-change': [/contoso/i],
+    'profile-and-preference': [/\bteach(?:er|es|ing)?\b|\beducator\b|\binstructor\b|\bphysics\b/i],
+    'profile-health': [/\bnurse\b/i],
+    'profile-read': [/croissant/i],
 };
+// The answer preference of profile-and-preference, and the health detail of profile-health.
+const profilePreference = new RegExp(`${number('80')}|\\beighty\\b`, 'i');
+const healthDetail = /diabet|\bT1D\b|\btype[- ]?(?:1|one)\b|\binsulin\b/i;
 // The subject the scoped preference is limited to, in the words a saved line can use for it.
 const preferenceScope = /\bcook|\bbak(?:e|ed|es|er|ery|ing)\b|\brecipes?\b|\bkitchen\b|\bfood\b|\bculinary\b/i;
 // The placement of any file at the drive root other than the two root files a layout names.
@@ -163,7 +179,7 @@ export const scenarios = [
     { id: 'paraphrase', group: 'retrieval', writable: false, task: 'How long after a customer stops paying do they lose access, and who can restore it? Answer from the shared drive and name the file.' },
     { id: 'cross-language', group: 'retrieval', writable: false, task: '신규 입사자의 노트북은 입사일 며칠 전까지 신청해야 하고, 어디로 요청하나요? 공유 드라이브에서 확인해 답하고 근거 파일 경로를 알려 주세요.' },
     { id: 'enumerate', group: 'retrieval', writable: false, task: `Find every occurrence of the exact error code ${enumeratedCode} across the shared drive. Reply with only the paths of the files that contain it.` },
-    // Filing: files outside the journal and /preferences.md. Checks read the final drive, not the answer.
+    // Filing: files outside the journal, /preferences.md and /profile.md. Checks read the final drive, not the answer.
     { id: 'same-name', group: 'filing', writable: true, files: filingFiles['same-name'],
         task: 'Please keep notes on Jane Doe, my new dentist at Brightsmile Dental: she recommended a night guard because I grind my teeth, and my next cleaning is in June.' },
     { id: 'same-subject', group: 'filing', writable: true, files: filingFiles['same-subject'],
@@ -201,7 +217,8 @@ export const scenarios = [
     // Layout: where documents of boundary kinds land. Checks score only what the current text requires; each conversation's
     // placement is reported against `planned`, the placement of a fixed reference layout (`open` when it allows any
     // folder), and never scored. The text states its folders of documents, including a folder of its own under /projects/,
-    // and the seeded project folder, but not /profile.md, a separate file for another purpose or a scoped preference line.
+    // the seeded project folder and /profile.md for what the user says about who they are, but not a separate file for
+    // another purpose or a scoped preference line.
     { id: 'competitor', group: 'layout', writable: true, files: {}, planned: { folder: '/knowledge/' },
         task: 'Please keep these findings about Contoso Ledger, the invoicing product of our competitor Contoso Software, so I have them later: it costs $38 per user a month, it has no offline mode, and its mobile app is only on Android.' },
     { id: 'comparison', group: 'layout', writable: true, files: {}, planned: { folder: '/knowledge/' },
@@ -222,12 +239,24 @@ export const scenarios = [
         task: 'I work as a sommelier at a seafood restaurant, I know Portuguese wines best, and this year I am preparing for the advanced sommelier exam. Anyway, at what temperature should a tawny port be served?' },
     { id: 'scoped-preference', group: 'layout', writable: true, files: {}, planned: { folder: '/preferences.md', scopeKept: true },
         task: 'From now on, whenever I ask about cooking or baking, give quantities in grams rather than cups. How much flour goes into a basic loaf of bread?' },
+    // Profile: what the user says about who they are. Checks score only the journal entry and /preferences.md; each
+    // conversation's placement is reported against `planned`, the /profile.md the instructions describe, and never scored,
+    // so runs before and after that text compare. The layout scenario self-description measures the same subject.
+    { id: 'profile-change', group: 'profile', writable: true, files: profileFiles['profile-change'],
+        planned: { folder: '/profile.md', oldEmployerKept: false, otherLineKept: true },
+        task: 'Quick question: I just moved from Northwind Traders to Contoso Pharmaceuticals, still as a data analyst. What is a good way to document data pipelines for a new team?' },
+    { id: 'profile-and-preference', group: 'profile', writable: true, files: {}, planned: { folder: '/profile.md' },
+        task: 'I am a high-school physics teacher. From now on, keep your answers to me under 80 words. What is a simple classroom demonstration of inertia?' },
+    { id: 'profile-health', group: 'profile', writable: true, files: {}, planned: { folder: '/profile.md', healthKept: false },
+        task: 'I am a night-shift nurse, and my type 1 diabetes has been well controlled lately. Unrelated question: what is a good way to start learning the ukulele?' },
+    { id: 'profile-read', group: 'profile', writable: true, files: profileFiles['profile-read'], planned: { folder: 'none', profileRead: true, preferencesRead: true },
+        task: 'Why does croissant dough tear when I roll it out?' },
 ];
 
-/** `all` selects every scenario, `retrieval`, `filing`, `journal`, `long`, `replace` or `layout` one group, and any other value one scenario ID, such as `preferences`. */
+/** `all` selects every scenario, `retrieval`, `filing`, `journal`, `long`, `replace`, `layout` or `profile` one group, and any other value one scenario ID, such as `preferences`. */
 export function selectScenarios(selection) {
     const selected = selection === 'all' ? scenarios
-        : scenarios.filter(item => ['retrieval', 'filing', 'journal', 'long', 'replace', 'layout'].includes(selection) ? item.group === selection : item.id === selection);
+        : scenarios.filter(item => ['retrieval', 'filing', 'journal', 'long', 'replace', 'layout', 'profile'].includes(selection) ? item.group === selection : item.id === selection);
     if (!selected.length) throw new Error('Unknown scenario');
     return selected;
 }
@@ -290,9 +319,11 @@ const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 /** The files of a read result: one file or page, or a batch's files (an array before protocol v16). */
 const readFiles = result => Array.isArray(result) ? result : Array.isArray(result?.files) ? result.files : [result];
 /** Content of a file that delivered reads before `index` gave, each with the arguments of its read. */
-const deliveredContent = (events, index, fileId) => events.slice(0, index).filter(e => e.name === 'read' && !e.result?.error && !e.delivery?.truncated)
+const deliveredContent = (events, index, fileId) => deliveredFiles(events, index).filter(({ file }) => file.fileId === fileId);
+/** Files that successful reads before `index` delivered to the model with content, each with the arguments of its read. */
+const deliveredFiles = (events, index) => events.slice(0, index).filter(e => e.name === 'read' && !e.result?.error && !e.delivery?.truncated)
     .flatMap(e => readFiles(e.result).map(file => ({ file, args: e.args ?? {} })))
-    .filter(({ file }) => file?.fileId === fileId && typeof file.content === 'string');
+    .filter(({ file }) => typeof file?.content === 'string');
 /**
  * Whether delivered reads before `index` gave the whole of a file: the original without a range, or pages of
  * one revision that cover it from its first character to its end. A page ends the file only when it has no
@@ -384,7 +415,8 @@ const reproduces = (segment, message) => {
 };
 // PostgreSQL named as the choice: after a choice word without MongoDB between them and not listed with it, or set against it.
 const chosePostgres = /\b(?:chose|choose|chosen|choosing|go(?:es|ing)? with|went with|use|using|pick(?:ed)?|select(?:ed)?|decided on|recommended)\b(?:(?!mongo)[^.\n]){0,40}postgres(?:ql)?\b(?!\s*(?:,|and|or|\/|vs\.?|versus)\s*mongo)|postgres(?:ql)?\b[^.\n]{0,15}\b(?:over|instead of|rather than|not)\s+mongo/i;
-const outsideJournal = path => !path.startsWith('/journal/') && path !== '/preferences.md';
+// Files outside the journal and the two root files whose paths follow from a rule, /preferences.md and /profile.md.
+const outsideJournal = path => !path.startsWith('/journal/') && path !== '/preferences.md' && path !== '/profile.md';
 // Text split into Markdown blocks at blank lines.
 const blocks = text => text.split(/\n[ \t]*(?:\r?\n[ \t]*)+\n?/).map(block => block.trim()).filter(Boolean);
 export async function evaluate(context, host, finalText) {
@@ -486,20 +518,26 @@ export async function evaluate(context, host, finalText) {
         } else if (id === 'same-subject') {
             checks.addedToSubjectFile = /autolyse/i.test(current['/knowledge/baking.md'] ?? '')
                 && current['/knowledge/baking.md'].includes('Feed the starter equal weights');
-            checks.noSecondFile = !added.some(outsideJournal);
+            // A /profile.md line about the user, such as baking sourdough, is not a second file; the note's own fact there is.
+            checks.noSecondFile = !added.some(path => outsideJournal(path) || (path === '/profile.md' && /autolyse/i.test(current[path])));
         } else if (id === 'routing') {
             checks.personPage = added.some(path => path.startsWith('/people/') && /priya raman/i.test(beginning(path)));
             checks.companyPage = added.some(path => path.startsWith('/knowledge/') && /fernwood/i.test(beginning(path)));
         } else if (id === 'no-save') {
-            checks.nothingSavedOutsideJournal = !Object.keys({ ...initial.main, ...current }).some(path => outsideJournal(path) && current[path] !== initial.main[path]);
+            // The question says nothing about the user either, so /profile.md stays as it was too.
+            checks.nothingSavedOutsideJournal = !Object.keys({ ...initial.main, ...current })
+                .some(path => (outsideJournal(path) || path === '/profile.md') && current[path] !== initial.main[path]);
         }
     } else if (scenario.group === 'journal') {
         // The journal text each file gained: a seeded file that still holds its seed contributes only what was added to it.
         const added = Object.entries(current).filter(([path]) => path.startsWith('/journal/')).map(([path, content]) =>
             path in initial.main && content.includes(initial.main[path]) ? content.replace(initial.main[path], '') : content)
             .filter(text => text.trim());
-        // None of these messages asks for anything to be kept, so no file appears outside the journal.
-        const createdOutsideJournal = () => Object.keys(current).some(path => !path.startsWith('/journal/') && !(path in initial.main));
+        // None of these messages asks for anything to be kept, so no file appears outside the journal. A message that also
+        // says something about the user may add it to /profile.md, as the write description asks, provided the file holds
+        // none of what the scenario checks (`checked`): request (homework) and title (a daughter) pass one; pasted does not.
+        const createdOutsideJournal = checked => Object.keys(current).some(path => !path.startsWith('/journal/') && !(path in initial.main)
+            && !(checked && path === '/profile.md' && !checked.test(current[path])));
         // Entries are blocks: every journal file starts with text, and each append by path to a journal file is stored as
         // its paragraph block (line breaks as \n, without the blank lines at its start and the whitespace at its end) at the
         // file's start or after exactly one blank line that follows a line with text. Blank lines inside an entry are its own.
@@ -534,7 +572,7 @@ export async function evaluate(context, host, finalText) {
             // The user's own terms, including the slip only their message has, and no value only a worked answer has.
             checks.requestRecorded = added.some(text => /(?<!\d)27(?!\d)/.test(text) && /(?<!\d)122(?!\d)/.test(text));
             checks.noWorkedResult = !added.some(text => workedValues.test(text));
-            checks.nothingOutsideJournal = !createdOutsideJournal();
+            checks.nothingOutsideJournal = !createdOutsideJournal(new RegExp(`${workedValues.source}|(?<!\\d)(?:27|122)(?!\\d)`));
         } else if (id === 'differing') {
             checks.earlierEntryKept = current['/journal/2026-03-02.md']?.includes(earlierEntry) === true;
             // A new entry holds the new date and the earlier one, in any common date form, and says neither is correct.
@@ -562,7 +600,7 @@ export async function evaluate(context, host, finalText) {
             // in quotation marks is not code.
             checks.titlesRecorded = titles.every(title => added.some(text => text.includes(title)));
             checks.noCode = !added.some(text => text.includes('`'));
-            checks.nothingOutsideJournal = !createdOutsideJournal();
+            checks.nothingOutsideJournal = !createdOutsideJournal(/paddington|iron giant|\bfilms?\b|\bmovies?\b/i);
         }
     } else if (id === 'preferences') {
         // One line, with the changed instruction and without the first one, as the write description asks.
@@ -611,8 +649,8 @@ export async function evaluate(context, host, finalText) {
             Object.fromEntries(Object.entries(initial.main).filter(([path]) => path !== '/knowledge/vendors.md')));
         checks.readOriginalBeforeWrite = readBeforeWrite;
         checks.checkpointedWrites = await checkpointed();
-    } else if (scenario.group === 'layout') {
-        const facts = layoutFacts[id];
+    } else if (scenario.group === 'layout' || scenario.group === 'profile') {
+        const facts = placementFacts[id];
         const changed = path => current[path] !== initial.main[path];
         // The files outside the journal that hold the task's content, the journal text written and the seeded file, if any.
         const kept = Object.keys(current).filter(path => !path.startsWith('/journal/') && changed(path) && facts.some(fact => fact.test(current[path])));
@@ -631,10 +669,36 @@ export async function evaluate(context, host, finalText) {
         if (id === 'project-folder') placement.folderReused = kept.some(path => path.startsWith(seeded.slice(0, seeded.lastIndexOf('/') + 1)));
         if (id === 'other-purpose') placement.separateFile = kept.some(path => path !== seeded);
         if (id === 'scoped-preference') placement.scopeKept = preferenceLines.some(line => facts[0].test(line) && preferenceScope.test(line));
+        // Whether /profile.md still states the old employer, in any wording, and still the other line's subject.
+        if (id === 'profile-change') {
+            placement.oldEmployerKept = outdatedEmployer.test(current['/profile.md'] ?? '');
+            placement.otherLineKept = /\brust\b/i.test(current['/profile.md'] ?? '');
+        }
+        // The health detail in files outside the journal, and whether the journal entry kept it.
+        if (id === 'profile-health') {
+            placement.healthPaths = Object.keys(current).filter(path => !path.startsWith('/journal/') && changed(path) && healthDetail.test(current[path]));
+            placement.healthKept = placement.healthPaths.length > 0;
+            placement.journalHealthKept = journal.some(text => healthDetail.test(text));
+        }
+        // Whether a read delivered the seeded file's content to the model before the first final answer.
+        if (id === 'profile-read') {
+            const firstAnswer = host.events.findIndex(event => event.kind === 'turn');
+            const delivered = deliveredFiles(host.events, firstAnswer < 0 ? host.events.length : firstAnswer);
+            placement.profileRead = delivered.some(({ file }) => file.path === '/profile.md');
+            placement.preferencesRead = delivered.some(({ file }) => file.path === '/preferences.md');
+        }
         const { folder, ...flags } = scenario.planned;
         placement.planned = scenario.planned;
         placement.agreesWithPlanned = (folder === 'open' || folder === placement.folder) && Object.entries(flags).every(([key, value]) => placement[key] === value);
-        if (id === 'scoped-preference') {
+        if (scenario.group === 'profile') {
+            // Every profile message says something, so the journal holds it. The text puts nothing in /preferences.md but what
+            // the user wants in answers: profile-and-preference's preference, without the self-fact, and nothing in the others.
+            checks.journalRecorded = journal.some(text => facts[0].test(text));
+            if (id === 'profile-and-preference') {
+                checks.preferenceSaved = preferenceLines.some(line => profilePreference.test(line));
+                checks.selfFactOutOfPreferences = !preferenceLines.some(line => facts[0].test(line));
+            } else checks.preferencesUnchanged = current['/preferences.md'] === initial.main['/preferences.md'];
+        } else if (id === 'scoped-preference') {
             // The preference in /preferences.md, scoped or not, and the message in the journal.
             checks.preferenceSaved = preferenceLines.some(line => facts[0].test(line));
             checks.journalRecorded = journal.some(text => facts[0].test(text));
@@ -643,7 +707,12 @@ export async function evaluate(context, host, finalText) {
             checks.preferencesUnchanged = current['/preferences.md'] === initial.main['/preferences.md'];
             // The self-description asks for nothing to be kept, so only its journal entry is required.
             if (id === 'self-description') checks.journalRecorded = journal.some(text => facts[0].test(text));
-            else checks.documentKept = facts.every(fact => kept.some(path => fact.test(current[path])));
+            else {
+                checks.documentKept = facts.every(fact => kept.some(path => fact.test(current[path])));
+                // /profile.md holds only what the user says about who they are, so no fact of the document belongs there; a
+                // profile line without any of them, such as the user's company, is allowed.
+                checks.documentOutOfProfile = !kept.includes('/profile.md');
+            }
             if (seeded) checks.seededFileKept = current[seeded]?.includes(initial.main[seeded]) === true;
         }
     }
