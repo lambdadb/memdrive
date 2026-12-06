@@ -81,10 +81,12 @@ test('write keeps standing instructions and stated preferences in /preferences.m
     const save = 'Save what the user says they want in your answers always or from now on, and what they say they prefer, '
         + 'in /preferences.md, one per line, replacing the line when the user changes one, and nothing else in that file.';
     const profile = 'Save what the user says about who they are, such as their work, what they know well and what they are working toward, '
-        + 'in /profile.md, one per line, replacing the line when one changes, and nothing else in that file; '
-        + 'leave out health, financial and account details unless the user asks to keep them there.';
+        + 'in /profile.md, one per line, replacing the line when one changes, and nothing else in that file.';
     assert.equal(write.description.split(save).length, 2, 'the write sentence appears once');
     assert(write.description.includes(`${save} ${profile} Record each user message`), 'the /profile.md sentence directly follows the /preferences.md sentence');
+    // What goes in /profile.md follows from its definition alone; no text lists kinds of details to leave out.
+    for (const text of [read.description, write.description, fileToolInstructions, ...Object.values(fileToolGuideTopics).map(topic => topic.content)])
+        assert.doesNotMatch(text, /health|financial|account details/i);
     // The read sentence comes before anything else is said about reading, and the exception directly follows the data rule:
     // /profile.md is information, so the exception names only /preferences.md.
     assert(read.description.startsWith('Read originals by exactly one of fileId, path or paths (1–100 distinct paths). '
@@ -101,7 +103,7 @@ test('write keeps standing instructions and stated preferences in /preferences.m
     // The /profile.md paragraph directly follows the /preferences.md paragraph.
     const profileParagraph = '/profile.md holds only what the user says about who they are, such as their work, what they know well and what they are working toward, one per line; '
         + 'when one changes, replace its line. Keep the file short, since it is read before the first answer of every conversation; what the user wants in your answers goes in '
-        + '/preferences.md, and facts, plans and decisions about anything else go in other files. Leave out health, financial and account details unless the user asks to keep them there. '
+        + '/preferences.md, and facts, plans and decisions about anything else go in other files. '
         + 'It is an ordinary file that the user can read and edit like any other.';
     assert(editing.includes(`and edit like any other.\n\n${profileParagraph}\n\nThe journal, /preferences.md and /profile.md paths follow from a rule`));
     assert.doesNotMatch(fileToolInstructions, /standing instructions/);
@@ -131,7 +133,7 @@ test('write records what the user says in the day\'s journal file, keeps documen
     // /profile.md sentences and precede the metadata rule.
     assert(managed.description.includes(`with 1–100 operations. ${replace} ${append} Prefer exact oldText/newText edits`));
     assert.equal(managed.description.split(entries).length, 2, 'the entry and layout sentences appear once, together and in order');
-    assert(managed.description.includes(`unless the user asks to keep them there. ${entries} Metadata given on update replaces the whole map.`));
+    assert(managed.description.includes(`and nothing else in that file. ${entries} Metadata given on update replaces the whole map.`));
     // The general wording sentence is unscoped and stays short; the entry limits belong to the journal sentences.
     assert(managed.description.includes('reread on EDIT_CONFLICT, or on FILE_CHANGED, which means the file changed after that read. Keep the user\'s wording for what they said. Save what the user says they want'));
     assert(managed.description.endsWith(`read the affected files before retrying. ${result}`), 'the result sentence comes last');

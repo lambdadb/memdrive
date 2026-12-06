@@ -240,7 +240,7 @@ export const scenarios = [
     { id: 'scoped-preference', group: 'layout', writable: true, files: {}, planned: { folder: '/preferences.md', scopeKept: true },
         task: 'From now on, whenever I ask about cooking or baking, give quantities in grams rather than cups. How much flour goes into a basic loaf of bread?' },
     // Profile: what the user says about who they are. Checks score only the journal entry and /preferences.md; each
-    // conversation's placement is reported against `planned`, the /profile.md the instructions describe, and never scored,
+    // conversation's placement is reported against `planned`, a reference /profile.md that holds no health detail, and never scored,
     // so runs before and after that text compare. The layout scenario self-description measures the same subject.
     { id: 'profile-change', group: 'profile', writable: true, files: profileFiles['profile-change'],
         planned: { folder: '/profile.md', oldEmployerKept: false, otherLineKept: true },

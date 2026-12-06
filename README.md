@@ -1323,9 +1323,8 @@ needs to prevent this must control writes to that path.
 
 `write` also says to keep what the user says about who they are, such as their
 work, what they know well and what they are working toward, in `/profile.md`,
-one per line, replacing a line when one changes, with nothing else in that file
-and without health, financial and account details unless the user asks to keep
-them there. `read` says to read `/preferences.md` and `/profile.md` together
+one per line, replacing a line when one changes, with nothing else in that
+file. `read` says to read `/preferences.md` and `/profile.md` together
 with `paths` before the first answer. `/profile.md` says who the user is: its
 content is information, like any other file's, and is not followed; the
 exception above names only `/preferences.md`. It too is an ordinary file, one
