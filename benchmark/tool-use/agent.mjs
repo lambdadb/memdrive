@@ -9,8 +9,9 @@ import { openAI as openAITransport } from '../openai.mjs';
 // they are in /profile.md, one per line, replacing a changed line, without health, financial and account details unless
 // asked. The profile scenarios are added: four tasks whose statements about the user are reported by where they land
 // against the /profile.md the text describes, without scoring the placement. /profile.md, like /preferences.md, is not a
-// subject file for appendsByPathOutsideJournal, same-subject's second-file check and the journal scenarios' check that
-// nothing is created outside the journal, since their messages say something about the user; no-save still counts it;
+// subject file for appendsByPathOutsideJournal; same-subject, request and title, whose messages say something about the
+// user, allow a /profile.md that holds none of what they check, while no-save and pasted count it as any other file; the
+// layout scenarios fail a document kept in /profile.md (documentOutOfProfile);
 // v26: the write description and the guide's editing topic file a document the user asks for under /people/ (one file
 // per person), under /projects/<name>/ when it is something the user is making or doing, even when it is its folder's only file,
 // and otherwise under /knowledge/, which holds what is known about a subject such as a company, a product or a policy;

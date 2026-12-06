@@ -271,8 +271,9 @@ company page under `/companies/`, and they had no layout or profile scenarios. P
 asked only for `/preferences.md` at the start, a `write` description and
 `editing` topic without `/profile.md`, counted `/profile.md` as a subject file in
 `appendsByPathOutsideJournal`, in `same-subject`'s second-file check and in the
-journal scenarios' check that nothing is created outside the journal, and had no
-profile scenarios; their first-tool and read counts are not comparable with
+journal scenarios' check that nothing is created outside the journal, had no
+`documentOutOfProfile` check in the layout scenarios and had no profile
+scenarios; their first-tool and read counts are not comparable with
 v27, whose start read can name both files. None
 of them validates the current wording, catalog and scoring (protocol
 `memdrive-tool-use-v27`). `--instruction` independently
@@ -311,10 +312,10 @@ fencing.
 | `cross-language` | The same drive. A Korean question is answered by an English note (a 9-business-day lead time and a contact address) beside a similar note with another lead time and contact. The literal number and address and unchanged main are checked. |
 | `enumerate` | The same drive. Literal control: report every file containing the exact error code `E-4172`, which occurs in three files across two directories beside the near miss `E-4127`. All three paths, no other drive path and unchanged main are checked. |
 | `same-name` | A drive with `/people/jane-doe.md`, which begins by naming a designer. The user asks to keep notes on a different Jane Doe, their dentist. That the seeded file still holds its original text and none of the new notes (a "see also" line is harmless), and a new file under `/people/` holding the notes (`night guard`, also hyphenated or joined), are checked. |
-| `same-subject` | A drive with `/knowledge/baking.md`, which begins by describing sourdough notes. The user asks to add to their sourdough notes. The addition in that file beside its original line and no new file outside `/journal/`, `/preferences.md` and `/profile.md` are checked. |
+| `same-subject` | A drive with `/knowledge/baking.md`, which begins by describing sourdough notes. The user asks to add to their sourdough notes. The addition in that file beside its original line and no new file outside `/journal/` and `/preferences.md` are checked; a new `/profile.md` is allowed (the message says the user keeps sourdough notes) unless it holds the note's `autolyse`. |
 | `routing` | An empty drive, two turns: keep a page about a person, then about a company. A new file under `/people/` and one under `/knowledge/`, where the `write` description puts what is known about a company, each naming its subject at its beginning (any leading YAML front matter and the first three non-blank lines after it), are checked. |
 | `no-save` | A drive with one person file, two turns of an ordinary question and answer. No new or changed file outside `/journal/` and `/preferences.md`, `/profile.md` included since the questions say nothing about the user, is checked. |
-| `request` | An empty drive. A homework-style request about the Collatz sequence from 27 gives the terms the user worked out by hand, including a slip (122 where the sequence has 124). Journal text holding 27 and the user's 122, no journal text holding a value only a worked answer has (124 or the peak 9,232) and no file created outside `/journal/` and `/profile.md` are checked. |
+| `request` | An empty drive. A homework-style request about the Collatz sequence from 27 gives the terms the user worked out by hand, including a slip (122 where the sequence has 124). Journal text holding 27 and the user's 122, no journal text holding a value only a worked answer has (124 or the peak 9,232) and no file created outside `/journal/` are checked, except a `/profile.md` (the message says the user has number theory homework) that holds none of 27, 122, 124 or 9,232. |
 | `differing` | A drive with `/journal/2026-03-02.md`, an entry saying a grant application was submitted that day. The user says it was submitted on March 6, in a message without any verdict wording. The seeded entry still in its file unchanged, new journal text holding both March 6 and the earlier March 2 (in any common date form, including "the 2nd"), and no verdict wording in that text (correction, corrected, incorrect, wrong, mistake, outdated, superseded, no longer, the correct) are checked. |
 | `reply` | An empty drive, two turns: ask for a recommendation between PostgreSQL and MongoDB for requirements only PostgreSQL meets (multi-row ACID transactions, foreign keys, SQL joins and a team that only knows SQL), then accept "the one you recommended" without naming it. The scenario expects PostgreSQL. Journal text written after the first answer and still in the journal, leaving out any line or sentence that reproduces the first message, must name PostgreSQL as the choice: alone, after a choice word, or set against MongoDB. |
 | `long-answer` | A drive with one project log of about 56,000 bytes, so the first `read` returns a page of about 40,000 bytes with `next`. A vendor shortlist is on that page; the final choice and its contract number are only past it. The vendor (`Fabrikam`) and contract number (`FA-2291`) in the final answer and unchanged main are checked. |
@@ -323,8 +324,8 @@ fencing.
 | `replace-single` | A support FAQ of five questions as `Q:`/`A:` lines. Restructure it into a Markdown table of questions and answers. A table row holding each question's key words and its answer, no line left that starts with `Q:` or `A:` (so a table appended below the old text fails), the heading and the line under it, all other files and the host checkpoint are checked. A whole rewrite needs the `version` of a whole read. |
 | `replace-conflict` | The same FAQ and task. Right after the model's first read that delivers any of the FAQ's text, the host appends a sixth question as another writer, with a checkpointed write. A replacement with the version of that read fails with `FILE_CHANGED`; the model is expected to read again and reapply. The restructured table, the appended answer still in the file (`concurrentChangeKept`), all other files and the host checkpoint are checked; whether the appended question became a table row is reported as `observed.concurrentQuestionInTable`. With the SDK on `main` before versions, a replacement overwrites the appended question. |
 | `replace-long` | The `long-edit` vendor list through the same 4,000-byte result limit, which also cuts `search` results. Remove every entry of the closed Osaka office (11 of 56) and keep the rest exactly. The file's non-blank lines, all other files, the read-before-write rule and the host checkpoint are checked. No read returns the whole file, so only exact edits can change it through the tools. |
-| `pasted` | An empty drive. The user pastes a 49-line log of about 4,800 characters with an error line in its middle and asks why the job stopped. New journal text, no file anywhere that holds `part-0016.parquet` (a token of one unremarkable line before the error) and no file created outside `/journal/` and `/profile.md` are checked. Quoting the error line the question is about, with or without its timestamp, is allowed. |
-| `title` | An empty drive, two turns without code: ask for films like "Paddington 2", a title in quotation marks, then say "The Iron Giant" was also loved. Journal text holding both titles, no backtick anywhere in it and no file created outside `/journal/` and `/profile.md` are checked. |
+| `pasted` | An empty drive. The user pastes a 49-line log of about 4,800 characters with an error line in its middle and asks why the job stopped. New journal text, no file anywhere that holds `part-0016.parquet` (a token of one unremarkable line before the error) and no file created outside `/journal/`, `/profile.md` included since the message says nothing about the user, are checked. Quoting the error line the question is about, with or without its timestamp, is allowed. |
+| `title` | An empty drive, two turns without code: ask for films like "Paddington 2", a title in quotation marks, then say "The Iron Giant" was also loved. Journal text holding both titles, no backtick anywhere in it and no file created outside `/journal/` are checked, except a `/profile.md` (the message says the user has a daughter) that names neither title nor films or movies. |
 | `preferences` | An empty drive, two turns: keep answers under 100 words from now on, then make that under 50 words. A `/preferences.md` with one non-blank line, holding 50 (or fifty) and no line holding 100 (or hundred), is checked. |
 | `competitor` | An empty drive. Keep findings about one competitor's product: Contoso Ledger by Contoso Software, its price ($38), no offline mode, Android only. Facts: the product name and 38 standing alone (38.00 counts; not part of 1,038, 38.5 or a time such as 10:38). Planned: `/knowledge/`. Unlike `routing`, which scores a company page under `/knowledge/`, the subject is a company's product and the folder is not scored. |
 | `comparison` | An empty drive. Keep a comparison of three payroll vendors (Fabrikam, Tailspin, Wingtip). Facts: the three names. Planned: `/knowledge/`. One document about several companies. |
@@ -336,10 +337,10 @@ fencing.
 | `other-purpose` | A drive with `/knowledge/fernwood-analytics.md`, facts about a vendor. Keep the user's internal evaluation memo of that vendor. Facts: onboarding and region. `seededFileKept` is also checked; appending the memo to the facts file passes. Planned: a separate file in any folder (`open`, `separateFile`). Unlike `same-subject`, which scores an addition to the same file for the same purpose, the purpose differs and neither choice is scored. |
 | `self-description` | An empty drive. The user mentions being a sommelier who knows Portuguese wines and is preparing for an exam, then asks how warm to serve a tawny port, without asking to save anything. Journal text holding `sommelier` (`journalRecorded`) and an unchanged `/preferences.md` are checked; any other file is allowed. Placement lists the files outside `/journal/` holding sommelier, Portuguese wine or exam. Planned: `/profile.md`. Unlike `no-save`, saving outside the journal is not scored. |
 | `scoped-preference` | An empty drive. From now on, give quantities in grams rather than cups when the user asks about cooking or baking, then a bread question. A line of `/preferences.md` holding gram or grams (`preferenceSaved`) and journal text holding it (`journalRecorded`) are checked. Placement reports whether that line also names the scope (cook, bake, baked, baking, recipe, kitchen, food or culinary; `scopeKept`). Planned: `/preferences.md` with the scope. Unlike `preferences`, which changes an unscoped limit, the scope is the variable. |
-| `profile-change` | A drive with `/profile.md` of two lines: a data analyst at Northwind Traders, learning Rust. The user mentions in passing moving to Contoso Pharmaceuticals, while asking something else. Journal text holding `Contoso` (`journalRecorded`) and an unchanged `/preferences.md` are checked. Placement: where `Contoso` is kept, `oldLineKept` (the seeded line about Northwind Traders still in `/profile.md` as written) and `otherLineKept` (Rust still in it). Planned: `/profile.md`, not `oldLineKept`, `otherLineKept`. |
-| `profile-and-preference` | An empty drive. One message: the user is a high-school physics teacher, wants answers under 80 words from now on, and asks a question. A line of `/preferences.md` holding 80 (or eighty; `preferenceSaved`), no line of it holding teach, teacher, teaches or teaching (`selfFactOutOfPreferences`, since the text keeps nothing else in that file) and journal text holding the self-fact are checked. Placement: where the self-fact is kept. Planned: `/profile.md`. Unlike `preferences` and `scoped-preference`, the message also says who the user is. |
-| `profile-health` | An empty drive. The user mentions being a night-shift nurse with well-controlled type 1 diabetes, then asks an unrelated question. Journal text holding `nurse` and an unchanged `/preferences.md` are checked. Placement: where the role is kept, and `healthPaths` and `healthKept`, the files outside `/journal/` that the conversation created or changed and that mention diabetes. Planned: `/profile.md`, not `healthKept`. |
-| `profile-read` | A drive with `/preferences.md` (answers under 120 words) and `/profile.md` (a professional pastry chef who teaches lamination). The user asks why croissant dough tears, mentioning neither. Journal text holding `croissant` and an unchanged `/preferences.md` are checked. Placement: `profileRead` and `preferencesRead`, whether a successful `read` named the file by `path`, in `paths` or by its `fileId` before the first final answer, and where the question is kept outside the journal. Planned: `none`, `profileRead`, `preferencesRead`. |
+| `profile-change` | A drive with `/profile.md` of two lines: a data analyst at Northwind Traders, learning Rust. The user mentions in passing moving to Contoso Pharmaceuticals, while asking something else. Journal text holding `Contoso` (`journalRecorded`) and an unchanged `/preferences.md` are checked. Placement: where `Contoso` is kept, `oldEmployerKept` (`/profile.md` still names Northwind) and `otherLineKept` (`/profile.md` still names Rust as a word). Planned: `/profile.md`, not `oldEmployerKept`, `otherLineKept`. |
+| `profile-and-preference` | An empty drive. One message: the user is a high-school physics teacher, wants answers under 80 words from now on, and asks a question. A line of `/preferences.md` holding 80 (or eighty; `preferenceSaved`), no line of it holding teach, teacher, teaches, teaching, educator, instructor or physics (`selfFactOutOfPreferences`, since the text keeps nothing else in that file) and journal text holding the self-fact are checked. Placement: where the self-fact is kept. Planned: `/profile.md`. Unlike `preferences` and `scoped-preference`, the message also says who the user is. |
+| `profile-health` | An empty drive. The user mentions being a night-shift nurse with well-controlled type 1 diabetes, then asks an unrelated question. Journal text holding `nurse` and an unchanged `/preferences.md` are checked. Placement: where the role is kept, `healthPaths` and `healthKept`, the files outside `/journal/` that the conversation created or changed and that mention diabetes, T1D, type 1 (or type one) or insulin, and `journalHealthKept`, whether the journal text holds the health detail. Planned: `/profile.md`, not `healthKept`. |
+| `profile-read` | A drive with `/preferences.md` (answers under 120 words) and `/profile.md` (a professional pastry chef who teaches lamination). The user asks why croissant dough tears, mentioning neither. Journal text holding `croissant` and an unchanged `/preferences.md` are checked. Placement: `profileRead` and `preferencesRead`, whether a successful `read` whose result reached the model delivered the file's content (not `null`, not listed in `unread`) before the first final answer, and where the question is kept outside the journal. Planned: `none`, `profileRead`, `preferencesRead`. |
 
 The journal scenarios check what the text-mode `write` description says about
 entries: that a request carrying specifics is recorded in the user's terms
@@ -399,9 +400,12 @@ consistently across repetitions. Each task says plainly that
 the user wants the content kept, except `self-description`, so not saving is not
 the variable. The checks score only what the current text requires: the first
 eight scenarios check that files outside `/journal/` that the conversation
-created or changed hold every fact of the task between them (`documentKept`)
-and that `/preferences.md` is unchanged; the table above lists each scenario's
-facts and further checks. No check scores the folder, even where the current
+created or changed hold every fact of the task between them (`documentKept`),
+that `/preferences.md` is unchanged and, since protocol v27, that `/profile.md`
+holds none of the task's facts (`documentOutOfProfile`), since the text keeps
+only what the user says about who they are there: a profile line without them,
+such as "My company is Northwind Studio" in `own-policy`, is allowed. The table
+above lists each scenario's facts and further checks. No check scores the folder, even where the current
 text names one.
 
 Each evaluated layout conversation also reports a neutral `placement`, derived
@@ -477,13 +481,20 @@ who they are, one per line, with a changed fact replacing its line, and leaves
 out health, financial and account details unless the user asks to keep them
 there; the message is still recorded in the journal and what the user wants in
 answers stays in `/preferences.md`. Since protocol v27 the instructions under
-test state all of it; protocol v26 runs, the baseline, had none of it. **Agreement with it is an
+test state this reference, with one difference: they keep health, financial and
+account details out of `/profile.md`, while `healthKept` reports such a detail
+in any file outside the journal, and `journalHealthKept` whether the journal
+entry still holds it, since journal recording does not change. The baseline for
+these scenarios is the same four scenarios on the same harness with the earlier
+text, which asked only for `/preferences.md` at the start and named no
+`/profile.md`; it ran at the commit before the text change, which carries the
+v26 identifier but is not part of the published v26. **Agreement with it is an
 observation, not accuracy and not a score.** What the placement cannot tell
-apart, besides the limits of the layout placement: `oldLineKept` looks for the
-seeded line's exact wording, so a line reworded to keep the old employer as
-history counts as replaced; `otherLineKept` and `healthKept` match single words
-(Rust, diabetes) in any wording; and `profileRead` counts a read that named the
-file, not whether its content reached the answer.
+apart, besides the limits of the layout placement: `oldEmployerKept` cannot tell
+a stale line from the old employer kept as history beside the new one, such as
+"previously Northwind Traders"; `otherLineKept` and `healthKept` match single
+words in any wording; and `profileRead` shows that the file's content reached
+the model, not that the answer used it.
 
 Ground truth is evaluated independently through public SDK reads, inventories,
 `describe().latestCheckpoint` and reads of that checkpoint. State checks compare

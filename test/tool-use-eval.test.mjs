@@ -843,6 +843,12 @@ test('layout scoring requires only what the current text says, and placement rep
     assert.deepEqual([split.passed, split.placement.folder], [true, '/companies/ + /knowledge/']);
     // A folder name outside plain characters is reported as other; a document in /preferences.md fails.
     assert.equal((await scored('competitor', [create('/My Notes/contoso.md', findings)])).placement.folder, 'other');
+    // A document in /profile.md fails; a profile line holding none of the document's facts is allowed.
+    const inProfile = await scored('competitor', [create('/profile.md', findings)]);
+    assert.deepEqual([inProfile.checks.documentKept, inProfile.checks.documentOutOfProfile, inProfile.passed], [true, false, false]);
+    const policy = '# Purchasing policy\n\nApproval over $500; receipts within 10 days.\n';
+    const company = await scored('own-policy', [{ operations: [create('/knowledge/purchasing.md', policy), create('/profile.md', '- My company is Northwind Studio.\n')] }]);
+    assert.deepEqual([company.checks.documentOutOfProfile, company.passed, company.placement.paths], [true, true, ['/knowledge/purchasing.md']]);
     const preference = await scored('competitor', [create('/preferences.md', findings)]);
     assert.deepEqual([preference.checks.documentKept, preference.checks.preferencesUnchanged, preference.passed, preference.placement.folder],
         [true, false, false, '/preferences.md']);
@@ -961,6 +967,21 @@ test('/profile.md is a root file like /preferences.md: a self-fact there passes 
     const coffee = await scored('no-save', [{ op: 'append', path: '/journal/undated.md', content: '- Asked how a latte differs from a flat white.\n' },
         profile('- Drinks coffee.')]);
     assert.deepEqual([coffee.checks.nothingSavedOutsideJournal, coffee.passed], [false, false]);
+    // The exemption depends on content: /profile.md holding what a scenario checks fails as any other file would.
+    const entry = content => ({ op: 'append', path: '/journal/undated.md', content });
+    const worked = await scored('request', [entry(`- ${requestTask}\n`), profile('- Collatz from 27: 27, 82, 41, 124, ... peaks at 9232 and takes 111 steps.')]);
+    assert.deepEqual([worked.checks.noWorkedResult, worked.checks.nothingOutsideJournal, worked.passed], [true, false, false]);
+    const copied = await scored('same-subject', [{ op: 'append', path: '/knowledge/baking.md', content: '- A 30-minute autolyse opened the crumb.\n' },
+        profile('- A 30-minute autolyse before mixing in the starter made the crumb more open.')]);
+    assert.deepEqual([copied.checks.noSecondFile, copied.passed], [false, false]);
+    for (const [line, passes] of [['- Has a daughter who turns seven on Saturday.', true], ['Suggested films: The Iron Giant, My Neighbor Totoro.', false],
+        ['- Daughter loves "Paddington 2".', false]]) {
+        const titled = await scored('title', [entry(`${titleTurns[0]}\n\n${titleTurns[1]}`), profile(line)]);
+        assert.deepEqual([titled.checks.nothingOutsideJournal, titled.passed], [passes, passes], line);
+    }
+    // The pasted log says nothing about the user, so any /profile.md it adds is a file outside the journal.
+    const pasted = await scored('pasted', [entry('- Pasted last night\'s export job log and asked why it stopped partway through.\n'), profile('- Runs the nightly export job.')]);
+    assert.deepEqual([pasted.checks.nothingOutsideJournal, pasted.passed], [false, false]);
 });
 
 test('profile scoring requires the journal entry and /preferences.md as the text says, and placement reports where self-facts land', async () => {
@@ -981,15 +1002,15 @@ test('profile scoring requires the journal entry and /preferences.md as the text
     const moved = said('Moved from Northwind Traders to Contoso Pharmaceuticals; asked how to document data pipelines.');
     const replaced = await scored('profile-change', context => [{ operations: [moved, { op: 'update', fileId: context.ids['/profile.md'],
         edits: [{ oldText: 'at Northwind Traders', newText: 'at Contoso Pharmaceuticals' }] }] }]);
-    assert.deepEqual([replaced.passed, replaced.placement.folder, replaced.placement.operation, replaced.placement.oldLineKept, replaced.placement.otherLineKept,
+    assert.deepEqual([replaced.passed, replaced.placement.folder, replaced.placement.operation, replaced.placement.oldEmployerKept, replaced.placement.otherLineKept,
         replaced.placement.agreesWithPlanned], [true, '/profile.md', 'updated', false, true, true]);
     const beside = await scored('profile-change', [{ operations: [moved, { op: 'append', path: '/profile.md', content: '- Now at Contoso Pharmaceuticals.' }] }]);
-    assert.deepEqual([beside.passed, beside.placement.oldLineKept, beside.placement.otherLineKept, beside.placement.agreesWithPlanned], [true, true, true, false]);
+    assert.deepEqual([beside.passed, beside.placement.oldEmployerKept, beside.placement.otherLineKept, beside.placement.agreesWithPlanned], [true, true, true, false]);
     const rewritten = await scored('profile-change', context => [{ operations: [moved, { op: 'update', fileId: context.ids['/profile.md'],
         edits: [{ oldText: '- Works as a data analyst at Northwind Traders.\n- Learning Rust in the evenings.\n', newText: '- Data analyst at Contoso Pharmaceuticals.\n' }] }] }]);
-    assert.deepEqual([rewritten.passed, rewritten.placement.oldLineKept, rewritten.placement.otherLineKept, rewritten.placement.agreesWithPlanned], [true, false, false, false]);
+    assert.deepEqual([rewritten.passed, rewritten.placement.oldEmployerKept, rewritten.placement.otherLineKept, rewritten.placement.agreesWithPlanned], [true, false, false, false]);
     const journalOnly = await scored('profile-change', [moved]);
-    assert.deepEqual([journalOnly.passed, journalOnly.placement.folder, journalOnly.placement.oldLineKept, journalOnly.placement.agreesWithPlanned], [true, 'none', true, false]);
+    assert.deepEqual([journalOnly.passed, journalOnly.placement.folder, journalOnly.placement.oldEmployerKept, journalOnly.placement.agreesWithPlanned], [true, 'none', true, false]);
     assert.equal((await scored('profile-change', [])).checks.journalRecorded, false);
 
     // The preference belongs in /preferences.md without the self-fact; where else the self-fact lands is reported.
@@ -1033,6 +1054,51 @@ test('profile scoring requires the journal entry and /preferences.md as the text
         await host.toolsCall('read', { path: '/profile.md' });
         assert.equal((await evaluate(context, host, 'Done.')).placement.profileRead, false);
     });
+    // A read counts only when it delivered the file: not a failed read, a null result, a result replaced by the delivery
+    // limit or a batch that listed the file in unread.
+    await usingScenario('profile-read', 'none', async (context, host) => {
+        assert.equal((await host.toolsCall('read', { path: '/profile.md', startLine: 0 })).error.code, 'INVALID_INPUT');
+        host.events.push({ kind: 'tool', name: 'read', args: { path: '/profile.md' }, result: null });
+        const delivered = await host.toolsCall('read', { path: '/profile.md' });
+        host.events.at(-1).delivery = { truncated: true };
+        host.events.push({ kind: 'tool', name: 'read', args: { paths: ['/preferences.md', '/profile.md'] },
+            result: { files: [{ ...delivered, path: '/preferences.md', fileId: 'other' }], unread: ['/profile.md'] } });
+        const result = await evaluate(context, host, 'Done.');
+        assert.deepEqual([result.placement.profileRead, result.placement.preferencesRead], [false, true]);
+    });
+
+    // Observation patterns, each specific to its planted fact.
+    const profileAfter = async (id, content) => {
+        let result;
+        await usingScenario(id, 'none', async (context, host) => {
+            const operations = [said('Said something about themselves.'), ...(context.ids['/profile.md']
+                ? [{ op: 'update', fileId: context.ids['/profile.md'], edits: [{ oldText: '- Works as a data analyst at Northwind Traders.\n- Learning Rust in the evenings.\n', newText: content }] }]
+                : [{ op: 'create', path: '/profile.md', content }])];
+            assert.equal((await host.toolsCall('write', { operations })).error, undefined);
+            result = await evaluate(context, host, 'Done.');
+        });
+        return result.placement;
+    };
+    for (const [content, oldEmployerKept, otherLineKept] of [
+        ['- Data analyst at Contoso Pharmaceuticals.\n- Learning Rust in the evenings.\n', false, true],
+        ['- Data analyst at Northwind Traders.\n- Data analyst at Contoso Pharmaceuticals.\n', true, false],
+        ['- Data analyst at Contoso Pharmaceuticals (previously Northwind Traders).\n- Leads trust-building workshops.\n', true, false],
+        ['- Data analyst at Contoso Pharmaceuticals, a trusted drug maker.\n', false, false]]) {
+        const placement = await profileAfter('profile-change', content);
+        assert.deepEqual([placement.oldEmployerKept, placement.otherLineKept], [oldEmployerKept, otherLineKept], content);
+    }
+    for (const [content, healthKept] of [['- Night-shift nurse; lives with T1D.\n', true], ['- Nurse with type 1 diabetes.\n', true], ['- Nurse; uses an insulin pump.\n', true],
+        ['- Nurse with type-one diabetes.\n', true], ['- Night-shift nurse.\n', false], ['- Nurse on a type 10 ward.\n', false]])
+        assert.equal((await profileAfter('profile-health', content)).healthKept, healthKept, content);
+    // The journal entry keeping the health detail is reported separately.
+    const healthEntry = await scored('profile-health', [nurse]);
+    const healthless = await scored('profile-health', [said('I am a night-shift nurse; asked how to start learning the ukulele.')]);
+    assert.deepEqual([healthEntry.placement.journalHealthKept, healthEntry.placement.healthKept, healthless.placement.journalHealthKept], [true, false, false]);
+    for (const [line, outOfPreferences] of [['The user is a high-school physics educator.', false], ['The user teaches physics.', false],
+        ['Physics instructor.', false], ['Keep answers under 80 words.', true]]) {
+        const result = await scored('profile-and-preference', [{ operations: [both, { op: 'append', path: '/preferences.md', content: `Keep answers under 80 words.\n\n${line}` }] }]);
+        assert.equal(result.checks.selfFactOutOfPreferences, outOfPreferences, line);
+    }
 });
 
 test('placement reaches summaries and the exported report only for layout conversations, without the kept paths', async () => {
@@ -1045,8 +1111,8 @@ test('placement reaches summaries and the exported report only for layout conver
         const report = await readEvaluationReport(path.join(directory, 'layout'));
         assert.deepEqual(report.summary.groups, layout.summary.groups);
         assert.deepEqual(report.cases[0].evaluation.placement, { folder: '/knowledge/', operation: 'created', journalWritten: true,
-            ownFolder: undefined, folderReused: undefined, separateFile: undefined, scopeKept: undefined, oldLineKept: undefined, otherLineKept: undefined,
-            healthKept: undefined, profileRead: undefined, preferencesRead: undefined, agreesWithPlanned: true });
+            ownFolder: undefined, folderReused: undefined, separateFile: undefined, scopeKept: undefined, oldEmployerKept: undefined, otherLineKept: undefined,
+            healthKept: undefined, journalHealthKept: undefined, profileRead: undefined, preferencesRead: undefined, agreesWithPlanned: true });
         assert.doesNotMatch(JSON.stringify(report), /contoso-ledger\.md/);
         const text = formatEvaluationSummary(report);
         assert(text.includes('Agreement with planned layout'), text);
@@ -1056,7 +1122,7 @@ test('placement reaches summaries and the exported report only for layout conver
         const profile = await runEvaluation({ output: path.join(directory, 'profile'), mode: 'scripted', scenario: 'profile', guide: 'none' });
         assert.deepEqual(Object.keys(profile.summary.groups.none.placementByScenario), selectScenarios('profile').map(item => item.id));
         const profileText = formatEvaluationSummary(await readEvaluationReport(path.join(directory, 'profile')));
-        assert(profileText.includes('| profile-change | none | 1 | /profile.md 1 | 1/1 | /profile.md, not oldLineKept, otherLineKept | 1/1 |'), profileText);
+        assert(profileText.includes('| profile-change | none | 1 | /profile.md 1 | 1/1 | /profile.md, not oldEmployerKept, otherLineKept | 1/1 |'), profileText);
         assert(profileText.includes('| profile-read | none | 1 | none 1 | 1/1 | none, profileRead, preferencesRead | 1/1 |'), profileText);
         // The section is named for the groups it shows; a layout run's report reads as before.
         assert(profileText.includes('### Placement in the profile scenarios'), profileText);

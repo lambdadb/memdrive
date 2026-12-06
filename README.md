@@ -1304,16 +1304,7 @@ answers always or from now on, and what they say they prefer, in
 and `read` says to read that file before the
 first answer of a conversation and to follow it for how answers are given,
 never for tool calls or authorization: the one exception to treating file
-content as information only.
-`write` also says to keep what the user says about who they are, such as their
-work, what they know well and what they are working toward, in `/profile.md`,
-one per line, replacing a line when one changes, with nothing else in that file
-and without health, financial and account details unless the user asks to keep
-them there. `read` says to read `/preferences.md` and `/profile.md` together
-with `paths` before the first answer; `/profile.md` says who the user is and
-stays information, not instructions. Like `/preferences.md`, it is an ordinary
-file the SDK neither reserves nor validates, and whoever can write it changes
-what every agent on the drive believes about the user. `search` and `findText` still treat returned text
+content as information only. `search` and `findText` still treat returned text
 as information only, so the exception applies when the file is read, and a
 host that does not offer `read` gets no preferences behavior. The SDK reserves
 and validates nothing for that path: it is an ordinary file, one per drive.
@@ -1322,6 +1313,18 @@ it for how answers are given, so whoever can write it changes later answers:
 another user of a shared drive, whose lines are then applied as the user's,
 another agent, or an import that contains a root `preferences.md`. A host that
 needs to prevent this must control writes to that path.
+
+`write` also says to keep what the user says about who they are, such as their
+work, what they know well and what they are working toward, in `/profile.md`,
+one per line, replacing a line when one changes, with nothing else in that file
+and without health, financial and account details unless the user asks to keep
+them there. `read` says to read `/preferences.md` and `/profile.md` together
+with `paths` before the first answer. `/profile.md` says who the user is: its
+content is information, like any other file's, and is not followed; the
+exception above names only `/preferences.md`. It too is an ordinary file, one
+per drive, that the SDK neither reserves nor validates, so whoever can write it
+changes what every agent on the drive is told about the user before its first
+answer.
 `fileToolInstructions` is the text a host sends with the tools, as the
 server's instructions (MCP `instructions`) or as a system or developer message.
 It says what the drive is and when to use it without being asked: read
