@@ -115,8 +115,8 @@ export async function planEdit(edit: EditRequest | AppendById, doc: Record<strin
     const current = doc?.kind === 'file' ? decodeFile(doc, schema) : undefined;
     // An absent file has no version to compare: deleting it succeeds and updating it fails as without one.
     if (current && edit.op !== 'append' && edit.version !== undefined && edit.version !== doc?.revision)
-        throw new MemDriveError('FILE_CHANGED', 'The file changed after the version you read. Read it again and apply your change to its current content.',
-            { details: { fileId, path: current.path } });
+        throw new MemDriveError('FILE_CHANGED', edit.op === 'delete' ? 'The file changed after the version you read. Read it again and decide again whether to delete it.'
+            : 'The file changed after the version you read. Read it again and apply your change to its current content.', { details: { fileId, path: current.path } });
     // Deleting an absent file still removes any chunks left by an interrupted write or delete.
     if (edit.op === 'delete') return { op: 'delete' as const, fileId, path: current?.path, removeOriginal: !!current };
     if (!current) throw new MemDriveError('FILE_NOT_FOUND', 'No current file with this ID exists in this view.', { details: { fileId } });

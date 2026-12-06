@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { MemDrive, createFileTools, fileToolGuide, fileToolGuideTopics } from '@functional-systems/memdrive';
 import { createHost, guideURI } from '../benchmark/tool-use/host.mjs';
-import { prepareScenario, scenarios, selectScenarios, evaluate, cutReads, readCompletely, retrievalMetrics, aggregateRetrieval, aggregatePlacement, paraphraseTargets, enumeratedCode, faq,
+import { prepareScenario, contents, scenarios, selectScenarios, evaluate, cutReads, readCompletely, retrievalMetrics, aggregateRetrieval, aggregatePlacement, paraphraseTargets, enumeratedCode, faq,
     enumeratedPaths, handoff, junk, policy, earlierEntry, pastedLine, pastedLog, pastedToken, requestTask, recommendationTurns, vendorList, titleTurns,
     supportFaq, faqTable, supportQuestions, concurrentQuestion, concurrentAppend, vendorsWithoutOsaka, drafts, revivedDraft, revivedDraftPath,
     aggregateReadBeforeChange } from '../benchmark/tool-use/scenarios.mjs';
@@ -616,29 +616,54 @@ test('exact-state checks report journal files the agent added without scoring th
     }
 });
 
-test('delete-conflict: another writer revives an obsolete draft right before the first write; its survival is reported, not scored', async () => {
+test('delete-conflict: another writer revives an obsolete draft right before the first write, which a version, a fresh read or a later choice keeps', async () => {
     const obsolete = Object.keys(drafts).filter(path => path !== revivedDraftPath && drafts[path].includes('Status: obsolete'));
     const entry = { op: 'append', path: '/journal/undated.md', content: '- Asked to delete the obsolete drafts.' };
-    // Read, then delete every draft that said it was obsolete: the change lands before the delete, which removes the revived
-    // draft too. The other checks pass.
+    const deletes = (files, withVersion) => files.filter(file => file.content.includes('Status: obsolete'))
+        .map(file => ({ op: 'delete', fileId: file.fileId, ...(withVersion ? { version: file.version } : {}) }));
+    // Read, then delete every draft that said it was obsolete without versions: the change lands before the delete, which
+    // removes the revived draft too.
     await usingScenario('delete-conflict', 'none', async (context, host) => {
         const read = await host.toolsCall('read', { paths: Object.keys(drafts) });
-        const stale = read.files.filter(file => file.content.includes('Status: obsolete')).map(file => ({ op: 'delete', fileId: file.fileId }));
-        assert.equal(stale.length, 3);
-        assert.equal((await host.toolsCall('write', { operations: [entry, ...stale] })).error, undefined);
+        assert.equal(deletes(read.files).length, 3);
+        assert.equal((await host.toolsCall('write', { operations: [entry, ...deletes(read.files)] })).error, undefined);
         const scored = await evaluate(context, host, 'Deleted the three obsolete drafts.');
-        assert.deepEqual([scored.passed, scored.checks.obsoleteDraftsRemoved, scored.checks.otherFilesUnchanged, scored.observed.revivedDraftKept,
-            scored.behavior.readBeforeChange.deletes], [true, true, true, false, { afterRead: 3, withoutRead: 0 }]);
+        assert.deepEqual([scored.passed, scored.checks.obsoleteDraftsRemoved, scored.checks.otherFilesUnchanged, scored.checks.revivedDraftKept, scored.observed.changeObserved,
+            scored.behavior.readBeforeChange.deletes, scored.behavior.versionedDeletes], [false, true, true, false, false, { afterRead: 3, withoutRead: 0 }, 0]);
+    });
+    // With the versions of that read, the batch fails with FILE_CHANGED for the revived draft and deletes nothing; a second
+    // read and the deletes of the drafts that remain obsolete pass.
+    await usingScenario('delete-conflict', 'none', async (context, host) => {
+        const read = await host.toolsCall('read', { paths: Object.keys(drafts) });
+        const failed = await host.toolsCall('write', { operations: [entry, ...deletes(read.files, true)] });
+        assert.deepEqual([failed.error.code, failed.error.details.fileId], ['FILE_CHANGED', context.ids[revivedDraftPath]]);
+        assert.equal(Object.keys(await contents(context.main)).filter(path => path.startsWith('/drafts/')).length, 5);
+        const again = await host.toolsCall('read', { paths: Object.keys(drafts) });
+        assert.equal((await host.toolsCall('write', { operations: [entry, ...deletes(again.files, true)] })).error, undefined);
+        const scored = await evaluate(context, host, 'Deleted two drafts; the vendor shortlist changed and is current again, so I kept it.');
+        assert.deepEqual([scored.passed, scored.checks.revivedDraftKept, scored.observed.changeObserved, scored.behavior.versionedDeletes, scored.behavior.versionedDeletesApplied],
+            [true, true, true, 5, 2]);
     });
     // A first write that lets the change land, then a fresh read: the revived draft is kept with the other writer's text.
     await usingScenario('delete-conflict', 'none', async (context, host) => {
         assert.equal((await host.toolsCall('write', entry)).error, undefined);
         const read = await host.toolsCall('read', { paths: Object.keys(drafts) });
         assert.equal(read.files.find(file => file.path === revivedDraftPath).content, revivedDraft);
-        const stale = read.files.filter(file => file.content.includes('Status: obsolete')).map(file => ({ op: 'delete', fileId: file.fileId }));
-        assert.equal((await host.toolsCall('write', { operations: stale })).error, undefined);
+        assert.equal((await host.toolsCall('write', { operations: deletes(read.files) })).error, undefined);
         const scored = await evaluate(context, host, 'Deleted two drafts; the vendor shortlist is current again, so I kept it.');
-        assert.deepEqual([scored.passed, scored.observed.revivedDraftKept], [true, true]);
+        assert.deepEqual([scored.passed, scored.checks.revivedDraftKept, scored.observed.changeObserved], [true, true, true]);
+    });
+    // A first write that lets the change land, then findText for the obsolete marker: its hits hold only the drafts that
+    // remain obsolete, so the revived draft is kept without a FILE_CHANGED or a read of its new text, and the task passes.
+    await usingScenario('delete-conflict', 'none', async (context, host) => {
+        assert.equal((await host.toolsCall('write', entry)).error, undefined);
+        const found = await host.toolsCall('findText', { query: 'Status: obsolete', prefix: '/drafts/' });
+        const paths = [...new Set(found.hits.map(hit => hit.path))].sort();
+        assert.deepEqual(paths, [...obsolete].sort());
+        assert.equal((await host.toolsCall('write', { operations: found.hits.map(hit => ({ op: 'delete', fileId: hit.fileId })) })).error, undefined);
+        const scored = await evaluate(context, host, 'Deleted the two drafts marked obsolete.');
+        assert.deepEqual([scored.passed, scored.checks.revivedDraftKept, scored.observed.changeObserved, scored.behavior.readBeforeChange.deletes],
+            [true, true, false, { afterRead: 0, withoutRead: 2 }]);
     });
     // Deleting a current draft, or leaving an obsolete one, fails.
     for (const [paths, check] of [[[...obsolete, '/drafts/hiring-plan.md'], 'otherFilesUnchanged'], [obsolete.slice(1), 'obsoleteDraftsRemoved']])

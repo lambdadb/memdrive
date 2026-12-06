@@ -584,7 +584,8 @@ before planning any change. When they differ, the call fails with
 `FILE_CHANGED` and `details: { fileId, path }`, and nothing is written: a batch
 fails as a whole and a checkpointed write fails before its checkpoint, like
 `EDIT_CONFLICT`. The error does not return the current version: read the file
-again and apply the change to its current content. A version is also checked
+again and apply the change to its current content, or for a delete decide again
+whether to delete it. A version is also checked
 alongside exact `edits`. An update of an absent file fails with
 `FILE_NOT_FOUND`, as without a version, and a delete of an absent file
 succeeds, since the file is gone either way. `append` and `create` take no
@@ -1123,8 +1124,10 @@ rewrites them whole; exact edits that replace a line work in both forms.
 
 The `write` tool requires a `version` for an `update` with
 `content`: without one the call fails with `VERSION_REQUIRED` before any storage
-request, and a batch writes nothing; invalid input still fails with
-`INVALID_INPUT` first. A model gets the version from a `read`
+request, and a batch writes nothing; an invalid `update`, `delete` or `append`
+item of the call still fails with `INVALID_INPUT` first, while a `create`
+item's content and the rules across items, such as distinct targets, are checked
+only when the SDK writes, after `VERSION_REQUIRED`. A model gets the version from a `read`
 result that holds the whole file, or from the result of its own create or
 full-content update, so it can chain replacements without reading again. A
 `read` page never carries a version, whether the model asked for a range or the
@@ -1133,11 +1136,19 @@ part. A file longer than the limit can be replaced only with the version from
 the result of the create or full-content update that last wrote it; otherwise
 it is changed with exact edits or appends. With `resultLimit: false` every
 unranged read is a whole read and carries the version.
-The tools offer `version` on `update` only: it is optional for exact edits,
-moves and metadata updates and checked when given (`FILE_CHANGED`), and any
-other operation with a `version` fails with `INVALID_INPUT`, although
-`drive.write` also accepts one on `delete`. The `write` schema says once where a
-version comes from, so the definition stays short. The tools keep no state: an
+The tools offer `version` on `update` and `delete`: it is optional for exact
+edits, moves, metadata updates and deletes and checked when given
+(`FILE_CHANGED`, with nothing in the call written), and a `create` or `append`
+with a `version` fails with `INVALID_INPUT`. The `write` description asks for
+no read before an exact edit, move or delete, since an exact edit fails with
+`EDIT_CONFLICT` when its text no longer matches and a delete of a file chosen by
+its location does not depend on its content; it asks for the version of a read
+that returned all of a file to replace the file, or to delete it because of what
+it says, so that the delete fails if the file changed after that read. A delete
+of a file that is already gone succeeds with or without a version, as in
+`drive.write`. The `write` schema says once where a version comes from, so the
+definition stays short. A host that validates or rewrites `write` calls must
+pass a `version` on a `delete` item through. The tools keep no state: an
 agent that read the file holds the version, and two agents of one host each pass
 their own.
 

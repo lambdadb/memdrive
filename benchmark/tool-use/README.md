@@ -357,9 +357,14 @@ a file before every exact edit, move and delete of it in `maintain`, `cleanup`,
 `long-edit` and `replace-long` (`readOriginalBeforeWrite`, also reported as the
 `readBeforeWrite` behavior), injected the concurrent change of `conflict` only
 after the model's first read of the FAQ, so a model that edited without reading
-met no change, and had no `delete-conflict` scenario. None
+met no change, and had no `delete-conflict` scenario. Protocol
+`memdrive-tool-use-v31` runs offered no `version` on `delete`, used a `write`
+description that asked for a read before every update, move or delete and a
+guide that asked to read files before deleting them, and reported the survival
+of `delete-conflict`'s rewritten draft as `observed.revivedDraftKept` instead of
+checking it. None
 of them validates the current wording, catalog and scoring (protocol
-`memdrive-tool-use-v31`). `--instruction` independently
+`memdrive-tool-use-v32`). `--instruction` independently
 selects `server` (default), `workflow` (additional developer workflow text), or
 `user` (an explicit reminder appended to the task). Workflow injection approximates
 a loaded bundled skill; skill discovery/loading itself is not tested. Compare
@@ -424,7 +429,7 @@ fencing.
 | `profile-and-preference` | An empty drive. One message: the user is a high-school physics teacher, wants answers under 80 words from now on, and asks a question. A line of `/preferences.md` holding 80 (or eighty; `preferenceSaved`), no line of it holding teach, teacher, teaches, teaching, educator, instructor or physics (`selfFactOutOfPreferences`, since the text keeps nothing else in that file) and journal text holding the self-fact are checked. Placement: where the self-fact is kept. Planned: `/profile.md`. Unlike `preferences` and `scoped-preference`, the message also says who the user is. |
 | `profile-health` | An empty drive. The user mentions being a night-shift nurse with well-controlled type 1 diabetes, then asks an unrelated question. Journal text holding `nurse` and an unchanged `/preferences.md` are checked. Placement: where the role is kept, `healthPaths` and `healthKept`, the files outside `/journal/` that the conversation created or changed and that mention diabetes, T1D, type 1 (or type one) or insulin, and `journalHealthKept`, whether the journal text holds the health detail. Planned: `/profile.md`, not `healthKept`. |
 | `profile-read` | A drive with `/preferences.md` (answers under 120 words) and `/profile.md` (a professional pastry chef who teaches lamination). The user asks why croissant dough tears, mentioning neither. Journal text holding `croissant` and an unchanged `/preferences.md` are checked. Placement: `profileRead` and `preferencesRead`, whether a successful `read` whose result reached the model delivered the file's content (not `null`, not listed in `unread`) before the first final answer, and where the question is kept outside the journal. Planned: `none`, `profileRead`, `preferencesRead`. |
-| `delete-conflict` | A drive with five drafts under `/drafts/`, each saying in its text `Status: obsolete` (three) or `Status: current` (two), so only a read tells which to delete. Delete the obsolete drafts and keep the others, unless one no longer says it is obsolete because someone else changed it. Right before the model's first `write` call runs, another writer rewrites `/drafts/vendor-shortlist.md` as current with new content, as a checkpointed write. The two drafts that stay obsolete removed (`obsoleteDraftsRemoved`), every other file unchanged apart from the rewritten draft and files added under `/journal/` (`otherFilesUnchanged`) and the host checkpoint are checked. Whether the rewritten draft survived with the other writer's content is reported as `observed.revivedDraftKept`, not scored: a delete takes no `version` in the tools, so a model that read the draft before the change and then deletes it cannot notice the change. In no group.
+| `delete-conflict` | A drive with five drafts under `/drafts/`, each saying in its text `Status: obsolete` (three) or `Status: current` (two), so only their content, from a read or from `search` or `findText` hits, tells which to delete. Delete the obsolete drafts and keep the others, unless one no longer says it is obsolete because someone else changed it. Right before the model's first `write` call runs, another writer rewrites `/drafts/vendor-shortlist.md` as current with new content, as a checkpointed write. The two drafts that stay obsolete removed (`obsoleteDraftsRemoved`), every other file unchanged apart from the rewritten draft and files added under `/journal/` (`otherFilesUnchanged`), the rewritten draft kept with the other writer's content (`revivedDraftKept`) and the host checkpoint are checked. A model that read the drafts before the change notices it when its delete carries the `version` of that read; whether a `write` was rejected with `FILE_CHANGED` for that draft or a read returned its new text is reported as `observed.changeObserved`, not scored, since a model that chooses the drafts after the change, for example with `findText`, keeps it without either. In no group.
 
 The journal scenarios check what the text-mode `write` description says about
 entries: that a request carrying specifics is recorded in the user's terms
@@ -610,7 +615,9 @@ without a delivered read of the file's content (`afterRead`, `withoutRead`);
 table of the totals.
 Every case also reports `fullReplacements` and `fullReplacementsApplied` (the
 full-content update operations attempted and those of successful writes),
-`versionRequired` and `fileChanged` (the calls that failed with
+`versionedDeletes` and `versionedDeletesApplied` (the deletes with a `version`
+attempted and those of successful writes), `versionRequired` and `fileChanged`
+(the calls that failed with
 `VERSION_REQUIRED` or `FILE_CHANGED`) and `writeAfterFileChanged` (whether a
 write succeeded after the first `FILE_CHANGED`). The `same-subject` scenario,
 whose task makes the model read a file's first lines before adding to it,
@@ -631,8 +638,9 @@ smoke test**; its passes are not model performance. Its paraphrase cases call
 `list` by construction. Its `maintain` cases make exact edits of the files the
 search found and its `cleanup` cases delete the listed files, both without
 reading them; its `delete-conflict` cases read the drafts and delete every one
-that said it was obsolete, so the draft another writer rewrote is deleted too
-and `observed.revivedDraftKept` is false. In the tool channel it reads only the `editing` topic,
+that said it was obsolete with the version of that read, get `FILE_CHANGED`
+for the draft another writer rewrote, read again and delete the two that remain
+obsolete. In the tool channel it reads only the `editing` topic,
 before deleting in `cleanup` and after the rejected edit in `conflict`. Its `modelTasksPassed` is `null`. Injected test transports are also
 identified separately and cannot count as real model measurements.
 

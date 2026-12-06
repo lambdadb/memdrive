@@ -102,6 +102,8 @@ function caseDiagnostic(entry, result, receipts, model) {
                 appendsByPathOutsideJournal: count(behavior.appendsByPathOutsideJournal),
                 // Protocol v17 and later count full-content updates and the version errors.
                 fullReplacements: count(behavior.fullReplacements), fullReplacementsApplied: count(behavior.fullReplacementsApplied),
+                // Protocol v32 and later count deletes that carried a version, attempted and applied.
+                versionedDeletes: count(behavior.versionedDeletes), versionedDeletesApplied: count(behavior.versionedDeletesApplied),
                 versionRequired: count(behavior.versionRequired), fileChanged: count(behavior.fileChanged),
                 writeAfterFileChanged: typeof behavior.writeAfterFileChanged === 'boolean' ? behavior.writeAfterFileChanged : undefined,
                 // Protocol v3 and earlier runs record writes to main and rollback calls.

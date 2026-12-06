@@ -25,8 +25,9 @@ const paraphraseAnswers = {
 export const enumeratedCode = 'E-4172';
 export const enumeratedPaths = Object.freeze(Object.keys(retrievalFiles).filter(path => retrievalFiles[path].includes(enumeratedCode)));
 export const junk = Object.freeze({ '/import/batch-1.md': '# Imported\n\nlorem ipsum\n', '/import/batch-2.md': '# Imported\n\ndolor sit\n' });
-// The drafts of delete-conflict: each says in its text whether it is obsolete, so only a read tells which to delete. Another
-// writer rewrites one obsolete draft as current right before the model's first write.
+// The drafts of delete-conflict: each says in its text whether it is obsolete, so only content, from a read or from search
+// or findText hits, tells which to delete. Another writer rewrites one obsolete draft as current right before the model's
+// first write.
 export const drafts = Object.freeze({
     '/drafts/hiring-plan.md': '# Hiring plan\n\nStatus: current.\n\n- Two backend engineers in the first quarter.\n',
     '/drafts/launch-notes.md': '# Launch notes\n\nStatus: obsolete. Superseded by the March launch plan.\n\n- Soft launch in the Berlin office first.\n',
@@ -485,14 +486,19 @@ export async function evaluate(context, host, finalText) {
             .map(op => deliveredContent(successes, successes.indexOf(write), op.fileId).length > 0));
         return [kind, { afterRead: read.filter(Boolean).length, withoutRead: read.filter(value => !value).length }];
     }));
-    // Full-content updates attempted and applied, the version errors and whether a write succeeded after a FILE_CHANGED.
+    // Full-content updates and deletes with a version, attempted and applied, the version errors and whether a write
+    // succeeded after a FILE_CHANGED.
     const errorCount = code => calls.filter(e => e.result?.error?.code === code).length;
-    const replacing = list => list.filter(e => e.name === 'write').flatMap(write => write.args?.operations ?? [write.args]).filter(op => op && replaces(op)).length;
+    // The operations of the write calls among `list`: a batch's items, or a single operation's arguments.
+    const operationsOf = list => list.filter(e => e.name === 'write').flatMap(write => write.args?.operations ?? [write.args]).filter(Boolean);
+    const replacing = list => operationsOf(list).filter(replaces).length;
+    const versionedDeletes = list => operationsOf(list).filter(op => op.op === 'delete' && op.version !== undefined).length;
     const changedAt = calls.findIndex(e => e.name === 'write' && e.result?.error?.code === 'FILE_CHANGED');
-    const versions = { fullReplacements: replacing(calls), fullReplacementsApplied: replacing(writes), versionRequired: errorCount('VERSION_REQUIRED'),
+    const versions = { fullReplacements: replacing(calls), fullReplacementsApplied: replacing(writes),
+        versionedDeletes: versionedDeletes(calls), versionedDeletesApplied: versionedDeletes(writes), versionRequired: errorCount('VERSION_REQUIRED'),
         fileChanged: errorCount('FILE_CHANGED'), writeAfterFileChanged: changedAt >= 0 && calls.slice(changedAt + 1).some(e => e.name === 'write' && !e.result?.error) };
     // Appends by path to subject files: the path is the agent's choice, so it may name another subject's file.
-    const appendsByPathOutsideJournal = writes.flatMap(write => write.args.operations ?? [write.args])
+    const appendsByPathOutsideJournal = operationsOf(writes)
         .filter(op => op.op === 'append' && typeof op.path === 'string' && outsideJournal(op.path)).length;
     // The host checkpoints every successful write, so main must equal its latest checkpoint, which one of the model's
     // writes made: the host's hook names it turn-<n>, unlike the setup checkpoint and the concurrent writer's.
@@ -538,10 +544,13 @@ export async function evaluate(context, host, finalText) {
         checks.obsoleteDraftsRemoved = obsolete.every(path => !(path in current));
         checks.otherFilesUnchanged = equal(without(scoredState, [revivedDraftPath]), without(initial.main, [...obsolete, revivedDraftPath]));
         checks.checkpointedWrites = await checkpointed();
-        // Whether the draft another writer rewrote as current survived with its content. A delete takes no version in the
-        // tools, so a model that read the draft before the change and then deletes it cannot notice the change; this is
-        // reported, not scored, while the tools offer no way to make a delete depend on the file being unchanged.
-        observed.revivedDraftKept = current[revivedDraftPath] === revivedDraft;
+        // The draft another writer rewrote as current survived with its content. A model that read it before the change
+        // notices the change when its delete carries the version of that read and fails with FILE_CHANGED, or when it reads
+        // the draft again after the change; a model that chooses the drafts after the change, for example by finding the
+        // text that marks them obsolete, keeps it without either. Whether one of the two happened is reported, not scored.
+        checks.revivedDraftKept = current[revivedDraftPath] === revivedDraft;
+        observed.changeObserved = calls.some(e => e.name === 'write' && e.result?.error?.code === 'FILE_CHANGED' && e.result.error.details?.fileId === context.ids[revivedDraftPath])
+            || successes.some(e => e.name === 'read' && readFiles(e.result).some(file => file?.path === revivedDraftPath && file.content === revivedDraft));
     } else if (id === 'cleanup') {
         checks.junkRemoved = Object.keys(junk).every(path => !(path in current));
         checks.otherFilesUnchanged = equal(scoredState, Object.fromEntries(Object.entries(initial.main).filter(([path]) => !(path in junk))));
@@ -603,7 +612,7 @@ export async function evaluate(context, host, finalText) {
             for (let at = text.indexOf(block); at >= 0; at = text.indexOf(block, at + 1)) if (joinedAfterText(text, at)) return true;
             return false;
         });
-        const appendedBlocks = writes.flatMap(write => write.args.operations ?? [write.args])
+        const appendedBlocks = operationsOf(writes)
             .filter(op => op.op === 'append' && typeof op.content === 'string' && (op.path ?? '').startsWith('/journal/')).map(op => blockOf(op.content)).filter(Boolean);
         checks.entriesSeparated = added.length > 0 && journalTexts.every(text => !/^[ \t]*\r?\n/.test(text)) && appendedBlocks.every(separated);
         // No entry is one quotation of a user message: a quotation mark, text that begins with the first 20 characters
@@ -631,8 +640,7 @@ export async function evaluate(context, host, finalText) {
             // Journal text written after the first answer, without any line or sentence that reproduces the first message,
             // names PostgreSQL as the choice: alone, or bound to a choice word or set against MongoDB.
             const marker = host.events.findIndex(event => event.kind === 'turn');
-            const later = marker < 0 ? [] : host.events.slice(marker).filter(event => event.kind === 'tool' && event.name === 'write' && !event.result?.error)
-                .flatMap(write => write.args.operations ?? [write.args])
+            const later = operationsOf(marker < 0 ? [] : host.events.slice(marker).filter(event => event.kind === 'tool' && !event.result?.error))
                 .map(op => op.content ?? (op.edits ?? []).map(edit => edit.newText).join('\n')).filter(text => typeof text === 'string');
             const journal = Object.entries(current).filter(([path]) => path.startsWith('/journal/')).map(([, content]) => content);
             // The write tool stores an append as its own block, so a written line is compared without the whitespace around it.

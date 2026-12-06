@@ -133,7 +133,7 @@ test('the tools accept every named valid input and reject every named invalid on
 });
 
 // Every subset of a tool's properties, each with every one of its representative values, for read, list, findText and
-// write; a write also takes each op or none, and a few batch items mix the fields of two operations.
+// write; a write also takes each op or none, and a few batch items mix the fields of two operations or carry a version.
 function generated({ id, other, version }) {
     const product = (values, keys = Object.keys(values)) => Array.from({ length: 2 ** keys.length }, (_, mask) => keys.filter((_, index) => mask & (1 << index)))
         .flatMap(subset => subset.reduce((inputs, key) => inputs.flatMap(input => values[key].map(value => ({ ...input, [key]: value }))), [{}]));
@@ -145,7 +145,8 @@ function generated({ id, other, version }) {
         operations: [[{ op: 'delete', fileId: other }], [{ op: 'update', fileId: other, content: 'x' }], [{ op: 'append', path: '/log.md', content: 'e' }]] });
     const write = [undefined, 'create', 'update', 'append', 'delete'].flatMap(op => fields.map(input => op === undefined ? input : { op, ...input }));
     const items = [{ op: 'create', path: '/b.md', content: 'x', fileId: other }, { op: 'append', path: '/b.md', content: '' }, { op: 'update', fileId: other },
-        { op: 'delete', fileId: other, path: '/x' }, { op: 'update', fileId: other, path: '/x', newPath: '/y' }];
+        { op: 'delete', fileId: other, path: '/x' }, { op: 'update', fileId: other, path: '/x', newPath: '/y' },
+        { op: 'delete', fileId: other, version }, { op: 'append', path: '/b.md', content: 'x', version }];
     return [...read.map(input => ['read', input]), ...list.map(input => ['list', input]), ...findText.map(input => ['findText', input]),
         ...write.map(input => ['write', input]), ...items.map(item => ['write', { operations: [item] }])];
 }
@@ -194,7 +195,7 @@ test('generated inputs: the schemas reject nothing the reference shape accepts, 
             } else assert.notEqual(await outcome(shared.tools, name, input), 'INVALID_INPUT', label);
         }
     }
-    assert.deepEqual(counts, { read: 512, list: 64, findText: 64, write: 7690 });
+    assert.deepEqual(counts, { read: 512, list: 64, findText: 64, write: 7694 });
 });
 
 test('every catalog schema compiles under strict Ajv', () => {

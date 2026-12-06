@@ -33,17 +33,18 @@ const path = { type: 'string', description: 'An absolute file path in the drive.
 export function fileToolSchemas() {
     const withFilter = <T extends Schema>(schema: T) => ({ ...schema, $defs: { filter } });
     const content = described(string, 'Original text to store. On update, replaces the full content; prefer exact edits for partial changes. On append, the text to add as a new paragraph at the end, after a blank line when the file has text.');
-    // Only update takes a version in the tools. The top-level property list of a single operation says where it comes
-    // from; the update operation schema, referenced by the batch items, says only when it is required.
-    const version = described(string, 'Update only: from a whole read or the result of your create or replacement. Required with content.');
+    // Update and delete take a version in the tools. The top-level property list of a single operation says where it
+    // comes from; the update and delete operation schemas, referenced by the batch items, say only when it is used.
+    const version = described(string, 'Update or delete: from a whole read or the result of your create or replacement. Required with content.');
     const updateVersion = described(string, 'Required with content.');
+    const deleteVersion = described(string, 'Optional, from a whole read: the delete then fails with FILE_CHANGED if the file changed after it.');
     const create = object({ op: { type: 'string', const: 'create', description: 'Create a new file by path.' }, path, content, metadata }, ['op', 'path', 'content']);
     const updateProperties = { op: { type: 'string', const: 'update', description: 'Update, move or edit an existing file by stable fileId.' }, fileId, version: updateVersion, newPath: described(path, 'New absolute path for an existing file; its fileId remains stable.'), content, metadata,
         edits: described(array(object({ oldText: { type: 'string', minLength: 1, description: 'Exact nonempty text that must occur once in the current original.' }, newText: described(string, 'Replacement text; use an empty string to remove the match.') }, ['oldText', 'newText'])), 'Exact nonoverlapping text replacements. Cannot accompany content; reread on EDIT_CONFLICT.') };
     const update = { ...object(updateProperties, ['op', 'fileId']),
         anyOf: ['newPath', 'content', 'metadata', 'edits'].map(key => ({ required: [key] })),
         not: { required: ['content', 'edits'] } };
-    const remove = object({ op: { type: 'string', const: 'delete', description: 'Delete a file and its chunks by stable fileId.' }, fileId }, ['op', 'fileId']);
+    const remove = object({ op: { type: 'string', const: 'delete', description: 'Delete a file and its chunks by stable fileId.' }, fileId, version: deleteVersion }, ['op', 'fileId']);
     const append = { ...object({ op: { type: 'string', const: 'append', description: 'Add content as a new paragraph at the end of a file by exactly one of path or stable fileId, without reading it. By path, creates the file when the path has none.' },
         fileId, path, content: { ...content, minLength: 1 } }, ['op', 'content']), oneOf: [{ required: ['fileId'] }, { required: ['path'] }] };
     // Each operation schema is defined once in $defs and referenced by the batch items. The single form is one object

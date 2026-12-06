@@ -111,7 +111,8 @@ test('write keeps standing instructions and stated preferences in /preferences.m
 
 test('write records what the user says in the day\'s journal file, keeps documents under /people/, /projects/ or /knowledge/, checks the subject of other files, offers append and returns files without content', () => {
     const keep = 'When new information differs from what is saved, keep the earlier statement and add the new one with when it was said, unless asked to change the saved text.';
-    const replace = 'Create by path; update, move or delete by fileId after reading the original; to replace its whole content, pass the version from a read that returned all of it.';
+    const replace = 'Create by path; update, move or delete by fileId. To replace a file\'s whole content, or to delete it because of what it says, pass the version from a read that returned all of it; '
+        + 'the write then fails with FILE_CHANGED if the file changed since.';
     const append = 'Append adds content as a new paragraph at the end of a file by path or fileId without reading it, and creates the file when the path has none.';
     const entries = 'Record each user message that says, asks or requests something as an entry appended to /journal/YYYY-MM-DD.md for the day it was said '
         + '(for example /journal/2024-05-10.md), or to /journal/undated.md when you do not know the date. '
