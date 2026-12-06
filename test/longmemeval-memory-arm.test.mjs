@@ -211,7 +211,8 @@ test('a run builds, answers, judges and deletes each question\'s store, and refe
     const oracle = await json(path.join(run, 'questions', 'q1', 'oracle-user.sol-x.r1', 'result.json'));
     assert.deepEqual([oracle.status, oracle.correct, oracle.recordSha256.length], ['answered', true, 64]);
     await assert.rejects(runReferenceArm({ run, arm: 'full-both', model: 'luna-x', ask, judge, profile }), /does not plan full-both/);
-    // A run of an earlier protocol, whose read description and instructions asked only for /preferences.md at the start (v7),
+    // A run of an earlier protocol, whose findText cost and search query descriptions spoke of the originals scanned and of
+    // semantic search alone (v8), whose read description and instructions also asked only for /preferences.md at the start (v7),
     // whose read, list and findText schemas also repeated each property in their unions (v6), whose findText also read every original in scope (v5), whose instructions also did not say when to use the drive
     // (v4), whose keyword search also matched chunk text alone (v3), whose search tool also searched semantically by
     // default (v2) and returned every hit (v1), still answers the reference arms, which use no tools or SDK
@@ -220,7 +221,7 @@ test('a run builds, answers, judges and deletes each question\'s store, and refe
     for (const [protocol, arm] of [['memdrive-longmemeval-memory-arm-v1', 'full-user'], ['memdrive-longmemeval-memory-arm-v2', 'full-both'],
         ['memdrive-longmemeval-memory-arm-v3', 'oracle-user'], ['memdrive-longmemeval-memory-arm-v4', 'full-user'],
         ['memdrive-longmemeval-memory-arm-v5', 'full-both'], ['memdrive-longmemeval-memory-arm-v6', 'oracle-user'],
-        ['memdrive-longmemeval-memory-arm-v7', 'full-user']]) {
+        ['memdrive-longmemeval-memory-arm-v7', 'full-user'], ['memdrive-longmemeval-memory-arm-v8', 'full-both']]) {
         await writeFile(manifestFile, JSON.stringify({ ...current, protocol }));
         await assert.rejects(runMemoryArm({ run, connect, ask, judge, profile, ids: ['q1'] }), new RegExp(`made with ${protocol}, an earlier protocol .* prepare a new run directory`));
         await runReferenceArm({ run, arm, model: 'sol-x', ask, judge, profile });

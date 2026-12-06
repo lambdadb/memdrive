@@ -59,7 +59,7 @@ export function fileToolSchemas() {
     const operation = { type: 'object', oneOf: singleOperations.map(({ $ref }) => ({ $ref })) };
     const operations = described(array(operation, 100), 'One to 100 write operations. Not transactional; a failure can leave partial work.');
     const searchProperties = { query: { type: 'string', minLength: 1,
-        description: 'Describe what you need for semantic search. For keyword search, supply focused names, identifiers or terms; not a whole conversation. Keyword input is analyzed, not query syntax or an exact-match guarantee.' },
+        description: 'Describe what you need for semantic or hybrid search. For keyword search, supply focused names, identifiers or terms; not a whole conversation. Keyword input is analyzed, not query syntax or an exact-match guarantee.' },
         filter: { type: 'object', $ref: '#/$defs/filter', description: 'Optional declared-metadata filter; use metadata.<field> names.' }, limit: { ...limit(1000), default: 10, description: 'Maximum ranked hits, 1–1000; defaults to 10. Multiple text hits can refer to the same file.' },
         prefix: described(string, 'Absolute path prefix: search only files whose path starts with it. Defaults to /, the whole drive.', ['/notes/']),
         mode: { type: 'string', enum: ['semantic', 'keyword', 'hybrid'], default: 'hybrid',
