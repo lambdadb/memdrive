@@ -3,9 +3,9 @@ import { checkAbort, errorSummary, MemDriveError, operationOptions, requireInput
 import { fileToolGuide, fileToolGuideTopics } from './tool-guide.js';
 import type { FileToolGuideTopic } from './tool-guide.js';
 import { fileToolSchemas } from './tool-schemas.js';
-import { editRequest } from './edits.js';
+import { editRequest, textEnd } from './edits.js';
 import { treeBucketLimit } from './tree.js';
-import { requireActor, requireTime } from './records.js';
+import { actorName, requireActor, requireTime } from './records.js';
 import { defaultMaxChars, largestMaxChars, lineCounter, readRange } from './read-range.js';
 import type { DriveFile, FileActor, FileDrive, FileVersion, ReadFileRangeOptions, RequestOptions } from './types.js';
 
@@ -336,7 +336,7 @@ const journalFolder = '/journal/';
 const inJournal = (path: unknown) => typeof path === 'string' && path.normalize('NFC').startsWith(journalFolder);
 const journalMessage = 'Journal entries are written only with op record, which takes said and an optional note and adds the date and time; '
     + 'to change saved text in /journal/, update the file by fileId.';
-/** The longest `record` note, in Unicode code points after its whitespace is collapsed. */
+/** The longest `record` note, in Unicode code points as given, as the schema's maxLength counts them. */
 const noteLimit = 300;
 const lineBreak = /\r\n|\r|\n/g;
 
@@ -360,49 +360,52 @@ function journalClock(timeZone: unknown) {
 /** The longest agent name, in Unicode code points. */
 const agentNameLimit = 64;
 /**
- * The host's agent name for note lines: trimmed, nonempty, at most 64 code points, without line breaks, other control
- * characters, line or paragraph separators, or `→`, which ends the name on a note line.
+ * The host's agent name for note lines: trimmed, a valid actor name (nonblank, no control characters or lone
+ * surrogates), at most 64 code points, without line or paragraph separators, or `→`, which ends the name on a note line.
  */
 function requireAgentName(value: unknown) {
     const name = typeof value === 'string' ? value.trim() : '';
-    requireInput(name !== '' && [...name].length <= agentNameLimit && !/[\p{Cc}\u2028\u2029→]/u.test(name),
+    requireInput(actorName(name) && [...name].length <= agentNameLimit && !/[\u2028\u2029→]/u.test(name),
         `agentName must be the agent's display name, such as Claude: one line of 1–${agentNameLimit} characters without →.`);
     return name;
 }
 
 /**
- * The stored block of one `record`: `- HH:MM ` and `said`, each later line of `said` indented by two spaces after its
- * line break, so the entry stays one Markdown list item, and with a note a last line `  - <agent name> → ` and the
- * note. A blank line inside `said` is kept as a line of the two-space indent alone, so the block has no empty line,
+ * The stored block of one `record`: `- HH:MM ` and `said`, each later line of `said` indented by four spaces after its
+ * line break, and with a note a last line of two spaces, `- `, the agent's name, ` → ` and the note. In CommonMark the
+ * block is one list item whose later `said` lines continue its paragraph and whose note line is a nested item; four
+ * spaces keep those `said` lines from reading as a heading or a code fence, which the chunker's heading scan allows up
+ * to three spaces before, so a `#` line or a fence a user typed does not change the heading path of the rest of the
+ * file. A blank line inside `said` is kept as a line of the four-space indent alone, so the block has no empty line,
  * while readers that split text at whitespace-only lines see such an entry as several paragraphs. `said` is stored as
- * given, except that, as in every append, its line breaks are stored as `\n` and the spaces, tabs and line breaks at
- * its end are dropped; the note's whitespace runs, line breaks included, become one space. The name holds no `→`, so a
- * note line is two spaces, `- `, a name of characters other than `→`, ` →`, and a space and the note or nothing. When
- * `said` has more than one line and its last line, read with the indent it gets, would itself be a note line of some
- * name, an empty note line follows it. So the last line of a block is its note line exactly when it has that form, its
- * name runs to the first `→` and its note is what follows that arrow and a space; `said` is recovered by removing
- * `- HH:MM ` from the first line, that note line and two spaces after each line break.
+ * given, except that, as in every append, its line breaks are stored as `\n` and the spaces, tabs and line breaks at its
+ * end are dropped. A note longer than 300 code points as given is refused; the stored note is its whitespace runs, line
+ * breaks included, collapsed to one space, and a note that is empty after trimming counts as no note. Because no `said`
+ * line after the first starts with exactly two spaces and a dash, the last line of a block is its note line exactly when
+ * it is two spaces, `- `, a name without `→`, ` →`, and a space and the note; the name runs to the first `→`. `said` is
+ * recovered by removing `- HH:MM ` from the first line, that note line and four spaces after each line break.
  */
 function journalEntry(operation: unknown, minute: string, agentName: string) {
     requireInput(isObject(operation) && keysOnly(operation, ['op', 'said', 'note']) && typeof operation.said === 'string' && /\S/u.test(operation.said)
         && (operation.note === undefined || typeof operation.note === 'string'),
     'record takes said, the user\'s message as a nonempty string, and an optional note string; it takes no path, date or time.');
+    requireInput(operation.note === undefined || [...operation.note as string].length <= noteLimit,
+        `A record's note is at most ${noteLimit} characters; shorten it to one short sentence.`);
     const note = (operation.note as string | undefined)?.trim().replace(/\s+/gu, ' ');
-    requireInput(note === undefined || [...note].length <= noteLimit, `A record's note is at most ${noteLimit} characters; shorten it to one short sentence.`);
-    const said = (operation.said as string).replace(/[ \t\r\n]+$/, '');
-    const block = `- ${minute} ${said.replace(lineBreak, line => `${line}  `)}`;
-    const lines = said.split(lineBreak);
-    return note || lines.length > 1 && /^- [^→\n]+ →(?: |$)/u.test(lines.at(-1)!) ? `${block}\n  - ${agentName} →${note ? ` ${note}` : ''}` : block;
+    const said = operation.said as string;
+    const block = `- ${minute} ${said.slice(0, textEnd(said)).replace(lineBreak, line => `${line}    `)}`;
+    return note ? `${block}\n  - ${agentName} → ${note}` : block;
 }
 
 /**
  * The write input with its `record` items replaced by one append by path to the day's journal file at the first
- * record's position, holding their entries in order with a blank line between two, and `results`, which gives each
- * input operation the result of the operation it became: every record the append's.
+ * record's position, holding their entries in order with a blank line between two; `appended`, that append's index in
+ * the request and its path; and `results`, which gives each input operation the result of the operation it became:
+ * every record the append's.
  */
 function withRecords(input: Record<string, unknown>, operations: unknown[], clock: () => { day: string; minute: string }, agentName: string) {
     const records = operations.flatMap((operation, index) => isObject(operation) && operation.op === 'record' ? [index] : []);
-    if (!records.length) return { request: input, results: (result: unknown) => result };
+    if (!records.length) return { request: input, appended: undefined, results: (result: unknown) => result };
     const { day, minute } = clock();
     const append = { op: 'append', path: `${journalFolder}${day}.md`, content: records.map(index => journalEntry(operations[index], minute, agentName)).join('\n\n') };
     const kept: unknown[] = [], position: number[] = [];
@@ -412,8 +415,19 @@ function withRecords(input: Record<string, unknown>, operations: unknown[], cloc
         kept.push(index === records[0] ? append : operation);
     });
     const batch = Array.isArray(input.operations);
-    return { request: batch ? { operations: kept } : kept[0] as Record<string, unknown>,
+    return { request: batch ? { operations: kept } : kept[0] as Record<string, unknown>, appended: { index: position[records[0]!]!, path: append.path },
         results: (result: unknown) => batch && Array.isArray(result) ? position.map(index => result[index]) : result };
+}
+
+/**
+ * The error for another operation of the call that targets the file or path the call's records append to: the SDK
+ * names the two operations of a shared target or destination by their request index; any other error is returned as is.
+ */
+function recordConflict(cause: unknown, appended: { index: number; path: string } | undefined) {
+    const operations = cause instanceof MemDriveError && cause.code === 'INVALID_INPUT' ? cause.details?.operations : undefined;
+    if (!appended || !Array.isArray(operations) || !operations.includes(appended.index)) return cause;
+    return new MemDriveError('INVALID_INPUT', `This call's record adds to today's journal file, ${appended.path}, so another change to that file `
+        + 'or its path cannot go in the same call: make it in a separate write call.', { cause, details: { path: appended.path } });
 }
 
 /**
@@ -448,12 +462,14 @@ function withRecords(input: Record<string, unknown>, operations: unknown[], cloc
  * of `now()` (the system clock without `now`) in `timeZone`, the user's IANA time
  * zone name, which a host offering `write` must pass, as it must `agentName`, the
  * agent's display name on note lines (separate from `actor`); a wrong zone files
- * entries under the wrong day and time. Records of one call share one append. A note longer
- * than 300 code points after its whitespace is collapsed fails with
+ * entries under the wrong day and time. Records of one call share one append,
+ * and without `now` a call with records reads the clock once for the entries and
+ * the write's `time`. A note longer than 300 code points as given fails with
  * `INVALID_INPUT`, and so do a `create` and an `append` by path under
- * `/journal/`; an append by `fileId` to a journal file is not refused, since
- * telling would need a read, and updates and deletes of journal files stay
- * allowed.
+ * `/journal/`, and another operation of a call with records that changes the
+ * day's journal file or moves a file to its path; an append by `fileId` to a
+ * journal file in a call of its own is not refused, since telling would need a
+ * read, and updates and deletes of journal files stay allowed.
  */
 export function createFileTools(options: { drive: FileDrive; tools: readonly FileToolName[]; checkpoint?: FileToolCheckpoint | undefined;
     actor?: FileActor | undefined; now?: (() => Date) | undefined; timeZone?: string | undefined; agentName?: string | undefined; resultLimit?: number | false | undefined;
@@ -514,9 +530,11 @@ export function createFileTools(options: { drive: FileDrive; tools: readonly Fil
             // operations a join is an unknown property, which the SDK rejects.
             requireInput(operations.every(operation => !isObject(operation) || operation.op !== 'append' || !Object.hasOwn(operation, 'join')),
                 'An append adds a new paragraph; omit join.');
-            // One write call has one time: now(), or the clock, dates its records and, with now, is the SDK's time.
-            const time = now?.();
-            const { request: sent, results } = withRecords(input, operations, () => journalTime!(requireTime(time ?? new Date())), agentName!);
+            // One write call has one time: now(), or for a call with records the clock read once, dates its records and is
+            // the SDK's time, so an entry's minute and its file's modifiedAt agree.
+            const recording = operations.some(operation => isObject(operation) && operation.op === 'record');
+            const time = now?.() ?? (recording ? new Date() : undefined);
+            const { request: sent, appended, results } = withRecords(input, operations, () => journalTime!(requireTime(time)), agentName!);
             const unversioned = operations.filter(replaces).find(operation => operation.version === undefined);
             if (unversioned) {
                 // Invalid input reports INVALID_INPUT as the SDK would, without a storage request, for every item but a create,
@@ -528,9 +546,10 @@ export function createFileTools(options: { drive: FileDrive; tools: readonly Fil
                     typeof unversioned.fileId === 'string' ? { details: { fileId: unversioned.fileId } } : {});
             }
             const request = { ...sent, ...(actor === undefined ? {} : { by: actor }), ...(time === undefined ? {} : { time }) };
-            if (checkpoint === undefined) return results(writeResult(sent, await sdk.write(request, requestOptions)));
-            try { return results(writeResult(sent, (await sdk.write({ ...request, checkpoint: await checkpoint() }, requestOptions) as { result: unknown }).result)); }
-            catch (cause) { throw agentFailure(cause); }
+            try {
+                if (checkpoint === undefined) return results(writeResult(sent, await sdk.write(request, requestOptions)));
+                return results(writeResult(sent, (await sdk.write({ ...request, checkpoint: await checkpoint() }, requestOptions) as { result: unknown }).result));
+            } catch (cause) { throw agentFailure(recordConflict(cause, appended)); }
         }
         // The search tool defaults to hybrid mode, while drive.search keeps semantic; an invalid mode still reaches the SDK.
         const request = name === 'search' && input.mode === undefined ? { ...input, mode: 'hybrid' } : input;

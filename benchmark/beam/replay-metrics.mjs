@@ -34,7 +34,7 @@ const fileOf = ({ operation, result }) => ['create', 'append', 'record'].include
  * Whether each operation created, updated or deleted its file, in call order. An append
  * created its file when it was by path, no earlier operation of the session wrote that
  * file ID and the result's createdAt equals its modifiedAt; every other append updated it.
- * A record (v26 on) is an append by path to the day's journal file.
+ * A record (v26) is an append by path to the day's journal file.
  */
 function classify(operations) {
     const written = new Set();

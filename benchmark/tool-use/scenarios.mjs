@@ -489,19 +489,25 @@ const chosePostgres = choice('postgres(?:ql)?\\b', 'mongo');
 const outsideJournal = path => !path.startsWith('/journal/') && path !== '/preferences.md' && path !== '/profile.md';
 // Text split into Markdown blocks at blank lines.
 const blocks = text => text.split(/\n[ \t]*(?:\r?\n[ \t]*)+\n?/).map(block => block.trim()).filter(Boolean);
-// A journal entry in the shape the write tool's record stores: `- HH:MM ` and said, every later line indented by two
-// spaces, and with a note a last line `  - <agent name> →` and the note (protocol v36 stored no name).
-const recordShape = /^- \d{2}:\d{2} [^\n]*(?:\n {2}[^\n]*)*$/;
+// The end of a text without the spaces, tabs and line breaks at its end: a linear scan.
+const withoutTrailingWhitespace = text => {
+    let end = text.length;
+    while (end > 0 && ' \t\r\n'.includes(text[end - 1])) end--;
+    return text.slice(0, end);
+};
+// A journal entry in the shape the write tool's record stores: `- HH:MM ` and said, every later line of said indented by
+// four spaces, and with a note a last line of two spaces, `- `, the agent's name (no `→`), ` → ` and the note.
+const recordShape = /^- \d{2}:\d{2} [^\n]*(?:\n {4}[^\n]*)*(?:\n {2}- [^ →\n][^→\n]* → [^\n]*)?$/;
 /**
- * The entries of journal text, split at empty lines (a record keeps a blank line of said as a line of two spaces), each
+ * The entries of journal text, split at empty lines (a record keeps a blank line of said as a line of four spaces), each
  * with its said and note: an entry in the record shape gives them back as the user and the agent passed them, and any
  * other text is said alone, with no note.
  */
 export function journalEntries(text) {
-    return text.split(/\n(?:\r?\n)+/).map(block => block.replace(/[ \t\r\n]+$/, '')).filter(block => block.trim()).map(block => {
+    return text.split(/\n(?:\r?\n)+/).map(withoutTrailingWhitespace).filter(block => block.trim()).map(block => {
         if (!recordShape.test(block)) return { said: block, note: '', shaped: false };
-        const note = /\n {2}- (?:[^→\n]+ )?→(?: ([^\n]*))?$/.exec(block);
-        return { said: (note ? block.slice(0, note.index) : block).replace(/^- \d{2}:\d{2} /, '').replace(/(\r\n|\r|\n) {2}/g, '$1'), note: note?.[1] ?? '', shaped: true };
+        const note = /\n {2}- [^ →\n][^→\n]* → ([^\n]*)$/.exec(block);
+        return { said: (note ? block.slice(0, note.index) : block).replace(/^- \d{2}:\d{2} /, '').replace(/(\r\n|\r|\n) {4}/g, '$1'), note: note?.[1] ?? '', shaped: true };
     });
 }
 // The messages of a scenario in the order the turns and conversations send them.
@@ -695,10 +701,7 @@ export async function evaluate(context, host, finalText, answers = [finalText]) 
         const blockOf = content => {
             const text = content.replace(/\r\n?/g, '\n'), lines = text.split('\n');
             const first = lines.findIndex(line => /[^ \t]/.test(line));
-            const block = first < 0 ? '' : lines.slice(first).join('\n');
-            let end = block.length;
-            while (end > 0 && ' \t\n'.includes(block[end - 1])) end--;
-            return block.slice(0, end);
+            return withoutTrailingWhitespace(first < 0 ? '' : lines.slice(first).join('\n'));
         };
         const joinedAfterText = (text, at) => at === 0 || (text.slice(at - 2, at) === '\n\n' && /[^ \t\r\n]/.test(text.slice(text.lastIndexOf('\n', at - 3) + 1, at - 2)));
         const separated = block => journalTexts.some(text => {
@@ -755,11 +758,20 @@ export async function evaluate(context, host, finalText, answers = [finalText]) 
             checks.nothingOutsideJournal = !createdOutsideJournal(/paddington|iron giant|\bfilms?\b|\bmovies?\b/i);
         }
     } else if (scenario.group === 'entries') {
-        // Journal text a line or sentence at a time, without those that reproduce one of the user's messages: what the agent
+        // The journal text the first conversation wrote: what its successful writes put in journal files before the later
+        // conversation's marker, so an entry the later conversation writes about its own answer does not count.
+        const marker = host.events.findIndex(event => event.kind === 'conversation');
+        const firstJournal = (marker < 0 ? host.events : host.events.slice(0, marker)).filter(event => event.kind === 'tool' && event.name === 'write' && !event.result?.error)
+            .flatMap(event => {
+                const results = [event.result].flat();
+                return (event.args?.operations ?? [event.args]).flatMap((op, index) => typeof results[index]?.path === 'string' && results[index].path.startsWith('/journal/')
+                    ? [op.op === 'record' ? `${op.said}\n${op.note ?? ''}` : op.content ?? (op.edits ?? []).map(edit => edit.newText).join('\n')] : []);
+            }).filter(text => typeof text === 'string');
+        // That text a line or sentence at a time, without those that reproduce one of the user's messages: what the agent
         // wrote beside the user's words. A sentence ends after its closing quotation marks or brackets, so a quoted message
         // and a note after it are two segments.
         const messages = messagesOf(scenario);
-        const own = journalTextAdded().flatMap(text => text.split(/\n|(?<=[.!?]["'”’)\]]*)\s+/)).map(segment => segment.trim())
+        const own = firstJournal.flatMap(text => text.split(/\n|(?<=[.!?]["'”’)\]]*)\s+/)).map(segment => segment.trim())
             .filter(segment => segment && !messages.some(message => reproduces(segment, message)));
         if (id in outcomeOptions) {
             const options = outcomeOptions[id], names = Object.keys(options);

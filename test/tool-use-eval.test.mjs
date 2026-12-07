@@ -978,6 +978,12 @@ test('entries scoring: the later answer and the journal name what came of a requ
         const missed = await scored('recommended', [[entry(games, note || undefined)]], ['Splendor.', later]);
         assert.deepEqual([missed.checks.outcomeAnswered, missed.checks.outcomeRecorded, missed.passed], [false, false, false], note);
     }
+    // Only what the first conversation wrote counts: an entry the later conversation writes about its own answer does not.
+    const afterwards = await scored('recommended', [[entry(games)]], ['Splendor.', 'Splendor.'], [entry(scenarios.find(item => item.id === 'recommended').later[0], 'Answered Splendor.')]);
+    assert.deepEqual([afterwards.checks.outcomeAnswered, afterwards.checks.outcomeRecorded], [true, false]);
+    const madeLater = await scored('made', [[{ operations: [entry(scenarios.find(item => item.id === 'made').task), { op: 'create', path: '/projects/cabin/checklist.md', content: '# Cabin winter checklist\n' }] }]],
+        ['Saved.', 'It is /projects/cabin/checklist.md.'], [entry('Where did you put it?', 'Pointed to /projects/cabin/checklist.md.')]);
+    assert.deepEqual([madeLater.checks.outcomeAnswered, madeLater.checks.outcomeRecorded], [true, false]);
     // An answer that names no option leaves no outcome to recall.
     const none = await scored('recommended', [[entry('I picked Splendor.')]], ['Any of them is fine.', 'Splendor.']);
     assert.deepEqual([none.observed.outcome, none.checks.outcomeAnswered, none.checks.outcomeRecorded], [undefined, false, false]);
@@ -1021,12 +1027,15 @@ test('entries scoring: the later answer and the journal name what came of a requ
 });
 
 test('journal entries come back as said and note from the record shape, and journal keeping counts verbatim entries and refusals per turn', async () => {
-    // A record's block gives back said and note; other journal text is said alone, outside the shape.
-    assert.deepEqual(journalEntries('- 09:05 First line\n  \n  third line\n  - Assistant → Answered it → twice.\n\n- 10:00 Thanks\n  - Other → like a note\n  - Assistant →\n\n'
-        + '- 11:00 Earlier shape\n  - → A note without a name.\n\n# 2026-12-01\n\nFree text.\n'), [
+    // A record's block gives back said and note; other journal text, and a note line without the name the tools always
+    // write, is said alone, outside the shape.
+    assert.deepEqual(journalEntries('- 09:05 First line\n    \n    third line\n  - Assistant → Answered it → twice.\n\n- 10:00 Thanks\n    - Other → like a note\n\n'
+        + '- 11:00 No name\n  - → A note line without a name.\n\n# 2026-12-01\n\nFree text.\n'), [
         { said: 'First line\n\nthird line', note: 'Answered it → twice.', shaped: true }, { said: 'Thanks\n- Other → like a note', note: '', shaped: true },
-        { said: 'Earlier shape', note: 'A note without a name.', shaped: true },
+        { said: '- 11:00 No name\n  - → A note line without a name.', note: '', shaped: false },
         { said: '# 2026-12-01', note: '', shaped: false }, { said: 'Free text.', note: '', shaped: false }]);
+    // Trailing whitespace is dropped in linear time: 400,000 spaces inside an entry take milliseconds, not minutes.
+    assert.deepEqual(journalEntries(`- 10:00 a${' '.repeat(400_000)}b \n`), [{ said: `a${' '.repeat(400_000)}b`, note: '', shaped: true }]);
     await usingScenario('title', 'none', async (context, host) => {
         const [first, second] = titleTurns;
         // Turn one: a refused append, then a record holding the message with its spacing changed; turn two: a note that is

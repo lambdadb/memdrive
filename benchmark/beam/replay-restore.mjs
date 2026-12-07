@@ -22,22 +22,21 @@ const restoreProtocol = 'memdrive-beam-session-replay-restore-v1';
 // Their write events share one format: the model's arguments and, per operation in order, a result
 // naming the file with its path and times (v3 results also carry the content, and v9 arguments and
 // results a file version, which are not used). Kept apart from the protocols the question stage
-// reads: a later protocol can change that format. v26 runs are left out: their records stored notes without the agent's
-// name, which the file tools now always write, so a restore would not reproduce their journal files.
+// reads: a later protocol can change that format.
 const restorableProtocols = Object.freeze(['memdrive-beam-session-replay-v3', 'memdrive-beam-session-replay-v4', 'memdrive-beam-session-replay-v5',
     'memdrive-beam-session-replay-v6', 'memdrive-beam-session-replay-v7', 'memdrive-beam-session-replay-v8', 'memdrive-beam-session-replay-v9',
     'memdrive-beam-session-replay-v11', 'memdrive-beam-session-replay-v12', 'memdrive-beam-session-replay-v13', 'memdrive-beam-session-replay-v14',
     'memdrive-beam-session-replay-v15', 'memdrive-beam-session-replay-v16', 'memdrive-beam-session-replay-v17', 'memdrive-beam-session-replay-v18',
     'memdrive-beam-session-replay-v19', 'memdrive-beam-session-replay-v20', 'memdrive-beam-session-replay-v21',
     'memdrive-beam-session-replay-v22', 'memdrive-beam-session-replay-v23', 'memdrive-beam-session-replay-v24',
-    'memdrive-beam-session-replay-v25', 'memdrive-beam-session-replay-v27']);
+    'memdrive-beam-session-replay-v25', 'memdrive-beam-session-replay-v26']);
 // From v12 on, appends added their content as a new paragraph, the SDK's default join. Earlier runs appended by line,
 // so their appends are applied with join: 'line'. The recorded arguments of either never hold a join.
 const paragraphAppendProtocols = Object.freeze(['memdrive-beam-session-replay-v12', 'memdrive-beam-session-replay-v13', 'memdrive-beam-session-replay-v14',
     'memdrive-beam-session-replay-v15', 'memdrive-beam-session-replay-v16', 'memdrive-beam-session-replay-v17', 'memdrive-beam-session-replay-v18',
     'memdrive-beam-session-replay-v19', 'memdrive-beam-session-replay-v20', 'memdrive-beam-session-replay-v21',
     'memdrive-beam-session-replay-v22', 'memdrive-beam-session-replay-v23', 'memdrive-beam-session-replay-v24',
-    'memdrive-beam-session-replay-v25', 'memdrive-beam-session-replay-v26', 'memdrive-beam-session-replay-v27']);
+    'memdrive-beam-session-replay-v25', 'memdrive-beam-session-replay-v26']);
 // Under the replay's checkpoint hook a write that failed after its first mutation was undone
 // (CHECKPOINT_WRITE_FAILED) or could not be fully undone (CHECKPOINT_RESTORE_FAILED), and every other
 // SDK error is raised before any mutation. These codes leave unknown what the write left behind.
@@ -135,11 +134,8 @@ async function apply(drive, { sessions, appendJoin }, afterSession = async () =>
             const replayed = { ...operation };
             delete replayed.version;
             if (replayed.op === 'append') replayed.join = appendJoin;
-            // A record (v26 on) is turned into its journal append by the file tools, as in the run, dated by the recorded
-            // modification time in the run's time zone, UTC. From v27 the run's tools dated the record and the write with one
-            // clock reading, the session's noon, so this is exact; a v26 run's tools read the system clock just before the SDK
-            // did, so an entry it wrote across a minute boundary is restored with the later minute. The stored block, which
-            // holds the record's own minute, is not in the run's records, so the restore cannot read it.
+            // A record (v26) is turned into its journal append by the file tools, as in the run: in UTC, with the run's agent
+            // name, and dated by the recorded modification time, which is the clock reading the run's tools dated the entry with.
             const written = replayed.op === 'record'
                 ? await createFileTools({ drive, tools: ['write'], timeZone: 'UTC', agentName: 'Assistant', now: () => new Date(result.modifiedAt) }).execute('write', replayed)
                 : await drive.write({ ...replayed, ...mapped, ...(result.modifiedAt === undefined ? {} : { time: new Date(result.modifiedAt) }) });

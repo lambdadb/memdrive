@@ -596,12 +596,12 @@ test('guide index and both topics share immutable content without accessing the 
 });
 
 // The said and note of a stored record block, as the doc comment of the tools states the rule: the last line is the note
-// line when it is two spaces, `- `, a name without `→`, ` →` and a space and the note or nothing; said is the rest without
-// `- HH:MM ` and without the two spaces after each line break.
+// line when it is two spaces, `- `, a name without `→`, ` → ` and the note; said is the rest without `- HH:MM ` and
+// without the four spaces after each line break.
 const recovered = block => {
-    const note = /\n {2}- ([^→\n]+) →(?: ([^\n]*))?$/.exec(block);
-    return { said: (note ? block.slice(0, note.index) : block).replace(/^- \d{2}:\d{2} /, '').replace(/(\r\n|\r|\n) {2}/g, '$1'),
-        ...(note ? { agent: note[1], note: note[2] ?? '' } : {}) };
+    const note = /\n {2}- ([^→\n]+) → ([^\n]*)$/.exec(block);
+    return { said: (note ? block.slice(0, note.index) : block).replace(/^- \d{2}:\d{2} /, '').replace(/(\r\n|\r|\n) {4}/g, '$1'),
+        ...(note ? { agent: note[1], note: note[2] } : {}) };
 };
 
 test('record stores the user\'s message and an optional note as one entry of the day\'s journal file, dated by the host', async () => {
@@ -612,33 +612,35 @@ test('record stores the user\'s message and an optional note as one entry of the
     // 23:30 UTC is 08:30 the next day in Seoul. The result has the shape of an append's result.
     const created = await tools.execute('write', { op: 'record', said: 'I moved the review to Friday.' });
     assert.deepEqual([created.path, Object.keys(created).sort()], ['/journal/2026-03-03.md', ['createdAt', 'fileId', 'modifiedAt', 'path']]);
-    // A note's whitespace runs become one space; records of one call share one append, each with its own result.
+    // A note's whitespace runs become one space and a note empty after trimming is no note; records of one call share one
+    // append, each with its own result.
     clock = new Date('2026-03-03T05:05:00Z');
     const said = 'Which tent should I take?\n\n  - one for two\r\n- → not this\n';
     const results = await tools.execute('write', { operations: [{ op: 'record', said, note: ' Recommended\n the  Alder 2.\n' },
-        { op: 'create', path: '/projects/trip.md', content: 'Trip.' }, { op: 'record', said: 'Thanks!\n- Other Agent → a line like a note' }] });
+        { op: 'create', path: '/projects/trip.md', content: 'Trip.' }, { op: 'record', said: 'Thanks!\n- Other Agent → a line like a note', note: ' \n ' }] });
     assert.deepEqual(results.map(result => result.path), ['/journal/2026-03-03.md', '/projects/trip.md', '/journal/2026-03-03.md']);
     assert.equal(results[0].fileId, created.fileId);
     const stored = await content('/journal/2026-03-03.md');
     assert.equal(stored, '- 08:30 I moved the review to Friday.\n\n'
-        + '- 14:05 Which tent should I take?\n  \n    - one for two\n  - → not this\n  - Claude → Recommended the Alder 2.\n\n'
-        + '- 14:05 Thanks!\n  - Other Agent → a line like a note\n  - Claude →\n');
+        + '- 14:05 Which tent should I take?\n    \n      - one for two\n    - → not this\n  - Claude → Recommended the Alder 2.\n\n'
+        + '- 14:05 Thanks!\n    - Other Agent → a line like a note\n');
     // Each block gives back its said as passed, except that line breaks are stored as \n and the whitespace at its end is
-    // dropped, as for any append, and its note with the host's trimmed agent name; a last said line that reads like a note
-    // line of any name is followed by an empty note line, and a line like a note without a name is not.
+    // dropped, as for any append, and its note with the host's trimmed agent name; a said line that reads like a note line
+    // of any name is indented four spaces and so never read as one.
     const blocks = stored.trimEnd().split('\n\n');
     assert.deepEqual(blocks.map(recovered), [{ said: 'I moved the review to Friday.' },
         { said: said.replaceAll('\r\n', '\n').trimEnd(), agent: 'Claude', note: 'Recommended the Alder 2.' },
-        { said: 'Thanks!\n- Other Agent → a line like a note', agent: 'Claude', note: '' }]);
-    // A note of 300 code points fits; one more fails before any storage request, as do a create or append by path in the
-    // journal and a record with anything but said and note.
+        { said: 'Thanks!\n- Other Agent → a line like a note' }]);
+    // A note of 300 code points as given fits, also when it collapses to fewer; one more fails before any storage request,
+    // as do a create or append by path in the journal and a record with anything but said and note.
     const longest = '😀'.repeat(300);
     await tools.execute('write', { op: 'record', said: 'Long note.', note: longest });
     assert.match(await content('/journal/2026-03-03.md'), new RegExp(`- 14:05 Long note\\.\\n  - Claude → ${longest}\\n$`, 'u'));
     const before = fixture.calls.length;
     const refused = async input => (await tools.execute('write', input).catch(fileToolError)).error;
-    assert.deepEqual(await refused({ op: 'record', said: 'Long note.', note: `${longest}😀` }),
-        { code: 'INVALID_INPUT', message: 'A record\'s note is at most 300 characters; shorten it to one short sentence.' });
+    for (const note of [`${longest}😀`, `A note.${' '.repeat(294)}`])
+        assert.deepEqual(await refused({ op: 'record', said: 'Long note.', note }),
+            { code: 'INVALID_INPUT', message: 'A record\'s note is at most 300 characters; shorten it to one short sentence.' });
     for (const input of [{ op: 'append', path: '/journal/2026-03-03.md', content: 'Entry.' }, { op: 'create', path: '/journal/x.md', content: 'Entry.' },
         { operations: [{ op: 'create', path: '/a.md', content: 'A.' }, { op: 'append', path: '/journal/../journal/y.md', content: 'Entry.' }] }])
         assert.match((await refused(input)).message, /^Journal entries are written only with op record/, JSON.stringify(input));
@@ -652,21 +654,65 @@ test('record stores the user\'s message and an optional note as one entry of the
     assert.match(await content('/journal/2026-03-03.md'), /review to Monday\.[\s\S]*\n\nAdded by fileId\.\n$/);
 });
 
-test('a host that offers write must pass a valid IANA time zone and agent name, and record uses the system clock without now', async () => {
+test('a record and another change to today\'s journal file in one call fail with a message to split the call', async () => {
+    const { fixture, drive } = await setup();
+    const tools = createFileTools({ timeZone: 'UTC', agentName: 'Assistant', drive, tools: ['write'], now: () => new Date('2026-03-02T10:00:00Z') });
+    const record = { op: 'record', said: 'Moved the review to Friday.' };
+    const message = /^This call's record adds to today's journal file, \/journal\/2026-03-02\.md, so another change to that file or its path cannot go in the same call: make it in a separate write call\.$/;
+    // The day's file does not exist yet: a move of another file to its path collides with the file the record creates.
+    const other = await tools.execute('write', { op: 'create', path: '/notes/a.md', content: 'A' });
+    const intoNew = await tools.execute('write', { operations: [record, { op: 'update', fileId: other.fileId, newPath: '/journal/2026-03-02.md' }] }).catch(fileToolError);
+    assert.deepEqual([intoNew.error.code, message.test(intoNew.error.message), intoNew.error.details], ['INVALID_INPUT', true, { path: '/journal/2026-03-02.md' }]);
+    const today = await tools.execute('write', record);
+    // An update, an append by fileId or a delete of that file in the same call, in either order.
+    for (const change of [{ op: 'update', fileId: today.fileId, edits: [{ oldText: 'Friday', newText: 'Monday' }] }, { op: 'append', fileId: today.fileId, content: 'More.' },
+        { op: 'delete', fileId: today.fileId }]) for (const operations of [[record, change], [change, record]]) {
+        const failure = await tools.execute('write', { operations }).catch(fileToolError);
+        assert.deepEqual([failure.error.code, message.test(failure.error.message)], ['INVALID_INPUT', true], JSON.stringify(operations));
+    }
+    // Moving another file onto the existing day's file is the ordinary PATH_EXISTS, and two other operations sharing a file
+    // keep the SDK's message, which now names them by request index.
+    const onto = await tools.execute('write', { operations: [record, { op: 'update', fileId: other.fileId, newPath: '/journal/2026-03-02.md' }] }).catch(fileToolError);
+    assert.equal(onto.error.code, 'PATH_EXISTS');
+    const twice = await tools.execute('write', { operations: [record, { op: 'delete', fileId: other.fileId }, { op: 'delete', fileId: other.fileId }] }).catch(fileToolError);
+    assert.deepEqual(twice.error, { code: 'INVALID_INPUT', message: 'Target file IDs must be distinct within one write.', details: { operations: [1, 2] } });
+    // Nothing was written by the failed calls, and a call without a conflict sends no extra request.
+    assert.equal((await drive.read({ path: '/journal/2026-03-02.md' })).content, '- 10:00 Moved the review to Friday.\n');
+    const calls = fixture.calls.length;
+    await tools.execute('write', record);
+    const plain = fixture.calls.length - calls;
+    const calls2 = fixture.calls.length;
+    await drive.write({ op: 'append', path: '/journal/2026-03-02.md', content: '- 10:00 Moved the review to Friday.' });
+    assert.equal(fixture.calls.length - calls2, plain);
+});
+
+test('a record trims the end of said in linear time', async () => {
+    // The quadratic regular expression this replaced took about 7 s on 100,000 inner spaces and grows with the square of
+    // their number; the linear scan takes a few milliseconds, so 2 s on 400,000 leaves a wide margin both ways.
+    const { drive } = await setup();
+    const tools = createFileTools({ timeZone: 'UTC', agentName: 'Assistant', drive, tools: ['write'], now: () => new Date('2026-03-02T10:00:00Z') });
+    const started = performance.now();
+    await tools.execute('write', { op: 'record', said: `a${' '.repeat(400_000)}b ` });
+    assert(performance.now() - started < 2000, `${performance.now() - started} ms`);
+    assert.equal((await drive.read({ path: '/journal/2026-03-02.md' })).content, `- 10:00 a${' '.repeat(400_000)}b\n`);
+});
+
+test('a host that offers write must pass a valid IANA time zone and agent name, and record uses one clock reading without now', async () => {
     const { drive } = await setup();
     const named = { agentName: 'Assistant' }, zoned = { timeZone: 'UTC' };
     for (const options of [{ tools: ['write'], ...named }, { tools: ['read', 'write'], ...named }, { tools: ['write'], timeZone: 'Mars/Olympus', ...named },
         { tools: ['write'], timeZone: '+09:00', ...named }, { tools: ['read'], timeZone: 9 }, { tools: ['write'], ...zoned },
-        ...['', '  ', 'Two\nlines', 'Tab\there', 'Line\u2028separator', 'Arrow → name', 'x'.repeat(65), 7].map(agentName => ({ tools: ['write'], ...zoned, agentName })),
+        ...['', '  ', 'Two\nlines', 'Tab\there', 'Line separator', 'Arrow → name', 'x'.repeat(65), 'Lone \ud800 surrogate', 7]
+            .map(agentName => ({ tools: ['write'], ...zoned, agentName })),
         { tools: ['read'], agentName: '' }])
         assert.throws(() => createFileTools({ drive, ...options }), { code: 'INVALID_INPUT' }, JSON.stringify(options));
     assert.throws(() => createFileTools({ drive, tools: ['write'], ...zoned }), { message: /^A host that offers write must pass agentName, the agent's display name, such as Claude/ });
     createFileTools({ drive, tools: ['read'] });
     createFileTools({ drive, tools: ['write'], ...zoned, agentName: '😀'.repeat(64) });
-    const before = new Date();
+    // Without now, the entry's day and minute and the file's times come from one reading of the clock.
     const result = await createFileTools({ drive, tools: ['write'], ...zoned, ...named }).execute('write', { op: 'record', said: 'Now.' });
-    const after = new Date(), day = date => date.toISOString().slice(0, 10);
-    assert([day(before), day(after)].some(date => result.path === `/journal/${date}.md`), result.path);
+    assert.equal(result.path, `/journal/${result.modifiedAt.slice(0, 10)}.md`);
+    assert.match((await drive.read({ path: result.path })).content, new RegExp(`^- ${result.modifiedAt.slice(11, 16)} Now\\.\\n$`));
     // An invalid now() result fails the record with INVALID_INPUT.
     await assert.rejects(createFileTools({ drive, tools: ['write'], timeZone: 'UTC', agentName: 'Assistant', now: () => new Date(Number.NaN) }).execute('write', { op: 'record', said: 'x' }),
         { code: 'INVALID_INPUT' });

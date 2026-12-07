@@ -9,16 +9,12 @@ import { get_encoding } from 'tiktoken';
 import { createFileTools, fileToolError, getFileToolDefinitions } from '@functional-systems/memdrive';
 import { openAI as openAITransport, requestFailure } from '../openai.mjs';
 
-// v27: the tools' clock is the session's date at noon UTC, the date the session's developer message gives: every write of
-// a session is dated then, and a record goes to /journal/<session date>.md at 12:00; a session without a date uses the
-// system clock as before.
-// A record's note line names the agent, here Assistant, the host's fixed agentName; the write description no longer
-// asks for "what you answered" in a note and says not to record a question that only asks for what the drive holds in a
-// sentence of its own.
 // v26: the write tool offers record, which takes the user's message and an optional note and stores a journal entry the
-// tools date and format, in the host's clock (the system clock) and the time zone UTC, so entries go to the journal file of
-// the replay's own day, not of the session's date; create and append by path under /journal/ fail with INVALID_INPUT, and
-// the write description and the guide's editing topic describe record; the store layout is unchanged.
+// tools format and date; create and append by path under /journal/ fail with INVALID_INPUT, and the write description and
+// the guide's editing topic describe record. The tools' clock is the session's date at noon UTC, the date the session's
+// developer message gives, so every write of a session is dated then and a record goes to /journal/<session date>.md at
+// 12:00 (a session without a date uses the system clock); a note line names the agent Assistant, the host's fixed name.
+// The store layout is unchanged.
 // v25: with --instructions sdk the SDK's fileToolInstructions ask to search before writing and to update the file found,
 // no longer to read before every write; tool definitions and the store layout are unchanged.
 // v24: the write tool's delete takes an optional version, the write description no longer asks for a read before an
@@ -68,7 +64,7 @@ import { openAI as openAITransport, requestFailure } from '../openai.mjs';
 // `list`, and returned each written file's content; v2 offered six tools without
 // `tree` and an unordered, eventual `list`; v1 used 16 tools with an `at` view
 // selector and published forks with merge. Their runs are not comparable.
-export const protocol = 'memdrive-beam-session-replay-v27';
+export const protocol = 'memdrive-beam-session-replay-v26';
 /**
  * Replay protocols whose retained stores the question stage reads: from v3 on, stores share one document layout. Stores
  * created under v16 and earlier have an earlier index layout and open only after cleanup and a restore.
@@ -78,7 +74,7 @@ export const readableProtocols = Object.freeze(['memdrive-beam-session-replay-v3
     'memdrive-beam-session-replay-v12', 'memdrive-beam-session-replay-v13', 'memdrive-beam-session-replay-v14', 'memdrive-beam-session-replay-v15',
     'memdrive-beam-session-replay-v16', 'memdrive-beam-session-replay-v17', 'memdrive-beam-session-replay-v18', 'memdrive-beam-session-replay-v19',
     'memdrive-beam-session-replay-v20', 'memdrive-beam-session-replay-v21', 'memdrive-beam-session-replay-v22', 'memdrive-beam-session-replay-v23', 'memdrive-beam-session-replay-v24',
-    'memdrive-beam-session-replay-v25', 'memdrive-beam-session-replay-v26', protocol]);
+    'memdrive-beam-session-replay-v25', protocol]);
 /** The SDK's whole agent catalog, in its documented order. `--guide off` leaves out `guide`. */
 export const toolNames = Object.freeze(['guide', 'read', 'tree', 'list', 'search', 'findText', 'write']);
 export const guideSettings = Object.freeze(['on', 'off']);

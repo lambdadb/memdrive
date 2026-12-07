@@ -1,7 +1,8 @@
 // Exact source partitions: UTF-16 offsets for slice(), a Unicode-code-point cap.
 // In the second half of each window, a span ends at the last paragraph break, else
 // line end, else sentence end, else whitespace, else at the cap. A line of at most
-// 401 code points with its line break, such as a journal entry, is never split.
+// 401 code points with its line break, such as a short line of a journal entry, is
+// never split; an entry of several lines can be split between its lines.
 // English sentence detection is deliberate; other languages are not optimized.
 export function chunkSpans(text: string): Array<{start: number; end: number; text: string}> {
     const limit = 800;

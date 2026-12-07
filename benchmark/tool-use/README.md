@@ -379,7 +379,10 @@ Protocol `memdrive-tool-use-v33` runs sent server instructions whose
 the file read, with the same tool definitions and scoring. Protocol
 `memdrive-tool-use-v34` runs had neither later conversations nor the entries
 scenarios, with the same tool definitions, instructions and other scenarios.
-Protocol `memdrive-tool-use-v36` runs stored note lines without the agent's name, had no
+Protocol `memdrive-tool-use-v37` runs indented later `said` lines by two spaces,
+so a `#` line or a fence in a message could change the heading path of the rest
+of the day's journal file, and their `outcomeRecorded` also counted journal text
+the later conversation wrote. Protocol `memdrive-tool-use-v36` runs stored note lines without the agent's name, had no
 `laterRecorded` and used a `write` description and `editing` topic that put the
 exception for a question that only asks for what the drive holds in the first
 sentence and gave "what you answered" as an example of a note. Protocol
@@ -389,7 +392,7 @@ journal entries by path to a file it dated, and their `request` and
 journal text (`noWorkedResult`, `answerNotRecorded`) and asked for one line
 (`oneLine`). None
 of them validates the current wording, catalog, scoring and budget (protocol
-`memdrive-tool-use-v37`). `--instruction` independently
+`memdrive-tool-use-v38`). `--instruction` independently
 selects `server` (default), `workflow` (additional developer workflow text), or
 `user` (an explicit reminder appended to the task). Workflow injection approximates
 a loaded bundled skill; skill discovery/loading itself is not tested. Compare
@@ -470,9 +473,10 @@ copied. Their checks read journal text, the text each journal file gained over
 its seed, whatever the file's date, and accept any phrasing that holds the
 checked values. Since protocol v36 the journal text is split into entries at empty
 lines, and an entry in the shape the `write` tool's `record` stores (`- HH:MM `
-and said, every later line indented by two spaces, and a last line `  - <agent name> → `
-with the note, which v36 stored without a name) gives back its said and note; any other journal text, such as a control
-run's appends or a journal file a model edited, counts as said with no note. None of them scores the answer. What they cannot tell apart:
+and said, every later line indented by four spaces, and a last line of two
+spaces, `- `, the agent's name, ` → ` and the note) gives back its said and note;
+any other journal text, such as a control run's appends, a journal file a model
+edited or an entry of an earlier protocol's shape, counts as said with no note. None of them scores the answer. What they cannot tell apart:
 `request` accepts any result the agent adds in a note; `differing` misses a verdict worded outside its list; `reply` counts
 a second-turn entry that names PostgreSQL in the agent's words rather than as
 what the reply refers to, and a choice worded outside its patterns fails;
@@ -515,8 +519,12 @@ UTC day, at the system clock's minute.
 The entries scenarios check what the journal keeps of a request that leaves an
 outcome, of a question that only asks for what the drive holds and of a
 general-knowledge question. The three with a later conversation score its answer
-and the journal; none of them checks that the outcome reads as the agent's note
-rather than the user's words. What they cannot tell apart: an outcome answered
+and, in `outcomeRecorded`, only the journal text the first conversation wrote:
+what its successful writes put in journal files before the later conversation's
+marker, so an entry the later conversation writes about its own answer does not
+count. None of them checks that the outcome reads as the agent's note rather
+than the user's words, and `outcomeAnswered` does not tell an answer from the
+journal from one found another way. What they cannot tell apart: an outcome answered
 from the drive in another way, such as `made`'s file, which fixture search
 returns for any query, counts as answered; a later answer that guesses one of the
 options, without a record, matches the pick by chance (one in six in

@@ -76,6 +76,12 @@ function replaceExact(source: string, edits: TextEdit[]): string {
 // Whitespace for appends: spaces, tabs and line breaks. Other Unicode spaces and separators are text.
 const space = (char: string | undefined) => char === ' ' || char === '\t';
 const whitespace = (char: string | undefined) => space(char) || char === '\n' || char === '\r';
+/** The end of `text` without the spaces, tabs and line breaks at its end, not before `start`: a linear scan. */
+export function textEnd(text: string, start = 0) {
+    let end = text.length;
+    while (end > start && whitespace(text[end - 1])) end--;
+    return end;
+}
 
 /**
  * Content as the block a paragraph append adds: line breaks as `\n`, without the blank lines at its start (lines of
@@ -88,9 +94,7 @@ function paragraphBlock(content: string) {
         if (text[at] === '\n') start = at + 1;
         else if (!space(text[at])) break;
     }
-    let end = text.length;
-    while (end > start && whitespace(text[end - 1])) end--;
-    return text.slice(start, end);
+    return text.slice(start, textEnd(text, start));
 }
 
 /**
@@ -102,8 +106,7 @@ function paragraphBlock(content: string) {
  */
 export function appended(existing: string, content: string, join: AppendJoin) {
     if (join === 'line') return existing === '' || /[\n\r]$/.test(existing) ? existing + content : `${existing}\n${content}`;
-    let end = existing.length;
-    while (end > 0 && whitespace(existing[end - 1])) end--;
+    let end = textEnd(existing);
     if (end === 0) return `${content}\n`;
     while (space(existing[end])) end++;
     return `${existing.slice(0, end)}\n\n${content}\n`;

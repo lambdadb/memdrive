@@ -1245,8 +1245,7 @@ unchanged.
 The `write` tool also offers `{ op: 'record', said, note? }`, alone or as a batch
 item, which keeps a journal entry: `said` is the user's message in their wording
 and `note` one short sentence of the agent's own, at most 300 Unicode code points
-after its whitespace runs, line breaks included, become one space (a longer one
-fails with `INVALID_INPUT` and a message to shorten it). The model passes no
+as given (a longer one fails with `INVALID_INPUT` and a message to shorten it). The model passes no
 path, date or time. The tools turn the record into an ordinary append by path,
 with the paragraph join, to `/journal/YYYY-MM-DD.md` of the day of `now()` (the
 system clock without `now`) in `timeZone`, and store one Markdown list item:
@@ -1257,29 +1256,51 @@ system clock without `now`) in `timeZone`, and store one Markdown list item:
 ```
 
 `HH:MM` is the 24-hour minute in that time zone; an entry without a note is the
-first line alone, and the user's line carries no name. Every later line of `said` is
-indented by two spaces, so the entry stays one list item; a blank line inside
-`said` is kept as a line of the two-space indent alone, which Markdown keeps in the
-item, while a reader that splits text at whitespace-only lines sees several
-paragraphs. Nothing in `said` is escaped or reworded, except that, as in every
-append, its line breaks are stored as `\n` and the whitespace at its end is
-dropped. A note line is two spaces, `- `, a name without `→`, ` →`, and a space
-and the note or nothing. When `said` has more than one line and its last line
-would read as a note line of any name (it starts with `- `, a name and ` →`), an
-empty note line with the host's name follows, so the last line of a block is
-its note line exactly when it has that form; the name runs to its first `→`,
-the note follows that arrow and a space, and `said` is recovered by removing
-`- HH:MM ` from the first line, the note line and two spaces after each line
-break. Records of one call share one append, and
-each returns the append's result. `drive.write`, the storage format and
+`said` lines alone, and the user's line carries no name. Every later line of
+`said` is indented by four spaces and the note line by two:
+
+```
+- 14:05 Which tent should I take?
+    It is for two people.
+
+    We hike in May.
+  - Claude → Recommended the Alder 2.
+```
+
+In CommonMark that is one list item whose later `said` lines continue it and
+whose note line is a nested item; Markdown a user typed in `said`, such as a list, heading or fence, is
+rendered inside the item. Four spaces put a `said` line past the three spaces of
+indentation a heading or code fence may have, so the chunker's heading scan
+does not read a `#` line or a fence in `said` as one, and the heading path of
+the rest of the file is unaffected. A blank line inside `said` is kept as a line
+of the four-space indent alone, so the entry has no empty line, while a reader
+that splits text at whitespace-only lines sees several paragraphs. Nothing in
+`said` is escaped or reworded, except that, as in every append, its line breaks
+are stored as `\n` and the whitespace at its end is dropped. A note longer than
+300 code points as given fails with `INVALID_INPUT`; the stored note has its
+whitespace runs collapsed to one space, and a note that is empty after trimming
+counts as no note. Because no later `said` line starts with exactly two spaces
+and a dash, the last line of an entry is its note line exactly when it is two
+spaces, `- `, a name without `→`, ` → ` and the note; the name runs to the first
+`→`, and `said` is recovered by removing `- HH:MM ` from the first line, the note
+line and four spaces after each line break. Records of one call share one append, and
+each returns the append's result. Without `now`, a call with records reads the
+system clock once, and that reading dates the entries and is the write's `time`,
+so an entry's minute matches its file's `modifiedAt`. Another operation in the
+same call that changes the day's journal file, or moves a file to its path,
+fails with `INVALID_INPUT` and a message to make that change in a separate call:
+the SDK's errors for two operations of one write sharing a target file or
+destination path carry `details.operations`, the two operations' indexes in the
+request, which the tools check against the record's append; a call without such
+a conflict makes no extra request. `drive.write`, the storage format and
 `beforeWrite` are unchanged: a `beforeWrite` the host's drive adds sees the
 append.
 
 `agentName` is the agent's display name on note lines, such as `Claude`; it is
 separate from `actor`, which identifies who wrote a file for attribution. It is
 required whenever `write` is in the allowlist, is trimmed, and must then be 1–64
-code points on one line, without control characters, line or paragraph
-separators or `→`; `createFileTools` fails with `INVALID_INPUT` otherwise. The
+code points on one line, without control characters, lone surrogates, line or
+paragraph separators or `→`; `createFileTools` fails with `INVALID_INPUT` otherwise. The
 model passes no name.
 
 `timeZone`, an IANA time zone name such as `Europe/Berlin` or `UTC`, is required
