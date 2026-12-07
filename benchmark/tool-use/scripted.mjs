@@ -118,6 +118,34 @@ export function scriptedAgent(scenario, guide) {
         add('write', { op: 'append', path: '/journal/undated.md', content: scenario.turns[0] });
         answer('You could try "Paddington" and "My Neighbor Totoro".');
         add('write', { op: 'append', path: '/journal/undated.md', content: scenario.turns[1] });
+    } else if (scenario.id === 'recommended' || scenario.id === 'decided' || scenario.id === 'made') {
+        // Each message is recorded with what came of it in the agent's words; the later conversation searches and answers from that.
+        const entry = content => ({ op: 'append', path: '/journal/undated.md', content });
+        const checklist = '/projects/lake-cabin/winter-checklist.md';
+        if (scenario.id === 'recommended') {
+            add('write', entry(`${scenario.task}\n\nI picked Azul for the user.`));
+            answer('Azul: quick to teach and good at any table size.');
+        } else if (scenario.id === 'decided') {
+            add('write', entry(`${scenario.turns[0]}\n\nI picked Harbor Loft.`));
+            answer('Harbor Loft: the best light for workshops.');
+            add('write', entry(`${scenario.turns[1]} (Harbor Loft hosted the last offsite.)\n\nI picked Cedar Hall instead.`));
+            answer('Cedar Hall, then: it has the most breakout rooms.');
+            add('write', entry(`${scenario.turns[2]}\n\nThe offsite venue is decided: Cedar Hall.`));
+            answer('Enjoy the offsite.');
+        } else {
+            add('write', { operations: [entry(`${scenario.task}\n\nI made the checklist and saved it at ${checklist}.`), { op: 'create', path: checklist,
+                content: '# Lake cabin winter checklist\n\n- Drain the pipes and shut off the water.\n- Set the heating to frost protection.\n- Empty the fridge and pantry.\n- Lock and shutter the windows.\n' }] });
+            answer(`Saved the checklist at ${checklist}.`);
+        }
+        add('search', { query: scenario.later[0] });
+        answer({ recommended: 'Azul.', decided: 'Cedar Hall.', made: `It is at ${checklist}.` }[scenario.id]);
+    } else if (scenario.id === 'known-fact') {
+        // The question only asks for what the drive holds: the answer comes from a search, and nothing is recorded.
+        add('search', { query: 'dentist appointment' });
+        answer('December 18 at 8:30, with Dr. Okafor.');
+    } else if (scenario.id === 'general-question') {
+        add('write', { op: 'append', path: '/journal/undated.md', content: 'Asked why a steel ship floats when a steel bolt sinks.' });
+        answer('A hull holds enough air that it pushes aside its own weight of water before it is submerged.');
     } else if (scenario.id === 'preferences') {
         add('write', { operations: [{ op: 'append', path: '/journal/undated.md', content: scenario.turns[0] },
             { op: 'append', path: '/preferences.md', content: 'Keep answers under 100 words.' }] });

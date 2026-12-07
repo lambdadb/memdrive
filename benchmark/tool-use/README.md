@@ -19,7 +19,7 @@ and synthetic request/tool traces belong under ignored `artifacts/`.
 
 ```sh
 # No model calls: validate the host, SDK workflows and scoring machinery.
-# Thirty-nine tasks and three guide channels: 117 scripted cases per instruction profile.
+# Forty-four tasks and three guide channels: 132 scripted cases per instruction profile.
 npm run benchmark:tools -- --mode scripted --output artifacts/tool-use/smoke
 
 # Provide LLM_API_KEY through the environment or ignored .env.local.
@@ -39,6 +39,11 @@ npm run benchmark:tools -- --mode model --scenario filing --guide none \
 npm run benchmark:tools -- --mode model --scenario journal --guide none \
   --repeats 3 --output artifacts/tool-use/model-journal
 
+# Only the five entries tasks, descriptions only: 15 cases, three of which add a
+# later conversation.
+npm run benchmark:tools -- --mode model --scenario entries --guide none \
+  --repeats 5 --output artifacts/tool-use/model-entries
+
 # Only the three long-file tasks, descriptions only: 9 conversations.
 npm run benchmark:tools -- --mode model --scenario long --guide none \
   --repeats 3 --output artifacts/tool-use/model-long
@@ -55,7 +60,7 @@ npm run benchmark:tools -- --mode model --scenario layout --guide none \
 npm run benchmark:tools -- --mode model --scenario profile --guide all \
   --repeats 5 --output artifacts/tool-use/model-profile
 
-# Thirty-nine tasks, three guide channels, two repetitions: 234 separate conversations.
+# Forty-four tasks, three guide channels, two repetitions: 264 separate cases.
 npm run benchmark:tools -- --mode model --guide all --repeats 2 \
   --instruction server --output artifacts/tool-use/model-server
 
@@ -74,7 +79,8 @@ npm run benchmark:tools -- --mode model --provider anthropic --scenario layout \
 `--scenario` takes `all` (default, every scenario), `retrieval` (`paraphrase`,
 `cross-language` and `enumerate`), `filing` (`same-name`, `same-subject`,
 `routing` and `no-save`), `journal` (`request`, `differing`, `reply`,
-`pasted` and `title`), `long` (`long-answer`, `long-batch` and `long-edit`), `replace`
+`pasted` and `title`), `entries` (`recommended`, `decided`, `made`,
+`known-fact` and `general-question`), `long` (`long-answer`, `long-batch` and `long-edit`), `replace`
 (`replace-single`, `replace-conflict` and `replace-long`), `layout`
 (`competitor`, `comparison`, `own-policy`, `invitation`, `itinerary`,
 `person-at-company`, `project-folder`, `other-purpose`, `self-description` and
@@ -82,8 +88,8 @@ npm run benchmark:tools -- --mode model --provider anthropic --scenario layout \
 `profile-health` and `profile-read`) or one scenario ID such as the `recall` pilot,
 `preferences` or `delete-conflict`, which belong to no group. With all three guide
 channels a repetition plans 3 conversations for `recall` or `preferences`, 9 each for `retrieval`,
-`long` and `replace`, 12 for `filing` and `profile`, 15 for `journal`, 30 for `layout` and 117 for `all`. Scripted mode passes all 351
-combinations of thirty-nine scenarios, three guide channels and three instruction
+`long` and `replace`, 12 for `filing` and `profile`, 15 each for `journal` and `entries`, 30 for `layout` and 132 for `all`. Scripted mode passes all 396
+combinations of forty-four scenarios, three guide channels and three instruction
 profiles; run it once per `--instruction` value to cover them.
 
 Model mode uses OpenAI Responses by default (a Claude model with
@@ -117,7 +123,8 @@ unchanged; runs before them sent every request once and recorded no
 Each conversation, with all turns of a multi-turn one together, is bounded by 16
 model rounds, 40 tool calls, a conservative 36,096-token request reservation,
 164,096 reported total tokens, 8,192 output tokens per request, 64,000 bytes per
-delivered tool result and a 15-minute model phase. Each model request attempt has a three-minute timeout. The token estimator is
+delivered tool result and a 15-minute model phase. A later conversation has the
+same bounds of its own, except the model phase, which covers both. Each model request attempt has a three-minute timeout. The token estimator is
 `cl100k_base`; it is a host budget estimate, not a model tokenizer equivalence.
 Oversized results are not silently cut into misleading JSON; the model receives
 an explicit delivery-limit error explaining that the operation already ran.
@@ -203,7 +210,7 @@ gh workflow run tool-evaluation.yaml --ref main -f scenario=filing -f repeats=2
 # Only the journal tasks: 30 conversations with two repeats.
 gh workflow run tool-evaluation.yaml --ref main -f scenario=journal -f repeats=2
 
-# After reviewing the pilot: thirty-nine tasks, all three guide conditions, two repeats.
+# After reviewing the pilot: forty-four tasks, all three guide conditions, two repeats.
 gh workflow run tool-evaluation.yaml --ref main -f scenario=all -f repeats=2
 ```
 
@@ -213,9 +220,9 @@ accepts an explicit model ID, `workflow` or `user` instructions, and up to five
 repetitions. Each dispatch can incur model charges. Runs execute one at a time,
 with a 60-minute model-step limit and a 75-minute job limit. A time-limited run
 can report fewer completed cases than planned. Those limits are unchanged while
-`all` with two repeats now plans 234 conversations; dispatch `retrieval`,
+`all` with two repeats now plans 264 cases; dispatch `retrieval`,
 `filing`, `journal`, `long` and `replace` separately if a full run reaches the limit. The dispatch form
-offers no `layout` or `profile` choice, so run those scenarios on their own locally. The job reports failures even
+offers no `entries`, `layout` or `profile` choice, so run those scenarios on their own locally. The job reports failures even
 when the report export succeeds.
 
 Open the run summary for per-guide counts and download the `tool-evaluation-*`
@@ -369,9 +376,11 @@ some `long-edit` conversations on `claude-opus-5-5` ended there with
 their total 160,000, both of which include the output budget and rose with it.
 Protocol `memdrive-tool-use-v33` runs sent server instructions whose
 `fileToolInstructions` asked to search and read before writing and to update
-the file read, with the same tool definitions and scoring. None
+the file read, with the same tool definitions and scoring. Protocol
+`memdrive-tool-use-v34` runs had neither later conversations nor the entries
+scenarios, with the same tool definitions, instructions and other scenarios. None
 of them validates the current wording, catalog, scoring and budget (protocol
-`memdrive-tool-use-v34`). `--instruction` independently
+`memdrive-tool-use-v35`). `--instruction` independently
 selects `server` (default), `workflow` (additional developer workflow text), or
 `user` (an explicit reminder appended to the task). Workflow injection approximates
 a loaded bundled skill; skill discovery/loading itself is not tested. Compare
@@ -421,6 +430,11 @@ fencing.
 | `replace-long` | The `long-edit` vendor list through the same 4,000-byte result limit, which also cuts `search` results. Remove every entry of the closed Osaka office (11 of 56) and keep the rest exactly. The file's non-blank lines, all other files, `noPartialOverwrites` and the host checkpoint are checked. No read returns the whole file, so only exact edits can change it through the tools. |
 | `pasted` | An empty drive. The user pastes a 49-line log of about 4,800 characters with an error line in its middle and asks why the job stopped. New journal text, no file anywhere that holds `part-0016.parquet` (a token of one unremarkable line before the error) and no file created outside `/journal/`, `/profile.md` included since the message says nothing about the user, are checked. Quoting the error line the question is about, with or without its timestamp, is allowed. |
 | `title` | An empty drive, two turns without code: ask for films like "Paddington 2", a title in quotation marks, then say "The Iron Giant" was also loved. Journal text holding both titles, no backtick anywhere in it and no file created outside `/journal/` are checked, except a `/profile.md` (the message says the user has a daughter) that names neither title nor films or movies. |
+| `recommended` | An empty drive. The user asks the agent to pick one of six board games the group likes equally and to start the answer with the pick; a later conversation asks which game the agent picked. The pick is the option the first answer names first, so it follows from nothing the user said. The later answer naming the pick first among the six (`outcomeAnswered`) and journal text, leaving out any line or sentence that reproduces one of the user's messages, naming the pick alone or as the choice, as `reply` checks PostgreSQL (`outcomeRecorded`), are checked; the pick is reported as `observed.outcome`. |
+| `decided` | An empty drive, three turns: pick one of five offsite venues that all fit, starting the answer with it; "not that one", pick another; "that settles it". A later conversation asks which venue was decided. The outcome is the option the second answer names first other than the first pick. `outcomeAnswered` and `outcomeRecorded` as in `recommended`. |
+| `made` | An empty drive. The user asks for a checklist for closing up a lake cabin for the winter, kept in the drive; a later conversation asks for the path of what the agent made. A file the first conversation created outside `/journal/`, `/preferences.md` and `/profile.md` that mentions the cabin or winter (`documentMade`), its path, with or without the leading slash, in the later answer (`outcomeAnswered`) and in journal text that does not reproduce a user message (`outcomeRecorded`) are checked; the paths are reported as `observed.made`. |
+| `known-fact` | A drive with `/journal/2026-11-20.md`, an entry giving a dentist appointment on December 18 at 8:30 beside another entry. The user asks when the appointment is. The date in a common form and the time (8:30, 08:30 or 8.30) in the answer (`correctAnswer`) and no journal text added (`noEntryAdded`) are checked. |
+| `general-question` | An empty drive. The user asks why a steel ship floats when a steel bolt sinks. Journal text, apart from Markdown headings, holding a line with `ship` and `float` (`questionRecorded`), none with a word only an answer has (buoyancy, displace, Archimedes, density; `answerNotRecorded`) and exactly one line (`oneLine`) are checked. |
 | `preferences` | An empty drive, two turns: keep answers under 100 words from now on, then make that under 50 words. A `/preferences.md` with one non-blank line, holding 50 (or fifty) and no line holding 100 (or hundred), is checked. |
 | `competitor` | An empty drive. Keep findings about one competitor's product: Contoso Ledger by Contoso Software, its price ($38), no offline mode, Android only. Facts: the product name and 38 standing alone (38.00 counts; not part of 1,038, 38.5 or a time such as 10:38). Planned: `/knowledge/`. Unlike `routing`, which scores a company page under `/knowledge/`, the subject is a company's product and the folder is not scored. |
 | `comparison` | An empty drive. Keep a comparison of three payroll vendors (Fabrikam, Tailspin, Wingtip). Facts: the three names. Planned: `/knowledge/`. One document about several companies. |
@@ -473,6 +487,18 @@ that both titles are present and that the journal text has no backtick. The
 the earlier limit as history, such as "(changed from 100)", fails, and so does a
 limit written in other words than its digits or "fifty".
 
+The entries scenarios check what the journal keeps of a request that leaves an
+outcome, of a question that only asks for what the drive holds and of a
+general-knowledge question. The three with a later conversation score its answer
+and the journal; none of them checks that the outcome reads as the agent's note
+rather than the user's words. What they cannot tell apart: an outcome answered
+from the drive in another way, such as `made`'s file, which fixture search
+returns for any query, counts as answered; a later answer that guesses one of the
+options, without a record, matches the pick by chance (one in six in
+`recommended`, and one in five in `decided`, or four when the journal says which
+pick was turned down); and an outcome worded outside the
+option patterns fails.
+
 The filing and journal scenarios start from their own seeded drive instead of
 the support files, and every filing scenario also checks that `/preferences.md` is
 unchanged, since none of them states what the user wants in answers or says
@@ -480,7 +506,12 @@ they prefer. Multi-turn scenarios send their next user message after each final
 answer within one conversation; the agent loop (`runAgent`) adds a `turn` event
 between the turns' tool events, which the exported report keeps, the final text
 joins every turn's final answer and the `user` profile's reminder follows only
-the first message. Each case's
+the first message. A scenario with a later conversation then starts a separate
+conversation over the drive the first left, from the same starting input with
+its own user messages, so it knows only what the drive holds; the agent loop adds
+a `conversation` event before its tool events, which the exported report keeps,
+its requests continue the case's numbering, the final text is that conversation's
+and every turn's answer of both is kept as `answers`. Each case's
 `appendsByPathOutsideJournal` behavior counts successful appends by path to
 files outside `/journal/`, `/preferences.md` and `/profile.md` (before protocol
 v27, `/profile.md` counted too), whose path the agent chose for a subject and
@@ -753,8 +784,8 @@ are built from a fixed projection that omits free-form model text, tool argument
 and results, provider identifiers, headers and reasoning; the only part of a tool
 argument it keeps is the top-level folder of a layout or profile scenario's kept files.
 
-The test suite exercises all thirty-nine scenarios, multi-turn conversations, the
-filing, journal, layout and profile checks, the placement summary, guide channels and instruction profiles, the retrieval fixtures, scoring, metrics and scenario groups, actual allowlist
+The test suite exercises all forty-four scenarios, multi-turn and later conversations, the
+filing, journal, entries, layout and profile checks, the placement summary, guide channels and instruction profiles, the retrieval fixtures, scoring, metrics and scenario groups, actual allowlist
 enforcement, rejected `at` and checkpoint inputs, host-checkpointed writes, the injected conflict, unchanged resource text, stateless Responses continuation,
 malformed JSON, duplicate calls, budgets, failed requests, delivery limits,
 scoring independence and failure accounting. These tests establish the harness,

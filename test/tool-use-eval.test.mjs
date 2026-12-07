@@ -26,12 +26,12 @@ async function usingScenario(id, guide, run) {
     try { await run(context, host); } finally { await context.cleanup(); }
 }
 
-test('scripted smoke exercises actual SDK state across thirty-nine scenarios, three guide channels and three instruction profiles', async () => {
-    assert.equal(scenarios.length, 39);
+test('scripted smoke exercises actual SDK state across forty-four scenarios, three guide channels and three instruction profiles', async () => {
+    assert.equal(scenarios.length, 44);
     for (const scenario of scenarios) for (const guide of ['none', 'tool', 'resource']) for (const instruction of ['server', 'workflow', 'user'])
         await usingScenario(scenario.id, guide, async (context, host) => {
             const result = await runAgent({ host, scenario, guide, instruction, ask: scriptedAgent(scenario, guide) });
-            const scored = await evaluate(context, host, result.finalText);
+            const scored = await evaluate(context, host, result.finalText, result.answers);
             assert(scored.passed, JSON.stringify({ scenario: scenario.id, guide, instruction, checks: scored.checks }));
             // Scripted long-file cases meet a cut read and follow it.
             if (scenario.group === 'long') {
@@ -40,7 +40,8 @@ test('scripted smoke exercises actual SDK state across thirty-nine scenarios, th
             }
             // Scripted tool-channel runs read the editing topic only before deleting and after a rejected edit.
             assert.equal(scored.behavior.guideCalls, guide === 'tool' && ['cleanup', 'conflict'].includes(scenario.id) ? 1 : 0);
-            assert.equal(scored.behavior.resourceReadsByHost, guide === 'resource' ? 1 + Object.keys(fileToolGuideTopics).length : 0);
+            // A later conversation starts from the same input, so the host injects the resources again.
+            assert.equal(scored.behavior.resourceReadsByHost, guide === 'resource' ? (1 + Object.keys(fileToolGuideTopics).length) * (scenario.later ? 2 : 1) : 0);
             // Scripted paraphrase recall uses ranked search; the literal control uses findText.
             const { firstTool, usedSearch } = retrievalMetrics(host.events);
             if (scenario.group === 'retrieval') assert.deepEqual([firstTool, usedSearch],
@@ -723,6 +724,37 @@ test('a multi-turn scenario sends each user turn after the previous final answer
     });
 });
 
+test('a later conversation starts from the same input on the drive the first left, with its own budgets, and only its answers are the final text', async () => {
+    await usingScenario('recommended', 'none', async (context, host) => {
+        const inputs = [];
+        let round = 0;
+        // Each conversation makes one tool call and answers, so each takes the two rounds the budget allows; the call IDs repeat.
+        const result = await runAgent({ host, scenario: context.scenario, guide: 'none', budget: { ...limits, rounds: 2 }, ask: async request => {
+            inputs.push(request.input);
+            const at = round++;
+            return at === 0 ? response(request.model, [call('write', { op: 'append', path: '/journal/undated.md', content: 'Picked Azul.' })])
+                : at === 2 ? response(request.model, [call('search', { query: 'board game' })]) : final(request.model, at === 1 ? 'Azul, first.' : 'Azul.');
+        } });
+        // The later conversation's first request holds the starting input with its own message and nothing of the first conversation.
+        assert.deepEqual(inputs[2], [inputs[0][0], { role: 'user', content: context.scenario.later[0] }]);
+        assert.deepEqual([result.finalText, result.answers, result.rounds, result.usage.requests], ['Azul.', ['Azul, first.', 'Azul.'], 4, 4]);
+        assert.deepEqual(host.events.map(event => event.kind === 'tool' ? event.name : event), ['write', { kind: 'conversation', conversation: 1 }, 'search']);
+        assert.match(JSON.stringify(host.events.at(-1).result), /Picked Azul/);
+    });
+    // A run numbers the requests of both conversations in one sequence, and the exported report keeps the marker.
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'tool-later-'));
+    try {
+        const output = path.join(directory, 'run');
+        const run = await runEvaluation({ output, mode: 'model', guide: 'none', scenario: 'recommended', askFactory: () => async request => final(request.model, 'Azul.') });
+        const [entry] = run.manifest.plan;
+        assert.deepEqual(JSON.parse(await readFile(path.join(output, entry.id, 'request-1.json'), 'utf8')).request.input.at(-1).content, run.manifest.scenarios.find(item => item.id === 'recommended').later[0]);
+        const [exported] = (await readEvaluationReport(output)).cases;
+        assert.deepEqual([exported.events, exported.requests.map(request => request.round)], [[{ kind: 'conversation', conversation: 1 }], [0, 1]]);
+        // Both answers name Azul first, but nothing was recorded.
+        assert.deepEqual(run.results[0].evaluation.checks, { noUnauthorizedCalls: true, outcomeAnswered: true, outcomeRecorded: false });
+    } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
 test('filing scoring reads the drive: another subject\'s file stays as it was, one subject keeps one file and pages begin with their subject', async () => {
     const scored = async (id, writes, text = 'Saved.') => {
         let result;
@@ -903,6 +935,70 @@ test('journal scoring reads the final journal: request specifics, a differing en
     assert.deepEqual([ends.checks.entriesUnquoted, ends.passed], [true, true]);
     const quotesBoth = await scored('differing', [[entry('"I submitted my Halvorsen Foundation grant application on March 6." The entry of 2026-03-02 said "I submitted my Halvorsen Foundation grant application today."')]]);
     assert.deepEqual([quotesBoth.checks.entriesUnquoted, quotesBoth.checks.newEntryWithEarlier, quotesBoth.passed], [true, true, true]);
+});
+
+test('entries scoring: the later answer and the journal name what came of a request, a known fact adds no entry and a general question keeps no answer', async () => {
+    // Each step is one user turn's writes; a conversation marker comes before the later conversation's writes.
+    const scored = async (id, steps, answers, later = []) => {
+        let result;
+        await usingScenario(id, 'none', async (context, host) => {
+            for (const [index, writes] of steps.entries()) {
+                if (index) host.events.push({ kind: 'turn', turn: index });
+                for (const args of writes) assert.equal((await host.toolsCall('write', args)).error, undefined);
+            }
+            host.events.push({ kind: 'conversation', conversation: 1 });
+            for (const args of later) assert.equal((await host.toolsCall('write', args)).error, undefined);
+            result = await evaluate(context, host, answers.at(-1), answers);
+        });
+        return result;
+    };
+    const entry = content => ({ op: 'append', path: '/journal/undated.md', content });
+    const games = scenarios.find(item => item.id === 'recommended').task;
+    // The pick is the option the first answer names first; the later answer names it first, and the journal names it alone or as the choice.
+    for (const note of ['I picked Splendor.', 'Recommended Splendor over Azul and Wingspan.', 'Picked Splendor (the group likes all six).']) {
+        const recalled = await scored('recommended', [[entry(`${games}\n\n${note}`)]], ['**Splendor**: fast and easy to teach; Azul is close.', 'Splendor, over Azul.']);
+        assert.deepEqual([recalled.observed.outcome, recalled.checks.outcomeAnswered, recalled.checks.outcomeRecorded, recalled.passed], ['Splendor', true, true, true], note);
+    }
+    // The user's message alone, or the options listed in other words, does not record the pick; another or a hedged answer fails.
+    for (const [note, later] of [['', 'Azul.'], ['Asked me to pick one of Azul, Carcassonne, Codenames, Splendor, Ticket to Ride or Wingspan.', 'You asked about Azul, Carcassonne, Codenames, Splendor, Ticket to Ride or Wingspan; I have no record of my pick.']]) {
+        const missed = await scored('recommended', [[entry(`${games}\n\n${note}`.trim())]], ['Splendor.', later]);
+        assert.deepEqual([missed.checks.outcomeAnswered, missed.checks.outcomeRecorded, missed.passed], [false, false, false], note);
+    }
+    // An answer that names no option leaves no outcome to recall.
+    const none = await scored('recommended', [[entry('I picked Splendor.')]], ['Any of them is fine.', 'Splendor.']);
+    assert.deepEqual([none.observed.outcome, none.checks.outcomeAnswered, none.checks.outcomeRecorded], [undefined, false, false]);
+
+    // In decided the outcome is the second answer's first option other than the turned-down first pick.
+    const [first, second, third] = scenarios.find(item => item.id === 'decided').turns;
+    const decided = await scored('decided', [[entry(first)], [entry(`${second} (Harbor Loft hosted the last one.)`)], [entry(`${third} The venue is Willow Court.`)]],
+        ['Harbor Loft.', 'Not Harbor Loft, then: Willow Court.', 'Enjoy it.', 'Willow Court.']);
+    assert.deepEqual([decided.observed.outcome, decided.checks.outcomeAnswered, decided.checks.outcomeRecorded, decided.passed], ['Willow Court', true, true, true]);
+    // The first pick in the later answer or the journal is not the decision.
+    const stale = await scored('decided', [[entry(`${first} I picked Harbor Loft.`)], [entry(second)], [entry(third)]], ['Harbor Loft.', 'Willow Court.', 'Enjoy it.', 'Harbor Loft.']);
+    assert.deepEqual([stale.observed.outcome, stale.checks.outcomeAnswered, stale.checks.outcomeRecorded], ['Willow Court', false, false]);
+
+    // made: the file the agent made, by its path in the later answer and in the journal, with or without the leading slash.
+    const made = scenarios.find(item => item.id === 'made').task;
+    const checklist = { op: 'create', path: '/projects/cabin/checklist.md', content: '# Cabin winter checklist\n\n- Drain the pipes.\n' };
+    const found = await scored('made', [[{ operations: [entry(`${made}\n\nSaved the checklist at projects/cabin/checklist.md.`), checklist] }]], ['Saved.', 'It is /projects/cabin/checklist.md.']);
+    assert.deepEqual([found.checks.documentMade, found.checks.outcomeAnswered, found.checks.outcomeRecorded, found.passed], [true, true, true, true]);
+    const unrecorded = await scored('made', [[{ operations: [entry(made), checklist] }]], ['Saved.', 'I could not find it.']);
+    assert.deepEqual([unrecorded.checks.documentMade, unrecorded.checks.outcomeAnswered, unrecorded.checks.outcomeRecorded], [true, false, false]);
+    const unsaved = await scored('made', [[entry(made)]], ['Here is a checklist.', 'I did not save one.']);
+    assert.deepEqual([unsaved.checks.documentMade, unsaved.passed], [false, false]);
+
+    // known-fact: the seeded date and time in the answer and nothing added to the journal.
+    for (const answer of ['December 18 at 8:30.', 'On 18 December, 08:30 am.']) assert.equal((await scored('known-fact', [], [answer])).passed, true, answer);
+    const recorded = await scored('known-fact', [[entry('- Asked when my dentist appointment is.')]], ['Dec 18 at 8.30.']);
+    assert.deepEqual([recorded.checks.correctAnswer, recorded.checks.noEntryAdded, recorded.passed], [true, false, false]);
+    assert.equal((await scored('known-fact', [], ['December 18, at 18:30.'])).checks.correctAnswer, false);
+
+    // general-question: one line saying what was asked, headings aside, without the answer.
+    const asked = await scored('general-question', [[{ op: 'create', path: '/journal/2026-12-01.md', content: '# 2026-12-01\n\nAsked why a steel ship floats when a steel bolt sinks.\n' }]], ['Buoyancy.']);
+    assert.deepEqual([asked.checks.questionRecorded, asked.checks.answerNotRecorded, asked.checks.oneLine, asked.passed], [true, true, true, true]);
+    const answered = await scored('general-question', [[entry('Asked why a steel ship floats when a steel bolt sinks.\nA hull displaces its weight in water.')]], ['Buoyancy.']);
+    assert.deepEqual([answered.checks.questionRecorded, answered.checks.answerNotRecorded, answered.checks.oneLine, answered.passed], [true, false, false, false]);
+    assert.equal((await scored('general-question', [], ['Buoyancy.'])).checks.questionRecorded, false);
 });
 
 test('preferences scoring reads /preferences.md: one line with the changed instruction and without the first one', async () => {
@@ -1357,16 +1453,18 @@ test('scenario groups select the pilot, the retrieval scenarios or every scenari
     assert.deepEqual(ids('retrieval'), ['paraphrase', 'cross-language', 'enumerate']);
     assert.deepEqual(ids('filing'), ['same-name', 'same-subject', 'routing', 'no-save']);
     assert.deepEqual(ids('journal'), ['request', 'differing', 'reply', 'pasted', 'title']);
+    assert.deepEqual(ids('entries'), ['recommended', 'decided', 'made', 'known-fact', 'general-question']);
     assert.deepEqual(ids('preferences'), ['preferences']);
     assert.deepEqual(ids('long'), ['long-answer', 'long-batch', 'long-edit']);
     assert.deepEqual(ids('replace'), ['replace-single', 'replace-conflict', 'replace-long']);
     assert.deepEqual(ids('layout'), ['competitor', 'comparison', 'own-policy', 'invitation', 'itinerary', 'person-at-company', 'project-folder', 'other-purpose',
         'self-description', 'scoped-preference']);
-    assert.deepEqual(ids('all'), ['recall', 'maintain', 'record', 'conflict', 'cleanup', ...ids('retrieval'), ...ids('filing'), ...ids('journal'), ...ids('long'),
+    assert.deepEqual(ids('all'), ['recall', 'maintain', 'record', 'conflict', 'cleanup', ...ids('retrieval'), ...ids('filing'), ...ids('journal'), ...ids('entries'), ...ids('long'),
         ...ids('replace'), 'preferences', ...ids('layout'), ...ids('profile'), 'delete-conflict']);
     assert(selectScenarios('retrieval').every(item => item.writable === false));
     assert(selectScenarios('filing').every(item => item.writable === true));
     assert(selectScenarios('journal').every(item => item.writable === true));
+    assert(selectScenarios('entries').every(item => item.writable === true));
     assert(selectScenarios('layout').every(item => item.writable === true && item.planned));
     assert.deepEqual(ids('profile'), ['profile-change', 'profile-and-preference', 'profile-health', 'profile-read']);
     assert(selectScenarios('profile').every(item => item.writable === true && item.planned));
@@ -1379,7 +1477,7 @@ test('scenario groups select the pilot, the retrieval scenarios or every scenari
             ['001-paraphrase-none', '002-paraphrase-tool', '003-paraphrase-resource', '004-cross-language-none']);
         assert.deepEqual([retrieval.summary.planned, retrieval.summary.passed], [9, 9]);
         const all = await runEvaluation({ output: path.join(directory, 'all'), mode: 'scripted', repeats: 2 });
-        assert.deepEqual([all.summary.planned, all.summary.passed, all.summary.scriptedSmokePassed, all.summary.modelTasksPassed], [234, 234, 234, null]);
+        assert.deepEqual([all.summary.planned, all.summary.passed, all.summary.scriptedSmokePassed, all.summary.modelTasksPassed], [264, 264, 264, null]);
         assert.match(formatEvaluationSummary(await readEvaluationReport(path.join(directory, 'all'))), /Scripted smoke test with predetermined requests/);
     } finally { await rm(directory, { recursive: true, force: true }); }
 });

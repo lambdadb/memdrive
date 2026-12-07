@@ -60,6 +60,7 @@ function requestDiagnostic({ round, status, response, error, retries }, model) {
 function toolEvent(event) {
     if (event.kind === 'resource_read') return { kind: 'resource_read', actor: 'host' };
     if (event.kind === 'turn') return { kind: 'turn', turn: count(event.turn) };
+    if (event.kind === 'conversation') return { kind: 'conversation', conversation: count(event.conversation) };
     if (event.kind !== 'tool') return undefined;
     return { kind: 'tool', name: toolName(event.name), at: viewKind(event.args),
         outcome: event.result?.error ? 'error' : 'ok',
