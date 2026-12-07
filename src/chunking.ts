@@ -9,20 +9,27 @@ type Range = { start: number; end: number };
 // 401 code points with its line break, such as a short line of a journal entry, is
 // never split; an entry of several lines can be split between its lines.
 // English sentence detection is deliberate; other languages are not optimized.
+//
 // `uncounted`, sorted and disjoint whole lines such as `journalNoteLines` returns, take
-// no room in the window: its 800 code points and the floor of its second half count
-// only the code points outside them, and a span that would end inside one of them or
-// right before it ends after it instead, so a span never begins with one.
+// no room in the 800-code-point window: it and the floor of its second half count only
+// the code points outside them. A span never ends inside one of them or before one with
+// only spaces, tabs and line breaks between, so a span never begins with one; such an
+// end moves to the end of that line. A second limit bounds the stored text: when a span
+// cut by the first would hold more than 2,400 code points (three windows), notes included,
+// it ends instead at the last boundary of the same kinds, in the same order, in the second
+// half of a 2,400-code-point window that is not inside or before such a line, else at that
+// cap when it is not, else at the last line end in the window that is not. Without
+// `uncounted`, or when the second limit is not reached, spans are as without this limit.
 export function chunkSpans(text: string, uncounted: Range[] = []): Array<{start: number; end: number; text: string}> {
-    const limit = 800;
+    const limit = 800, storedLimit = 3 * limit;
     const offsets = [0];
     // counted[i]: the code points before point i that lie outside `uncounted`.
     const counted = [0];
-    let range = 0;
+    let cursor = 0;
     for (const char of text) {
         const at = offsets.at(-1)!;
-        while (range < uncounted.length && uncounted[range]!.end <= at) range++;
-        const inside = range < uncounted.length && uncounted[range]!.start <= at;
+        while (cursor < uncounted.length && uncounted[cursor]!.end <= at) cursor++;
+        const inside = cursor < uncounted.length && uncounted[cursor]!.start <= at;
         offsets.push(at + char.length);
         counted.push(counted.at(-1)! + (inside ? 0 : 1));
     }
@@ -33,6 +40,19 @@ export function chunkSpans(text: string, uncounted: Range[] = []): Array<{start:
         while (low < high) { const mid = (low + high) >>> 1; if (counted[mid]! >= target) high = mid; else low = mid + 1; }
         return low;
     };
+    // The first uncounted line that ends after `offset`, if any.
+    const nextLine = (offset: number) => {
+        let low = 0, high = uncounted.length;
+        while (low < high) { const mid = (low + high) >>> 1; if (uncounted[mid]!.end <= offset) low = mid + 1; else high = mid; }
+        return uncounted[low];
+    };
+    // The uncounted line a span ending at `offset` would cut or leave to begin the next span, if any.
+    const cutLine = (offset: number) => {
+        const line = nextLine(offset);
+        if (!line || line.start < offset) return line;
+        for (let i = offset; i < line.start; i++) if (!' \t\r\n'.includes(text[i]!)) return undefined;
+        return line;
+    };
     const paragraphs = [...text.matchAll(/\r?\n[\t ]*\r?\n(?:\s*\r?\n)*/gu)].map(m => m.index + m[0].length);
     // `\r\n`, `\n` and a lone `\r` end a line, as in ranged reads. A line-end boundary never
     // falls between `\r` and `\n`; the cap fallback can.
@@ -42,13 +62,15 @@ export function chunkSpans(text: string, uncounted: Range[] = []): Array<{start:
         ? [...new Intl.Segmenter('en', { granularity: 'sentence' }).segment(text)].map(s => s.index + s.segment.length)
         : [...text.matchAll(/[.!?]["'”’)\]]*(?:\s+|$)/gu)].map(m => m.index + m[0].length);
     const words = [...text.matchAll(/\s+/gu)].map(m => m.index + m[0].length);
-    const lastBoundary = (boundaries: number[], floor: number, ceiling: number) => {
+    // The last boundary in [floor, ceiling] that `allowed` accepts.
+    const lastBoundary = (boundaries: number[], floor: number, ceiling: number, allowed = (_: number) => true) => {
         let low = 0, high = boundaries.length;
         while (low < high) { const mid = (low + high) >>> 1; if (boundaries[mid]! <= ceiling) low = mid + 1; else high = mid; }
-        return boundaries[low - 1]! >= floor ? boundaries[low - 1] : undefined;
+        for (let index = low - 1; index >= 0 && boundaries[index]! >= floor; index--) if (allowed(boundaries[index]!)) return boundaries[index];
+        return undefined;
     };
+    const uncut = (offset: number) => !cutLine(offset);
     const spans: Array<{start: number; end: number; text: string}> = [];
-    range = 0;
     for (let point = 0; point < offsets.length - 1;) {
         const last = reach(point, limit), start = offsets[point]!;
         let end = offsets[last]!;
@@ -57,8 +79,14 @@ export function chunkSpans(text: string, uncounted: Range[] = []): Array<{start:
             const floor = offsets[reach(point, Math.max(1, Math.floor(limit / 2)))]!;
             end = lastBoundary(paragraphs, floor, end) ?? lastBoundary(lines, floor, end)
                 ?? lastBoundary(sentences, floor, end) ?? lastBoundary(words, floor, end) ?? end;
-            while (range < uncounted.length && uncounted[range]!.end <= end) range++;
-            if (range < uncounted.length && uncounted[range]!.start <= end) end = uncounted[range]!.end;
+            end = cutLine(end)?.end ?? end;
+        }
+        const stored = point + storedLimit;
+        if (stored < offsets.length - 1 && end > offsets[stored]!) {
+            const ceiling = offsets[stored]!, floor = offsets[point + storedLimit / 2]!;
+            end = lastBoundary(paragraphs, floor, ceiling, uncut) ?? lastBoundary(lines, floor, ceiling, uncut)
+                ?? lastBoundary(sentences, floor, ceiling, uncut) ?? lastBoundary(words, floor, ceiling, uncut)
+                ?? (uncut(ceiling) ? ceiling : undefined) ?? lastBoundary(lines, start + 1, ceiling, uncut) ?? end;
         }
         spans.push({ start, end, text: text.slice(start, end) });
         while (offsets[point]! < end) point++;
@@ -66,12 +94,15 @@ export function chunkSpans(text: string, uncounted: Range[] = []): Array<{start:
     return spans;
 }
 
+/** Whether a line holds something other than spaces and tabs, the blank of the splitter's paragraph breaks. */
+const filled = (line: string) => /[^ \t]/u.test(line);
+
 /**
  * The note lines of a journal file that `chunkSpans` does not count and the indexed text leaves out: each line that
- * `isNoteLine` accepts and that directly follows a line that is neither blank nor such a note line, as a `record`
- * entry's note line follows the entry's last `said` line. Each range covers the line with its line break, if any.
- * Lines end at `\r\n`, `\r` or `\n`. Other lines, including a note-like line at the start of the file, after a blank
- * line or after another note line, are counted and indexed as in any file.
+ * `isNoteLine` accepts and that directly follows a line that holds something other than spaces and tabs and is not
+ * such a note line, as a `record` entry's note line follows the entry's last `said` line. Each range covers the line
+ * with its line break, if any. Lines end at `\r\n`, `\r` or `\n`. Other lines, including a note-like line at the start
+ * of the file, after a blank line or after another note line, are counted and indexed as in any file.
  */
 export function journalNoteLines(text: string): Range[] {
     const ranges: Range[] = [];
@@ -79,25 +110,30 @@ export function journalNoteLines(text: string): Range[] {
     for (const match of text.matchAll(/([^\r\n]*)(\r\n|\r|\n|$)/gu)) {
         const [whole, line] = match, note = isNoteLine(line!);
         if (afterText && note) ranges.push({ start: match.index, end: match.index + whole.length });
-        afterText = !note && line!.trim() !== '';
+        afterText = !note && filled(line!);
         if (match.index + whole.length >= text.length) break;
     }
     return ranges;
 }
 
 /**
- * The text of `span` without the parts of `ranges` inside it; ranges are sorted and disjoint and lie wholly inside or
- * outside each span, as `chunkSpans` cuts them. A span left without text other than whitespace keeps its whole text.
+ * The text of each span without the parts of `ranges` inside it, in one pass over both: spans are in source order,
+ * ranges sorted and disjoint, and each range lies wholly inside or outside each span, as `chunkSpans` cuts them. Because
+ * `chunkSpans` never lets a span begin with a range or with only spaces, tabs and line breaks before one, a span that
+ * holds a range also holds something else; a span left with only spaces, tabs and line breaks would keep its whole text.
  */
-export function withoutRanges(span: { start: number; end: number; text: string }, ranges: Range[]): string {
-    let kept = '', at = span.start;
-    for (const range of ranges) {
-        if (range.end <= span.start || range.start >= span.end) continue;
-        kept += span.text.slice(at - span.start, range.start - span.start);
-        at = range.end;
-    }
-    kept += span.text.slice(at - span.start);
-    return kept.trim() ? kept : span.text;
+export function withoutRanges(spans: Array<{ start: number; end: number; text: string }>, ranges: Range[]): string[] {
+    let next = 0;
+    return spans.map(span => {
+        while (next < ranges.length && ranges[next]!.end <= span.start) next++;
+        let kept = '', at = span.start;
+        for (; next < ranges.length && ranges[next]!.start < span.end; next++) {
+            kept += span.text.slice(at - span.start, ranges[next]!.start - span.start);
+            at = ranges[next]!.end;
+        }
+        kept += span.text.slice(at - span.start);
+        return /[^ \t\r\n]/u.test(kept) ? kept : span.text;
+    });
 }
 
 /** YAML front matter at the start of a Markdown file. It is not a heading source. */

@@ -17,9 +17,9 @@ export const managedEmbedding = { mode: 'managed', provider: 'openai', model: 't
     dimensions: 1536, similarity: 'cosine' } as const;
 /**
  * The chunk field holding the text that is embedded: the heading path and chunk text of a
- * Markdown boundary chunk, without a journal file's note lines, Docling's contextualized text,
- * or else the chunk text. Managed
- * chunks embed it through the native `sources` form, and keyword search matches it.
+ * Markdown boundary chunk, Docling's contextualized text, or else the chunk text. Managed
+ * chunks embed it through the native `sources` form, and keyword search matches it. A
+ * boundary chunk of a file under `/journal/` leaves out the file's note lines.
  */
 export const embeddingTextField = 'embeddingText';
 const embeddingSource = { field: embeddingTextField, type: 'text' } as const;

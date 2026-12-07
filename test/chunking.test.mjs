@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { create, createFileTools } from '@functional-systems/memdrive';
 // Internal splitter of the boundary strategy; not part of the public API.
-import { chunkSpans, headingContext, journalNoteLines } from '../dist/esm/chunking.js';
+import { chunkSpans, headingContext, journalNoteLines, withoutRanges } from '../dist/esm/chunking.js';
 import { isNoteLine } from '../dist/esm/journal.js';
 import { fileClient } from './helpers/file-client.mjs';
 
@@ -379,14 +379,118 @@ async function journal({ count = 40, notes = true, path = '/journal/2026-03-02.m
 const withoutNotes = text => text.split('\n').filter(line => !isNoteLine(line)).join('\n');
 const counted = (text, notes) => [...text].length - notes.reduce((sum, range) => sum + [...text.slice(range.start, range.end)].length, 0);
 
+/** The stored chunks of one file written with `drive.write`, in source order. */
+async function chunksOf(path, content) {
+    const fixture = fileClient();
+    const drive = await create({ client: fixture.client, name: 'chunks', chunking: { strategy: 'boundary' } });
+    const file = await drive.write({ op: 'create', path, content });
+    return [...fixture.collections.get('chunks').branches.get('main').docs.values()].filter(doc => doc.kind === 'chunk' && doc.fileId === file.fileId)
+        .sort((a, b) => a.start - b.start).map(({ content: text, start, end, embeddingText }) => ({ text, start, end, embeddingText }));
+}
+
 test('a journal without notes is chunked exactly as before', async () => {
-    const { content, chunks, original } = await journal({ notes: false });
-    assert.equal(journalNoteLines(content).length, 0);
-    const spans = chunkSpans(content);
-    assert(spans.length > 2);
-    assert.deepEqual(chunks.map(({ text, start, end }) => ({ text, start, end })), spans);
-    assert.deepEqual(chunks.map(chunk => chunk.embeddingText), headingContext(content, spans));
-    assert.deepEqual(original.chunking, { strategy: 'boundary', version: '4' });
+    // Ten entries of 200 code points with the paragraph join: paragraph breaks every 200, so each 800-code-point window
+    // ends at its cap, which is a paragraph break; the last entry ends with one line break.
+    const entries = Array.from({ length: 10 }, (_, index) => `- 10:0${index} ${String(index).repeat(190)}`);
+    const text = entries.join('\n\n') + '\n';
+    assert.equal(text.length, 1999);
+    const hand = [[0, 800], [800, 1600], [1600, 1999]];
+    const chunks = await chunksOf('/journal/2026-03-02.md', text);
+    assert.deepEqual(chunks.map(({ start, end }) => [start, end]), hand);
+    assert(chunks.every(chunk => chunk.embeddingText === chunk.text && chunk.text === text.slice(chunk.start, chunk.end)));
+    // A tools-written journal without notes: span ends recorded from origin/main (bb0b8c3).
+    const { content, chunks: written } = await journal({ notes: false });
+    assert.equal(content.length, 5839);
+    assert.deepEqual(written.map(chunk => chunk.end), [720, 1415, 2090, 2890, 3665, 4415, 5140, 5839]);
+    assert(written.every(chunk => chunk.embeddingText === chunk.text));
+});
+
+test('journals with \r\n and lone \r line ends set their note lines apart the same way', async () => {
+    for (const lineEnd of ['\r\n', '\r']) {
+        // Each entry counts 200 code points: an 8-code-point stamp, 188 of text and two line ends; its note line is free.
+        const entries = Array.from({ length: 10 }, (_, index) => `- 10:0${index} ${String(index).repeat(188)}${lineEnd}  - Assistant → note ${index}${lineEnd}${lineEnd}`);
+        const text = entries.join('');
+        const at = count => entries.slice(0, count).join('').length;
+        const chunks = await chunksOf('/journal/2026-03-02.md', text);
+        assert.deepEqual(chunks.map(({ start, end }) => [start, end]), [[0, at(4)], [at(4), at(8)], [at(8), at(10)]], JSON.stringify(lineEnd));
+        for (const chunk of chunks) assert.equal(chunk.embeddingText, chunk.text.replace(new RegExp(`  - Assistant → note \\d${lineEnd}`, 'g'), ''));
+    }
+});
+
+test('a span ends after a note line that only line ends separate it from', async () => {
+    for (const lineEnd of ['\n', '\r\n', '\r']) {
+        // The cap falls right before the line end (or, for \r\n, between its two characters) that precedes the note.
+        const length = lineEnd === '\r\n' ? 791 : 792;
+        const last = `- 14:05 ${'x'.repeat(length)}${lineEnd}  - Assistant → noted the long token`;
+        assert.deepEqual(chunkSpans(last, journalNoteLines(last)).map(span => span.end), [last.length], JSON.stringify(lineEnd));
+        const text = `${last}${lineEnd}${lineEnd}- 14:06 ${'short words here. '.repeat(60)}`;
+        const chunks = await chunksOf('/journal/2026-03-02.md', text);
+        assert.equal(chunks[0].end, last.length + lineEnd.length, JSON.stringify(lineEnd));
+        assert(chunks.every(chunk => !chunk.embeddingText.includes('noted the long token')), JSON.stringify(lineEnd));
+    }
+});
+
+test('a span that would begin with a note line ends after it', () => {
+    // The line end before the note is the 800th counted code point, a line-end boundary at the cap: without the rule the
+    // next span would begin with the note line.
+    const entry = `- 14:05 ${'a'.repeat(491)}\n    ${'b'.repeat(295)}\n`;
+    assert.equal([...entry].length, 800);
+    const text = `${entry}  - Assistant → the note\n\n- 14:06 ${'next entry. '.repeat(80)}`;
+    const spans = chunkSpans(text, journalNoteLines(text));
+    assert.equal(spans[0].end, text.indexOf('\n\n- 14:06') + 1);
+    assert(spans.every(span => !isNoteLine(span.text.split(/\r\n|\r|\n/)[0])));
+});
+
+test('a journal chunk holds at most 2,400 code points, notes included', async () => {
+    // Short messages with long notes: only the messages count toward 800, so without the second limit a chunk held
+    // hundreds of entries.
+    const text = Array.from({ length: 400 }, (_, index) => `- 10:${String(index % 60).padStart(2, '0')} ok\n  - Assistant → ${'n'.repeat(300)}`).join('\n\n') + '\n';
+    const notes = journalNoteLines(text), spans = chunkSpans(text, notes);
+    assert.equal(notes.length, 400);
+    assert.equal(spans.map(span => span.text).join(''), text);
+    for (const span of spans) {
+        assert([...span.text].length <= 2400);
+        assert(!isNoteLine(span.text.split('\n')[0]));
+        assert(notes.every(range => range.end <= span.start || range.start >= span.end || (range.start >= span.start && range.end <= span.end)));
+    }
+    // Short Korean records with notes of 120 code points, in six day files: a search result of the tools' default
+    // 40,000 bytes now holds at least five hits.
+    const fixture = fileClient();
+    const drive = await create({ client: fixture.client, name: 'korean', chunking: { strategy: 'boundary' } });
+    const tools = createFileTools({ drive, tools: ['search', 'write'], timeZone: 'UTC', agentName: 'Assistant', now: () => new Date('2026-03-02T10:00:00Z') });
+    const operations = Array.from({ length: 100 }, (_, index) => ({ op: 'record', said: `네 ${index}`, note: `사용자가 동의했다. ${'계획을 확인하고 다음 단계를 정리했다. '.repeat(4)}`.slice(0, 120) }));
+    for (let index = 0; index < operations.length; index += 20) assert(!(await tools.execute('write', { operations: operations.slice(index, index + 20) })).error);
+    const day = (await drive.read({ path: '/journal/2026-03-02.md' })).content;
+    for (let copy = 3; copy <= 7; copy++) await drive.write({ op: 'create', path: `/journal/2026-03-0${copy}.md`, content: day });
+    const { hits } = await tools.execute('search', { query: '네', mode: 'keyword' });
+    assert(hits.length >= 5, String(hits.length));
+    assert(hits.every(hit => [...hit.content].length <= 2400));
+});
+
+test('typical entries are cut as before the second limit', async () => {
+    // Messages of 215 to 410 code points with notes under 300: span ends recorded from b7dc52b, which had no second limit.
+    const { content, chunks } = await journal({ count: 30, said: index => `Message ${index}: ` + 'word '.repeat(40 + (index * 13) % 40),
+        notes: index => `Note ${index}: ` + 'note words '.repeat(5 + (index * 7) % 20) });
+    assert.equal(content.length, 14999);
+    assert.deepEqual(chunks.map(chunk => chunk.end), [740, 1828, 2864, 3828, 4940, 6004, 6996, 8136, 9224, 10240, 11184, 12076, 13116, 14084, 14999]);
+});
+
+test('note removal visits each note range a bounded number of times, however many spans', () => {
+    const text = Array.from({ length: 20000 }, (_, index) => `- 10:00 ok ${index % 10}\n  - A → n\n`).join('\n');
+    const notes = journalNoteLines(text), spans = chunkSpans(text, notes);
+    let reads = 0;
+    const counting = new Proxy(notes, { get: (target, key, receiver) => { if (typeof key === 'string' && /^\d+$/.test(key)) reads++; return Reflect.get(target, key, receiver); } });
+    const indexed = withoutRanges(spans, counting);
+    assert(spans.length > 100);
+    assert(reads <= 4 * (notes.length + spans.length), `${reads} reads for ${notes.length} notes and ${spans.length} spans`);
+    assert.deepEqual(indexed, spans.map(span => span.text.replace(/ {2}- A → n\n/g, '')));
+});
+
+test('a note after a message line of Unicode whitespace other than spaces and tabs is set apart', async () => {
+    const { content, chunks } = await journal({ count: 1, said: () => 'hello\n　', notes: () => 'private note' });
+    assert.equal(content, '- 10:00 hello\n    　\n  - Assistant → private note\n');
+    assert.equal(journalNoteLines(content).length, 1);
+    assert.deepEqual(chunks.map(chunk => chunk.embeddingText), ['- 10:00 hello\n    　\n']);
 });
 
 test('journal note lines take no room in a chunk and are left out of its indexed text, which equals the journal without notes', async () => {

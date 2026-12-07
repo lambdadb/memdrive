@@ -71,8 +71,9 @@ export function textChunker(configuration: ChunkingOptions, backend?: DoclingChu
         // A journal file's note lines take no room in a boundary chunk's window and are left out of its indexed text;
         // its stored text keeps them.
         const notes = strategy !== 'none' && path.startsWith(journalFolder) ? journalNoteLines(content) : [];
-        const spans = (strategy === 'none' ? [{ text: content, start: 0, end: content.length }] : chunkSpans(content, notes))
-            .filter(chunk => chunk.text.trim()).map(chunk => ({ ...chunk, indexed: withoutRanges(chunk, notes) }));
+        const cut = (strategy === 'none' ? [{ text: content, start: 0, end: content.length }] : chunkSpans(content, notes))
+            .filter(chunk => chunk.text.trim());
+        const indexed = withoutRanges(cut, notes), spans = cut.map((chunk, index) => ({ ...chunk, indexed: indexed[index]! }));
         // Boundary version 2 prefers line ends to sentence ends; version 3 keeps its spans
         // and embeds Markdown chunks with their heading path; version 4 cuts and embeds a
         // journal file's chunks without its note lines and keeps every other file's chunks.
