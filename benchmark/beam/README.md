@@ -362,7 +362,7 @@ the join of its run's protocol: `join: 'paragraph'` for v12 and later runs,
 whose appends added a new paragraph, and `join: 'line'` for earlier runs, which
 appended by line. The
 harness passes no `by`, so files have no actors. A v26 run's tools passed the
-session's noon as every write's `time`; earlier runs passed none, so their
+session's clock reading as every write's `time`; earlier runs passed none, so their
 times were the SDK's clock at each operation. Either way each recorded result
 carries the file's `createdAt` and `modifiedAt`, and the restore passes that
 `modifiedAt` as the write's `time`, which reproduces both. A recorded `record`
@@ -607,14 +607,17 @@ stores a journal entry that the tools format and date, and the `write`
 description and the guide's `editing` topic describe it; a `create` or an
 `append` by path under `/journal/` fails with `INVALID_INPUT`. The replay passes
 `timeZone: 'UTC'`, `agentName: 'Assistant'` (a fixed neutral name, which note
-lines carry) and, as `now`, the session's date at noon UTC, the date the
-session's developer message gives, so every write of a session is dated then
-and a `record` goes to `/journal/<session date>.md` at `12:00`; a session
-without a date uses the system clock. The source gives each session a date
-only; noon keeps that date in UTC, the tools' time zone, and is the time of day
-the source's batch timestamps already carry. Every file a session writes
-therefore has the same modification time, and file times are those of the
-conversation, not of the replay. The store layout is unchanged. A restore
+lines carry) and, as `now`, the session's date at noon UTC plus one millisecond
+per earlier session of the plan, the date the session's developer message
+gives, so every write of a session is dated then and a `record` goes to
+`/journal/<session date>.md` at `12:00`; a session without a date uses the
+system clock. The source gives each session a date only; noon keeps that date
+in UTC, the tools' time zone, and is the time of day the source's batch
+timestamps already carry. The milliseconds give every session its own clock
+reading even when two share a date, because the metrics count an append by path
+as creating its file when the file's creation and modification times are equal.
+Every file a session writes therefore has the same modification time, and file
+times are those of the conversation, not of the replay. The store layout is unchanged. A restore
 applies a recorded `record` through the file tools with the run's agent name,
 dated by the write result's modification time, which is the clock reading the
 run's tools dated the entry with, so the restored entry is the same.

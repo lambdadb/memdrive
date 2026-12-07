@@ -188,15 +188,16 @@ test('a scripted replay records tree and list use, lookups, checkpointed writes,
         { latestCheckpointBefore: null, latestCheckpointAfter: names[1], tree: { fileCount: 1, folders: [{ path: '/notes/', fileCount: 1 }], truncated: false },
             inventory: [{ path: '/notes/scripted.md', chars: 'Scripted note, revised.\n'.length }], errors: [] });
     const later = await json(path.join(files.output, 'session-002-s001', 'observation.json'));
-    // The record went to the journal file of the session's date, at noon UTC, the tools' clock for the session, which also
-    // dates the session's other writes.
+    // The record went to the journal file of the session's date at 12:00: the tools' clock for the session is that date at
+    // noon UTC plus one millisecond per earlier session, here one, and it also dates the session's other writes, so no
+    // file of this session shares a time with a file the first session wrote.
     const sessionDate = manifest.plan[1].date;
     assert.match(sessionDate, /^\d{4}-\d{2}-\d{2}$/);
     const journalPath = `/journal/${sessionDate}.md`;
     assert.deepEqual([later.latestCheckpointBefore, later.inventory.map(({ path: file, chars }) => [file, chars])], [names[1],
         [[journalPath, '- 12:00 A scripted message.\n  - Assistant → Logged it.\n'.length], ['/notes/log.md', 'First log entry.\n'.length],
             ['/notes/unsearched.md', 'Saved without looking first.\n\nAn entry appended later.\n'.length]]]);
-    assert(later.inventory.every(file => file.modifiedAt === `${sessionDate}T12:00:00.000Z`));
+    assert(later.inventory.every(file => file.modifiedAt === `${sessionDate}T12:00:00.001Z`));
     const journal = { path: journalPath };
     // Write results identify files without their content; the record's result has the shape of an append's.
     const appended = (await jsonl(path.join(files.output, 'session-002-s001', 'events.jsonl'))).at(-1);

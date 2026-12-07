@@ -143,12 +143,15 @@ export async function runReplay({ manifest: manifestFile, conversation, output, 
         if (ledger) await writeLedger(output, ledger, { create: true });
         const drive = await MemDrive.create({ client, name, labels });
         if (ledger) await writeLedger(output, { ...ledger, status: 'ready' });
-        // The tools' clock is the session's date at noon UTC, set before each session; the source gives a date only, and
-        // noon keeps that date in UTC, the tools' time zone. A session without a date uses the system clock.
+        // The tools' clock is the session's date at noon UTC plus one millisecond per earlier session of the plan, set
+        // before each session; the source gives a date only, and noon keeps that date in UTC, the tools' time zone. The
+        // milliseconds keep two sessions of one date apart: the metrics take an append by path whose file has equal
+        // creation and modification times for the file's creation, which a later session's write to a file of an
+        // earlier session with the same clock reading would also show. A session without a date uses the system clock.
         let sessionTime;
         const call = createToolHost({ drive, resultBytes: budget.resultBytes, tools, checkpoint: checkpointName, now: () => sessionTime ?? new Date() });
         for (const entry of plan) {
-            sessionTime = entry.date === null ? undefined : new Date(`${entry.date}T12:00:00.000Z`);
+            sessionTime = entry.date === null ? undefined : new Date(Date.parse(`${entry.date}T12:00:00.000Z`) + entry.index);
             const directory = path.join(output, `session-${String(entry.index + 1).padStart(3, '0')}-${entry.id}`);
             await mkdir(directory);
             const append = file => value => appendFile(path.join(directory, file), JSON.stringify(value) + '\n', privateFile);

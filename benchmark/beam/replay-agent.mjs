@@ -11,7 +11,7 @@ import { openAI as openAITransport, requestFailure } from '../openai.mjs';
 
 // v26: the write tool offers record, which takes the user's message and an optional note and stores a journal entry the
 // tools format and date; create and append by path under /journal/ fail with INVALID_INPUT, and the write description and
-// the guide's editing topic describe record. The tools' clock is the session's date at noon UTC, the date the session's
+// the guide's editing topic describe record. The tools' clock is the session's date at noon UTC, plus one millisecond per earlier session, the date the session's
 // developer message gives, so every write of a session is dated then and a record goes to /journal/<session date>.md at
 // 12:00 (a session without a date uses the system clock); a note line names the agent Assistant, the host's fixed name.
 // The store layout is unchanged.
