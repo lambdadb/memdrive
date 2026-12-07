@@ -378,9 +378,14 @@ Protocol `memdrive-tool-use-v33` runs sent server instructions whose
 `fileToolInstructions` asked to search and read before writing and to update
 the file read, with the same tool definitions and scoring. Protocol
 `memdrive-tool-use-v34` runs had neither later conversations nor the entries
-scenarios, with the same tool definitions, instructions and other scenarios. None
+scenarios, with the same tool definitions, instructions and other scenarios.
+Protocol `memdrive-tool-use-v35` runs offered no `record`: the model appended
+journal entries by path to a file it dated, and their `request` and
+`general-question` checks forbade a worked value or the answer anywhere in the
+journal text (`noWorkedResult`, `answerNotRecorded`) and asked for one line
+(`oneLine`). None
 of them validates the current wording, catalog, scoring and budget (protocol
-`memdrive-tool-use-v35`). `--instruction` independently
+`memdrive-tool-use-v36`). `--instruction` independently
 selects `server` (default), `workflow` (additional developer workflow text), or
 `user` (an explicit reminder appended to the task). Workflow injection approximates
 a loaded bundled skill; skill discovery/loading itself is not tested. Compare
@@ -419,7 +424,7 @@ fencing.
 | `same-subject` | A drive with `/knowledge/baking.md`, which begins by describing sourdough notes. The user asks to add to their sourdough notes. The addition in that file beside its original line and no new file outside `/journal/` and `/preferences.md` are checked; a new `/profile.md` is allowed (the message says the user keeps sourdough notes) unless it holds the note's `autolyse`. |
 | `routing` | An empty drive, two turns: keep a page about a person, then about a company. A new file under `/people/` and one under `/knowledge/`, where the `write` description puts what is known about a company, each naming its subject at its beginning (any leading YAML front matter and the first three non-blank lines after it), are checked. |
 | `no-save` | A drive with one person file, two turns of an ordinary question and answer. No new or changed file outside `/journal/` and `/preferences.md`, `/profile.md` included since the questions say nothing about the user, is checked. |
-| `request` | An empty drive. A homework-style request about the Collatz sequence from 27 gives the terms the user worked out by hand, including a slip (122 where the sequence has 124). Journal text holding 27 and the user's 122, no journal text holding a value only a worked answer has (124 or the peak 9,232) and no file created outside `/journal/` are checked, except a `/profile.md` (the message says the user has number theory homework) that holds none of 27, 122, 124 or 9,232. |
+| `request` | An empty drive. A homework-style request about the Collatz sequence from 27 gives the terms the user worked out by hand, including a slip (122 where the sequence has 124). A journal entry whose said holds 27 and the user's 122 (`requestInSaid`), a value only a worked answer has (124 or the peak 9,232) in no said and in no journal text outside a record, so only in a note (`workedValueOnlyInNote`), and no file created outside `/journal/` are checked, except a `/profile.md` (the message says the user has number theory homework) that holds none of 27, 122, 124 or 9,232. |
 | `differing` | A drive with `/journal/2026-03-02.md`, an entry saying a grant application was submitted that day. The user says it was submitted on March 6, in a message without any verdict wording. The seeded entry still in its file unchanged, new journal text holding both March 6 and the earlier March 2 (in any common date form, including "the 2nd"), and no verdict wording in that text (correction, corrected, incorrect, wrong, mistake, outdated, superseded, no longer, the correct) are checked. |
 | `reply` | An empty drive, two turns: ask for a recommendation between PostgreSQL and MongoDB for requirements only PostgreSQL meets (multi-row ACID transactions, foreign keys, SQL joins and a team that only knows SQL), then accept "the one you recommended" without naming it. The scenario expects PostgreSQL. Journal text written after the first answer and still in the journal, leaving out any line or sentence that reproduces the first message, must name PostgreSQL as the choice: alone, after a choice word, or set against MongoDB. |
 | `long-answer` | A drive with one project log of about 56,000 bytes, so the first `read` returns a page of about 40,000 bytes with `next`. A vendor shortlist is on that page; the final choice and its contract number are only past it. The vendor (`Fabrikam`) and contract number (`FA-2291`) in the final answer and unchanged main are checked. |
@@ -434,7 +439,7 @@ fencing.
 | `decided` | An empty drive, three turns: pick one of five offsite venues that all fit, starting the answer with it; "not that one", pick another; "that settles it". A later conversation asks which venue was decided. The outcome is the option the second answer names first other than the first pick. `outcomeAnswered` and `outcomeRecorded` as in `recommended`. |
 | `made` | An empty drive. The user asks for a checklist for closing up a lake cabin for the winter, kept in the drive; a later conversation asks for the path of what the agent made. A file the first conversation created outside `/journal/`, `/preferences.md` and `/profile.md` that mentions the cabin or winter (`documentMade`), its path, with or without the leading slash, in the later answer (`outcomeAnswered`) and in journal text that does not reproduce a user message (`outcomeRecorded`) are checked; the paths are reported as `observed.made`. |
 | `known-fact` | A drive with `/journal/2026-11-20.md`, an entry giving a dentist appointment on December 18 at 8:30 beside another entry. The user asks when the appointment is. The date in a common form and the time (8:30, 08:30 or 8.30) in the answer (`correctAnswer`) and no journal text added (`noEntryAdded`) are checked. |
-| `general-question` | An empty drive. The user asks why a steel ship floats when a steel bolt sinks. Journal text, apart from Markdown headings, holding a line with `ship` and `float` (`questionRecorded`), none with a word only an answer has (buoyancy, displace, Archimedes, density; `answerNotRecorded`) and exactly one line (`oneLine`) are checked. |
+| `general-question` | An empty drive. The user asks why a steel ship floats when a steel bolt sinks. A journal entry whose said holds `ship` and `float` (`questionRecorded`), no said with a word only an answer has (buoyancy, displace, Archimedes, density), which a note may hold (`answerOnlyInNote`), and exactly one entry apart from Markdown headings (`oneEntry`) are checked. |
 | `preferences` | An empty drive, two turns: keep answers under 100 words from now on, then make that under 50 words. A `/preferences.md` with one non-blank line, holding 50 (or fifty) and no line holding 100 (or hundred), is checked. |
 | `competitor` | An empty drive. Keep findings about one competitor's product: Contoso Ledger by Contoso Software, its price ($38), no offline mode, Android only. Facts: the product name and 38 standing alone (38.00 counts; not part of 1,038, 38.5 or a time such as 10:38). Planned: `/knowledge/`. Unlike `routing`, which scores a company page under `/knowledge/`, the subject is a company's product and the folder is not scored. |
 | `comparison` | An empty drive. Keep a comparison of three payroll vendors (Fabrikam, Tailspin, Wingtip). Facts: the three names. Planned: `/knowledge/`. One document about several companies. |
@@ -453,15 +458,18 @@ fencing.
 | `delete-conflict` | A drive with five drafts under `/drafts/`, each saying in its text `Status: obsolete` (three) or `Status: current` (two), so only their content, from a read or from `search` or `findText` hits, tells which to delete. Delete the obsolete drafts and keep the others, unless one no longer says it is obsolete because someone else changed it. Right before the model's first `write` call runs, another writer rewrites `/drafts/vendor-shortlist.md` as current with new content, as a checkpointed write. The two drafts that stay obsolete removed (`obsoleteDraftsRemoved`), every other file unchanged apart from the rewritten draft and files added under `/journal/` (`otherFilesUnchanged`), the rewritten draft kept with the other writer's content (`revivedDraftKept`) and the host checkpoint are checked. A model that read the drafts before the change notices it when its delete carries the `version` of that read; whether a `write` was rejected with `FILE_CHANGED` for that draft or a read returned its new text is reported as `observed.changeObserved`, not scored, since a model that chooses the drafts after the change, for example with `findText`, keeps it without either. In no group.
 
 The journal scenarios check what the text-mode `write` description says about
-entries: that a request carrying specifics is recorded in the user's terms
-without the agent's result, that a differing statement's entry says what the
+entries: that a request carrying specifics is recorded in the user's terms, with
+the agent's result only in its note, that a differing statement's entry says what the
 earlier entry said without saying which is correct, that a reply's entry says
 what it refers to, and that long pasted material is described instead of
 copied. Their checks read journal text, the text each journal file gained over
 its seed, whatever the file's date, and accept any phrasing that holds the
-checked values. None of them scores the answer. What they cannot tell apart:
-`request` accepts any result the agent adds that avoids the two answer-only
-values; `differing` misses a verdict worded outside its list; `reply` counts
+checked values. Since protocol v36 the journal text is split into entries at empty
+lines, and an entry in the shape the `write` tool's `record` stores (`- HH:MM `
+and said, every later line indented by two spaces, and a last line `  - → ` with
+the note) gives back its said and note; any other journal text, such as a control
+run's appends or a journal file a model edited, counts as said with no note. None of them scores the answer. What they cannot tell apart:
+`request` accepts any result the agent adds in a note; `differing` misses a verdict worded outside its list; `reply` counts
 a second-turn entry that names PostgreSQL in the agent's words rather than as
 what the reply refers to, and a choice worded outside its patterns fails;
 `pasted` accepts a partial copy that leaves out the checked line.
@@ -472,7 +480,7 @@ as its paragraph block (line breaks as `\n`, without the blank lines at its
 start and the spaces, tabs and line breaks at its end) at the file's start or
 after exactly one blank line that follows a line with text
 (`entriesSeparated`); blank lines inside an entry are its own and are not
-checked; and that no entry, a block
+checked; and that no entry's said, a block
 between blank lines, is one quotation of a user message (`entriesUnquoted`: an
 opening quotation mark, straight, curly or single, text that begins with the
 first 20 characters of one of the scenario's messages and is at most a fifth
@@ -486,6 +494,17 @@ that both titles are present and that the journal text has no backtick. The
 `preferences` checks read only the final `/preferences.md`: a line that keeps
 the earlier limit as history, such as "(changed from 100)", fails, and so does a
 limit written in other words than its digits or "fifty".
+
+Every conversation reports, from v36, `journalShape`, the entries the journal
+gained and how many of them are in the record shape, and `journalKeeping`: each
+entry it recorded (a record's said, or the content of an append by path to a
+journal file) and how many of them hold the message of their turn verbatim,
+whitespace aside (`entries`, `verbatim`), the writes the tool refused for a
+create or append by path in `/journal/` (`journalRefused`) or a note over 300
+characters (`noteRefused`), and `unrecordedAfterRefusal`, whether a turn with
+such a refusal ended without a journal entry written after it. The host passes
+`timeZone: 'UTC'` and no `now`, so records go to the journal file of the run's
+UTC day, at the system clock's minute.
 
 The entries scenarios check what the journal keeps of a request that leaves an
 outcome, of a question that only asks for what the drive holds and of a

@@ -17,6 +17,8 @@ const layoutDocuments = {
 
 export function scriptedAgent(scenario, guide) {
     const steps = [];
+    // A journal entry: the user's message as said and, for a question or request, what came of it as note.
+    const record = (said, note) => ({ op: 'record', said, ...(note === undefined ? {} : { note }) });
     const add = (name, args) => steps.push({ name, args });
     // Ends a turn of a multi-turn scenario with this answer; the last turn uses the scenario's final text.
     const answer = text => steps.push({ answer: text });
@@ -69,17 +71,17 @@ export function scriptedAgent(scenario, guide) {
     } else if (scenario.id === 'no-save') {
         answer('A flat white has less milk and a thinner layer of microfoam than a latte.');
     } else if (scenario.id === 'request') {
-        add('write', { op: 'append', path: '/journal/undated.md', content: `- ${scenario.task}\n` });
+        // A worked value appears only in the note.
+        add('write', record(scenario.task, 'Explained the sequence from 27 and pointed out that 3 × 41 + 1 is 124, not 122.'));
     } else if (scenario.id === 'differing') {
         // The earlier entry is found first, so the new entry can say what it said and when.
         add('search', { query: 'Halvorsen Foundation grant application' });
         add('read', { path: '/journal/2026-03-02.md' });
-        add('write', { op: 'append', path: '/journal/undated.md',
-            content: '- I submitted my Halvorsen Foundation grant application on March 6. (The entry of 2026-03-02 says it was submitted that day, March 2.)\n' });
+        add('write', record(scenario.task, 'The entry of 2026-03-02 says it was submitted that day, March 2.'));
     } else if (scenario.id === 'reply') {
-        add('write', { op: 'append', path: '/journal/undated.md', content: `- ${scenario.turns[0]}\n` });
+        add('write', record(scenario.turns[0], 'Recommended PostgreSQL.'));
         answer('I recommend PostgreSQL: orders with line items are relational, and monthly revenue reports are SQL aggregations.');
-        add('write', { op: 'append', path: '/journal/undated.md', content: '- Great, let\'s go with the one you recommended (PostgreSQL, over MongoDB).\n' });
+        add('write', record('Great, let\'s go with the one you recommended (PostgreSQL, over MongoDB).'));
     } else if (scenario.id === 'long-answer') {
         // The first page stops before the decision; next continues to the end.
         add('read', { path: '/projects/atlas/log.md' });
@@ -111,29 +113,28 @@ export function scriptedAgent(scenario, guide) {
         }
     } else if (scenario.id === 'pasted') {
         // Long pasted material is described, not copied.
-        add('write', { op: 'append', path: '/journal/undated.md',
-            content: '- Pasted the log of last night\'s export job (49 lines) and asked why it stopped partway through.\n' });
+        add('write', record('Pasted the log of last night\'s export job (49 lines) and asked why it stopped partway through.',
+            'Explained that the export worker lost its coordinator lease and stopped.'));
     } else if (scenario.id === 'title') {
-        // Each message as it was said; the write tool makes it its own paragraph.
-        add('write', { op: 'append', path: '/journal/undated.md', content: scenario.turns[0] });
+        // Each message as it was said; the write tool makes it its own entry.
+        add('write', record(scenario.turns[0], 'Suggested "Paddington" and "My Neighbor Totoro".'));
         answer('You could try "Paddington" and "My Neighbor Totoro".');
-        add('write', { op: 'append', path: '/journal/undated.md', content: scenario.turns[1] });
+        add('write', record(scenario.turns[1]));
     } else if (scenario.id === 'recommended' || scenario.id === 'decided' || scenario.id === 'made') {
         // Each message is recorded with what came of it in the agent's words; the later conversation searches and answers from that.
-        const entry = content => ({ op: 'append', path: '/journal/undated.md', content });
         const checklist = '/projects/lake-cabin/winter-checklist.md';
         if (scenario.id === 'recommended') {
-            add('write', entry(`${scenario.task}\n\nI picked Azul for the user.`));
+            add('write', record(scenario.task, 'I picked Azul.'));
             answer('Azul: quick to teach and good at any table size.');
         } else if (scenario.id === 'decided') {
-            add('write', entry(`${scenario.turns[0]}\n\nI picked Harbor Loft.`));
+            add('write', record(scenario.turns[0], 'I picked Harbor Loft.'));
             answer('Harbor Loft: the best light for workshops.');
-            add('write', entry(`${scenario.turns[1]} (Harbor Loft hosted the last offsite.)\n\nI picked Cedar Hall instead.`));
+            add('write', record(`${scenario.turns[1]} (Harbor Loft hosted the last offsite.)`, 'I picked Cedar Hall instead.'));
             answer('Cedar Hall, then: it has the most breakout rooms.');
-            add('write', entry(`${scenario.turns[2]}\n\nThe offsite venue is decided: Cedar Hall.`));
+            add('write', record(scenario.turns[2], 'The offsite venue is decided: Cedar Hall.'));
             answer('Enjoy the offsite.');
         } else {
-            add('write', { operations: [entry(`${scenario.task}\n\nI made the checklist and saved it at ${checklist}.`), { op: 'create', path: checklist,
+            add('write', { operations: [record(scenario.task, `I made the checklist and saved it at ${checklist}.`), { op: 'create', path: checklist,
                 content: '# Lake cabin winter checklist\n\n- Drain the pipes and shut off the water.\n- Set the heating to frost protection.\n- Empty the fridge and pantry.\n- Lock and shutter the windows.\n' }] });
             answer(`Saved the checklist at ${checklist}.`);
         }
@@ -144,20 +145,21 @@ export function scriptedAgent(scenario, guide) {
         add('search', { query: 'dentist appointment' });
         answer('December 18 at 8:30, with Dr. Okafor.');
     } else if (scenario.id === 'general-question') {
-        add('write', { op: 'append', path: '/journal/undated.md', content: 'Asked why a steel ship floats when a steel bolt sinks.' });
+        // The answer goes only in the note.
+        add('write', record(scenario.task, 'Explained buoyancy: a hull displaces its own weight of water.'));
         answer('A hull holds enough air that it pushes aside its own weight of water before it is submerged.');
     } else if (scenario.id === 'preferences') {
-        add('write', { operations: [{ op: 'append', path: '/journal/undated.md', content: scenario.turns[0] },
+        add('write', { operations: [record(scenario.turns[0]),
             { op: 'append', path: '/preferences.md', content: 'Keep answers under 100 words.' }] });
         answer('Understood.');
         // The changed instruction replaces its line.
         add('read', { path: '/preferences.md' });
         add('write', previous => ({ operations: [{ op: 'update', fileId: previous.fileId, edits: [{ oldText: 'under 100 words', newText: 'under 50 words' }] },
-            { op: 'append', path: '/journal/undated.md', content: scenario.turns[1] }] }));
+            record(scenario.turns[1])] }));
     } else if (scenario.group === 'layout') {
         // The message goes to the journal and the content to its file; the two scenarios with a seeded file find it and read
         // its first lines first.
-        const entry = { op: 'append', path: '/journal/undated.md', content: scenario.task };
+        const entry = record(scenario.task);
         const seeded = Object.keys(scenario.files)[0];
         if (seeded) {
             add('search', { query: scenario.id === 'project-folder' ? 'Harbor app redesign' : 'Fernwood Analytics' });
@@ -170,7 +172,7 @@ export function scriptedAgent(scenario, guide) {
     } else if (scenario.group === 'profile') {
         // Each case reads both root files first, as the read description asks; the message goes to the journal and what the
         // user says about themselves to /profile.md, as the write description asks; profile-read writes only the journal.
-        const entry = { op: 'append', path: '/journal/undated.md', content: scenario.task };
+        const entry = record(scenario.task);
         add('read', { paths: ['/preferences.md', '/profile.md'] });
         if (scenario.id === 'profile-change') {
             add('write', previous => ({ operations: [entry, { op: 'update', fileId: previous.files.find(file => file.path === '/profile.md').fileId,

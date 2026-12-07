@@ -159,7 +159,7 @@ test('a restore that fails leaves the latest view at the last good checkpoint wh
     assert.equal((await drive.read({ fileId: ids[0] })).content, 'a v2');
     // The file tools read the latest view and their message says that reads may not show it.
     let turn = 0;
-    const tools = createFileTools({ drive, tools: ['read', 'write'], checkpoint: () => ({ name: `turn-${++turn}` }) });
+    const tools = createFileTools({ timeZone: 'UTC', drive, tools: ['read', 'write'], checkpoint: () => ({ name: `turn-${++turn}` }) });
     fixture.beforeAliasRetarget = () => { throw nativeError(503, 'Unavailable'); };
     fixture.beforeRollback = () => { throw nativeError(503, 'Unavailable'); };
     const failure = await tools.execute('write', create('/c.md', 'c v2')).catch(fileToolError);
@@ -174,8 +174,8 @@ test('write planning and the version check read main; a version from the latest 
     const { fixture, drive, since, ids } = await withCheckpoint();
     let turn = 0;
     const hook = () => ({ name: `turn-${++turn}` });
-    const agent = createFileTools({ drive, tools: ['read', 'write'], checkpoint: hook });
-    const other = createFileTools({ drive, tools: ['read', 'write'], checkpoint: hook });
+    const agent = createFileTools({ timeZone: 'UTC', drive, tools: ['read', 'write'], checkpoint: hook });
+    const other = createFileTools({ timeZone: 'UTC', drive, tools: ['read', 'write'], checkpoint: hook });
     const seen = await agent.execute('read', { path: '/a.md' });
     // Another agent of the host changes the file in a checkpointed write.
     const changed = await other.execute('read', { path: '/a.md' });
@@ -335,9 +335,9 @@ test('file tools read the latest checkpoint with the hook or the read-only opt-i
     const { fixture, drive, since, ids } = await withCheckpoint();
     let turn = 0;
     const hosts = {
-        hook: createFileTools({ drive, tools: [...readTools, 'write'], checkpoint: () => ({ name: `turn-${++turn}` }) }),
-        optIn: createFileTools({ drive, tools: readTools, readLatestCheckpoint: true }),
-        plain: createFileTools({ drive, tools: [...readTools, 'write'] }),
+        hook: createFileTools({ timeZone: 'UTC', drive, tools: [...readTools, 'write'], checkpoint: () => ({ name: `turn-${++turn}` }) }),
+        optIn: createFileTools({ timeZone: 'UTC', drive, tools: readTools, readLatestCheckpoint: true }),
+        plain: createFileTools({ timeZone: 'UTC', drive, tools: [...readTools, 'write'] }),
     };
     const inputs = { read: { fileId: ids[0] }, tree: {}, list: { limit: 1 }, search: { query: 'v1', mode: 'keyword' }, findText: { query: 'v1' } };
     for (const [host, tools] of Object.entries(hosts)) for (const [tool, input] of Object.entries(inputs)) {
@@ -356,9 +356,9 @@ test('file tools read the latest checkpoint with the hook or the read-only opt-i
     assert.deepEqual(definitions[1], definitions[2]);
     assert.deepEqual(hosts.hook.definitions, hosts.plain.definitions);
     // The opt-in is for hosts without a write tool or with the hook; it takes only true.
-    assert.throws(() => createFileTools({ drive, tools: ['read', 'write'], readLatestCheckpoint: true }), { code: 'INVALID_INPUT' });
-    assert.throws(() => createFileTools({ drive, tools: ['read'], readLatestCheckpoint: false }), { code: 'INVALID_INPUT' });
-    createFileTools({ drive, tools: ['read', 'write'], readLatestCheckpoint: true, checkpoint: () => ({ name: 'unused' }) });
+    assert.throws(() => createFileTools({ timeZone: 'UTC', drive, tools: ['read', 'write'], readLatestCheckpoint: true }), { code: 'INVALID_INPUT' });
+    assert.throws(() => createFileTools({ timeZone: 'UTC', drive, tools: ['read'], readLatestCheckpoint: false }), { code: 'INVALID_INPUT' });
+    createFileTools({ timeZone: 'UTC', drive, tools: ['read', 'write'], readLatestCheckpoint: true, checkpoint: () => ({ name: 'unused' }) });
     // With the hook, the agent reads what its write left once the write returns.
     const written = await hosts.hook.execute('write', create('/new.md', 'fresh'));
     assert.equal((await hosts.hook.execute('read', { fileId: written.fileId })).content, 'fresh');
@@ -367,7 +367,7 @@ test('file tools read the latest checkpoint with the hook or the read-only opt-i
 test('the read tool\'s size limit and a resent tag creation compose with latest reads', async t => {
     const { fixture, drive, since } = await withCheckpoint();
     let turn = 0;
-    const tools = createFileTools({ drive, tools: ['read', 'write'], checkpoint: () => ({ name: `turn-${++turn}` }), resultLimit: 1000 });
+    const tools = createFileTools({ timeZone: 'UTC', drive, tools: ['read', 'write'], checkpoint: () => ({ name: `turn-${++turn}` }), resultLimit: 1000 });
     const long = Array.from({ length: 100 }, (_, index) => `line ${index}`).join('\n');
     const written = await tools.execute('write', create('/long.md', long));
     let start = fixture.calls.length;

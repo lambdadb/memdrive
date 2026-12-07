@@ -129,7 +129,7 @@ test('ref listings page with stateless cursors bound to the store and listing ki
 test('ref deletion returns at, keeps independent snapshots, and later uses report absence', async () => {
     const { connection, drive, fork, checkpoint, calls } = await setup();
     const { at: child } = await drive.fork({ at: checkpoint, name: 'child' });
-    const tools = createFileTools({ drive, tools: ['read', 'write'] });
+    const tools = createFileTools({ timeZone: 'UTC', drive, tools: ['read', 'write'] });
     assert.deepEqual(await drive.deleteFork({ at: fork }), { at: fork });
     assert.deepEqual(await drive.deleteCheckpoint({ at: checkpoint }), { at: checkpoint });
     assert.deepEqual(ats(await drive.listForks()), [child]);

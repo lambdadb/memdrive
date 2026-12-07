@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // LongMemEval-S answered from a MemDrive store with the SDK's read-only file tools, beside
 // reference arms that put the history in the prompt. Each question's store is built by code in
-// the journal layout the SDK's `write` description prescribes: each user turn an entry appended
-// to /journal/YYYY-MM-DD.md of its session's date. A model then answers with `guide`, `read`,
+// the journal layout the SDK's `write` description prescribed before its `record` operation: each
+// user turn an entry appended to /journal/YYYY-MM-DD.md of its session's date, in the user's
+// words, without the time and note a record adds. A model then answers with `guide`, `read`,
 // `tree`, `list`, `search` and `findText` as the BEAM question stage asks. Every answer is judged
 // with LongMemEval's own per-type prompts. Evaluation fields (answer, answer sessions,
 // has_answer) never reach the answering model, except that `oracle-user` selects its sessions by

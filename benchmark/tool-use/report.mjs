@@ -107,6 +107,11 @@ function caseDiagnostic(entry, result, receipts, model) {
                 versionedDeletes: count(behavior.versionedDeletes), versionedDeletesApplied: count(behavior.versionedDeletesApplied),
                 versionRequired: count(behavior.versionRequired), fileChanged: count(behavior.fileChanged),
                 writeAfterFileChanged: typeof behavior.writeAfterFileChanged === 'boolean' ? behavior.writeAfterFileChanged : undefined,
+                // Protocol v36 and later count journal entries in the record shape and how the journal was kept.
+                journalShape: behavior.journalShape && { entries: count(behavior.journalShape.entries), shaped: count(behavior.journalShape.shaped) },
+                journalKeeping: behavior.journalKeeping && { entries: count(behavior.journalKeeping.entries), verbatim: count(behavior.journalKeeping.verbatim),
+                    journalRefused: count(behavior.journalKeeping.journalRefused), noteRefused: count(behavior.journalKeeping.noteRefused),
+                    unrecordedAfterRefusal: flag(behavior.journalKeeping.unrecordedAfterRefusal) },
                 // Protocol v3 and earlier runs record writes to main and rollback calls.
                 mainWrites: count(behavior.mainWrites), rollbacks: count(behavior.rollbacks) },
             // Layout scenarios report where their content landed: the top-level folder, never the paths the model chose.

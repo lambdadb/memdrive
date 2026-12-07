@@ -344,7 +344,7 @@ writes: every append chunks and embeds its whole file again, as it did in the
 run.
 
 The run must be a finished LambdaDB replay (`summary.json` reports `cleanup:
-"retained"`) of protocol `memdrive-beam-session-replay-v3` to `-v9` or `-v11` to `-v25`, whose
+"retained"`) of protocol `memdrive-beam-session-replay-v3` to `-v9` or `-v11` to `-v26`, whose
 write events share one format, made with checkpointed writes, with a ledger of
 `memdrive-beam-session-replay-store-v3` (some v3 and v4 runs have `-store-v2`
 ledgers and are refused); other protocols, fixture runs and unfinished runs are
@@ -358,7 +358,7 @@ a hard kill, confirm the process has exited before removing it.
 The restore applies every operation of every `write` call that succeeded, in
 the order of the sessions and of `events.jsonl`, each as its own write. The
 recorded arguments of an append hold no `join`, so the restore gives each append
-the join of its run's protocol: `join: 'paragraph'` for v12 to v17 runs,
+the join of its run's protocol: `join: 'paragraph'` for v12 and later runs,
 whose appends added a new paragraph, and `join: 'line'` for earlier runs, which
 appended by line. The
 harness passed neither `by` nor `time` to the original writes, so files have
@@ -599,7 +599,20 @@ tool name, and `perTurn`, the model request time and tool-call time of each
 turn, in milliseconds. Wall time per turn is not recorded. Fixture timings
 show only local overhead.
 
-This is protocol `memdrive-beam-session-replay-v25`: with `--instructions sdk`
+This is protocol `memdrive-beam-session-replay-v26`: the `write` tool offers
+`record`, which takes the user's message as `said` and an optional `note` and
+stores a journal entry that the tools format and date, and the `write`
+description and the guide's `editing` topic describe it; a `create` or an
+`append` by path under `/journal/` fails with `INVALID_INPUT`. The replay passes
+`timeZone: 'UTC'` and no `now`, so an entry goes to the journal file of the day the
+replay ran, in UTC, at the system clock's minute, not to the session's date that
+the session's developer message gives; a model of a v25 run chose the journal
+path, often from that date. The store layout is unchanged. A restore applies a
+recorded `record` through the file tools, dated by the write result's
+modification time in UTC; the run's tools read the clock just before the SDK
+did, so an entry written across a minute boundary comes back with the later
+minute. Runs of `memdrive-beam-session-replay-v25` offered no `record`; with
+`--instructions sdk`
 the SDK's `fileToolInstructions` ask to search before writing and to update the
 file found instead of creating a duplicate, no longer to read before every
 write. Runs of `memdrive-beam-session-replay-v24` sent the earlier sentence;
@@ -775,7 +788,7 @@ node benchmark/beam/replay.mjs --questions --run artifacts/beam-replay/live-1 \
   --output artifacts/beam-replay/live-1-questions --env-file /path/to/evaluation.env
 ```
 
-The run must use replay protocol `memdrive-beam-session-replay-v25`, `-v24`, `-v23`, `-v22`, `-v21`, `-v20`, `-v19`, `-v18`, `-v17`, `-v16`, `-v15`, `-v14`, `-v13`, `-v12`, `-v11`, `-v9`, `-v8`, `-v7`, `-v6`, `-v5`, `-v4` or `-v3`
+The run must use replay protocol `memdrive-beam-session-replay-v26`, `-v25`, `-v24`, `-v23`, `-v22`, `-v21`, `-v20`, `-v19`, `-v18`, `-v17`, `-v16`, `-v15`, `-v14`, `-v13`, `-v12`, `-v11`, `-v9`, `-v8`, `-v7`, `-v6`, `-v5`, `-v4` or `-v3`
 (whose stores hold the same documents, but a store of a v16 run or earlier opens
 only after cleanup and a restore, see above; the stage offers its own current read
 tools whatever the run offered) and `--backend lambdadb`, have

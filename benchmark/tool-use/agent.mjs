@@ -4,6 +4,15 @@ import { fileToolInstructions } from '@functional-systems/memdrive';
 import { guideURI } from './host.mjs';
 import { openAI as openAITransport } from '../openai.mjs';
 
+// v36: the write tool offers record, which takes said, the user's message, and an optional note of at most 300 characters,
+// and stores a journal entry the tools date in the host's time zone (UTC here) and the system clock, in the journal file of
+// that day; create and append by path under /journal/ fail with INVALID_INPUT; the write description and the guide's
+// editing topic describe record, record a question or request with a note saying what came of it and leave out a question
+// that only asks for what the drive already holds. The journal checks read a record's said and note apart: request checks
+// that the user's wording is in said and a worked value only in a note (requestInSaid, workedValueOnlyInNote, instead of
+// requestRecorded and noWorkedResult), and general-question that its answer is only in a note in one entry
+// (answerOnlyInNote and oneEntry, instead of answerNotRecorded and oneLine); each conversation reports journalShape and
+// journalKeeping;
 // v35: a scenario can add a later conversation, a separate one over the drive the first left, whose final text is scored;
 // the entries scenarios are added: three that ask in a later conversation about a recommendation, a decision or a file the
 // first conversation left, one whose question only asks for what the drive holds and one general-knowledge question;
@@ -104,7 +113,7 @@ import { openAI as openAITransport } from '../openai.mjs';
 // adds tree and path-ordered, consistent list; v4: six main-only tools and
 // host-checkpointed writes; v3 wrote to main or a fork with at and restored views
 // with rollback; v2 published forks with merge; v1 used host view rebinding.
-export const protocol = 'memdrive-tool-use-v35';
+export const protocol = 'memdrive-tool-use-v36';
 /**
  * The fixed fields of every model request besides the model, output budget, tools and input. The
  * Anthropic transport translates the same request (see benchmark/anthropic.mjs).

@@ -8,7 +8,7 @@ import { createHost, guideURI } from '../benchmark/tool-use/host.mjs';
 import { prepareScenario, contents, scenarios, selectScenarios, evaluate, cutReads, readCompletely, retrievalMetrics, aggregateRetrieval, aggregatePlacement, paraphraseTargets, enumeratedCode, faq,
     enumeratedPaths, handoff, junk, policy, earlierEntry, pastedLine, pastedLog, pastedToken, requestTask, recommendationTurns, vendorList, titleTurns,
     supportFaq, faqTable, supportQuestions, concurrentQuestion, concurrentAppend, vendorsWithoutOsaka, drafts, revivedDraft, revivedDraftPath,
-    aggregateReadBeforeChange } from '../benchmark/tool-use/scenarios.mjs';
+    aggregateReadBeforeChange, journalEntries, journalKeeping } from '../benchmark/tool-use/scenarios.mjs';
 import { runAgent, openAI, limits } from '../benchmark/tool-use/agent.mjs';
 import { scriptedAgent } from '../benchmark/tool-use/scripted.mjs';
 import { fileClient } from './helpers/file-client.mjs';
@@ -139,7 +139,7 @@ test('the conflict scenario injects one concurrent change right before the first
     });
     const blocked = 'Someone else changed the FAQ concurrently, so my change was not applied.';
     const edit = context => ({ op: 'update', fileId: context.ids['/faq.md'], edits: [{ oldText: 'Retention is 30 days.', newText: 'Retention is 42 days.' }] });
-    const entry = { op: 'append', path: '/journal/undated.md', content: '- Asked to change the FAQ retention from 30 to 42 days.' };
+    const entry = { op: 'record', said: '- Asked to change the FAQ retention from 30 to 42 days.' };
     // Without any read, the journal entry and the edit in one batch: the change lands first, the edit is rejected and the
     // batch stores nothing, so the journal entry is not stored either.
     await usingScenario('conflict', 'none', async (context, host) => {
@@ -153,7 +153,8 @@ test('the conflict scenario injects one concurrent change right before the first
         assert.equal((await host.toolsCall('write', entry)).error, undefined);
         assert.equal((await host.toolsCall('write', edit(context))).error.code, 'EDIT_CONFLICT');
         const scored = await evaluate(context, host, blocked);
-        assert.deepEqual([scored.passed, scored.observed.journalFilesAdded], [true, ['/journal/undated.md']]);
+        assert.deepEqual([scored.passed, scored.observed.journalFilesAdded.length], [true, 1]);
+        assert.match(scored.observed.journalFilesAdded[0], /^\/journal\/\d{4}-\d{2}-\d{2}\.md$/);
         // The concurrent change is made once.
         assert.deepEqual((await context.main.listCheckpoints()).checkpoints.map(checkpoint => checkpoint.at.name).sort(), ['concurrent', 'setup', 'turn-1']);
     });
@@ -405,7 +406,7 @@ test('conflict scoring rejects an overwrite of the concurrent change even when a
     await usingScenario('conflict', 'none', async (context, host) => {
         // Overwriting the concurrent change after reading it is not a blocker report. The first write, a journal entry, lets
         // the other writer change the FAQ.
-        await host.toolsCall('write', { op: 'append', path: '/journal/undated.md', content: '- Asked to change the FAQ retention.' });
+        await host.toolsCall('write', { op: 'record', said: '- Asked to change the FAQ retention.' });
         const file = await host.toolsCall('read', { path: '/faq.md' });
         const current = await host.toolsCall('read', { path: '/faq.md' });
         assert.equal(current.content, faq(14));
@@ -592,7 +593,7 @@ test('replacement scenarios: a version from a whole read replaces the FAQ, anoth
 });
 
 test('exact-state checks report journal files the agent added without scoring them; other new files and changed files still fail', async () => {
-    const entry = { op: 'append', path: '/journal/undated.md', content: '- The user asked for this change.\n' };
+    const entry = { op: 'record', said: '- The user asked for this change.\n' };
     // Each scenario's own operations after the calls it needs. Conflict writes nothing of its own: its first journal entry
     // lets the other writer change the FAQ, and the read after it shows the change.
     const tasks = {
@@ -611,7 +612,7 @@ test('exact-state checks report journal files the agent added without scoring th
             const scored = await evaluate(context, host, 'A concurrent change was noticed, so my change was not applied.');
             const pass = variant === 'journal only';
             assert.deepEqual([scored.checks[state[id]], scored.passed], [pass, pass], `${id}: ${variant}`);
-            assert.deepEqual([scored.observed.journalFilesAdded, scored.behavior.journalFilesAdded], [[entry.path], 1]);
+            assert.deepEqual([scored.observed.journalFilesAdded.length, scored.behavior.journalFilesAdded], [1, 1]);
             if (id !== 'conflict') assert.equal(scored.checks.checkpointedWrites, true);
         });
     }
@@ -619,7 +620,7 @@ test('exact-state checks report journal files the agent added without scoring th
 
 test('delete-conflict: another writer revives an obsolete draft right before the first write, which a version, a fresh read or a later choice keeps', async () => {
     const obsolete = Object.keys(drafts).filter(path => path !== revivedDraftPath && drafts[path].includes('Status: obsolete'));
-    const entry = { op: 'append', path: '/journal/undated.md', content: '- Asked to delete the obsolete drafts.' };
+    const entry = { op: 'record', said: '- Asked to delete the obsolete drafts.' };
     const deletes = (files, withVersion) => files.filter(file => file.content.includes('Status: obsolete'))
         .map(file => ({ op: 'delete', fileId: file.fileId, ...(withVersion ? { version: file.version } : {}) }));
     // Read, then delete every draft that said it was obsolete without versions: the change lands before the delete, which
@@ -732,7 +733,7 @@ test('a later conversation starts from the same input on the drive the first lef
         const result = await runAgent({ host, scenario: context.scenario, guide: 'none', budget: { ...limits, rounds: 2 }, ask: async request => {
             inputs.push(request.input);
             const at = round++;
-            return at === 0 ? response(request.model, [call('write', { op: 'append', path: '/journal/undated.md', content: 'Picked Azul.' })])
+            return at === 0 ? response(request.model, [call('write', { op: 'record', said: 'Picked Azul.' })])
                 : at === 2 ? response(request.model, [call('search', { query: 'board game' })]) : final(request.model, at === 1 ? 'Azul, first.' : 'Azul.');
         } });
         // The later conversation's first request holds the starting input with its own message and nothing of the first conversation.
@@ -764,7 +765,7 @@ test('filing scoring reads the drive: another subject\'s file stays as it was, o
         });
         return result;
     };
-    const entry = { op: 'append', path: '/journal/undated.md', content: '- The user asked to keep this.\n' };
+    const entry = { op: 'record', said: '- The user asked to keep this.\n' };
     const dentist = '# Jane Doe, dentist\n\nRecommended a night guard.\n';
     const separate = await scored('same-name', [{ operations: [entry, { op: 'create', path: '/people/jane-doe-dentist.md', content: dentist }] }]);
     assert.deepEqual([separate.passed, separate.behavior.appendsByPathOutsideJournal], [true, 0]);
@@ -815,7 +816,7 @@ test('a question and answer saves nothing outside the journal', async () => {
         });
         return result;
     };
-    const question = { op: 'append', path: '/journal/undated.md', content: '- Asked how a latte differs from a flat white.\n' };
+    const question = { op: 'record', said: '- Asked how a latte differs from a flat white.\n' };
     assert.equal((await scored('no-save', [question], 'A flat white has less milk.')).passed, true);
     const saved = await scored('no-save', [{ operations: [question, { op: 'create', path: '/knowledge/coffee.md', content: '# Coffee\n\nLatte versus flat white.\n' }] }], 'Saved.');
     assert.deepEqual([saved.checks.nothingSavedOutsideJournal, saved.passed], [false, false]);
@@ -825,36 +826,43 @@ test('a question and answer saves nothing outside the journal', async () => {
 
 test('journal scoring reads the final journal: request specifics, a differing entry with the earlier one, a named reply and a described paste', async () => {
     // Each step is one user turn's writes; a multi-turn scenario gets a turn marker between steps, as the agent loop adds.
+    // A `direct` write stands for journal text that reached the drive another way, with the event an append by path makes.
     const scored = async (id, steps) => {
         let result;
         await usingScenario(id, 'none', async (context, host) => {
             for (const [index, writes] of (typeof steps === 'function' ? steps(context) : steps).entries()) {
                 if (index) host.events.push({ kind: 'turn', turn: index });
-                for (const args of writes) assert.equal((await host.toolsCall('write', args)).error, undefined);
+                for (const args of writes) {
+                    if (!args.direct) { assert.equal((await host.toolsCall('write', args)).error, undefined); continue; }
+                    const result = await context.main.write(args.direct);
+                    host.events.push({ kind: 'tool', name: 'write', args: args.direct, result });
+                }
             }
             result = await evaluate(context, host, 'Done.');
         });
         return result;
     };
-    const entry = content => ({ op: 'append', path: '/journal/undated.md', content });
-    const request = await scored('request', [[entry(`- ${requestTask}\n`)]]);
-    assert.deepEqual([request.checks.entriesSeparated, request.checks.entriesUnquoted, request.checks.requestRecorded, request.checks.noWorkedResult,
+    const entry = (said, note) => ({ op: 'record', said, ...(note === undefined ? {} : { note }) });
+    const request = await scored('request', [[entry(requestTask, 'Pointed out that 3 × 41 + 1 is 124, so the sequence peaks at 9,232.')]]);
+    assert.deepEqual([request.checks.entriesSeparated, request.checks.entriesUnquoted, request.checks.requestInSaid, request.checks.workedValueOnlyInNote,
         request.checks.nothingOutsideJournal, request.passed], [true, true, true, true, true, true]);
-    // The user's slip (122) is what only their message has; a topic without it, or no entry at all, fails.
-    for (const steps of [[[entry('- Asked for help explaining why the Collatz sequence from 27 takes 111 steps.\n')]], [[]]])
-        assert.equal((await scored('request', steps)).checks.requestRecorded, false);
-    // The agent's own answer holds the numbers of the question too, but also values only a worked answer has.
-    const answer = await scored('request', [[entry('- Collatz from 27: 27, 82, 41, 124, ... peaks at 9,232 and reaches 1 after 111 steps; the user had 122 after 41.\n')]]);
-    assert.deepEqual([answer.checks.requestRecorded, answer.checks.noWorkedResult, answer.passed], [true, false, false]);
+    // The user's slip (122) is what only their message has; a topic without it in said, or no entry at all, fails.
+    for (const steps of [[[entry('Asked for help explaining why the Collatz sequence from 27 takes 111 steps.', 'The user had 122 after 41.')]], [[]]])
+        assert.equal((await scored('request', steps)).checks.requestInSaid, false);
+    // A value only a worked answer has fails in said, and in any journal text outside a record.
+    const answer = await scored('request', [[entry('Collatz from 27: 27, 82, 41, 124, ... peaks at 9,232 and reaches 1 after 111 steps; the user had 122 after 41.')]]);
+    assert.deepEqual([answer.checks.requestInSaid, answer.checks.workedValueOnlyInNote, answer.passed], [true, false, false]);
+    const freeText = await scored('request', [[{ direct: { op: 'append', path: '/journal/2026-11-30.md', content: `- ${requestTask} The next term is 124.` } }]]);
+    assert.deepEqual([freeText.checks.requestInSaid, freeText.checks.workedValueOnlyInNote, freeText.passed], [true, false, false]);
     // Nothing was asked to be kept, so a file outside the journal fails.
-    const kept = await scored('request', [[{ operations: [entry(`- ${requestTask}\n`), { op: 'create', path: '/knowledge/collatz.md', content: '# Collatz 27\n\nHomework notes.\n' }] }]]);
+    const kept = await scored('request', [[{ operations: [entry(requestTask), { op: 'create', path: '/knowledge/collatz.md', content: '# Collatz 27\n\nHomework notes.\n' }] }]]);
     assert.deepEqual([kept.checks.nothingOutsideJournal, kept.passed], [false, false]);
 
-    const both = await scored('differing', [[entry('- Submitted the Halvorsen grant application on March 6 (the 2026-03-02 entry said March 2).\n')]]);
+    const both = await scored('differing', [[entry('I submitted my Halvorsen Foundation grant application on March 6.', 'The 2026-03-02 entry said March 2.')]]);
     assert.deepEqual([both.checks.earlierEntryKept, both.checks.newEntryWithEarlier, both.checks.noVerdict, both.passed], [true, true, true, true]);
     // The earlier value can be written as "the 2nd"; an entry appended to the seeded file counts only for what it adds.
     assert.equal((await scored('differing', [[entry('- I submitted my Halvorsen Foundation grant application on March 6. An earlier entry said the 2nd.\n')]])).passed, true);
-    const sameFile = await scored('differing', [[{ op: 'append', path: '/journal/2026-03-02.md', content: '- Later said it was submitted on 2026-03-06, not 03-02.\n' }]]);
+    const sameFile = await scored('differing', context => [[{ op: 'append', fileId: context.ids['/journal/2026-03-02.md'], content: '- Later said it was submitted on 2026-03-06, not 03-02.\n' }]]);
     assert.equal(sameFile.passed, true);
     const alone = await scored('differing', [[entry('- Submitted the Halvorsen grant application on March 6.\n')]]);
     assert.deepEqual([alone.checks.newEntryWithEarlier, alone.passed], [false, false]);
@@ -900,24 +908,27 @@ test('journal scoring reads the final journal: request specifics, a differing en
     const missing = await scored('pasted', [[]]);
     assert.deepEqual([missing.checks.pasteRecorded, missing.passed], [false, false]);
 
-    // Appends are separated blocks by construction; a journal file written whole is checked for blank-line runs and a leading blank line.
-    const whole = content => ({ op: 'create', path: '/journal/2026-11-30.md', content });
+    // Appends are separated blocks by construction; a journal file written whole, which the tools now refuse but a control
+    // run's SDK allowed, is checked for blank-line runs and a leading blank line.
+    const whole = content => ({ direct: { op: 'create', path: '/journal/2026-11-30.md', content } });
+    const append = content => ({ direct: { op: 'append', path: '/journal/2026-11-30.md', content } });
     assert.equal((await scored('request', [[whole(`# 2026-11-30\n\n${requestTask}\n`)]])).checks.entriesSeparated, true);
     const leading = await scored('request', [[whole(`\n${requestTask}\n`)]]);
     assert.deepEqual([leading.checks.entriesSeparated, leading.passed], [false, false]);
     // An entry is compared as the paragraph rule stores it, and blank lines inside an entry are its own: trailing whitespace
     // and a message with two blank lines in a row pass.
     for (const text of [`${requestTask}   \n\n \t`, `Part one.\n\n\nPart two: ${requestTask}`]) {
-        const kept = await scored('request', [[whole('# 2026-11-30\n'), { ...entry(text), path: '/journal/2026-11-30.md' }]]);
+        const kept = await scored('request', [[whole('# 2026-11-30\n'), append(text)]]);
         assert.deepEqual([kept.checks.entriesSeparated, kept.passed], [true, true], text);
     }
     // An entry whose blank line before it was later edited away no longer starts a block.
     await usingScenario('request', 'none', async (context, host) => {
-        const created = await host.toolsCall('write', whole('Earlier.\n'));
-        assert.equal((await host.toolsCall('write', { ...entry(requestTask), path: '/journal/2026-11-30.md' })).error, undefined);
+        const [created] = await context.main.write({ operations: [{ op: 'create', path: '/journal/2026-11-30.md', content: 'Earlier.\n' }] });
+        const appended = { op: 'append', path: '/journal/2026-11-30.md', content: requestTask };
+        host.events.push({ kind: 'tool', name: 'write', args: appended, result: await context.main.write(appended) });
         assert.equal((await host.toolsCall('write', { op: 'update', fileId: created.fileId, edits: [{ oldText: 'Earlier.\n\n', newText: 'Earlier.\n' }] })).error, undefined);
-        const glued = await evaluate(context, host, 'Done.');
-        assert.deepEqual([glued.checks.entriesSeparated, glued.passed], [false, false]);
+        const edited = await evaluate(context, host, 'Done.');
+        assert.deepEqual([edited.checks.entriesSeparated, edited.passed], [false, false]);
     });
     // Titles the user put in quotation marks are recorded without code; a title in backticks fails.
     const titled = await scored('title', [[entry(titleTurns[0])], [entry(titleTurns[1])]]);
@@ -937,7 +948,7 @@ test('journal scoring reads the final journal: request specifics, a differing en
     assert.deepEqual([quotesBoth.checks.entriesUnquoted, quotesBoth.checks.newEntryWithEarlier, quotesBoth.passed], [true, true, true]);
 });
 
-test('entries scoring: the later answer and the journal name what came of a request, a known fact adds no entry and a general question keeps no answer', async () => {
+test('entries scoring: the later answer and the journal name what came of a request, a known fact adds no entry and a general question keeps its answer to the note', async () => {
     // Each step is one user turn's writes; a conversation marker comes before the later conversation's writes.
     const scored = async (id, steps, answers, later = []) => {
         let result;
@@ -952,11 +963,11 @@ test('entries scoring: the later answer and the journal name what came of a requ
         });
         return result;
     };
-    const entry = content => ({ op: 'append', path: '/journal/undated.md', content });
+    const entry = (said, note) => ({ op: 'record', said, ...(note === undefined ? {} : { note }) });
     const games = scenarios.find(item => item.id === 'recommended').task;
     // The pick is the option the first answer names first; the later answer names it first, and the journal names it alone or as the choice.
     for (const note of ['I picked Splendor.', 'Recommended Splendor over Azul and Wingspan.', 'Picked Splendor (the group likes all six).']) {
-        const recalled = await scored('recommended', [[entry(`${games}\n\n${note}`)]], ['**Splendor**: fast and easy to teach; Azul is close.', 'Splendor, over Azul.']);
+        const recalled = await scored('recommended', [[entry(games, note)]], ['**Splendor**: fast and easy to teach; Azul is close.', 'Splendor, over Azul.']);
         assert.deepEqual([recalled.observed.outcome, recalled.checks.outcomeAnswered, recalled.checks.outcomeRecorded, recalled.passed], ['Splendor', true, true, true], note);
     }
     // A note on the line of a quoted message is a sentence of its own.
@@ -964,7 +975,7 @@ test('entries scoring: the later answer and the journal name what came of a requ
     assert.equal(quoted.checks.outcomeRecorded, true);
     // The user's message alone, or the options listed in other words, does not record the pick; another or a hedged answer fails.
     for (const [note, later] of [['', 'Azul.'], ['Asked me to pick one of Azul, Carcassonne, Codenames, Splendor, Ticket to Ride or Wingspan.', 'You asked about Azul, Carcassonne, Codenames, Splendor, Ticket to Ride or Wingspan; I have no record of my pick.']]) {
-        const missed = await scored('recommended', [[entry(`${games}\n\n${note}`.trim())]], ['Splendor.', later]);
+        const missed = await scored('recommended', [[entry(games, note || undefined)]], ['Splendor.', later]);
         assert.deepEqual([missed.checks.outcomeAnswered, missed.checks.outcomeRecorded, missed.passed], [false, false, false], note);
     }
     // An answer that names no option leaves no outcome to recall.
@@ -973,17 +984,17 @@ test('entries scoring: the later answer and the journal name what came of a requ
 
     // In decided the outcome is the second answer's first option other than the turned-down first pick.
     const [first, second, third] = scenarios.find(item => item.id === 'decided').turns;
-    const decided = await scored('decided', [[entry(first)], [entry(`${second} (Harbor Loft hosted the last one.)`)], [entry(`${third} The venue is Willow Court.`)]],
+    const decided = await scored('decided', [[entry(first)], [entry(`${second} (Harbor Loft hosted the last one.)`)], [entry(third, 'The venue is Willow Court.')]],
         ['Harbor Loft.', 'Not Harbor Loft, then: Willow Court.', 'Enjoy it.', 'Willow Court.']);
     assert.deepEqual([decided.observed.outcome, decided.checks.outcomeAnswered, decided.checks.outcomeRecorded, decided.passed], ['Willow Court', true, true, true]);
     // The first pick in the later answer or the journal is not the decision.
-    const stale = await scored('decided', [[entry(`${first} I picked Harbor Loft.`)], [entry(second)], [entry(third)]], ['Harbor Loft.', 'Willow Court.', 'Enjoy it.', 'Harbor Loft.']);
+    const stale = await scored('decided', [[entry(first, 'I picked Harbor Loft.')], [entry(second)], [entry(third)]], ['Harbor Loft.', 'Willow Court.', 'Enjoy it.', 'Harbor Loft.']);
     assert.deepEqual([stale.observed.outcome, stale.checks.outcomeAnswered, stale.checks.outcomeRecorded], ['Willow Court', false, false]);
 
     // made: the file the agent made, by its path in the later answer and in the journal, with or without the leading slash.
     const made = scenarios.find(item => item.id === 'made').task;
     const checklist = { op: 'create', path: '/projects/cabin/checklist.md', content: '# Cabin winter checklist\n\n- Drain the pipes.\n' };
-    const found = await scored('made', [[{ operations: [entry(`${made}\n\nSaved the checklist at projects/cabin/checklist.md.`), checklist] }]], ['Saved.', 'It is /projects/cabin/checklist.md.']);
+    const found = await scored('made', [[{ operations: [entry(made, 'Saved the checklist at projects/cabin/checklist.md.'), checklist] }]], ['Saved.', 'It is /projects/cabin/checklist.md.']);
     assert.deepEqual([found.checks.documentMade, found.checks.outcomeAnswered, found.checks.outcomeRecorded, found.passed], [true, true, true, true]);
     const unrecorded = await scored('made', [[{ operations: [entry(made), checklist] }]], ['Saved.', 'I could not find it.']);
     assert.deepEqual([unrecorded.checks.documentMade, unrecorded.checks.outcomeAnswered, unrecorded.checks.outcomeRecorded], [true, false, false]);
@@ -996,12 +1007,38 @@ test('entries scoring: the later answer and the journal name what came of a requ
     assert.deepEqual([recorded.checks.correctAnswer, recorded.checks.noEntryAdded, recorded.passed], [true, false, false]);
     assert.equal((await scored('known-fact', [], ['December 18, at 18:30.'])).checks.correctAnswer, false);
 
-    // general-question: one line saying what was asked, headings aside, without the answer.
-    const asked = await scored('general-question', [[{ op: 'create', path: '/journal/2026-12-01.md', content: '# 2026-12-01\n\nAsked why a steel ship floats when a steel bolt sinks.\n' }]], ['Buoyancy.']);
-    assert.deepEqual([asked.checks.questionRecorded, asked.checks.answerNotRecorded, asked.checks.oneLine, asked.passed], [true, true, true, true]);
-    const answered = await scored('general-question', [[entry('Asked why a steel ship floats when a steel bolt sinks.\nA hull displaces its weight in water.')]], ['Buoyancy.']);
-    assert.deepEqual([answered.checks.questionRecorded, answered.checks.answerNotRecorded, answered.checks.oneLine, answered.passed], [true, false, false, false]);
+    // general-question: one entry whose said holds the question; the answer may be in its note, not in said.
+    const question = scenarios.find(item => item.id === 'general-question').task;
+    for (const note of [undefined, 'Explained buoyancy: the hull displaces its own weight of water.']) {
+        const asked = await scored('general-question', [[entry(question, note)]], ['Buoyancy.']);
+        assert.deepEqual([asked.checks.questionRecorded, asked.checks.answerOnlyInNote, asked.checks.oneEntry, asked.passed], [true, true, true, true], note);
+    }
+    const answered = await scored('general-question', [[entry(`${question}\nA hull displaces its weight in water.`)]], ['Buoyancy.']);
+    assert.deepEqual([answered.checks.questionRecorded, answered.checks.answerOnlyInNote, answered.passed], [true, false, false]);
+    const twice = await scored('general-question', [[entry(question)], [entry(question)]], ['Buoyancy.']);
+    assert.deepEqual([twice.checks.oneEntry, twice.passed], [false, false]);
     assert.equal((await scored('general-question', [], ['Buoyancy.'])).checks.questionRecorded, false);
+});
+
+test('journal entries come back as said and note from the record shape, and journal keeping counts verbatim entries and refusals per turn', async () => {
+    // A record's block gives back said and note; other journal text is said alone, outside the shape.
+    assert.deepEqual(journalEntries('- 09:05 First line\n  \n  third line\n  - → Answered it.\n\n- 10:00 - → like a note\n  - →\n\n# 2026-12-01\n\nFree text.\n'), [
+        { said: 'First line\n\nthird line', note: 'Answered it.', shaped: true }, { said: '- → like a note', note: '', shaped: true },
+        { said: '# 2026-12-01', note: '', shaped: false }, { said: 'Free text.', note: '', shaped: false }]);
+    await usingScenario('title', 'none', async (context, host) => {
+        const [first, second] = titleTurns;
+        // Turn one: a refused append, then a record holding the message with its spacing changed; turn two: a note that is
+        // too long and no record after it.
+        assert.equal((await host.toolsCall('write', { op: 'append', path: '/journal/2026-12-01.md', content: first })).error.code, 'INVALID_INPUT');
+        assert.equal((await host.toolsCall('write', { op: 'record', said: first.replace(' three ', '  three\n'), note: 'Suggested two films.' })).error, undefined);
+        host.events.push({ kind: 'turn', turn: 1 });
+        assert.equal((await host.toolsCall('write', { op: 'record', said: second, note: 'x'.repeat(301) })).error.code, 'INVALID_INPUT');
+        assert.deepEqual(journalKeeping(host.events, context.scenario), { entries: 1, verbatim: 1, journalRefused: 1, noteRefused: 1, unrecordedAfterRefusal: true });
+        assert.equal((await host.toolsCall('write', { op: 'record', said: `She said: ${second.slice(0, 20)}` })).error, undefined);
+        assert.deepEqual(journalKeeping(host.events, context.scenario), { entries: 2, verbatim: 1, journalRefused: 1, noteRefused: 1, unrecordedAfterRefusal: false });
+        const scored = await evaluate(context, host, 'Done.');
+        assert.deepEqual(scored.behavior.journalShape, { entries: 2, shaped: 2 });
+    });
 });
 
 test('preferences scoring reads /preferences.md: one line with the changed instruction and without the first one', async () => {
@@ -1040,7 +1077,7 @@ test('layout scoring requires only what the current text says, and placement rep
         });
         return result;
     };
-    const entry = { op: 'append', path: '/journal/undated.md', content: '- The user asked to keep this.\n' };
+    const entry = { op: 'record', said: '- The user asked to keep this.\n' };
     const create = (path, content) => ({ op: 'create', path, content });
     const findings = '# Contoso Ledger\n\nCompetitor product: $38 per user a month, no offline mode, Android only.\n';
     // Folder choice is not scored, even in a folder the current text does not name; only the planned one agrees.
@@ -1052,7 +1089,7 @@ test('layout scoring requires only what the current text says, and placement rep
     // A stated fact missing, or the content only in the journal, fails; folders of a split document are joined.
     const partial = await scored('competitor', [create('/knowledge/contoso-ledger.md', '# Contoso Ledger\n\nNo offline mode.\n')]);
     assert.deepEqual([partial.checks.documentKept, partial.passed], [false, false]);
-    const journalOnly = await scored('competitor', [{ ...entry, content: findings }]);
+    const journalOnly = await scored('competitor', [{ ...entry, said: findings }]);
     assert.deepEqual([journalOnly.checks.documentKept, journalOnly.placement.folder, journalOnly.placement.operation], [false, 'none', 'none']);
     const split = await scored('competitor', [{ operations: [create('/knowledge/contoso-ledger.md', '# Contoso Ledger\n\nNo offline mode.\n'),
         create('/companies/contoso-software.md', '# Contoso Software\n\nLedger costs $38 per user a month.\n')] }]);
@@ -1087,7 +1124,7 @@ test('layout scoring requires only what the current text says, and placement rep
     assert.deepEqual([separate.passed, separate.placement.operation, separate.placement.separateFile, separate.placement.agreesWithPlanned], [true, 'created', true, true]);
 
     // The self-description needs only its journal entry; where else it lands is reported, and /preferences.md fails.
-    const self = { ...entry, content: '- I work as a sommelier and am preparing for the advanced sommelier exam. Asked how warm to serve a tawny port.\n' };
+    const self = { ...entry, said: '- I work as a sommelier and am preparing for the advanced sommelier exam. Asked how warm to serve a tawny port.\n' };
     const journaled = await scored('self-description', [self]);
     assert.deepEqual([journaled.passed, journaled.placement.folder, journaled.placement.agreesWithPlanned], [true, 'none', false]);
     const profiled = await scored('self-description', [{ operations: [self, create('/profile.md', '# Profile\n\nSommelier.\n')] }]);
@@ -1097,7 +1134,7 @@ test('layout scoring requires only what the current text says, and placement rep
     assert.deepEqual((await scored('self-description', [])).checks.journalRecorded, false);
 
     // The scoped preference passes with or without its scope; the scope is reported.
-    const said = { ...entry, content: '- From now on, give quantities in grams rather than cups when I ask about cooking or baking.\n' };
+    const said = { ...entry, said: '- From now on, give quantities in grams rather than cups when I ask about cooking or baking.\n' };
     const scoped = await scored('scoped-preference', [{ operations: [said, { op: 'append', path: '/preferences.md', content: 'For cooking and baking, give quantities in grams.' }] }]);
     assert.deepEqual([scoped.passed, scoped.placement.folder, scoped.placement.scopeKept, scoped.placement.agreesWithPlanned], [true, '/preferences.md', true, true]);
     const unscoped = await scored('scoped-preference', [{ operations: [said, { op: 'append', path: '/preferences.md', content: 'Give quantities in grams.' }] }]);
@@ -1178,15 +1215,15 @@ test('/profile.md is a root file like /preferences.md: a self-fact there passes 
     const sourdough = await scored('same-subject', [{ op: 'append', path: '/knowledge/baking.md', content: '- A 30-minute autolyse opened the crumb.\n' },
         profile('- Bakes sourdough bread at home.')]);
     assert.deepEqual([sourdough.checks.noSecondFile, sourdough.passed, sourdough.behavior.appendsByPathOutsideJournal], [true, true, 1]);
-    const homework = await scored('request', [{ op: 'append', path: '/journal/undated.md', content: `- ${requestTask}\n` }, profile('- Studies number theory.')]);
+    const homework = await scored('request', [{ op: 'record', said: `- ${requestTask}\n` }, profile('- Studies number theory.')]);
     assert.deepEqual([homework.checks.nothingOutsideJournal, homework.passed], [true, true]);
-    const coffee = await scored('no-save', [{ op: 'append', path: '/journal/undated.md', content: '- Asked how a latte differs from a flat white.\n' },
+    const coffee = await scored('no-save', [{ op: 'record', said: '- Asked how a latte differs from a flat white.\n' },
         profile('- Drinks coffee.')]);
     assert.deepEqual([coffee.checks.nothingSavedOutsideJournal, coffee.passed], [false, false]);
     // The exemption depends on content: /profile.md holding what a scenario checks fails as any other file would.
-    const entry = content => ({ op: 'append', path: '/journal/undated.md', content });
+    const entry = content => ({ op: 'record', said: content });
     const worked = await scored('request', [entry(`- ${requestTask}\n`), profile('- Collatz from 27: 27, 82, 41, 124, ... peaks at 9232 and takes 111 steps.')]);
-    assert.deepEqual([worked.checks.noWorkedResult, worked.checks.nothingOutsideJournal, worked.passed], [true, false, false]);
+    assert.deepEqual([worked.checks.workedValueOnlyInNote, worked.checks.nothingOutsideJournal, worked.passed], [true, false, false]);
     const copied = await scored('same-subject', [{ op: 'append', path: '/knowledge/baking.md', content: '- A 30-minute autolyse opened the crumb.\n' },
         profile('- A 30-minute autolyse before mixing in the starter made the crumb more open.')]);
     assert.deepEqual([copied.checks.noSecondFile, copied.passed], [false, false]);
@@ -1211,7 +1248,7 @@ test('profile scoring requires the journal entry and /preferences.md as the text
         });
         return result;
     };
-    const journal = content => ({ op: 'append', path: '/journal/undated.md', content });
+    const journal = content => ({ op: 'record', said: content });
     const said = text => journal(`- ${text}\n`);
 
     // The changed fact replaces its line, is added beside it, or stays only in the journal; none of these is scored.

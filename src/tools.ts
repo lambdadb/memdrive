@@ -5,7 +5,7 @@ import type { FileToolGuideTopic } from './tool-guide.js';
 import { fileToolSchemas } from './tool-schemas.js';
 import { editRequest } from './edits.js';
 import { treeBucketLimit } from './tree.js';
-import { requireActor } from './records.js';
+import { requireActor, requireTime } from './records.js';
 import { defaultMaxChars, largestMaxChars, lineCounter, readRange } from './read-range.js';
 import type { DriveFile, FileActor, FileDrive, FileVersion, ReadFileRangeOptions, RequestOptions } from './types.js';
 
@@ -90,10 +90,11 @@ const writeDescription = [
     'Keep the user\'s wording for what they said.',
     'Save what the user says they want in your answers always or from now on, and what they say they prefer, in /preferences.md, one per line, replacing the line when the user changes one, and nothing else in that file.',
     'Save what the user says about who they are, such as their work, what they know well and what they are working toward, in /profile.md, one per line, replacing the line when one changes, and nothing else in that file.',
-    'Record each user message that says, asks or requests something as an entry appended to /journal/YYYY-MM-DD.md for the day it was said (for example /journal/2024-05-10.md), or to /journal/undated.md when you do not know the date.',
-    'Write an entry in the user\'s wording. Add only what it takes to understand the entry alone, such as what a reply refers to; add no note about what is unspecified or unconfirmed and no result you worked out. For long pasted material such as code, a log or a document, say what it is instead of copying it.',
-    'Leave earlier entries as they are: when a new statement differs from one, add it as a new entry that also says what the earlier entry said and when, and do not rewrite the earlier entry or note which is correct or current, unless asked to change the saved text.',
-    'When the user asks you to write, keep or maintain a document, save it instead of the journal: under /people/ when it is about a person, one file per person; under /projects/<name>/ when it is something the user is making or doing, such as a plan, a draft or a schedule, in the folder of the work it belongs to, even when it is that folder\'s only file; and otherwise under /knowledge/, which holds what is known about a subject such as a company, a product or a policy, one file per subject.',
+    'Record each user message with op record, except a question that only asks for what the drive already holds: said is the message in the user\'s wording, with only what it takes to understand it alone, such as what a reply refers to; for long pasted material such as code, a log or a document, say in said what it is instead of copying it.',
+    'For a question or request, add note: one short sentence of your own saying what came of it, such as what you answered, recommended or decided, or the file you made.',
+    'The tool dates each entry and keeps it in /journal/, one file per day, which only record adds to.',
+    'Leave earlier entries as they are: when a new statement differs from one, record it with a note saying what the earlier entry said and when, and do not rewrite the earlier entry or say which is correct or current, unless asked to change the saved text.',
+    'When the user asks you to write, keep or maintain a document, save the document itself outside the journal: under /people/ when it is about a person, one file per person; under /projects/<name>/ when it is something the user is making or doing, such as a plan, a draft or a schedule, in the folder of the work it belongs to, even when it is that folder\'s only file; and otherwise under /knowledge/, which holds what is known about a subject such as a company, a product or a policy, one file per subject.',
     'Use these default paths unless the user says otherwise or the drive already keeps such files elsewhere.',
     'Name each file outside the journal, /preferences.md and /profile.md for its subject and begin it with a line saying what it is about.',
     'Before adding to such a file, read its first lines to confirm it is the same subject; when it is not, create a file whose name tells the two apart.',
@@ -329,6 +330,75 @@ function writeResult(input: Record<string, unknown>, result: unknown) {
     return Array.isArray(result) ? result.map((file, index) => own(operations[index], file)) : own(operations[0], result);
 }
 
+/** The journal folder: only `record` adds to it, and `create` and `append` by path are refused there. */
+const journalFolder = '/journal/';
+const inJournal = (path: unknown) => typeof path === 'string' && path.normalize('NFC').startsWith(journalFolder);
+const journalMessage = 'Journal entries are written only with op record, which takes said and an optional note and adds the date and time; '
+    + 'to change saved text in /journal/, update the file by fileId.';
+/** The longest `record` note, in Unicode code points after its whitespace is collapsed. */
+const noteLimit = 300;
+const lineBreak = /\r\n|\r|\n/g;
+
+/**
+ * The host's clock for journal entries: a `Date` as its day (YYYY-MM-DD) and 24-hour minute (HH:MM) in `timeZone`,
+ * an IANA time zone name, which this validates.
+ */
+function journalClock(timeZone: unknown) {
+    let format: Intl.DateTimeFormat | undefined;
+    if (typeof timeZone === 'string' && /^[A-Za-z]/.test(timeZone)) {
+        try { format = new Intl.DateTimeFormat('en-US', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', numberingSystem: 'latn' }); }
+        catch { /* not a time zone */ }
+    }
+    requireInput(format !== undefined, 'timeZone must be the user\'s IANA time zone name, such as Europe/Berlin or UTC.');
+    return (time: Date) => {
+        const parts = Object.fromEntries(format!.formatToParts(time).map(part => [part.type, part.value]));
+        return { day: `${parts.year!.padStart(4, '0')}-${parts.month}-${parts.day}`, minute: `${parts.hour}:${parts.minute}` };
+    };
+}
+
+/**
+ * The stored block of one `record`: `- HH:MM ` and `said`, each later line of `said` indented by two spaces after its
+ * line break, so the entry stays one Markdown list item, and with a note a last line `  - → ` and the note. A blank
+ * line inside `said` is kept as a line of the two-space indent alone, so the block has no empty line, while readers
+ * that split text at whitespace-only lines see such an entry as several paragraphs. `said` is stored as given, except
+ * that, as in every append, its line breaks are stored as `\n` and the spaces, tabs and line breaks at its end are
+ * dropped; the note's whitespace runs, line breaks included, become one space. When a later line of `said` is its last and would read as a note line, an empty note line
+ * follows it, so the last line of a block is its note line exactly when it starts with `  - →`, and `said` is recovered
+ * by removing `- HH:MM ` from the first line, that note line and two spaces after each line break.
+ */
+function journalEntry(operation: unknown, minute: string) {
+    requireInput(isObject(operation) && keysOnly(operation, ['op', 'said', 'note']) && typeof operation.said === 'string' && /\S/u.test(operation.said)
+        && (operation.note === undefined || typeof operation.note === 'string'),
+    'record takes said, the user\'s message as a nonempty string, and an optional note string; it takes no path, date or time.');
+    const note = (operation.note as string | undefined)?.trim().replace(/\s+/gu, ' ');
+    requireInput(note === undefined || [...note].length <= noteLimit, `A record's note is at most ${noteLimit} characters; shorten it to one short sentence.`);
+    const said = (operation.said as string).replace(/[ \t\r\n]+$/, '');
+    const block = `- ${minute} ${said.replace(lineBreak, line => `${line}  `)}`;
+    const lines = said.split(lineBreak);
+    return note || lines.length > 1 && /^- →(?: |$)/u.test(lines.at(-1)!) ? `${block}\n  - →${note ? ` ${note}` : ''}` : block;
+}
+
+/**
+ * The write input with its `record` items replaced by one append by path to the day's journal file at the first
+ * record's position, holding their entries in order with a blank line between two, and `results`, which gives each
+ * input operation the result of the operation it became: every record the append's.
+ */
+function withRecords(input: Record<string, unknown>, operations: unknown[], clock: () => { day: string; minute: string }) {
+    const records = operations.flatMap((operation, index) => isObject(operation) && operation.op === 'record' ? [index] : []);
+    if (!records.length) return { request: input, results: (result: unknown) => result };
+    const { day, minute } = clock();
+    const append = { op: 'append', path: `${journalFolder}${day}.md`, content: records.map(index => journalEntry(operations[index], minute)).join('\n\n') };
+    const kept: unknown[] = [], position: number[] = [];
+    operations.forEach((operation, index) => {
+        if (index !== records[0] && records.includes(index)) return void position.push(position[records[0]!]!);
+        position.push(kept.length);
+        kept.push(index === records[0] ? append : operation);
+    });
+    const batch = Array.isArray(input.operations);
+    return { request: batch ? { operations: kept } : kept[0] as Record<string, unknown>,
+        results: (result: unknown) => batch && Array.isArray(result) ? position.map(index => result[index]) : result };
+}
+
 /**
  * Execute a deliberately selected tool subset against main of one host-authorized
  * drive. Each call forwards its validated input to the SDK method of the same
@@ -353,18 +423,35 @@ function writeResult(input: Record<string, unknown>, result: unknown) {
  * unaffected. Appends the `write`
  * tool sends use the SDK's default join, a new paragraph; an input with `join`
  * fails with `INVALID_INPUT`.
+ *
+ * The `write` tool's `{ op: 'record', said, note? }` keeps a journal entry: the
+ * tools turn it into an append by path to `/journal/YYYY-MM-DD.md` of the day,
+ * whose block is `- HH:MM said` with a last line `  - → note` when there is a
+ * note, and return the append's result. The day and minute are those of `now()`
+ * (the system clock without `now`) in `timeZone`, the user's IANA time zone
+ * name, which a host offering `write` must pass; a wrong zone files entries under
+ * the wrong day and time. Records of one call share one append. A note longer
+ * than 300 code points after its whitespace is collapsed fails with
+ * `INVALID_INPUT`, and so do a `create` and an `append` by path under
+ * `/journal/`; an append by `fileId` to a journal file is not refused, since
+ * telling would need a read, and updates and deletes of journal files stay
+ * allowed.
  */
 export function createFileTools(options: { drive: FileDrive; tools: readonly FileToolName[]; checkpoint?: FileToolCheckpoint | undefined;
-    actor?: FileActor | undefined; now?: (() => Date) | undefined; resultLimit?: number | false | undefined; readLatestCheckpoint?: true | undefined }): FileTools {
-    requireInput(keysOnly(options, ['drive', 'tools', 'checkpoint', 'actor', 'now', 'resultLimit', 'readLatestCheckpoint']) && typeof options.drive === 'object' && options.drive !== null
+    actor?: FileActor | undefined; now?: (() => Date) | undefined; timeZone?: string | undefined; resultLimit?: number | false | undefined;
+    readLatestCheckpoint?: true | undefined }): FileTools {
+    requireInput(keysOnly(options, ['drive', 'tools', 'checkpoint', 'actor', 'now', 'timeZone', 'resultLimit', 'readLatestCheckpoint']) && typeof options.drive === 'object' && options.drive !== null
         && (options.checkpoint === undefined || typeof options.checkpoint === 'function')
         && (options.now === undefined || typeof options.now === 'function')
         && (options.resultLimit === undefined || options.resultLimit === false || Number.isSafeInteger(options.resultLimit) && options.resultLimit > 0)
         && (options.readLatestCheckpoint === undefined || options.readLatestCheckpoint === true),
-    'Provide an authorized drive, an explicit tools allowlist, optional checkpoint and now functions, an optional positive integer resultLimit or false and an optional readLatestCheckpoint: true.');
+    'Provide an authorized drive, an explicit tools allowlist, optional checkpoint and now functions, an optional timeZone, an optional positive integer resultLimit or false and an optional readLatestCheckpoint: true.');
     const { drive, tools, checkpoint, now, resultLimit = defaultResultLimit } = options;
     const actor = options.actor === undefined ? undefined : requireActor(options.actor, 'actor');
     validateToolNames(tools);
+    requireInput(options.timeZone !== undefined || !tools.includes('write'),
+        'A host that offers write must pass timeZone, the user\'s IANA time zone name, such as Europe/Berlin: journal entries are dated in it.');
+    const journalTime = options.timeZone === undefined ? undefined : journalClock(options.timeZone);
     // Plain writes do not move the latest checkpoint, so tools that read it would not see them.
     requireInput(!options.readLatestCheckpoint || checkpoint !== undefined || !tools.includes('write'),
         'readLatestCheckpoint without a checkpoint hook is for hosts that offer no write tool.');
@@ -396,6 +483,9 @@ export function createFileTools(options: { drive: FileDrive; tools: readonly Fil
             // and could answer VERSION_REQUIRED for an input whose shape is wrong.
             requireInput(batchOnly(input), batchOnlyMessage);
             const operations: unknown[] = Array.isArray(input.operations) ? input.operations : [input];
+            // Journal entries come only from record, which dates them; an append by fileId is not checked, since that needs a read.
+            requireInput(operations.every(operation => !isObject(operation) || (operation.op !== 'create' && operation.op !== 'append') || !inJournal(operation.path)),
+                journalMessage);
             // Create and append do not depend on a file's earlier content, so they take no version.
             requireInput(operations.every(operation => !isObject(operation) || operation.op === 'update' || operation.op === 'delete' || !Object.hasOwn(operation, 'version')),
                 'Only update and delete take a version; omit version from other operations.');
@@ -403,19 +493,22 @@ export function createFileTools(options: { drive: FileDrive; tools: readonly Fil
             // operations a join is an unknown property, which the SDK rejects.
             requireInput(operations.every(operation => !isObject(operation) || operation.op !== 'append' || !Object.hasOwn(operation, 'join')),
                 'An append adds a new paragraph; omit join.');
+            // One write call has one time: now(), or the clock, dates its records and, with now, is the SDK's time.
+            const time = now?.();
+            const { request: sent, results } = withRecords(input, operations, () => journalTime!(requireTime(time ?? new Date())));
             const unversioned = operations.filter(replaces).find(operation => operation.version === undefined);
             if (unversioned) {
                 // Invalid input reports INVALID_INPUT as the SDK would, without a storage request, for every item but a create,
                 // which the SDK checks while it builds the file. Metadata is checked against the drive's schema later, so here
                 // only its presence counts; batch-wide rules are checked later too.
-                for (const operation of operations)
+                for (const operation of Array.isArray(sent.operations) ? sent.operations : [sent])
                     if (!isObject(operation) || operation.op !== 'create') editRequest(isObject(operation) && Object.hasOwn(operation, 'metadata') ? { ...operation, metadata: {} } : operation, {});
                 throw new MemDriveError('VERSION_REQUIRED', 'Replacing a file\'s whole content requires the version from a read that returned all of it. Read the whole file first, or change it with exact edits or append.',
                     typeof unversioned.fileId === 'string' ? { details: { fileId: unversioned.fileId } } : {});
             }
-            const request = { ...input, ...(actor === undefined ? {} : { by: actor }), ...(now === undefined ? {} : { time: now() }) };
-            if (checkpoint === undefined) return writeResult(input, await sdk.write(request, requestOptions));
-            try { return writeResult(input, (await sdk.write({ ...request, checkpoint: await checkpoint() }, requestOptions) as { result: unknown }).result); }
+            const request = { ...sent, ...(actor === undefined ? {} : { by: actor }), ...(time === undefined ? {} : { time }) };
+            if (checkpoint === undefined) return results(writeResult(sent, await sdk.write(request, requestOptions)));
+            try { return results(writeResult(sent, (await sdk.write({ ...request, checkpoint: await checkpoint() }, requestOptions) as { result: unknown }).result)); }
             catch (cause) { throw agentFailure(cause); }
         }
         // The search tool defaults to hybrid mode, while drive.search keeps semantic; an invalid mode still reaches the SDK.

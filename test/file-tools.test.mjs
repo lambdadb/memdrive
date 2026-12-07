@@ -109,19 +109,18 @@ test('write keeps standing instructions and stated preferences in /preferences.m
     assert.doesNotMatch(fileToolInstructions, /standing instructions/);
 });
 
-test('write records what the user says in the day\'s journal file, keeps documents under /people/, /projects/ or /knowledge/, checks the subject of other files, offers append and returns files without content', () => {
+test('write records each user message with record, keeps documents under /people/, /projects/ or /knowledge/, keeps documents under /people/, /projects/ or /knowledge/, checks the subject of other files, offers append and returns files without content', () => {
     const keep = 'When new information differs from what is saved, keep the earlier statement and add the new one with when it was said, unless asked to change the saved text.';
     const replace = 'Create by path; update, move or delete by fileId. To replace a file\'s whole content, or to delete it because of what it says, pass the version from a read that returned all of it; '
         + 'the write then fails with FILE_CHANGED if the file changed since.';
     const append = 'Append adds content as a new paragraph at the end of a file by path or fileId without reading it, and creates the file when the path has none.';
-    const entries = 'Record each user message that says, asks or requests something as an entry appended to /journal/YYYY-MM-DD.md for the day it was said '
-        + '(for example /journal/2024-05-10.md), or to /journal/undated.md when you do not know the date. '
-        + 'Write an entry in the user\'s wording. Add only what it takes to understand the entry alone, such as what a reply refers to; '
-        + 'add no note about what is unspecified or unconfirmed and no result you worked out. '
-        + 'For long pasted material such as code, a log or a document, say what it is instead of copying it. '
-        + 'Leave earlier entries as they are: when a new statement differs from one, add it as a new entry that also says what the earlier entry said and when, and do not rewrite the earlier entry '
-        + 'or note which is correct or current, unless asked to change the saved text. '
-        + 'When the user asks you to write, keep or maintain a document, save it instead of the journal: under /people/ when it is about a person, one file per person; '
+    const entries = 'Record each user message with op record, except a question that only asks for what the drive already holds: said is the message in the user\'s wording, '
+        + 'with only what it takes to understand it alone, such as what a reply refers to; for long pasted material such as code, a log or a document, say in said what it is instead of copying it. '
+        + 'For a question or request, add note: one short sentence of your own saying what came of it, such as what you answered, recommended or decided, or the file you made. '
+        + 'The tool dates each entry and keeps it in /journal/, one file per day, which only record adds to. '
+        + 'Leave earlier entries as they are: when a new statement differs from one, record it with a note saying what the earlier entry said and when, and do not rewrite the earlier entry '
+        + 'or say which is correct or current, unless asked to change the saved text. '
+        + 'When the user asks you to write, keep or maintain a document, save the document itself outside the journal: under /people/ when it is about a person, one file per person; '
         + 'under /projects/<name>/ when it is something the user is making or doing, such as a plan, a draft or a schedule, '
         + 'in the folder of the work it belongs to, even when it is that folder\'s only file; and otherwise under /knowledge/, which holds what is known about a subject such as a company, a product or a policy, '
         + 'one file per subject. '
@@ -139,7 +138,7 @@ test('write records what the user says in the day\'s journal file, keeps documen
     assert(managed.description.includes('reread on EDIT_CONFLICT, or on FILE_CHANGED, which means the file changed after that read. Keep the user\'s wording for what they said. Save what the user says they want'));
     assert(managed.description.endsWith(`read the affected files before retrying. ${result}`), 'the result sentence comes last');
     assert(!managed.description.includes(keep), 'text mode no longer has the earlier sentence');
-    assert.doesNotMatch(managed.description, /Outside \/preferences\.md|appended to a file|if known/, 'text mode no longer has the unplaced entry sentence');
+    assert.doesNotMatch(managed.description, /Outside \/preferences\.md|appended to a file|if known|undated|YYYY-MM-DD/, 'the model passes no journal path or date');
     // Companies are subjects under /knowledge/; no default folder of their own is named anywhere.
     for (const text of [...getFileToolDefinitions({ tools: ['guide', 'read', 'tree', 'list', 'search', 'findText', 'write'] }).map(tool => tool.description), fileToolInstructions, fileToolGuide.content, ...Object.values(fileToolGuideTopics).map(topic => topic.content)])
         assert.doesNotMatch(text, /\/companies\//);
@@ -151,11 +150,11 @@ test('write records what the user says in the day\'s journal file, keeps documen
     assert.doesNotMatch(fileToolGuideTopics.retrieval.content, wording);
     assert.doesNotMatch(fileToolGuide.content, wording);
     const editing = fileToolGuideTopics.editing.content;
-    assert.match(editing, /it records what was said then\. Add the new statement to the journal as an entry with append that also says what the earlier entry said and when, giving the earlier entry's date when it has one, and leave earlier entries as they are, without noting which is correct or current\. When the later statement updates/);
+    assert.match(editing, /it records what was said then\. Record the new statement with a note that says what the earlier entry said and when, giving the earlier entry's date when it has one, and leave earlier entries as they are, without saying which is correct or current\. When the later statement updates/);
     // The editing topic describes the same default layout in one paragraph, just before the /preferences.md paragraph.
     const layout = editing.split('\n\n').find(paragraph => paragraph.startsWith('The default layout'));
     assert(layout && editing.includes(`${layout}\n\n/preferences.md holds only`));
-    for (const substance of [/keeps each user message that says, asks or requests something in a journal, one file per day: entries appended to \/journal\/YYYY-MM-DD\.md for the day it was said, or to \/journal\/undated\.md when you do not know the date\./,
+    for (const substance of [/keeps each user message that says, asks or requests something in a journal, one file per day under \/journal\/, such as \/journal\/2024-05-10\.md: write's record operation adds each entry there with the date and time, and create and append do not reach the journal\./,
         /A document the user asks you to write, keep or maintain goes under \/people\/ when it is about a person, one file per person; under \/projects\/<name>\/ when it is something the user is making or doing, such as a plan, a draft or a schedule, in the folder of the work it belongs to, even when it is that folder's only file; and otherwise under \/knowledge\/, which holds what is known about a subject such as a company, a product or a policy, one file per subject; and not into the journal\./,
         /\/preferences\.md holds the user's standing instructions and preferences and \/profile\.md who the user is, as described next\./,
         /These paths are defaults: follow the user when they say otherwise and the drive when it already keeps such files elsewhere\./,
@@ -195,7 +194,7 @@ test('search offers prefix and its description says when to drop it', async () =
     assert.match(fileToolGuideTopics.retrieval.content, /search also takes a prefix that limits it to paths starting with it/);
     const { drive } = await setup();
     await drive.write({ operations: [{ op: 'create', path: '/notes/a.md', content: 'Monday' }, { op: 'create', path: '/other/b.md', content: 'Monday' }] });
-    const tools = createFileTools({ drive, tools: ['search'] });
+    const tools = createFileTools({ timeZone: 'UTC', drive, tools: ['search'] });
     const scoped = await tools.execute('search', { query: 'Monday', prefix: '/notes/' });
     assert.deepEqual(scoped, await drive.search({ query: 'Monday', prefix: '/notes/' }));
     assert.deepEqual(scoped.hits.map(hit => hit.path), ['/notes/a.md']);
@@ -217,7 +216,7 @@ async function assertSearchCuts({ fixture, drive, input, whole, ks }) {
     const requests = fixture.calls.slice(start).map(call => call.kind);
     const search = async resultLimit => {
         const before = fixture.calls.length;
-        const result = await createFileTools({ drive, tools: ['search'], resultLimit }).execute('search', input);
+        const result = await createFileTools({ timeZone: 'UTC', drive, tools: ['search'], resultLimit }).execute('search', input);
         assert.deepEqual(fixture.calls.slice(before).map(call => call.kind), requests, 'the same requests as without the limit');
         return result;
     };
@@ -232,7 +231,7 @@ async function assertSearchCuts({ fixture, drive, input, whole, ks }) {
     // A first hit over the limit comes back alone with the notice; a result of one hit is unchanged.
     assert.deepEqual(await search(10), cut(1));
     assert(bytes(cut(1)) > 10);
-    const single = await createFileTools({ drive, tools: ['search'], resultLimit: 10 }).execute('search', { ...input, limit: 1 });
+    const single = await createFileTools({ timeZone: 'UTC', drive, tools: ['search'], resultLimit: 10 }).execute('search', { ...input, limit: 1 });
     assert.deepEqual(single, await drive.search({ ...input, limit: 1 }));
     // resultLimit: false disables it.
     assert.deepEqual(await search(false), whole);
@@ -249,12 +248,12 @@ test('search results keep ranked hits in order within the result limit and count
     await drive.search(input);
     assert.deepEqual(fixture.calls.slice(start).map(call => call.kind), ['query', 'fetch']);
     assert(Buffer.byteLength(JSON.stringify(whole)) > 20000);
-    assert.deepEqual(await createFileTools({ drive, tools: ['search'] }).execute('search', input), whole, 'within the default limit of 40,000 bytes');
+    assert.deepEqual(await createFileTools({ timeZone: 'UTC', drive, tools: ['search'] }).execute('search', input), whole, 'within the default limit of 40,000 bytes');
     // 29 kept leaves one hit (singular notice), 20 and 21 straddle a change in the notice's digits, 2 is near the first hit.
     await assertSearchCuts({ fixture, drive, input, whole, ks: [2, 7, 20, 21, 29] });
     // The definitions do not depend on the limit.
     for (const resultLimit of [100, false])
-        assert.deepEqual(createFileTools({ drive, tools: ['search'], resultLimit }).definitions, getFileToolDefinitions({ tools: ['search'] }));
+        assert.deepEqual(createFileTools({ timeZone: 'UTC', drive, tools: ['search'], resultLimit }).definitions, getFileToolDefinitions({ tools: ['search'] }));
 });
 
 test('the search tool defaults to hybrid mode; drive.search is unchanged', async () => {
@@ -267,7 +266,7 @@ test('the search tool defaults to hybrid mode; drive.search is unchanged', async
     assert.deepEqual([managed.inputSchema.properties.limit.default, managed.inputSchema.properties.limit.minimum], [10, 1]);
     const { fixture, drive } = await setup();
     await drive.write({ operations: Array.from({ length: 12 }, (_, index) => ({ op: 'create', path: `/notes/${index}.md`, content: `Monday note ${index}` })) });
-    const tools = createFileTools({ drive, tools: ['search'] });
+    const tools = createFileTools({ timeZone: 'UTC', drive, tools: ['search'] });
     const last = () => fixture.calls.filter(call => call.kind === 'query').at(-1).request;
     const before = fixture.calls.length;
     const result = await tools.execute('search', { query: 'Monday' });
@@ -287,7 +286,7 @@ test('the search tool defaults to hybrid mode; drive.search is unchanged', async
     await tools.execute('search', { query: 'Monday', mode: undefined });
     assert(last().query.bayesian, 'mode: undefined searches in hybrid mode');
     // Hosts with a checkpoint hook read main's latest checkpoint; the default applies there too.
-    const hooked = createFileTools({ drive, tools: ['search', 'write'], checkpoint: () => ({ name: 'hybrid-turn' }) });
+    const hooked = createFileTools({ timeZone: 'UTC', drive, tools: ['search', 'write'], checkpoint: () => ({ name: 'hybrid-turn' }) });
     const start = fixture.calls.length;
     await hooked.execute('search', { query: 'Monday' });
     const queries = fixture.calls.slice(start).filter(call => call.kind === 'query').map(call => call.request);
@@ -300,7 +299,7 @@ test('the search tool defaults to hybrid mode; drive.search is unchanged', async
 test('the write schema offers append by exactly one of path or fileId with nonempty content', () => {
     const [managed] = getFileToolDefinitions({ tools: ['write'] });
     const schema = managed.inputSchema;
-    assert.deepEqual(schema.properties.op.enum, ['create', 'update', 'append', 'delete']);
+    assert.deepEqual(schema.properties.op.enum, ['create', 'update', 'append', 'delete', 'record']);
     // The batch items reference the append schema in $defs; the single form has its properties at the top level and the
     // SDK checks which go together.
     const single = schema.$defs.append;
@@ -323,7 +322,7 @@ test('each tool forwards its input object unchanged to the SDK method of the sam
         results.set(name, result);
         return Promise.resolve(result);
     }]));
-    const tools = createFileTools({ drive: stub, tools: all });
+    const tools = createFileTools({ timeZone: 'UTC', drive: stub, tools: all });
     const signal = new AbortController().signal;
     for (const name of all.filter(name => name !== 'guide')) {
         // A search without a mode searches in hybrid mode, the only change a tool makes to an input.
@@ -354,7 +353,7 @@ test('read says that long results are cut and how to search a long file, without
 test('tools work on main only: inputs with at are rejected before storage and results continue without at', async () => {
     const { fixture, drive } = await setup({ metadataSchema: { topic: { type: 'string' } } });
     await drive.fork({ name: 'draft' });
-    const tools = createFileTools({ drive, tools: all });
+    const tools = createFileTools({ timeZone: 'UTC', drive, tools: all });
     const before = fixture.calls.length;
     for (const name of all.filter(name => name !== 'guide'))
         for (const at of [draft, { kind: 'main' }, { kind: 'checkpoint', name: 'saved' }, undefined])
@@ -384,14 +383,14 @@ test('tools work on main only: inputs with at are rejected before storage and re
 
 test('write tool appends add a new paragraph, the SDK default; whole-file writes keep their content and a line append keeps its form', async () => {
     const { drive } = await setup();
-    const tools = createFileTools({ drive, tools: ['write', 'read'] });
+    const tools = createFileTools({ timeZone: 'UTC', drive, tools: ['write', 'read'] });
     const content = async path => (await drive.read({ path })).content;
-    // Entries become blocks separated by one blank line; a model-written list marker is kept as written.
-    const created = await tools.execute('write', { op: 'append', path: '/journal/2026-03-02.md', content: 'I moved the review to Friday.\n' });
+    // Appended notes become blocks separated by one blank line; a model-written list marker is kept as written.
+    const created = await tools.execute('write', { op: 'append', path: '/notes/meetings.md', content: 'I moved the review to Friday.\n' });
     assert.deepEqual(Object.keys(created).sort(), ['createdAt', 'fileId', 'modifiedAt', 'path']);
     await tools.execute('write', { op: 'append', fileId: created.fileId, content: '\n\n- Can you remind me what the agenda was?' });
-    await tools.execute('write', { operations: [{ op: 'append', path: '/journal/2026-03-02.md', content: 'Here is the draft:\n\n# Agenda\n- budget\n' }] });
-    assert.equal(await content('/journal/2026-03-02.md'), 'I moved the review to Friday.\n\n- Can you remind me what the agenda was?\n\nHere is the draft:\n\n# Agenda\n- budget\n');
+    await tools.execute('write', { operations: [{ op: 'append', path: '/notes/meetings.md', content: 'Here is the draft:\n\n# Agenda\n- budget\n' }] });
+    assert.equal(await content('/notes/meetings.md'), 'I moved the review to Friday.\n\n- Can you remind me what the agenda was?\n\nHere is the draft:\n\n# Agenda\n- budget\n');
     // A section appended to a document stays a heading after the document's last paragraph.
     const prose = '# Pilot plan\n\nWe will test the screening tool on three hires.';
     const [document] = await tools.execute('write', { operations: [{ op: 'create', path: '/projects/pilot.md', content: prose }] });
@@ -408,10 +407,10 @@ test('write tool appends add a new paragraph, the SDK default; whole-file writes
 
 test('the write tool takes no join, like any property its schema does not offer, and content without text fails, all before storage access', async () => {
     const { fixture, drive } = await setup();
-    const tools = createFileTools({ drive, tools: ['write'] });
+    const tools = createFileTools({ timeZone: 'UTC', drive, tools: ['write'] });
     const before = fixture.calls.length;
-    for (const input of [{ op: 'append', path: '/journal/undated.md', content: 'Entry.', join: 'line' },
-        { op: 'append', path: '/journal/undated.md', content: 'Entry.', note: 'x' },
+    for (const input of [{ op: 'append', path: '/notes/log.md', content: 'Entry.', join: 'line' },
+        { op: 'append', path: '/notes/log.md', content: 'Entry.', note: 'x' },
         { op: 'create', path: '/a.md', content: 'Text.', join: 'line' }]) {
         const failure = await tools.execute('write', input).catch(fileToolError);
         assert.equal(failure.error.code, 'INVALID_INPUT', JSON.stringify(input));
@@ -421,15 +420,15 @@ test('the write tool takes no join, like any property its schema does not offer,
     assert.equal(fixture.calls.length, before);
     // A join on an append is rejected before the host's checkpoint hook runs, alone or in a batch.
     let hooks = 0;
-    const checkpointed = createFileTools({ drive, tools: ['write'], checkpoint: () => ({ name: `turn-${++hooks}` }) });
-    for (const input of [{ op: 'append', path: '/journal/undated.md', content: 'Entry.', join: 'paragraph' },
-        { operations: [{ op: 'create', path: '/b.md', content: 'Text.' }, { op: 'append', path: '/journal/undated.md', content: 'Entry.', join: 'line' }] }])
+    const checkpointed = createFileTools({ timeZone: 'UTC', drive, tools: ['write'], checkpoint: () => ({ name: `turn-${++hooks}` }) });
+    for (const input of [{ op: 'append', path: '/notes/log.md', content: 'Entry.', join: 'paragraph' },
+        { operations: [{ op: 'create', path: '/b.md', content: 'Text.' }, { op: 'append', path: '/notes/log.md', content: 'Entry.', join: 'line' }] }])
         assert.deepEqual((await checkpointed.execute('write', input).catch(fileToolError)).error, { code: 'INVALID_INPUT', message: 'An append adds a new paragraph; omit join.' });
     assert.deepEqual([hooks, fixture.calls.length], [0, before]);
     // The tool forwards an append without adding a join.
     const forwarded = [];
-    const append = { op: 'append', path: '/journal/undated.md', content: 'Entry.' };
-    await createFileTools({ drive: { write: request => { forwarded.push(request); return Promise.resolve({}); } }, tools: ['write'] })
+    const append = { op: 'append', path: '/notes/log.md', content: 'Entry.' };
+    await createFileTools({ timeZone: 'UTC', drive: { write: request => { forwarded.push(request); return Promise.resolve({}); } }, tools: ['write'] })
         .execute('write', append);
     assert.deepEqual(forwarded, [append]);
 });
@@ -437,7 +436,7 @@ test('the write tool takes no join, like any property its schema does not offer,
 test('a host checkpoint hook makes every write tool call a checkpointed write and returns the plain write result', async () => {
     const { fixture, drive } = await setup();
     let turn = 0;
-    const tools = createFileTools({ drive, tools: ['write', 'read'], checkpoint: async () => ({ name: `turn-${++turn}` }) });
+    const tools = createFileTools({ timeZone: 'UTC', drive, tools: ['write', 'read'], checkpoint: async () => ({ name: `turn-${++turn}` }) });
     const first = await tools.execute('write', { op: 'create', path: '/note.md', content: 'First turn.' });
     assert.deepEqual({ ...first, content: 'First turn.' }, await drive.read({ fileId: first.fileId }));
     assert.equal(Object.hasOwn(first, 'checkpoint'), false);
@@ -473,14 +472,14 @@ test('a host checkpoint hook makes every write tool call a checkpointed write an
     assert.equal(await drive.read({ path: '/lost.md' }), null);
     assert.equal((await drive.read({ fileId: first.fileId })).content, 'First turn.\n\nSecond turn.\n');
     // A hook result is validated by the SDK before any mutation.
-    const invalid = createFileTools({ drive, tools: ['write'], checkpoint: () => ({ name: 'x' }) });
+    const invalid = createFileTools({ timeZone: 'UTC', drive, tools: ['write'], checkpoint: () => ({ name: 'x' }) });
     const start = mutations(fixture.calls).length;
     await assert.rejects(invalid.execute('write', { op: 'create', path: '/x.md', content: 'x' }), { code: 'INVALID_INPUT' });
     assert.equal(mutations(fixture.calls).length, start);
     for (const checkpoint of [null, 'turn', { name: 'turn' }])
-        assert.throws(() => createFileTools({ drive, tools: ['write'], checkpoint }), { code: 'INVALID_INPUT' });
+        assert.throws(() => createFileTools({ timeZone: 'UTC', drive, tools: ['write'], checkpoint }), { code: 'INVALID_INPUT' });
     // Without a hook, write tool calls are plain writes.
-    const plain = createFileTools({ drive, tools: ['write'] });
+    const plain = createFileTools({ timeZone: 'UTC', drive, tools: ['write'] });
     await plain.execute('write', { op: 'create', path: '/plain.md', content: 'Plain.' });
     assert.deepEqual((await drive.describe()).latestCheckpoint, { at: { kind: 'checkpoint', name: 'turn-2' } });
 });
@@ -488,7 +487,7 @@ test('a host checkpoint hook makes every write tool call a checkpointed write an
 test('allowlists cannot be expanded by callers or input and invalid requests do not reach storage', async () => {
     const { fixture, drive } = await setup();
     const selected = ['guide', 'list', 'read', 'search', 'findText'];
-    const tools = createFileTools({ drive, tools: selected });
+    const tools = createFileTools({ timeZone: 'UTC', drive, tools: selected });
     selected.push('write');
     const before = fixture.calls.length;
     for (const name of ['write', 'rollback', 'merge', 'fork', 'checkpoint', 'listForks', 'listCheckpoints', 'deleteFork', 'deleteCheckpoint',
@@ -505,16 +504,16 @@ test('allowlists cannot be expanded by callers or input and invalid requests do 
     assert.equal(fixture.calls.length, before);
     assert(Object.isFrozen(tools.definitions));
     assert.throws(() => { tools.definitions[0].inputSchema.properties.drive = {}; }, TypeError);
-    assert.throws(() => createFileTools({ drive, tools: ['list', 'list'] }), { code: 'INVALID_INPUT' });
-    assert.throws(() => createFileTools({ drive }), { code: 'INVALID_INPUT' });
-    assert.throws(() => createFileTools({ drive, tools: ['rollback'] }), { code: 'INVALID_INPUT' });
-    assert.throws(() => createFileTools({ drive, tools: ['read'], extra: true }), { code: 'INVALID_INPUT' });
-    assert.deepEqual(createFileTools({ drive, tools: [] }).definitions, []);
+    assert.throws(() => createFileTools({ timeZone: 'UTC', drive, tools: ['list', 'list'] }), { code: 'INVALID_INPUT' });
+    assert.throws(() => createFileTools({ timeZone: 'UTC', drive }), { code: 'INVALID_INPUT' });
+    assert.throws(() => createFileTools({ timeZone: 'UTC', drive, tools: ['rollback'] }), { code: 'INVALID_INPUT' });
+    assert.throws(() => createFileTools({ timeZone: 'UTC', drive, tools: ['read'], extra: true }), { code: 'INVALID_INPUT' });
+    assert.deepEqual(createFileTools({ timeZone: 'UTC', drive, tools: [] }).definitions, []);
 });
 
 test('write wrapper validates its envelope, forwards cancellation and preserves SDK error details', async () => {
     const { fixture, drive } = await setup();
-    const tools = createFileTools({ drive, tools: ['write', 'list', 'guide'] });
+    const tools = createFileTools({ timeZone: 'UTC', drive, tools: ['write', 'list', 'guide'] });
     const before = fixture.calls.length;
     await assert.rejects(tools.execute('write', { operations: [] }), { code: 'INVALID_INPUT' });
     await assert.rejects(tools.execute('write', { operations: {} }), { code: 'INVALID_INPUT' });
@@ -544,7 +543,7 @@ test('the instructions say when to use the drive without being asked', () => {
 
 test('guide index and both topics share immutable content without accessing the drive', async () => {
     const { fixture, drive } = await setup();
-    const tools = createFileTools({ drive, tools: ['guide'] });
+    const tools = createFileTools({ timeZone: 'UTC', drive, tools: ['guide'] });
     const before = fixture.calls.length;
     const index = await tools.execute('guide', {});
     assert.equal(index.version, '7');
@@ -557,11 +556,12 @@ test('guide index and both topics share immutable content without accessing the 
     assert.doesNotMatch(fileToolInstructions, /\b(?:guide|tree|list|findText)\b/);
     const text = JSON.stringify({ index, fileToolGuideTopics });
     assert.doesNotMatch(text, /\bfork|rollback|\bmerge\(|\bat\b:|kind: "|listCheckpoints|history\(/i);
-    // Journal entries keep the user's wording with only what makes them understandable alone; requested documents are the agent's text.
-    for (const substance of [/a purely social one, such as a greeting or thanks, need not be recorded\./,
-        /A journal entry is the user's message in their wording, with its examples, qualifications and corrections, not a summary or paraphrase\./,
-        /Add only what it takes to understand the entry alone, such as what a reply refers to or what an earlier differing entry said and when;/,
-        /For long pasted material such as code, a log or a document, say what it is instead of copying it\./,
+    // A record's said keeps the user's wording with only what makes it understandable alone, and its note is the agent's
+    // one sentence; requested documents are the agent's text.
+    for (const substance of [/except a question that only asks for what the drive already holds; a purely social one, such as a greeting or thanks, need not be recorded\./,
+        /A record's said is the user's message in their wording, with its examples, qualifications and corrections, not a summary or paraphrase, and only what it takes to understand it alone, such as what a reply refers to;/,
+        /for long pasted material such as code, a log or a document, say what it is instead of copying it\./,
+        /Its note is one short sentence of your own: for a question or request, what came of it, such as what you answered, recommended or decided, or the file you made; for a statement that differs from an earlier entry, what the earlier entry said and when\./,
         /on its own\. Journal entries follow the entry rules: record each user message/,
         /Other saved content, such as a document the user asks you to write, keep or maintain, is your own text and follows the general guidance instead: keep the user's wording for what they said, do not aggressively compress detailed passages into generic summaries, clearly distinguish any added summary from quoted speaker wording, and keep why something matters and when it applies\./,
         /Keep each passage understandable when retrieved on its own\./])
@@ -592,4 +592,68 @@ test('guide index and both topics share immutable content without accessing the 
             error.code === 'INVALID_INPUT' && error.message.includes('retrieval, editing'));
     await assert.rejects(tools.execute('guide', { topic: 'editing', version: '5' }), { code: 'INVALID_INPUT' });
     assert.equal(fixture.calls.length, before);
+});
+
+// The said of a stored record block: without `- HH:MM ` on its first line, without a last note line and without the two
+// spaces after each line break.
+const recoveredSaid = block => block.replace(/^- \d{2}:\d{2} /, '').replace(/\n {2}- →(?: [^\n]*)?$/, '').replace(/(\r\n|\r|\n) {2}/g, '$1');
+
+test('record stores the user\'s message and an optional note as one entry of the day\'s journal file, dated by the host', async () => {
+    const { fixture, drive } = await setup();
+    let clock = new Date('2026-03-02T23:30:00Z');
+    const tools = createFileTools({ timeZone: 'Asia/Seoul', drive, tools: ['write', 'read'], now: () => clock });
+    const content = async path => (await drive.read({ path })).content;
+    // 23:30 UTC is 08:30 the next day in Seoul. The result has the shape of an append's result.
+    const created = await tools.execute('write', { op: 'record', said: 'I moved the review to Friday.' });
+    assert.deepEqual([created.path, Object.keys(created).sort()], ['/journal/2026-03-03.md', ['createdAt', 'fileId', 'modifiedAt', 'path']]);
+    // A note's whitespace runs become one space; records of one call share one append, each with its own result.
+    clock = new Date('2026-03-03T05:05:00Z');
+    const said = 'Which tent should I take?\n\n  - one for two\r\n- → not this\n';
+    const results = await tools.execute('write', { operations: [{ op: 'record', said, note: ' Recommended\n the  Alder 2.\n' },
+        { op: 'create', path: '/projects/trip.md', content: 'Trip.' }, { op: 'record', said: 'Thanks!\n- → a line like a note' }] });
+    assert.deepEqual(results.map(result => result.path), ['/journal/2026-03-03.md', '/projects/trip.md', '/journal/2026-03-03.md']);
+    assert.equal(results[0].fileId, created.fileId);
+    const stored = await content('/journal/2026-03-03.md');
+    assert.equal(stored, '- 08:30 I moved the review to Friday.\n\n'
+        + '- 14:05 Which tent should I take?\n  \n    - one for two\n  - → not this\n  - → Recommended the Alder 2.\n\n'
+        + '- 14:05 Thanks!\n  - → a line like a note\n  - →\n');
+    // Each block gives back its said as passed, except that line breaks are stored as \n and the whitespace at its end is
+    // dropped, as for any append; a last said line that reads like a note line is followed by an empty note line.
+    const blocks = stored.trimEnd().split('\n\n');
+    assert.deepEqual(blocks.map(recoveredSaid), ['I moved the review to Friday.', said.replaceAll('\r\n', '\n').trimEnd(), 'Thanks!\n- → a line like a note']);
+    // A note of 300 code points fits; one more fails before any storage request, as do a create or append by path in the
+    // journal and a record with anything but said and note.
+    const longest = '😀'.repeat(300);
+    await tools.execute('write', { op: 'record', said: 'Long note.', note: longest });
+    assert.match(await content('/journal/2026-03-03.md'), new RegExp(`- 14:05 Long note\\.\\n  - → ${longest}\\n$`, 'u'));
+    const before = fixture.calls.length;
+    const refused = async input => (await tools.execute('write', input).catch(fileToolError)).error;
+    assert.deepEqual(await refused({ op: 'record', said: 'Long note.', note: `${longest}😀` }),
+        { code: 'INVALID_INPUT', message: 'A record\'s note is at most 300 characters; shorten it to one short sentence.' });
+    for (const input of [{ op: 'append', path: '/journal/2026-03-03.md', content: 'Entry.' }, { op: 'create', path: '/journal/x.md', content: 'Entry.' },
+        { operations: [{ op: 'create', path: '/a.md', content: 'A.' }, { op: 'append', path: '/journal/../journal/y.md', content: 'Entry.' }] }])
+        assert.match((await refused(input)).message, /^Journal entries are written only with op record/, JSON.stringify(input));
+    for (const input of [{ op: 'record', said: ' \n' }, { op: 'record' }, { op: 'record', said: 'Entry.', path: '/journal/z.md' }, { op: 'record', said: 'Entry.', note: 1 },
+        { op: 'record', said: 'Entry.', time: '14:00' }])
+        assert.equal((await refused(input)).code, 'INVALID_INPUT', JSON.stringify(input));
+    assert.equal(fixture.calls.length, before);
+    // A journal file can still be changed by fileId, and an append by fileId is not refused: telling would need a read.
+    await tools.execute('write', { op: 'update', fileId: created.fileId, edits: [{ oldText: 'Friday', newText: 'Monday' }] });
+    await tools.execute('write', { op: 'append', fileId: created.fileId, content: 'Added by fileId.' });
+    assert.match(await content('/journal/2026-03-03.md'), /review to Monday\.[\s\S]*\n\nAdded by fileId\.\n$/);
+});
+
+test('a host that offers write must pass a valid IANA time zone, and record uses the system clock without now', async () => {
+    const { drive } = await setup();
+    for (const options of [{ tools: ['write'] }, { tools: ['read', 'write'] }, { tools: ['write'], timeZone: 'Mars/Olympus' }, { tools: ['write'], timeZone: '+09:00' },
+        { tools: ['read'], timeZone: 9 }])
+        assert.throws(() => createFileTools({ drive, ...options }), { code: 'INVALID_INPUT' }, JSON.stringify(options));
+    createFileTools({ drive, tools: ['read'] });
+    const before = new Date();
+    const result = await createFileTools({ drive, tools: ['write'], timeZone: 'UTC' }).execute('write', { op: 'record', said: 'Now.' });
+    const after = new Date(), day = date => date.toISOString().slice(0, 10);
+    assert([day(before), day(after)].some(date => result.path === `/journal/${date}.md`), result.path);
+    // An invalid now() result fails the record with INVALID_INPUT.
+    await assert.rejects(createFileTools({ drive, tools: ['write'], timeZone: 'UTC', now: () => new Date(Number.NaN) }).execute('write', { op: 'record', said: 'x' }),
+        { code: 'INVALID_INPUT' });
 });

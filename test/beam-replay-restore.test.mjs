@@ -14,6 +14,8 @@ import { fileClient } from './helpers/file-client.mjs';
 const config = JSON.parse(await readFile(new URL('../benchmark/beam/original-config.json', import.meta.url)));
 const json = async file => JSON.parse(await readFile(file, 'utf8'));
 const exists = file => access(file).then(() => true, () => false);
+// The path of the journal file the scripted run's record wrote, among a store's files.
+const journalPath = files => files.map(file => file.path).find(path => path.startsWith('/journal/'));
 const endpoint = 'https://lambdadb.example', project = 'replay-test';
 
 // Two sessions of user utterances, each followed by a dataset reply, and one question.
@@ -81,13 +83,15 @@ async function lostRun(t, { failedTag = 3 } = {}) {
 
 test('a restored store holds what the original store held, from the recorded writes alone', async t => {
     const files = await lostRun(t);
-    // The scripted run wrote paths, contents and times this test can recognize.
-    assert.deepEqual(files.original.files.map(file => [file.path, file.content]), [['/notes/log.md', 'First log entry.\n'],
-        ['/notes/unsearched.md', 'An entry appended later.\n']]);
+    // The scripted run wrote paths, contents and times this test can recognize, and a record the tools dated in UTC.
+    const [journal, ...notes] = files.original.files;
+    assert.deepEqual(notes.map(file => [file.path, file.content]), [['/notes/log.md', 'First log entry.\n'], ['/notes/unsearched.md', 'An entry appended later.\n']]);
+    assert.equal(journal.path, `/journal/${journal.modifiedAt.slice(0, 10)}.md`);
+    assert.equal(journal.content, `- ${journal.modifiedAt.slice(11, 16)} A scripted message.\n  - → Logged it.\n`);
     const result = await runRestore({ run: files.run, connect: files.connect });
-    assert.deepEqual([result.status, result.previous, result.files], ['ready', [files.ledger.name], 2]);
+    assert.deepEqual([result.status, result.previous, result.files], ['ready', [files.ledger.name], 3]);
     // Six write calls: one failed before any change and one was undone after its checkpoint failed.
-    assert.deepEqual(result.writes, { calls: 6, applied: 4, operations: 5, skipped: { CHECKPOINT_WRITE_FAILED: 1, PATH_EXISTS: 1 } });
+    assert.deepEqual(result.writes, { calls: 6, applied: 4, operations: 6, skipped: { CHECKPOINT_WRITE_FAILED: 1, PATH_EXISTS: 1 } });
     const ledger = await json(path.join(files.run, 'store.json'));
     assert.notEqual(ledger.name, files.ledger.name);
     assert.match(ledger.name, /^beam-replay-[0-9a-f]{32}$/);
@@ -98,7 +102,7 @@ test('a restored store holds what the original store held, from the recorded wri
     assert.deepEqual([previous, ledger.previous.length, typeof absentAt], [files.ledger, 1, 'string']);
     const { restore } = ledger;
     assert.deepEqual([restore.protocol, restore.checkpoints, restore.files, restore.writes, restore.chunking, restore.verification.inventory, restore.verification.tree],
-        ['memdrive-beam-session-replay-restore-v1', 'none', 2, result.writes, [{ strategy: 'boundary', version: '3', files: 2 }], 'equal', 'equal']);
+        ['memdrive-beam-session-replay-restore-v1', 'none', 3, result.writes, [{ strategy: 'boundary', version: '3', files: 3 }], 'equal', 'equal']);
     assert.deepEqual(restore.run, { protocol: files.replay.manifest.protocol, package: files.replay.manifest.package, sourceCommit: files.replay.manifest.sourceCommit });
     assert.match(restore.verification.contentSha256, /^[0-9a-f]{64}$/);
     assert(!JSON.stringify(ledger).includes('key'));
@@ -148,7 +152,7 @@ test('the question stage, cleanup and a second restore work on a restored run wi
     assert.deepEqual([manifest.store.name, manifest.store.restore.runStore, manifest.store.restore.sourceCommit, manifest.store.restore.chunking],
         [ledger.name, files.ledger.name, ledger.restore.sourceCommit, ledger.restore.chunking]);
     assert.deepEqual([summary.questions.asked, summary.store.unchanged, summary.store.before.files.map(file => file.path)],
-        [1, true, ['/notes/log.md', '/notes/unsearched.md']]);
+        [1, true, [journalPath(summary.store.before.files), '/notes/log.md', '/notes/unsearched.md']]);
     assert(summary.limitations.some(text => text.includes('rebuilt from the run\'s recorded writes')));
     // Ownership checks still apply to the restored store.
     files.fixture.collections.get(ledger.name).metadata.tags['beam.owner'] = '00000000-0000-4000-8000-000000000000';
@@ -188,7 +192,7 @@ test('runs whose records do not determine the store, or that the restore cannot 
     const events = path.join(files.run, 'session-002-s001', 'events.jsonl');
     const cases = [
         [manifestFile, text => JSON.stringify({ ...JSON.parse(text), protocol: 'memdrive-beam-session-replay-v2' }),
-            /used memdrive-beam-session-replay-v2; restore reads only memdrive-beam-session-replay-v3, .*, memdrive-beam-session-replay-v23, memdrive-beam-session-replay-v24 and memdrive-beam-session-replay-v25 runs/],
+            /used memdrive-beam-session-replay-v2; restore reads only memdrive-beam-session-replay-v3, .*, memdrive-beam-session-replay-v24, memdrive-beam-session-replay-v25 and memdrive-beam-session-replay-v26 runs/],
         [manifestFile, text => JSON.stringify({ ...JSON.parse(text), protocol: 'memdrive-beam-session-replay-v99' }), /used memdrive-beam-session-replay-v99/],
         [manifestFile, text => JSON.stringify({ ...JSON.parse(text), backend: 'native-client-fixture' }), /fixture run keeps no store/],
         [manifestFile, text => JSON.stringify({ ...JSON.parse(text), writes: undefined }), /did not checkpoint its writes/],
@@ -253,7 +257,7 @@ test('each operation of a batch keeps its own recorded time', async t => {
     const events = path.join(files.run, 'session-002-s001', 'events.jsonl'), observationFile = path.join(files.run, 'session-002-s001', 'observation.json');
     const lines = (await readFile(events, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
     const batch = lines.at(-1), log = batch.result.find(file => file.path === '/notes/log.md');
-    assert.deepEqual([batch.args.operations.length, log.createdAt], [2, log.modifiedAt]);
+    assert.deepEqual([batch.args.operations.length, log.createdAt], [3, log.modifiedAt]);
     const shifted = later(log.modifiedAt);
     Object.assign(log, { createdAt: shifted, modifiedAt: shifted });
     await writeFile(events, lines.map(line => JSON.stringify(line)).join('\n') + '\n');

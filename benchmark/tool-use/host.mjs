@@ -20,7 +20,7 @@ const reads = ['read', 'tree', 'list', 'search', 'findText'];
 export function createHost({ drive, writable, guide, beforeCall, afterCall, resultLimit }) {
     const events = [];
     let turn = 0;
-    const tools = createFileTools({ drive, tools: [...(guide === 'tool' ? ['guide'] : []), ...reads, ...(writable ? ['write'] : [])],
+    const tools = createFileTools({ drive, tools: [...(guide === 'tool' ? ['guide'] : []), ...reads, ...(writable ? ['write'] : [])], timeZone: 'UTC',
         ...(writable ? { checkpoint: () => ({ name: `turn-${++turn}` }) } : {}), ...(resultLimit === undefined ? {} : { resultLimit }) });
     return {
         events,

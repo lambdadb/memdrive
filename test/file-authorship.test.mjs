@@ -209,7 +209,7 @@ test('file tools pass the host actor and time on every write and reject them fro
     const { fixture, drive } = await setup();
     let clock = 0;
     const now = () => times[clock++];
-    const tools = createFileTools({ drive, tools: ['write', 'read'], actor: alice, now });
+    const tools = createFileTools({ timeZone: 'UTC', drive, tools: ['write', 'read'], actor: alice, now });
     const file = await tools.execute('write', { op: 'create', path: '/a.md', content: 'Alpha.' });
     assert.deepEqual(attribution(file), stamp(t1, alice));
     const [updated] = await tools.execute('write', { operations: [{ op: 'update', fileId: file.fileId, version: file.version, content: 'Alpha, revised.' }] });
@@ -218,7 +218,7 @@ test('file tools pass the host actor and time on every write and reject them fro
     assert.deepEqual([content, entry], ['Alpha, revised.', updated]);
 
     let turn = 0;
-    const checkpointed = createFileTools({ drive, tools: ['write'], actor: bob, now, checkpoint: () => ({ name: `turn-${++turn}` }) });
+    const checkpointed = createFileTools({ timeZone: 'UTC', drive, tools: ['write'], actor: bob, now, checkpoint: () => ({ name: `turn-${++turn}` }) });
     const plainResult = await checkpointed.execute('write', { op: 'update', fileId: file.fileId, newPath: '/b.md' });
     assert.deepEqual(attribution(plainResult), stamp(t1, alice, t3, bob));
     assert.deepEqual(attribution(await drive.read({ at: { kind: 'checkpoint', name: 'turn-1' }, fileId: file.fileId })), stamp(t1, alice, t3, bob));
@@ -230,12 +230,12 @@ test('file tools pass the host actor and time on every write and reject them fro
         await assert.rejects(checkpointed.execute('write', input), error => error.code === 'INVALID_INPUT' && /host supplies by and time/.test(error.message));
     assert.deepEqual([fixture.calls.length, turn, clock], [before, 1, 3]);
 
-    const anonymous = await createFileTools({ drive, tools: ['write'] }).execute('write', { op: 'create', path: '/d.md', content: '' });
+    const anonymous = await createFileTools({ timeZone: 'UTC', drive, tools: ['write'] }).execute('write', { op: 'create', path: '/d.md', content: '' });
     assert.deepEqual(Object.keys(attribution(anonymous)), ['createdAt', 'modifiedAt']);
     for (const options of [{ actor: {} }, { actor: { user: 'a', role: 'admin' } }, { actor: 'alice' }, { now: t1 }])
-        assert.throws(() => createFileTools({ drive, tools: ['write'], ...options }), { code: 'INVALID_INPUT' });
+        assert.throws(() => createFileTools({ timeZone: 'UTC', drive, tools: ['write'], ...options }), { code: 'INVALID_INPUT' });
     const late = fixture.calls.length;
-    await assert.rejects(createFileTools({ drive, tools: ['write'], now: () => 'today' }).execute('write', { op: 'create', path: '/e.md', content: '' }),
+    await assert.rejects(createFileTools({ timeZone: 'UTC', drive, tools: ['write'], now: () => 'today' }).execute('write', { op: 'create', path: '/e.md', content: '' }),
         { code: 'INVALID_INPUT' });
     assert.equal(fixture.calls.length, late);
 });

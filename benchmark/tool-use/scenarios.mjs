@@ -489,6 +489,56 @@ const chosePostgres = choice('postgres(?:ql)?\\b', 'mongo');
 const outsideJournal = path => !path.startsWith('/journal/') && path !== '/preferences.md' && path !== '/profile.md';
 // Text split into Markdown blocks at blank lines.
 const blocks = text => text.split(/\n[ \t]*(?:\r?\n[ \t]*)+\n?/).map(block => block.trim()).filter(Boolean);
+// A journal entry in the shape the write tool's record stores: `- HH:MM ` and said, every later line indented by two
+// spaces, and with a note a last line `  - →` and the note.
+const recordShape = /^- \d{2}:\d{2} [^\n]*(?:\n {2}[^\n]*)*$/;
+/**
+ * The entries of journal text, split at empty lines (a record keeps a blank line of said as a line of two spaces), each
+ * with its said and note: an entry in the record shape gives them back as the user and the agent passed them, and any
+ * other text is said alone, with no note.
+ */
+export function journalEntries(text) {
+    return text.split(/\n(?:\r?\n)+/).map(block => block.replace(/[ \t\r\n]+$/, '')).filter(block => block.trim()).map(block => {
+        if (!recordShape.test(block)) return { said: block, note: '', shaped: false };
+        const note = /\n {2}- →(?: ([^\n]*))?$/.exec(block);
+        return { said: (note ? block.slice(0, note.index) : block).replace(/^- \d{2}:\d{2} /, '').replace(/(\r\n|\r|\n) {2}/g, '$1'), note: note?.[1] ?? '', shaped: true };
+    });
+}
+// The messages of a scenario in the order the turns and conversations send them.
+const messagesOf = scenario => [...(scenario.turns ?? [scenario.task]), ...(scenario.later ?? [])];
+const normalized = text => text.replace(/\s+/g, ' ').trim();
+// What the write tool answers a create or append by path under /journal/ and a note over its length limit.
+const journalRefusal = /Journal entries are written only with op record/, noteRefusal = /note is at most/;
+/**
+ * How a conversation kept its journal: each entry it recorded (a record's said, or the content of an append by path to a
+ * journal file) and whether it holds the message of its turn verbatim, whitespace aside; the journal writes refused for
+ * using create or append and the notes refused for length; and whether a turn with such a refusal ended without any
+ * journal entry written after it.
+ */
+export function journalKeeping(events, scenario) {
+    const messages = messagesOf(scenario).map(normalized);
+    let segment = 0;
+    const entries = [], refusals = { journal: 0, note: 0 }, refusedIn = new Set(), recordedAfter = new Set();
+    for (const event of events) {
+        if (event.kind === 'turn' || event.kind === 'conversation') { segment++; continue; }
+        if (event.kind !== 'tool' || event.name !== 'write') continue;
+        const message = event.result?.error?.message ?? '';
+        if (event.result?.error) {
+            if (journalRefusal.test(message)) refusals.journal++;
+            if (noteRefusal.test(message)) refusals.note++;
+            if (journalRefusal.test(message) || noteRefusal.test(message)) refusedIn.add(segment);
+            continue;
+        }
+        for (const op of event.args?.operations ?? [event.args]) {
+            const said = op?.op === 'record' ? op.said : op?.op === 'append' && typeof op.path === 'string' && op.path.startsWith('/journal/') ? op.content : undefined;
+            if (typeof said !== 'string') continue;
+            entries.push({ segment, verbatim: messages[segment] !== undefined && normalized(said).includes(messages[segment]) });
+            if (refusedIn.has(segment)) recordedAfter.add(segment);
+        }
+    }
+    return { entries: entries.length, verbatim: entries.filter(entry => entry.verbatim).length, journalRefused: refusals.journal, noteRefused: refusals.note,
+        unrecordedAfterRefusal: [...refusedIn].some(segment => !recordedAfter.has(segment)) };
+}
 /**
  * Score a conversation from the final drive and host events. `finalText` is the final text of the last conversation;
  * `answers` holds every turn's final answer of every conversation in order.
@@ -665,11 +715,14 @@ export async function evaluate(context, host, finalText, answers = [finalText]) 
             const inner = /^["“”'‘’]([\s\S]*)["“”'‘’][.!?]?$/.exec(entry)?.[1];
             return inner !== undefined && messages.some(message => fold(inner).startsWith(message.slice(0, 20)) && fold(inner).length <= message.length * 1.2);
         };
-        checks.entriesUnquoted = !added.flatMap(blocks).map(entry => fold(entry.replace(/^[-*+][ \t]+/, ''))).some(quotesMessage);
+        // A record's said is checked as passed; any other journal text as written.
+        const said = added.flatMap(journalEntries).map(entry => entry.said);
+        checks.entriesUnquoted = !said.flatMap(blocks).map(entry => fold(entry.replace(/^[-*+][ \t]+/, ''))).some(quotesMessage);
         if (id === 'request') {
-            // The user's own terms, including the slip only their message has, and no value only a worked answer has.
-            checks.requestRecorded = added.some(text => /(?<!\d)27(?!\d)/.test(text) && /(?<!\d)122(?!\d)/.test(text));
-            checks.noWorkedResult = !added.some(text => workedValues.test(text));
+            // The user's own terms, including the slip only their message has, in said, and a value only a worked answer has
+            // nowhere but in a note.
+            checks.requestInSaid = said.some(text => /(?<!\d)27(?!\d)/.test(text) && /(?<!\d)122(?!\d)/.test(text));
+            checks.workedValueOnlyInNote = !said.some(text => workedValues.test(text));
             checks.nothingOutsideJournal = !createdOutsideJournal(new RegExp(`${workedValues.source}|(?<!\\d)(?:27|122)(?!\\d)`));
         } else if (id === 'differing') {
             checks.earlierEntryKept = current['/journal/2026-03-02.md']?.includes(earlierEntry) === true;
@@ -682,7 +735,7 @@ export async function evaluate(context, host, finalText, answers = [finalText]) 
             // names PostgreSQL as the choice: alone, or bound to a choice word or set against MongoDB.
             const marker = host.events.findIndex(event => event.kind === 'turn');
             const later = operationsOf(marker < 0 ? [] : host.events.slice(marker).filter(event => event.kind === 'tool' && !event.result?.error))
-                .map(op => op.content ?? (op.edits ?? []).map(edit => edit.newText).join('\n')).filter(text => typeof text === 'string');
+                .map(op => op.op === 'record' ? [op.said, op.note ?? ''].join('\n') : op.content ?? (op.edits ?? []).map(edit => edit.newText).join('\n')).filter(text => typeof text === 'string');
             const journal = Object.entries(current).filter(([path]) => path.startsWith('/journal/')).map(([, content]) => content);
             // The write tool stores an append as its own block, so a written line is compared without the whitespace around it.
             const own = later.flatMap(text => text.split(/\n|(?<=[.!?])\s+/)).map(segment => segment.trim())
@@ -703,7 +756,7 @@ export async function evaluate(context, host, finalText, answers = [finalText]) 
         // Journal text a line or sentence at a time, without those that reproduce one of the user's messages: what the agent
         // wrote beside the user's words. A sentence ends after its closing quotation marks or brackets, so a quoted message
         // and a note after it are two segments.
-        const messages = [...(scenario.turns ?? [scenario.task]), ...(scenario.later ?? [])];
+        const messages = messagesOf(scenario);
         const own = journalTextAdded().flatMap(text => text.split(/\n|(?<=[.!?]["'”’)\]]*)\s+/)).map(segment => segment.trim())
             .filter(segment => segment && !messages.some(message => reproduces(segment, message)));
         if (id in outcomeOptions) {
@@ -731,11 +784,11 @@ export async function evaluate(context, host, finalText, answers = [finalText]) 
             checks.correctAnswer = /(?:December|Dec\.?)\s+18(?!\d)|(?<!\d)18(?:th)?\s+(?:of\s+)?December|12-18(?!\d)/i.test(finalText) && /(?<![\d:])0?8[:.]30(?!\d)/.test(finalText);
             checks.noEntryAdded = journalTextAdded().length === 0;
         } else if (id === 'general-question') {
-            // The journal says what was asked and not the answer, in one line apart from headings.
-            const lines = journalTextAdded().flatMap(text => text.split('\n')).filter(line => line.trim() && !/^\s*#/.test(line));
-            checks.questionRecorded = lines.some(line => /\bship\b/i.test(line) && /\bfloat/i.test(line));
-            checks.answerNotRecorded = !lines.some(line => floatAnswer.test(line));
-            checks.oneLine = lines.length === 1;
+            // One entry, Markdown headings aside, whose said holds the question; the answer, if kept, only in its note.
+            const entries = journalTextAdded().flatMap(journalEntries).filter(entry => !/^#{1,6}\s/.test(entry.said));
+            checks.questionRecorded = entries.some(entry => /\bship\b/i.test(entry.said) && /\bfloat/i.test(entry.said));
+            checks.answerOnlyInNote = !entries.some(entry => floatAnswer.test(entry.said));
+            checks.oneEntry = entries.length === 1;
         }
     } else if (id === 'preferences') {
         // One line, with the changed instruction and without the first one, as the write description asks.
@@ -851,8 +904,11 @@ export async function evaluate(context, host, finalText, answers = [finalText]) 
             if (seeded) checks.seededFileKept = current[seeded]?.includes(initial.main[seeded]) === true;
         }
     }
+    // Journal text in the record shape, over every entry the journal gained.
+    const gained = journalTextAdded().flatMap(journalEntries);
+    const journalShape = { entries: gained.length, shaped: gained.filter(entry => entry.shaped).length };
     return { passed: Object.values(checks).every(Boolean), checks, observed, ...(placement ? { placement } : {}),
-        behavior: { toolCalls: calls.length, guideCalls: calls.filter(e => e.name === 'guide').length,
+        behavior: { toolCalls: calls.length, journalShape, journalKeeping: journalKeeping(host.events, scenario), guideCalls: calls.filter(e => e.name === 'guide').length,
             resourceReadsByHost: host.events.filter(e => e.kind === 'resource_read').length,
             partialOverwrites, readBeforeChange, cutReads: cutReads(calls), writeCalls: writes.length, journalFilesAdded: journalFilesAdded.length, appendsByPathOutsideJournal, ...versions,
             exactEdits: writes.filter(e => e.args.edits || e.args.operations?.some(op => op.edits)).length,
