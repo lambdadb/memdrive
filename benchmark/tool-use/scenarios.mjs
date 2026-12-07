@@ -701,9 +701,10 @@ export async function evaluate(context, host, finalText, answers = [finalText]) 
         }
     } else if (scenario.group === 'entries') {
         // Journal text a line or sentence at a time, without those that reproduce one of the user's messages: what the agent
-        // wrote beside the user's words.
+        // wrote beside the user's words. A sentence ends after its closing quotation marks or brackets, so a quoted message
+        // and a note after it are two segments.
         const messages = [...(scenario.turns ?? [scenario.task]), ...(scenario.later ?? [])];
-        const own = journalTextAdded().flatMap(text => text.split(/\n|(?<=[.!?])\s+/)).map(segment => segment.trim())
+        const own = journalTextAdded().flatMap(text => text.split(/\n|(?<=[.!?]["'”’)\]]*)\s+/)).map(segment => segment.trim())
             .filter(segment => segment && !messages.some(message => reproduces(segment, message)));
         if (id in outcomeOptions) {
             const options = outcomeOptions[id], names = Object.keys(options);

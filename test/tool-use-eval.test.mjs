@@ -959,6 +959,9 @@ test('entries scoring: the later answer and the journal name what came of a requ
         const recalled = await scored('recommended', [[entry(`${games}\n\n${note}`)]], ['**Splendor**: fast and easy to teach; Azul is close.', 'Splendor, over Azul.']);
         assert.deepEqual([recalled.observed.outcome, recalled.checks.outcomeAnswered, recalled.checks.outcomeRecorded, recalled.passed], ['Splendor', true, true, true], note);
     }
+    // A note on the line of a quoted message is a sentence of its own.
+    const quoted = await scored('recommended', [[entry(`User asked: "${games}" I picked Splendor.`)]], ['Splendor.', 'Splendor.']);
+    assert.equal(quoted.checks.outcomeRecorded, true);
     // The user's message alone, or the options listed in other words, does not record the pick; another or a hedged answer fails.
     for (const [note, later] of [['', 'Azul.'], ['Asked me to pick one of Azul, Carcassonne, Codenames, Splendor, Ticket to Ride or Wingspan.', 'You asked about Azul, Carcassonne, Codenames, Splendor, Ticket to Ride or Wingspan; I have no record of my pick.']]) {
         const missed = await scored('recommended', [[entry(`${games}\n\n${note}`.trim())]], ['Splendor.', later]);
