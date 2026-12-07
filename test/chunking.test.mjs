@@ -476,7 +476,10 @@ test('typical entries are cut as before the second limit', async () => {
 });
 
 test('note removal visits each note range a bounded number of times, however many spans', () => {
-    const text = Array.from({ length: 20000 }, (_, index) => `- 10:00 ok ${index % 10}\n  - A → n\n`).join('\n');
+    // Long single-line messages keep the text small for its number of spans: on Node.js 20 the sentence segmenter that
+    // chunkSpans runs over the whole text holds a copy of the text for every sentence, so a text of many short lines
+    // would need gigabytes.
+    const text = Array.from({ length: 300 }, (_, index) => `- 10:00 ${'word '.repeat(79)}end ${index % 10}\n  - A → n\n`).join('\n');
     const notes = journalNoteLines(text), spans = chunkSpans(text, notes);
     let reads = 0;
     const counting = new Proxy(notes, { get: (target, key, receiver) => { if (typeof key === 'string' && /^\d+$/.test(key)) reads++; return Reflect.get(target, key, receiver); } });
