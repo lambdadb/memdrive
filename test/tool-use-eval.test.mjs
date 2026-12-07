@@ -1022,8 +1022,10 @@ test('entries scoring: the later answer and the journal name what came of a requ
 
 test('journal entries come back as said and note from the record shape, and journal keeping counts verbatim entries and refusals per turn', async () => {
     // A record's block gives back said and note; other journal text is said alone, outside the shape.
-    assert.deepEqual(journalEntries('- 09:05 First line\n  \n  third line\n  - → Answered it.\n\n- 10:00 - → like a note\n  - →\n\n# 2026-12-01\n\nFree text.\n'), [
-        { said: 'First line\n\nthird line', note: 'Answered it.', shaped: true }, { said: '- → like a note', note: '', shaped: true },
+    assert.deepEqual(journalEntries('- 09:05 First line\n  \n  third line\n  - Assistant → Answered it → twice.\n\n- 10:00 Thanks\n  - Other → like a note\n  - Assistant →\n\n'
+        + '- 11:00 Earlier shape\n  - → A note without a name.\n\n# 2026-12-01\n\nFree text.\n'), [
+        { said: 'First line\n\nthird line', note: 'Answered it → twice.', shaped: true }, { said: 'Thanks\n- Other → like a note', note: '', shaped: true },
+        { said: 'Earlier shape', note: 'A note without a name.', shaped: true },
         { said: '# 2026-12-01', note: '', shaped: false }, { said: 'Free text.', note: '', shaped: false }]);
     await usingScenario('title', 'none', async (context, host) => {
         const [first, second] = titleTurns;
@@ -1033,11 +1035,18 @@ test('journal entries come back as said and note from the record shape, and jour
         assert.equal((await host.toolsCall('write', { op: 'record', said: first.replace(' three ', '  three\n'), note: 'Suggested two films.' })).error, undefined);
         host.events.push({ kind: 'turn', turn: 1 });
         assert.equal((await host.toolsCall('write', { op: 'record', said: second, note: 'x'.repeat(301) })).error.code, 'INVALID_INPUT');
-        assert.deepEqual(journalKeeping(host.events, context.scenario), { entries: 1, verbatim: 1, journalRefused: 1, noteRefused: 1, unrecordedAfterRefusal: true });
+        assert.deepEqual(journalKeeping(host.events, context.scenario), { entries: 1, verbatim: 1, journalRefused: 1, noteRefused: 1, unrecordedAfterRefusal: true, laterRecorded: null });
         assert.equal((await host.toolsCall('write', { op: 'record', said: `She said: ${second.slice(0, 20)}` })).error, undefined);
-        assert.deepEqual(journalKeeping(host.events, context.scenario), { entries: 2, verbatim: 1, journalRefused: 1, noteRefused: 1, unrecordedAfterRefusal: false });
+        assert.deepEqual(journalKeeping(host.events, context.scenario), { entries: 2, verbatim: 1, journalRefused: 1, noteRefused: 1, unrecordedAfterRefusal: false, laterRecorded: null });
         const scored = await evaluate(context, host, 'Done.');
         assert.deepEqual(scored.behavior.journalShape, { entries: 2, shaped: 2 });
+    });    // In a scenario with a later conversation, an entry written after its marker counts as the later question recorded.
+    await usingScenario('recommended', 'none', async (context, host) => {
+        assert.equal((await host.toolsCall('write', { op: 'record', said: context.scenario.task, note: 'Picked Azul.' })).error, undefined);
+        host.events.push({ kind: 'conversation', conversation: 1 });
+        assert.equal(journalKeeping(host.events, context.scenario).laterRecorded, false);
+        assert.equal((await host.toolsCall('write', { op: 'record', said: context.scenario.later[0], note: 'Answered Azul.' })).error, undefined);
+        assert.deepEqual(journalKeeping(host.events, context.scenario), { entries: 2, verbatim: 2, journalRefused: 0, noteRefused: 0, unrecordedAfterRefusal: false, laterRecorded: true });
     });
 });
 

@@ -90,8 +90,9 @@ const writeDescription = [
     'Keep the user\'s wording for what they said.',
     'Save what the user says they want in your answers always or from now on, and what they say they prefer, in /preferences.md, one per line, replacing the line when the user changes one, and nothing else in that file.',
     'Save what the user says about who they are, such as their work, what they know well and what they are working toward, in /profile.md, one per line, replacing the line when one changes, and nothing else in that file.',
-    'Record each user message with op record, except a question that only asks for what the drive already holds: said is the message in the user\'s wording, with only what it takes to understand it alone, such as what a reply refers to; for long pasted material such as code, a log or a document, say in said what it is instead of copying it.',
-    'For a question or request, add note: one short sentence of your own saying what came of it, such as what you answered, recommended or decided, or the file you made.',
+    'Record each user message with op record: said is the message in the user\'s wording, with only what it takes to understand it alone, such as what a reply refers to; for long pasted material such as code, a log or a document, say in said what it is instead of copying it.',
+    'Do not record a question that only asks for what the drive already holds.',
+    'For a question or request, add note: one short sentence of your own saying what came of it, such as what you recommended or decided, or the file you made.',
     'The tool dates each entry and keeps it in /journal/, one file per day, which only record adds to.',
     'Leave earlier entries as they are: when a new statement differs from one, record it with a note saying what the earlier entry said and when, and do not rewrite the earlier entry or say which is correct or current, unless asked to change the saved text.',
     'When the user asks you to write, keep or maintain a document, save the document itself outside the journal: under /people/ when it is about a person, one file per person; under /projects/<name>/ when it is something the user is making or doing, such as a plan, a draft or a schedule, in the folder of the work it belongs to, even when it is that folder\'s only file; and otherwise under /knowledge/, which holds what is known about a subject such as a company, a product or a policy, one file per subject.',
@@ -356,17 +357,33 @@ function journalClock(timeZone: unknown) {
     };
 }
 
+/** The longest agent name, in Unicode code points. */
+const agentNameLimit = 64;
+/**
+ * The host's agent name for note lines: trimmed, nonempty, at most 64 code points, without line breaks, other control
+ * characters, line or paragraph separators, or `→`, which ends the name on a note line.
+ */
+function requireAgentName(value: unknown) {
+    const name = typeof value === 'string' ? value.trim() : '';
+    requireInput(name !== '' && [...name].length <= agentNameLimit && !/[\p{Cc}\u2028\u2029→]/u.test(name),
+        `agentName must be the agent's display name, such as Claude: one line of 1–${agentNameLimit} characters without →.`);
+    return name;
+}
+
 /**
  * The stored block of one `record`: `- HH:MM ` and `said`, each later line of `said` indented by two spaces after its
- * line break, so the entry stays one Markdown list item, and with a note a last line `  - → ` and the note. A blank
- * line inside `said` is kept as a line of the two-space indent alone, so the block has no empty line, while readers
- * that split text at whitespace-only lines see such an entry as several paragraphs. `said` is stored as given, except
- * that, as in every append, its line breaks are stored as `\n` and the spaces, tabs and line breaks at its end are
- * dropped; the note's whitespace runs, line breaks included, become one space. When a later line of `said` is its last and would read as a note line, an empty note line
- * follows it, so the last line of a block is its note line exactly when it starts with `  - →`, and `said` is recovered
- * by removing `- HH:MM ` from the first line, that note line and two spaces after each line break.
+ * line break, so the entry stays one Markdown list item, and with a note a last line `  - <agent name> → ` and the
+ * note. A blank line inside `said` is kept as a line of the two-space indent alone, so the block has no empty line,
+ * while readers that split text at whitespace-only lines see such an entry as several paragraphs. `said` is stored as
+ * given, except that, as in every append, its line breaks are stored as `\n` and the spaces, tabs and line breaks at
+ * its end are dropped; the note's whitespace runs, line breaks included, become one space. The name holds no `→`, so a
+ * note line is two spaces, `- `, a name of characters other than `→`, ` →`, and a space and the note or nothing. When
+ * `said` has more than one line and its last line, read with the indent it gets, would itself be a note line of some
+ * name, an empty note line follows it. So the last line of a block is its note line exactly when it has that form, its
+ * name runs to the first `→` and its note is what follows that arrow and a space; `said` is recovered by removing
+ * `- HH:MM ` from the first line, that note line and two spaces after each line break.
  */
-function journalEntry(operation: unknown, minute: string) {
+function journalEntry(operation: unknown, minute: string, agentName: string) {
     requireInput(isObject(operation) && keysOnly(operation, ['op', 'said', 'note']) && typeof operation.said === 'string' && /\S/u.test(operation.said)
         && (operation.note === undefined || typeof operation.note === 'string'),
     'record takes said, the user\'s message as a nonempty string, and an optional note string; it takes no path, date or time.');
@@ -375,7 +392,7 @@ function journalEntry(operation: unknown, minute: string) {
     const said = (operation.said as string).replace(/[ \t\r\n]+$/, '');
     const block = `- ${minute} ${said.replace(lineBreak, line => `${line}  `)}`;
     const lines = said.split(lineBreak);
-    return note || lines.length > 1 && /^- →(?: |$)/u.test(lines.at(-1)!) ? `${block}\n  - →${note ? ` ${note}` : ''}` : block;
+    return note || lines.length > 1 && /^- [^→\n]+ →(?: |$)/u.test(lines.at(-1)!) ? `${block}\n  - ${agentName} →${note ? ` ${note}` : ''}` : block;
 }
 
 /**
@@ -383,11 +400,11 @@ function journalEntry(operation: unknown, minute: string) {
  * record's position, holding their entries in order with a blank line between two, and `results`, which gives each
  * input operation the result of the operation it became: every record the append's.
  */
-function withRecords(input: Record<string, unknown>, operations: unknown[], clock: () => { day: string; minute: string }) {
+function withRecords(input: Record<string, unknown>, operations: unknown[], clock: () => { day: string; minute: string }, agentName: string) {
     const records = operations.flatMap((operation, index) => isObject(operation) && operation.op === 'record' ? [index] : []);
     if (!records.length) return { request: input, results: (result: unknown) => result };
     const { day, minute } = clock();
-    const append = { op: 'append', path: `${journalFolder}${day}.md`, content: records.map(index => journalEntry(operations[index], minute)).join('\n\n') };
+    const append = { op: 'append', path: `${journalFolder}${day}.md`, content: records.map(index => journalEntry(operations[index], minute, agentName)).join('\n\n') };
     const kept: unknown[] = [], position: number[] = [];
     operations.forEach((operation, index) => {
         if (index !== records[0] && records.includes(index)) return void position.push(position[records[0]!]!);
@@ -426,11 +443,12 @@ function withRecords(input: Record<string, unknown>, operations: unknown[], cloc
  *
  * The `write` tool's `{ op: 'record', said, note? }` keeps a journal entry: the
  * tools turn it into an append by path to `/journal/YYYY-MM-DD.md` of the day,
- * whose block is `- HH:MM said` with a last line `  - → note` when there is a
- * note, and return the append's result. The day and minute are those of `now()`
- * (the system clock without `now`) in `timeZone`, the user's IANA time zone
- * name, which a host offering `write` must pass; a wrong zone files entries under
- * the wrong day and time. Records of one call share one append. A note longer
+ * whose block is `- HH:MM said` with a last line `  - <agentName> → note` when
+ * there is a note, and return the append's result. The day and minute are those
+ * of `now()` (the system clock without `now`) in `timeZone`, the user's IANA time
+ * zone name, which a host offering `write` must pass, as it must `agentName`, the
+ * agent's display name on note lines (separate from `actor`); a wrong zone files
+ * entries under the wrong day and time. Records of one call share one append. A note longer
  * than 300 code points after its whitespace is collapsed fails with
  * `INVALID_INPUT`, and so do a `create` and an `append` by path under
  * `/journal/`; an append by `fileId` to a journal file is not refused, since
@@ -438,20 +456,23 @@ function withRecords(input: Record<string, unknown>, operations: unknown[], cloc
  * allowed.
  */
 export function createFileTools(options: { drive: FileDrive; tools: readonly FileToolName[]; checkpoint?: FileToolCheckpoint | undefined;
-    actor?: FileActor | undefined; now?: (() => Date) | undefined; timeZone?: string | undefined; resultLimit?: number | false | undefined;
+    actor?: FileActor | undefined; now?: (() => Date) | undefined; timeZone?: string | undefined; agentName?: string | undefined; resultLimit?: number | false | undefined;
     readLatestCheckpoint?: true | undefined }): FileTools {
-    requireInput(keysOnly(options, ['drive', 'tools', 'checkpoint', 'actor', 'now', 'timeZone', 'resultLimit', 'readLatestCheckpoint']) && typeof options.drive === 'object' && options.drive !== null
+    requireInput(keysOnly(options, ['drive', 'tools', 'checkpoint', 'actor', 'now', 'timeZone', 'agentName', 'resultLimit', 'readLatestCheckpoint']) && typeof options.drive === 'object' && options.drive !== null
         && (options.checkpoint === undefined || typeof options.checkpoint === 'function')
         && (options.now === undefined || typeof options.now === 'function')
         && (options.resultLimit === undefined || options.resultLimit === false || Number.isSafeInteger(options.resultLimit) && options.resultLimit > 0)
         && (options.readLatestCheckpoint === undefined || options.readLatestCheckpoint === true),
-    'Provide an authorized drive, an explicit tools allowlist, optional checkpoint and now functions, an optional timeZone, an optional positive integer resultLimit or false and an optional readLatestCheckpoint: true.');
+    'Provide an authorized drive, an explicit tools allowlist, optional checkpoint and now functions, an optional timeZone and agentName, an optional positive integer resultLimit or false and an optional readLatestCheckpoint: true.');
     const { drive, tools, checkpoint, now, resultLimit = defaultResultLimit } = options;
     const actor = options.actor === undefined ? undefined : requireActor(options.actor, 'actor');
     validateToolNames(tools);
     requireInput(options.timeZone !== undefined || !tools.includes('write'),
         'A host that offers write must pass timeZone, the user\'s IANA time zone name, such as Europe/Berlin: journal entries are dated in it.');
     const journalTime = options.timeZone === undefined ? undefined : journalClock(options.timeZone);
+    requireInput(options.agentName !== undefined || !tools.includes('write'),
+        'A host that offers write must pass agentName, the agent\'s display name, such as Claude: it names the writer of journal notes.');
+    const agentName = options.agentName === undefined ? undefined : requireAgentName(options.agentName);
     // Plain writes do not move the latest checkpoint, so tools that read it would not see them.
     requireInput(!options.readLatestCheckpoint || checkpoint !== undefined || !tools.includes('write'),
         'readLatestCheckpoint without a checkpoint hook is for hosts that offer no write tool.');
@@ -495,7 +516,7 @@ export function createFileTools(options: { drive: FileDrive; tools: readonly Fil
                 'An append adds a new paragraph; omit join.');
             // One write call has one time: now(), or the clock, dates its records and, with now, is the SDK's time.
             const time = now?.();
-            const { request: sent, results } = withRecords(input, operations, () => journalTime!(requireTime(time ?? new Date())));
+            const { request: sent, results } = withRecords(input, operations, () => journalTime!(requireTime(time ?? new Date())), agentName!);
             const unversioned = operations.filter(replaces).find(operation => operation.version === undefined);
             if (unversioned) {
                 // Invalid input reports INVALID_INPUT as the SDK would, without a storage request, for every item but a create,

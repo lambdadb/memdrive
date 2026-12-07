@@ -24,7 +24,7 @@ async function setup(options = {}) {
 async function agents(options) {
     const context = await setup(options);
     const tools = ['read', 'list', 'search', 'findText', 'write'];
-    return { ...context, a: createFileTools({ timeZone: 'UTC', drive: context.drive, tools }), b: createFileTools({ timeZone: 'UTC', drive: context.other, tools }) };
+    return { ...context, a: createFileTools({ timeZone: 'UTC', agentName: 'Assistant', drive: context.drive, tools }), b: createFileTools({ timeZone: 'UTC', agentName: 'Assistant', drive: context.other, tools }) };
 }
 
 test('whole reads and writes return the stored revision as version; pages, listings and search hits do not', async () => {
@@ -126,11 +126,11 @@ test('beforeWrite reaches a file tool write only through the drive the host pass
     const planned = [];
     const beforeWrite = files => { planned.push(files.map(file => file.after.content)); };
     const start = fixture.calls.length;
-    await assert.rejects(createFileTools({ timeZone: 'UTC', drive, tools: ['write'] }).execute('write', { op: 'create', path: '/a.md', content: 'a' }, { beforeWrite }),
+    await assert.rejects(createFileTools({ timeZone: 'UTC', agentName: 'Assistant', drive, tools: ['write'] }).execute('write', { op: 'create', path: '/a.md', content: 'a' }, { beforeWrite }),
         { code: 'INVALID_INPUT' });
     await assert.rejects(drive.rollback({ at: { kind: 'main' }, to: { kind: 'checkpoint', name: 'saved' } }, { beforeWrite }), { code: 'INVALID_INPUT' });
     assert.equal(fixture.calls.length, start);
-    const tools = createFileTools({ timeZone: 'UTC', drive: { ...drive, write: (request, options) => drive.write(request, { ...options, beforeWrite }) }, tools: ['write'] });
+    const tools = createFileTools({ timeZone: 'UTC', agentName: 'Assistant', drive: { ...drive, write: (request, options) => drive.write(request, { ...options, beforeWrite }) }, tools: ['write'] });
     await tools.execute('write', { op: 'create', path: '/b.md', content: 'b' });
     assert.deepEqual(planned, [['b']]);
 });
@@ -256,7 +256,7 @@ test('a version adds no storage request to any write', async () => {
 
 test('the write tool refuses a full-content update without a version before any storage request', async () => {
     const { fixture, drive } = await setup();
-    const tools = createFileTools({ timeZone: 'UTC', drive, tools: ['read', 'write'], checkpoint: () => { throw new Error('the hook does not run'); } });
+    const tools = createFileTools({ timeZone: 'UTC', agentName: 'Assistant', drive, tools: ['read', 'write'], checkpoint: () => { throw new Error('the hook does not run'); } });
     const file = await drive.write({ op: 'create', path: '/a.md', content: 'A' });
     const start = fixture.calls.length;
     for (const input of [{ op: 'update', fileId: file.fileId, content: 'B' },
@@ -272,7 +272,7 @@ test('the write tool refuses a full-content update without a version before any 
         await assert.rejects(tools.execute('write', input), { code: 'INVALID_INPUT' }, JSON.stringify(input));
     assert.equal(fixture.calls.length, start);
     // Edits, moves, metadata, appends and deletes need no version.
-    const plain = createFileTools({ timeZone: 'UTC', drive, tools: ['write'] });
+    const plain = createFileTools({ timeZone: 'UTC', agentName: 'Assistant', drive, tools: ['write'] });
     const results = await plain.execute('write', { operations: [{ op: 'update', fileId: file.fileId, edits: [{ oldText: 'A', newText: 'A1' }], newPath: '/d.md', metadata: {} },
         { op: 'append', path: '/e.md', content: 'E' }] });
     assert.equal(results.length, 2);
@@ -281,7 +281,7 @@ test('the write tool refuses a full-content update without a version before any 
 
 test('tool write results carry a version only for creates and full-content updates, so versions chain without rereading', async () => {
     const { drive } = await setup();
-    const tools = createFileTools({ timeZone: 'UTC', drive, tools: ['write'] });
+    const tools = createFileTools({ timeZone: 'UTC', agentName: 'Assistant', drive, tools: ['write'] });
     const created = await tools.execute('write', { op: 'create', path: '/a.md', content: 'one' });
     const first = await tools.execute('write', { op: 'update', fileId: created.fileId, version: created.version, content: 'two' });
     const second = await tools.execute('write', { op: 'update', fileId: created.fileId, version: first.version, content: 'three', newPath: '/b.md' });
@@ -299,7 +299,7 @@ test('tool write results carry a version only for creates and full-content updat
     assert.match((await drive.write({ op: 'append', fileId: created.fileId, content: 'five' })).version, uuid);
     // A checkpointed tool write filters its result the same way.
     let turn = 0;
-    const saved = createFileTools({ timeZone: 'UTC', drive, tools: ['write'], checkpoint: () => ({ name: `turn-${++turn}` }) });
+    const saved = createFileTools({ timeZone: 'UTC', agentName: 'Assistant', drive, tools: ['write'], checkpoint: () => ({ name: `turn-${++turn}` }) });
     assert.equal(Object.hasOwn(await saved.execute('write', { op: 'append', fileId: created.fileId, content: 'six' }), 'version'), false);
     assert.match((await saved.execute('write', { op: 'create', path: '/e.md', content: 'E' })).version, uuid);
 });
@@ -308,7 +308,7 @@ test('a read tool page never carries a version: ranged, cut by the limit or firs
     const { drive } = await setup();
     const long = Array.from({ length: 400 }, (_, index) => `line ${index + 1} of a long file\n`).join('');
     const [small, large] = await drive.write({ operations: [{ op: 'create', path: '/small.md', content: 'a\nb\n' }, { op: 'create', path: '/large.md', content: long }] });
-    const tools = createFileTools({ timeZone: 'UTC', drive, tools: ['read'], resultLimit: 4000 });
+    const tools = createFileTools({ timeZone: 'UTC', agentName: 'Assistant', drive, tools: ['read'], resultLimit: 4000 });
     const whole = await tools.execute('read', { path: '/small.md' });
     assert.equal(whole.version, small.version);
     const batch = await tools.execute('read', { paths: ['/small.md', '/large.md'] });
@@ -326,7 +326,7 @@ test('a file over the result limit cannot be replaced whole through the tools bu
     const { fixture, drive, mutations } = await setup();
     const statuses = Array.from({ length: 60 }, (_, index) => `## Item ${index + 1}\nStatus: ${index === 41 ? 'open' : 'closed'}\n`).join('');
     const file = await drive.write({ op: 'create', path: '/items.md', content: statuses });
-    const tools = createFileTools({ timeZone: 'UTC', drive, tools: ['read', 'write'], resultLimit: 600 });
+    const tools = createFileTools({ timeZone: 'UTC', agentName: 'Assistant', drive, tools: ['read', 'write'], resultLimit: 600 });
     let page = await tools.execute('read', { path: '/items.md' }), text = page.content;
     assert.match(page.notice, /Call read with next for the rest; change this file with edits or append, not by replacing all its content\.$/);
     while (page.next) text += (page = await tools.execute('read', page.next)).content;
@@ -385,7 +385,7 @@ test('two agents in one process: a full replacement after another agent changed 
 
 test('the tools delete with an optional version: a matching one deletes, a stale one fails with FILE_CHANGED and keeps the whole batch', async () => {
     const drive = await MemDrive.create({ client: fileClient().client, name: 'delete-version' });
-    const tools = createFileTools({ timeZone: 'UTC', drive, tools: ['read', 'write'] });
+    const tools = createFileTools({ timeZone: 'UTC', agentName: 'Assistant', drive, tools: ['read', 'write'] });
     const [a, b] = await drive.write({ operations: [{ op: 'create', path: '/a.md', content: 'Status: obsolete.' }, { op: 'create', path: '/b.md', content: 'Status: obsolete.' }] });
     const { files: [readA, readB] } = await tools.execute('read', { paths: ['/a.md', '/b.md'] });
     // Another writer changes /b.md after the read: a batch that deletes both with their versions fails and deletes neither.
@@ -403,7 +403,7 @@ test('the tools delete with an optional version: a matching one deletes, a stale
 
 test('a batch with an invalid update, delete or append item fails with INVALID_INPUT before VERSION_REQUIRED for a sibling replacement', async () => {
     const drive = await MemDrive.create({ client: fileClient().client, name: 'version-order' });
-    const tools = createFileTools({ timeZone: 'UTC', drive, tools: ['write'] });
+    const tools = createFileTools({ timeZone: 'UTC', agentName: 'Assistant', drive, tools: ['write'] });
     const [a, b] = await drive.write({ operations: [{ op: 'create', path: '/a.md', content: 'A' }, { op: 'create', path: '/b.md', content: 'B' }] });
     const replacement = { op: 'update', fileId: b.fileId, content: 'x' };
     for (const sibling of [{ op: 'delete', fileId: a.fileId, version: 123 }, { op: 'delete', fileId: 'bad' }, { op: 'append', path: '/a.md', content: '' },

@@ -490,7 +490,7 @@ const outsideJournal = path => !path.startsWith('/journal/') && path !== '/prefe
 // Text split into Markdown blocks at blank lines.
 const blocks = text => text.split(/\n[ \t]*(?:\r?\n[ \t]*)+\n?/).map(block => block.trim()).filter(Boolean);
 // A journal entry in the shape the write tool's record stores: `- HH:MM ` and said, every later line indented by two
-// spaces, and with a note a last line `  - →` and the note.
+// spaces, and with a note a last line `  - <agent name> →` and the note (protocol v36 stored no name).
 const recordShape = /^- \d{2}:\d{2} [^\n]*(?:\n {2}[^\n]*)*$/;
 /**
  * The entries of journal text, split at empty lines (a record keeps a blank line of said as a line of two spaces), each
@@ -500,7 +500,7 @@ const recordShape = /^- \d{2}:\d{2} [^\n]*(?:\n {2}[^\n]*)*$/;
 export function journalEntries(text) {
     return text.split(/\n(?:\r?\n)+/).map(block => block.replace(/[ \t\r\n]+$/, '')).filter(block => block.trim()).map(block => {
         if (!recordShape.test(block)) return { said: block, note: '', shaped: false };
-        const note = /\n {2}- →(?: ([^\n]*))?$/.exec(block);
+        const note = /\n {2}- (?:[^→\n]+ )?→(?: ([^\n]*))?$/.exec(block);
         return { said: (note ? block.slice(0, note.index) : block).replace(/^- \d{2}:\d{2} /, '').replace(/(\r\n|\r|\n) {2}/g, '$1'), note: note?.[1] ?? '', shaped: true };
     });
 }
@@ -512,15 +512,16 @@ const journalRefusal = /Journal entries are written only with op record/, noteRe
 /**
  * How a conversation kept its journal: each entry it recorded (a record's said, or the content of an append by path to a
  * journal file) and whether it holds the message of its turn verbatim, whitespace aside; the journal writes refused for
- * using create or append and the notes refused for length; and whether a turn with such a refusal ended without any
- * journal entry written after it.
+ * using create or append and the notes refused for length; whether a turn with such a refusal ended without any
+ * journal entry written after it; and, in a scenario with a later conversation, whose question only asks for what the
+ * drive holds, whether that conversation wrote a journal entry (null without one).
  */
 export function journalKeeping(events, scenario) {
     const messages = messagesOf(scenario).map(normalized);
-    let segment = 0;
+    let segment = 0, later = false;
     const entries = [], refusals = { journal: 0, note: 0 }, refusedIn = new Set(), recordedAfter = new Set();
     for (const event of events) {
-        if (event.kind === 'turn' || event.kind === 'conversation') { segment++; continue; }
+        if (event.kind === 'turn' || event.kind === 'conversation') { segment++; later ||= event.kind === 'conversation'; continue; }
         if (event.kind !== 'tool' || event.name !== 'write') continue;
         const message = event.result?.error?.message ?? '';
         if (event.result?.error) {
@@ -532,12 +533,13 @@ export function journalKeeping(events, scenario) {
         for (const op of event.args?.operations ?? [event.args]) {
             const said = op?.op === 'record' ? op.said : op?.op === 'append' && typeof op.path === 'string' && op.path.startsWith('/journal/') ? op.content : undefined;
             if (typeof said !== 'string') continue;
-            entries.push({ segment, verbatim: messages[segment] !== undefined && normalized(said).includes(messages[segment]) });
+            entries.push({ segment, later, verbatim: messages[segment] !== undefined && normalized(said).includes(messages[segment]) });
             if (refusedIn.has(segment)) recordedAfter.add(segment);
         }
     }
     return { entries: entries.length, verbatim: entries.filter(entry => entry.verbatim).length, journalRefused: refusals.journal, noteRefused: refusals.note,
-        unrecordedAfterRefusal: [...refusedIn].some(segment => !recordedAfter.has(segment)) };
+        unrecordedAfterRefusal: [...refusedIn].some(segment => !recordedAfter.has(segment)),
+        laterRecorded: scenario.later ? entries.some(entry => entry.later) : null };
 }
 /**
  * Score a conversation from the final drive and host events. `finalText` is the final text of the last conversation;

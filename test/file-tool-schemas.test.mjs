@@ -126,7 +126,7 @@ test('the tools accept every named valid input and reject every named invalid on
         metadataSchema: { topic: { type: 'string' }, year: { type: 'number' }, enabled: { type: 'boolean' } } });
     const [{ fileId }] = await drive.write({ operations: [{ op: 'create', path: '/seed.md', content: 'Original' },
         { op: 'create', path: '/plan', content: 'one\ntwo\nthree\nfour\n' }] });
-    const tools = createFileTools({ timeZone: 'UTC', drive, tools: names });
+    const tools = createFileTools({ timeZone: 'UTC', agentName: 'Assistant', drive, tools: names });
     const outcome = async (name, input) => {
         try { await tools.execute(name, structuredClone(input)); return 'ok'; } catch (error) { return error.code; }
     };
@@ -167,7 +167,7 @@ test('generated inputs: the schemas reject nothing the reference shape accepts, 
         const [seed, other] = await drive.write({ operations: [{ op: 'create', path: '/seed.md', content: 'Original' }, { op: 'create', path: '/other.md', content: 'Other' }] });
         if (checkpointed) await drive.checkpoint({ name: 'setup' });
         let turn = 0;
-        const tools = createFileTools({ timeZone: 'UTC', drive, tools: names, ...(checkpointed ? { checkpoint: () => ({ name: `turn-${++turn}` }) } : {}) });
+        const tools = createFileTools({ timeZone: 'UTC', agentName: 'Assistant', drive, tools: names, ...(checkpointed ? { checkpoint: () => ({ name: `turn-${++turn}` }) } : {}) });
         const state = () => JSON.stringify([...fixture.collections], (_, value) => value instanceof Map ? [...value] : value instanceof Set ? [...value] : value);
         return { tools, state, id: seed.fileId, other: other.fileId, version: (await drive.read({ fileId: seed.fileId })).version };
     };
@@ -235,7 +235,7 @@ test('static and drive-bound definitions are identical for every selection', asy
     const fixture = fileClient();
     const drive = await MemDrive.create({ client: fixture.client, name: 'schema-fixture' });
     for (const selection of [names, ['write', 'read'], ['guide'], []])
-        assert.deepEqual(createFileTools({ timeZone: 'UTC', drive, tools: selection }).definitions, getFileToolDefinitions({ tools: selection }));
+        assert.deepEqual(createFileTools({ timeZone: 'UTC', agentName: 'Assistant', drive, tools: selection }).definitions, getFileToolDefinitions({ tools: selection }));
 });
 
 test('advertised input properties carry types and descriptions through nested operation and filter schemas', () => {

@@ -87,7 +87,7 @@ test('a restored store holds what the original store held, from the recorded wri
     const [journal, ...notes] = files.original.files;
     assert.deepEqual(notes.map(file => [file.path, file.content]), [['/notes/log.md', 'First log entry.\n'], ['/notes/unsearched.md', 'An entry appended later.\n']]);
     assert.equal(journal.path, `/journal/${journal.modifiedAt.slice(0, 10)}.md`);
-    assert.equal(journal.content, `- ${journal.modifiedAt.slice(11, 16)} A scripted message.\n  - → Logged it.\n`);
+    assert.equal(journal.content, `- ${journal.modifiedAt.slice(11, 16)} A scripted message.\n  - Assistant → Logged it.\n`);
     const result = await runRestore({ run: files.run, connect: files.connect });
     assert.deepEqual([result.status, result.previous, result.files], ['ready', [files.ledger.name], 3]);
     // Six write calls: one failed before any change and one was undone after its checkpoint failed.
@@ -192,7 +192,7 @@ test('runs whose records do not determine the store, or that the restore cannot 
     const events = path.join(files.run, 'session-002-s001', 'events.jsonl');
     const cases = [
         [manifestFile, text => JSON.stringify({ ...JSON.parse(text), protocol: 'memdrive-beam-session-replay-v2' }),
-            /used memdrive-beam-session-replay-v2; restore reads only memdrive-beam-session-replay-v3, .*, memdrive-beam-session-replay-v24, memdrive-beam-session-replay-v25 and memdrive-beam-session-replay-v26 runs/],
+            /used memdrive-beam-session-replay-v2; restore reads only memdrive-beam-session-replay-v3, .*, memdrive-beam-session-replay-v24, memdrive-beam-session-replay-v25 and memdrive-beam-session-replay-v27 runs/],
         [manifestFile, text => JSON.stringify({ ...JSON.parse(text), protocol: 'memdrive-beam-session-replay-v99' }), /used memdrive-beam-session-replay-v99/],
         [manifestFile, text => JSON.stringify({ ...JSON.parse(text), backend: 'native-client-fixture' }), /fixture run keeps no store/],
         [manifestFile, text => JSON.stringify({ ...JSON.parse(text), writes: undefined }), /did not checkpoint its writes/],

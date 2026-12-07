@@ -379,13 +379,17 @@ Protocol `memdrive-tool-use-v33` runs sent server instructions whose
 the file read, with the same tool definitions and scoring. Protocol
 `memdrive-tool-use-v34` runs had neither later conversations nor the entries
 scenarios, with the same tool definitions, instructions and other scenarios.
-Protocol `memdrive-tool-use-v35` runs offered no `record`: the model appended
+Protocol `memdrive-tool-use-v36` runs stored note lines without the agent's name, had no
+`laterRecorded` and used a `write` description and `editing` topic that put the
+exception for a question that only asks for what the drive holds in the first
+sentence and gave "what you answered" as an example of a note. Protocol
+`memdrive-tool-use-v35` runs offered no `record`: the model appended
 journal entries by path to a file it dated, and their `request` and
 `general-question` checks forbade a worked value or the answer anywhere in the
 journal text (`noWorkedResult`, `answerNotRecorded`) and asked for one line
 (`oneLine`). None
 of them validates the current wording, catalog, scoring and budget (protocol
-`memdrive-tool-use-v36`). `--instruction` independently
+`memdrive-tool-use-v37`). `--instruction` independently
 selects `server` (default), `workflow` (additional developer workflow text), or
 `user` (an explicit reminder appended to the task). Workflow injection approximates
 a loaded bundled skill; skill discovery/loading itself is not tested. Compare
@@ -466,8 +470,8 @@ copied. Their checks read journal text, the text each journal file gained over
 its seed, whatever the file's date, and accept any phrasing that holds the
 checked values. Since protocol v36 the journal text is split into entries at empty
 lines, and an entry in the shape the `write` tool's `record` stores (`- HH:MM `
-and said, every later line indented by two spaces, and a last line `  - → ` with
-the note) gives back its said and note; any other journal text, such as a control
+and said, every later line indented by two spaces, and a last line `  - <agent name> → `
+with the note, which v36 stored without a name) gives back its said and note; any other journal text, such as a control
 run's appends or a journal file a model edited, counts as said with no note. None of them scores the answer. What they cannot tell apart:
 `request` accepts any result the agent adds in a note; `differing` misses a verdict worded outside its list; `reply` counts
 a second-turn entry that names PostgreSQL in the agent's words rather than as
@@ -502,8 +506,10 @@ journal file) and how many of them hold the message of their turn verbatim,
 whitespace aside (`entries`, `verbatim`), the writes the tool refused for a
 create or append by path in `/journal/` (`journalRefused`) or a note over 300
 characters (`noteRefused`), and `unrecordedAfterRefusal`, whether a turn with
-such a refusal ended without a journal entry written after it. The host passes
-`timeZone: 'UTC'` and no `now`, so records go to the journal file of the run's
+such a refusal ended without a journal entry written after it, and `laterRecorded`, in
+`recommended`, `decided` and `made`, whether the later conversation, whose question only
+asks for what the drive holds, wrote a journal entry (null in other scenarios). The host passes
+`timeZone: 'UTC'`, `agentName: 'Assistant'` (a fixed neutral name) and no `now`, so records go to the journal file of the run's
 UTC day, at the system clock's minute.
 
 The entries scenarios check what the journal keeps of a request that leaves an

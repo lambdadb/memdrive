@@ -244,7 +244,7 @@ test('list walks one entry per page over composed names and legacy decomposed fi
 
 test('the file tools pass paths through the same normalization', async () => {
     const { drive } = await managed();
-    const tools = createFileTools({ timeZone: 'UTC', drive, tools: ['read', 'tree', 'list', 'search', 'findText', 'write'] });
+    const tools = createFileTools({ timeZone: 'UTC', agentName: 'Assistant', drive, tools: ['read', 'tree', 'list', 'search', 'findText', 'write'] });
     const file = await tools.execute('write', { op: 'create', path: nfd(meeting), content: 'Tool text.' });
     assert.equal(file.path, nfc(meeting));
     await assert.rejects(tools.execute('write', { op: 'create', path: nfc(meeting), content: '' }), { code: 'PATH_EXISTS' });

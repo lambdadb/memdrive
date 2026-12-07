@@ -111,7 +111,7 @@ function caseDiagnostic(entry, result, receipts, model) {
                 journalShape: behavior.journalShape && { entries: count(behavior.journalShape.entries), shaped: count(behavior.journalShape.shaped) },
                 journalKeeping: behavior.journalKeeping && { entries: count(behavior.journalKeeping.entries), verbatim: count(behavior.journalKeeping.verbatim),
                     journalRefused: count(behavior.journalKeeping.journalRefused), noteRefused: count(behavior.journalKeeping.noteRefused),
-                    unrecordedAfterRefusal: flag(behavior.journalKeeping.unrecordedAfterRefusal) },
+                    unrecordedAfterRefusal: flag(behavior.journalKeeping.unrecordedAfterRefusal), laterRecorded: flag(behavior.journalKeeping.laterRecorded) },
                 // Protocol v3 and earlier runs record writes to main and rollback calls.
                 mainWrites: count(behavior.mainWrites), rollbacks: count(behavior.rollbacks) },
             // Layout scenarios report where their content landed: the top-level folder, never the paths the model chose.

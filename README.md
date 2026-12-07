@@ -1058,8 +1058,10 @@ import { createFileTools, fileToolError, fileToolGuide, fileToolGuideTopics } fr
 const tools = createFileTools({
     drive,
     tools: ['guide', 'read', 'tree', 'list', 'search', 'findText', 'write'],
-    // Required with write: the user's IANA time zone, in which journal entries are dated.
+    // Required with write: the user's IANA time zone, in which journal entries are dated,
+    // and the agent's display name, which names it on the journal's note lines.
     timeZone: 'Europe/Berlin',
+    agentName: 'Claude',
     // Optional: every write tool call becomes a checkpointed write with this name,
     // unique across host restarts.
     checkpoint: () => ({ name: `turn-${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}` }),
@@ -1231,7 +1233,7 @@ write would publish, so its message tells the agent not to write again and to
 tell the user; the host reads main and rolls it back to its latest checkpoint
 before any further write.
 
-`createFileTools({ drive, tools, checkpoint?, actor?, now?, timeZone })` also attributes
+`createFileTools({ drive, tools, checkpoint?, actor?, now?, timeZone, agentName })` also attributes
 the agent's writes (see [File attribution](#file-attribution)): `actor` is passed
 as `by` on every `write` call, and the result of `now()`, called once per `write`
 call, as `time`. `actor` and `now` are validated when the tools are created and
@@ -1251,22 +1253,34 @@ system clock without `now`) in `timeZone`, and store one Markdown list item:
 
 ```
 - 14:05 <said>
-  - → <note>
+  - <agentName> → <note>
 ```
 
-`HH:MM` is the 24-hour minute in that time zone. Every later line of `said` is
+`HH:MM` is the 24-hour minute in that time zone; an entry without a note is the
+first line alone, and the user's line carries no name. Every later line of `said` is
 indented by two spaces, so the entry stays one list item; a blank line inside
 `said` is kept as a line of the two-space indent alone, which Markdown keeps in the
 item, while a reader that splits text at whitespace-only lines sees several
 paragraphs. Nothing in `said` is escaped or reworded, except that, as in every
 append, its line breaks are stored as `\n` and the whitespace at its end is
-dropped. When a later line of `said` is its last and would read as a note line
-(it starts with `- →`), an empty note line follows, so `said` is recovered by
-removing `- HH:MM ` from the first line, a last line that starts with `  - →`
-and two spaces after each line break. Records of one call share one append, and
+dropped. A note line is two spaces, `- `, a name without `→`, ` →`, and a space
+and the note or nothing. When `said` has more than one line and its last line
+would read as a note line of any name (it starts with `- `, a name and ` →`), an
+empty note line with the host's name follows, so the last line of a block is
+its note line exactly when it has that form; the name runs to its first `→`,
+the note follows that arrow and a space, and `said` is recovered by removing
+`- HH:MM ` from the first line, the note line and two spaces after each line
+break. Records of one call share one append, and
 each returns the append's result. `drive.write`, the storage format and
 `beforeWrite` are unchanged: a `beforeWrite` the host's drive adds sees the
 append.
+
+`agentName` is the agent's display name on note lines, such as `Claude`; it is
+separate from `actor`, which identifies who wrote a file for attribution. It is
+required whenever `write` is in the allowlist, is trimmed, and must then be 1–64
+code points on one line, without control characters, line or paragraph
+separators or `→`; `createFileTools` fails with `INVALID_INPUT` otherwise. The
+model passes no name.
 
 `timeZone`, an IANA time zone name such as `Europe/Berlin` or `UTC`, is required
 whenever `write` is in the allowlist, and `createFileTools` fails with
@@ -1289,13 +1303,13 @@ asked. `write` offers `append`, says it adds content as a new
 paragraph at the end of a file without reading it, says that replacing a file's whole content needs
 the version from a read that returned all of it and to reread on
 `FILE_CHANGED`, says its results identify files without their
-content, and says to record each user message with `record`, except a question
-that only asks for what the drive already holds: `said` is the message in the
-user's wording, with only what it takes to understand it alone, such as what a
-reply refers to, and long pasted material such as code, a log or a document is
-described in it instead of copied; for a question or request, `note` is one short
-sentence of the agent's own saying what came of it, such as what it answered,
-recommended or decided, or the file it made. It says that the tool dates each
+content, and says to record each user message with `record`: `said` is the
+message in the user's wording, with only what it takes to understand it alone,
+such as what a reply refers to, and long pasted material such as code, a log or
+a document is described in it instead of copied; not to record a question that
+only asks for what the drive already holds; and, for a question or request, to
+add `note`, one short sentence of the agent's own saying what came of it, such as
+what it recommended or decided, or the file it made. It says that the tool dates each
 entry and keeps it in `/journal/`, one file per day, which only `record` adds
 to. Earlier entries stay as they are: a differing statement is recorded with a
 note saying what the earlier entry said and when, without rewriting the earlier
@@ -1332,8 +1346,8 @@ The default layout has consequences for hosts:
   leave two files at one path, after which appends and reads by that path fail
   with `PATH_AMBIGUOUS`. A host with more than one writing process must
   serialize writes per drive.
-- The layout assumes one user per drive: journal entries do not say who spoke
-  (the note is the agent's, marked by its arrow),
+- The layout assumes one user per drive: the user's line of an entry carries no
+  name (the note line names the agent),
   and `/preferences.md` and `/profile.md` are shared by everyone who writes to
   the drive.
 

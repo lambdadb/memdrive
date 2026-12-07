@@ -188,12 +188,16 @@ test('a scripted replay records tree and list use, lookups, checkpointed writes,
         { latestCheckpointBefore: null, latestCheckpointAfter: names[1], tree: { fileCount: 1, folders: [{ path: '/notes/', fileCount: 1 }], truncated: false },
             inventory: [{ path: '/notes/scripted.md', chars: 'Scripted note, revised.\n'.length }], errors: [] });
     const later = await json(path.join(files.output, 'session-002-s001', 'observation.json'));
-    // The record went to the journal file of the replay's day in UTC, as a block the tools wrote.
-    const journal = later.inventory.find(file => file.path.startsWith('/journal/'));
+    // The record went to the journal file of the session's date, at noon UTC, the tools' clock for the session, which also
+    // dates the session's other writes.
+    const sessionDate = manifest.plan[1].date;
+    assert.match(sessionDate, /^\d{4}-\d{2}-\d{2}$/);
+    const journalPath = `/journal/${sessionDate}.md`;
     assert.deepEqual([later.latestCheckpointBefore, later.inventory.map(({ path: file, chars }) => [file, chars])], [names[1],
-        [[journal.path, '- 00:00 A scripted message.\n  - → Logged it.\n'.length], ['/notes/log.md', 'First log entry.\n'.length],
+        [[journalPath, '- 12:00 A scripted message.\n  - Assistant → Logged it.\n'.length], ['/notes/log.md', 'First log entry.\n'.length],
             ['/notes/unsearched.md', 'Saved without looking first.\n\nAn entry appended later.\n'.length]]]);
-    assert.match(journal.path, /^\/journal\/\d{4}-\d{2}-\d{2}\.md$/);
+    assert(later.inventory.every(file => file.modifiedAt === `${sessionDate}T12:00:00.000Z`));
+    const journal = { path: journalPath };
     // Write results identify files without their content; the record's result has the shape of an append's.
     const appended = (await jsonl(path.join(files.output, 'session-002-s001', 'events.jsonl'))).at(-1);
     assert.deepEqual(appended.result.map(file => [file.path, Object.keys(file).sort()]), ['/notes/unsearched.md', '/notes/log.md', journal.path]
@@ -238,7 +242,7 @@ test('the model request holds only utterances, SDK tool definitions and the sele
     const both = await run('both', { instructions: 'sdk', policyFile });
     const expected = fileToolInstructions + '\n\n' + policy;
     assert.deepEqual(both.manifest.instructions, { source: 'sdk', policySha256: hash(policy), text: expected, sha256: hash(expected) });
-    assert.deepEqual([both.manifest.tools, both.manifest.protocol], [['guide', 'read', 'tree', 'list', 'search', 'findText', 'write'], 'memdrive-beam-session-replay-v26']);
+    assert.deepEqual([both.manifest.tools, both.manifest.protocol], [['guide', 'read', 'tree', 'list', 'search', 'findText', 'write'], 'memdrive-beam-session-replay-v27']);
     assert.deepEqual(both.manifest.toolDefinitions, definitions);
     assert.equal(both.manifest.transport, 'injected-test');
     assert.equal(both.summary.modelBehavior, null, 'An injected transport is never a model measurement');
