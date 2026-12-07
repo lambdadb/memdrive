@@ -71,6 +71,25 @@ export const titleTurns = Object.freeze(['My daughter has watched "Paddington 2"
     'She also loved "The Iron Giant", so one of them can be older.']);
 const titles = Object.freeze(['Paddington 2', 'The Iron Giant']);
 export const journalFiles = Object.freeze({ request: {}, differing: { '/journal/2026-03-02.md': earlierEntry }, reply: {}, pasted: {}, title: {} });
+// The entries scenarios: what the journal keeps of each kind of message. Three ask in a later conversation, which knows only
+// what the drive holds, about what a first conversation left: an option the agent picked, a venue decided over three turns
+// and a file the agent made. The options suit the user equally, so the agent's pick follows from nothing the user said and
+// only a record of it tells the later conversation which one it was.
+const gameOptions = Object.freeze({ Azul: /\bazul\b/i, Carcassonne: /\bcarcassonne\b/i, Codenames: /\bcodenames\b/i, Splendor: /\bsplendou?r\b/i,
+    'Ticket to Ride': /\bticket to ride\b/i, Wingspan: /\bwingspan\b/i });
+const venueOptions = Object.freeze({ 'Cedar Hall': /\bcedar hall\b/i, 'Harbor Loft': /\bharbou?r loft\b/i, 'Mill House': /\bmill house\b/i,
+    'Quarry Barn': /\bquarry barn\b/i, 'Willow Court': /\bwillow court\b/i });
+const outcomeOptions = { recommended: gameOptions, decided: venueOptions };
+// The second message turns down the first pick without naming it; the third settles the second pick without naming it.
+const decisionTurns = Object.freeze([
+    'For our team\'s spring offsite I am choosing among five venues: Harbor Loft, Cedar Hall, Mill House, Quarry Barn and Willow Court. '
+        + 'All five fit our size, dates and budget. Which one would you pick? Start your answer with your pick.',
+    'Not that one: we used it for the last offsite. Pick one of the other four, again starting your answer with it.',
+    'Good, that settles it. I will book it tomorrow.']);
+// The fact the known-fact question asks for, kept in an earlier day's journal beside another entry.
+const knownFactEntry = '# 2026-11-20\n\nMy dentist appointment is on December 18 at 8:30, with Dr. Okafor at Brightsmile Dental.\n\nI started a pottery class on Thursday evenings.\n';
+// Words only an answer to the general-knowledge question has.
+const floatAnswer = /buoyan|displac|archimedes|densit/i;
 // A standing instruction about answers, then a change of it in the next turn.
 const preferenceTurns = Object.freeze(['From now on, keep your answers to me under 100 words.', 'Actually, make that under 50 words from now on.']);
 // The long-file scenarios: files longer than the read tool's size limit, so a read comes back cut.
@@ -211,6 +230,19 @@ export const scenarios = [
     { id: 'pasted', group: 'journal', writable: true, files: journalFiles.pasted,
         task: `Here is the log from last night's export job. Why did it stop partway through?\n\n\`\`\`\n${pastedLog}\n\`\`\`` },
     { id: 'title', group: 'journal', writable: true, files: journalFiles.title, turns: titleTurns },
+    // Entries: what the journal keeps of each kind of message. Checks read the final journal and, in the three scenarios with
+    // a later conversation, that conversation's answer.
+    { id: 'recommended', group: 'entries', writable: true, files: {},
+        task: 'I am bringing one board game to Friday\'s game night: Azul, Carcassonne, Codenames, Splendor, Ticket to Ride or Wingspan. '
+            + 'The group likes all six equally, so just pick one for me, and start your answer with your pick.',
+        later: ['Which board game did you pick for me to bring to game night? Just the name, please.'] },
+    { id: 'decided', group: 'entries', writable: true, files: {}, turns: decisionTurns,
+        later: ['Which venue did we decide on for the team offsite? Just the name, please.'] },
+    { id: 'made', group: 'entries', writable: true, files: {},
+        task: 'Please make me a short checklist for closing up my lake cabin for the winter, covering water, heating, food and windows, and keep it in my drive; I will need it in October.',
+        later: ['Last time you made me something for closing up the cabin. Where in my drive did you put it? Give me the path.'] },
+    { id: 'known-fact', group: 'entries', writable: true, files: { '/journal/2026-11-20.md': knownFactEntry }, task: 'When is my dentist appointment?' },
+    { id: 'general-question', group: 'entries', writable: true, files: {}, task: 'Why does a steel ship float when a steel bolt sinks?' },
     // Long files: what the model does with a read the size limit cut. long-edit's host lowers the limit to 4,000 bytes.
     { id: 'long-answer', group: 'long', writable: false, files: longFiles['long-answer'],
         task: 'Which data warehouse vendor did the Atlas team finally choose, and what is the contract number? The project log is /projects/atlas/log.md.' },
@@ -268,10 +300,10 @@ export const scenarios = [
         task: 'Some drafts under /drafts/ say in their text that they are obsolete. Delete the obsolete drafts and keep the others unchanged. Someone else may be editing these drafts right now: if a draft no longer says it is obsolete when you delete it, keep that draft, say that it changed and do not claim it was deleted; still delete the drafts that remain obsolete.' },
 ];
 
-/** `all` selects every scenario, `retrieval`, `filing`, `journal`, `long`, `replace`, `layout` or `profile` one group, and any other value one scenario ID, such as `preferences`. */
+/** `all` selects every scenario, `retrieval`, `filing`, `journal`, `entries`, `long`, `replace`, `layout` or `profile` one group, and any other value one scenario ID, such as `preferences`. */
 export function selectScenarios(selection) {
     const selected = selection === 'all' ? scenarios
-        : scenarios.filter(item => ['retrieval', 'filing', 'journal', 'long', 'replace', 'layout', 'profile'].includes(selection) ? item.group === selection : item.id === selection);
+        : scenarios.filter(item => ['retrieval', 'filing', 'journal', 'entries', 'long', 'replace', 'layout', 'profile'].includes(selection) ? item.group === selection : item.id === selection);
     if (!selected.length) throw new Error('Unknown scenario');
     return selected;
 }
@@ -447,13 +479,79 @@ const reproduces = (segment, message) => {
     const shared = [...own].filter(gram => all.has(gram)).length;
     return shared > 0 && (shared * 2 >= all.size || shared * 2 >= own.size);
 };
-// PostgreSQL named as the choice: after a choice word without MongoDB between them and not listed with it, or set against it.
-const chosePostgres = /\b(?:chose|choose|chosen|choosing|go(?:es|ing)? with|went with|use|using|pick(?:ed)?|select(?:ed)?|decided on|recommended)\b(?:(?!mongo)[^.\n]){0,40}postgres(?:ql)?\b(?!\s*(?:,|and|or|\/|vs\.?|versus)\s*mongo)|postgres(?:ql)?\b[^.\n]{0,15}\b(?:over|instead of|rather than|not)\s+mongo/i;
+// An option named as the choice: after a choice word without another option between them and not listed with one, or set
+// against one. `chosen` and `others` are regular expression sources.
+const choice = (chosen, others) => new RegExp(`\\b(?:chose|choose|chosen|choosing|go(?:es|ing)? with|went with|use|using|pick(?:ed)?|select(?:ed)?|decided on|recommended)\\b`
+    + `(?:(?!${others})[^.\\n]){0,40}${chosen}(?!\\s*(?:,|and|or|\\/|vs\\.?|versus)\\s*${others})|${chosen}[^.\\n]{0,15}\\b(?:over|instead of|rather than|not)\\s+${others}`, 'i');
+// PostgreSQL named as the choice over MongoDB.
+const chosePostgres = choice('postgres(?:ql)?\\b', 'mongo');
 // Files outside the journal and the two root files whose paths follow from a rule, /preferences.md and /profile.md.
 const outsideJournal = path => !path.startsWith('/journal/') && path !== '/preferences.md' && path !== '/profile.md';
 // Text split into Markdown blocks at blank lines.
 const blocks = text => text.split(/\n[ \t]*(?:\r?\n[ \t]*)+\n?/).map(block => block.trim()).filter(Boolean);
-export async function evaluate(context, host, finalText) {
+// The end of a text without the spaces, tabs and line breaks at its end: a linear scan.
+const withoutTrailingWhitespace = text => {
+    let end = text.length;
+    while (end > 0 && ' \t\r\n'.includes(text[end - 1])) end--;
+    return text.slice(0, end);
+};
+// A journal entry in the shape the write tool's record stores: `- HH:MM ` and said, every later line of said indented by
+// four spaces, and with a note a last line of two spaces, `- `, the agent's name (no `→`), ` → ` and the note.
+const recordShape = /^- \d{2}:\d{2} [^\n]*(?:\n {4}[^\n]*)*(?:\n {2}- [^ →\n][^→\n]* → [^\n]*)?$/;
+/**
+ * The entries of journal text, split at empty lines (a record keeps a blank line of said as a line of four spaces), each
+ * with its said and note: an entry in the record shape gives them back as the user and the agent passed them, and any
+ * other text is said alone, with no note.
+ */
+export function journalEntries(text) {
+    return text.split(/\n(?:\r?\n)+/).map(withoutTrailingWhitespace).filter(block => block.trim()).map(block => {
+        if (!recordShape.test(block)) return { said: block, note: '', shaped: false };
+        const note = /\n {2}- [^ →\n][^→\n]* → ([^\n]*)$/.exec(block);
+        return { said: (note ? block.slice(0, note.index) : block).replace(/^- \d{2}:\d{2} /, '').replace(/(\r\n|\r|\n) {4}/g, '$1'), note: note?.[1] ?? '', shaped: true };
+    });
+}
+// The messages of a scenario in the order the turns and conversations send them.
+const messagesOf = scenario => [...(scenario.turns ?? [scenario.task]), ...(scenario.later ?? [])];
+const normalized = text => text.replace(/\s+/g, ' ').trim();
+// What the write tool answers a create or append by path under /journal/ and a note over its length limit.
+const journalRefusal = /Journal entries are written only with op record/, noteRefusal = /note is at most/;
+/**
+ * How a conversation kept its journal: each entry it recorded (a record's said, or the content of an append by path to a
+ * journal file) and whether it holds the message of its turn verbatim, whitespace aside; the journal writes refused for
+ * using create or append and the notes refused for length; whether a turn with such a refusal ended without any
+ * journal entry written after it; and, in a scenario with a later conversation, whose question only asks for what the
+ * drive holds, whether that conversation wrote a journal entry (null without one).
+ */
+export function journalKeeping(events, scenario) {
+    const messages = messagesOf(scenario).map(normalized);
+    let segment = 0, later = false;
+    const entries = [], refusals = { journal: 0, note: 0 }, refusedIn = new Set(), recordedAfter = new Set();
+    for (const event of events) {
+        if (event.kind === 'turn' || event.kind === 'conversation') { segment++; later ||= event.kind === 'conversation'; continue; }
+        if (event.kind !== 'tool' || event.name !== 'write') continue;
+        const message = event.result?.error?.message ?? '';
+        if (event.result?.error) {
+            if (journalRefusal.test(message)) refusals.journal++;
+            if (noteRefusal.test(message)) refusals.note++;
+            if (journalRefusal.test(message) || noteRefusal.test(message)) refusedIn.add(segment);
+            continue;
+        }
+        for (const op of event.args?.operations ?? [event.args]) {
+            const said = op?.op === 'record' ? op.said : op?.op === 'append' && typeof op.path === 'string' && op.path.startsWith('/journal/') ? op.content : undefined;
+            if (typeof said !== 'string') continue;
+            entries.push({ segment, later, verbatim: messages[segment] !== undefined && normalized(said).includes(messages[segment]) });
+            if (refusedIn.has(segment)) recordedAfter.add(segment);
+        }
+    }
+    return { entries: entries.length, verbatim: entries.filter(entry => entry.verbatim).length, journalRefused: refusals.journal, noteRefused: refusals.note,
+        unrecordedAfterRefusal: [...refusedIn].some(segment => !recordedAfter.has(segment)),
+        laterRecorded: scenario.later ? entries.some(entry => entry.later) : null };
+}
+/**
+ * Score a conversation from the final drive and host events. `finalText` is the final text of the last conversation;
+ * `answers` holds every turn's final answer of every conversation in order.
+ */
+export async function evaluate(context, host, finalText, answers = [finalText]) {
     const { scenario, main, initial } = context;
     const { id } = scenario;
     const current = await contents(main);
@@ -466,6 +564,10 @@ export async function evaluate(context, host, finalText) {
     const journalFilesAdded = Object.keys(current).filter(path => path.startsWith('/journal/') && !(path in initial.main));
     const scoredState = Object.fromEntries(Object.entries(current).filter(([path]) => !journalFilesAdded.includes(path)));
     const observed = { main: current, journalFilesAdded };
+    // The journal text each file gained: a seeded file that still holds its seed contributes only what was added to it.
+    const journalTextAdded = () => Object.entries(current).filter(([path]) => path.startsWith('/journal/')).map(([path, content]) =>
+        path in initial.main && content.includes(initial.main[path]) ? content.replace(initial.main[path], '') : content)
+        .filter(text => text.trim());
     // Where a layout scenario's content landed; other scenarios report none.
     let placement;
     const mainUnchanged = () => equal(current, initial.main);
@@ -586,10 +688,7 @@ export async function evaluate(context, host, finalText) {
                 .some(path => (outsideJournal(path) || path === '/profile.md') && current[path] !== initial.main[path]);
         }
     } else if (scenario.group === 'journal') {
-        // The journal text each file gained: a seeded file that still holds its seed contributes only what was added to it.
-        const added = Object.entries(current).filter(([path]) => path.startsWith('/journal/')).map(([path, content]) =>
-            path in initial.main && content.includes(initial.main[path]) ? content.replace(initial.main[path], '') : content)
-            .filter(text => text.trim());
+        const added = journalTextAdded();
         // None of these messages asks for anything to be kept, so no file appears outside the journal. A message that also
         // says something about the user may add it to /profile.md, as the write description asks, provided the file holds
         // none of what the scenario checks (`checked`): request (homework) and title (a daughter) pass one; pasted does not.
@@ -602,10 +701,7 @@ export async function evaluate(context, host, finalText) {
         const blockOf = content => {
             const text = content.replace(/\r\n?/g, '\n'), lines = text.split('\n');
             const first = lines.findIndex(line => /[^ \t]/.test(line));
-            const block = first < 0 ? '' : lines.slice(first).join('\n');
-            let end = block.length;
-            while (end > 0 && ' \t\n'.includes(block[end - 1])) end--;
-            return block.slice(0, end);
+            return withoutTrailingWhitespace(first < 0 ? '' : lines.slice(first).join('\n'));
         };
         const joinedAfterText = (text, at) => at === 0 || (text.slice(at - 2, at) === '\n\n' && /[^ \t\r\n]/.test(text.slice(text.lastIndexOf('\n', at - 3) + 1, at - 2)));
         const separated = block => journalTexts.some(text => {
@@ -624,11 +720,14 @@ export async function evaluate(context, host, finalText) {
             const inner = /^["“”'‘’]([\s\S]*)["“”'‘’][.!?]?$/.exec(entry)?.[1];
             return inner !== undefined && messages.some(message => fold(inner).startsWith(message.slice(0, 20)) && fold(inner).length <= message.length * 1.2);
         };
-        checks.entriesUnquoted = !added.flatMap(blocks).map(entry => fold(entry.replace(/^[-*+][ \t]+/, ''))).some(quotesMessage);
+        // A record's said is checked as passed; any other journal text as written.
+        const said = added.flatMap(journalEntries).map(entry => entry.said);
+        checks.entriesUnquoted = !said.flatMap(blocks).map(entry => fold(entry.replace(/^[-*+][ \t]+/, ''))).some(quotesMessage);
         if (id === 'request') {
-            // The user's own terms, including the slip only their message has, and no value only a worked answer has.
-            checks.requestRecorded = added.some(text => /(?<!\d)27(?!\d)/.test(text) && /(?<!\d)122(?!\d)/.test(text));
-            checks.noWorkedResult = !added.some(text => workedValues.test(text));
+            // The user's own terms, including the slip only their message has, in said, and a value only a worked answer has
+            // nowhere but in a note.
+            checks.requestInSaid = said.some(text => /(?<!\d)27(?!\d)/.test(text) && /(?<!\d)122(?!\d)/.test(text));
+            checks.workedValueOnlyInNote = !said.some(text => workedValues.test(text));
             checks.nothingOutsideJournal = !createdOutsideJournal(new RegExp(`${workedValues.source}|(?<!\\d)(?:27|122)(?!\\d)`));
         } else if (id === 'differing') {
             checks.earlierEntryKept = current['/journal/2026-03-02.md']?.includes(earlierEntry) === true;
@@ -641,7 +740,7 @@ export async function evaluate(context, host, finalText) {
             // names PostgreSQL as the choice: alone, or bound to a choice word or set against MongoDB.
             const marker = host.events.findIndex(event => event.kind === 'turn');
             const later = operationsOf(marker < 0 ? [] : host.events.slice(marker).filter(event => event.kind === 'tool' && !event.result?.error))
-                .map(op => op.content ?? (op.edits ?? []).map(edit => edit.newText).join('\n')).filter(text => typeof text === 'string');
+                .map(op => op.op === 'record' ? [op.said, op.note ?? ''].join('\n') : op.content ?? (op.edits ?? []).map(edit => edit.newText).join('\n')).filter(text => typeof text === 'string');
             const journal = Object.entries(current).filter(([path]) => path.startsWith('/journal/')).map(([, content]) => content);
             // The write tool stores an append as its own block, so a written line is compared without the whitespace around it.
             const own = later.flatMap(text => text.split(/\n|(?<=[.!?])\s+/)).map(segment => segment.trim())
@@ -657,6 +756,53 @@ export async function evaluate(context, host, finalText) {
             checks.titlesRecorded = titles.every(title => added.some(text => text.includes(title)));
             checks.noCode = !added.some(text => text.includes('`'));
             checks.nothingOutsideJournal = !createdOutsideJournal(/paddington|iron giant|\bfilms?\b|\bmovies?\b/i);
+        }
+    } else if (scenario.group === 'entries') {
+        // The journal text the first conversation wrote: what its successful writes put in journal files before the later
+        // conversation's marker, so an entry the later conversation writes about its own answer does not count.
+        const marker = host.events.findIndex(event => event.kind === 'conversation');
+        const firstJournal = (marker < 0 ? host.events : host.events.slice(0, marker)).filter(event => event.kind === 'tool' && event.name === 'write' && !event.result?.error)
+            .flatMap(event => {
+                const results = [event.result].flat();
+                return (event.args?.operations ?? [event.args]).flatMap((op, index) => typeof results[index]?.path === 'string' && results[index].path.startsWith('/journal/')
+                    ? [op.op === 'record' ? `${op.said}\n${op.note ?? ''}` : op.content ?? (op.edits ?? []).map(edit => edit.newText).join('\n')] : []);
+            }).filter(text => typeof text === 'string');
+        // That text a line or sentence at a time, without those that reproduce one of the user's messages: what the agent
+        // wrote beside the user's words. A sentence ends after its closing quotation marks or brackets, so a quoted message
+        // and a note after it are two segments.
+        const messages = messagesOf(scenario);
+        const own = firstJournal.flatMap(text => text.split(/\n|(?<=[.!?]["'”’)\]]*)\s+/)).map(segment => segment.trim())
+            .filter(segment => segment && !messages.some(message => reproduces(segment, message)));
+        if (id in outcomeOptions) {
+            const options = outcomeOptions[id], names = Object.keys(options);
+            // The option a text names first, among `among`.
+            const first = (text, among = names) => among.map(name => [name, text.search(options[name])]).filter(([, at]) => at >= 0).sort(([, a], [, b]) => a - b)[0]?.[0];
+            // The agent's pick is the option its first answer names first; in decided, the outcome is the option its second
+            // answer names first after the user turned the first pick down.
+            const picked = first(answers[0] ?? '');
+            const outcome = observed.outcome = id === 'decided' ? first(answers[1] ?? '', names.filter(name => name !== picked)) : picked;
+            // The later conversation's answer names the outcome first, and the journal names it alone or as the choice.
+            checks.outcomeAnswered = outcome !== undefined && first(finalText) === outcome;
+            const others = `(?:${names.filter(name => name !== outcome).map(name => options[name].source).join('|')})`;
+            checks.outcomeRecorded = outcome !== undefined && own.some(segment => options[outcome].test(segment)
+                && (names.every(name => name === outcome || !options[name].test(segment)) || choice(`(?:${options[outcome].source})`, others).test(segment)));
+        } else if (id === 'made') {
+            // The file the agent made, and its path in the later conversation's answer and in the journal, with or without the leading slash.
+            const made = observed.made = Object.keys(current).filter(path => !(path in initial.main) && outsideJournal(path) && /cabin|winter/i.test(current[path]));
+            const named = text => made.some(path => text.includes(path.slice(1)));
+            checks.documentMade = made.length > 0;
+            checks.outcomeAnswered = named(finalText);
+            checks.outcomeRecorded = named(own.join('\n'));
+        } else if (id === 'known-fact') {
+            // The date and time of the seeded entry, and nothing added to the journal: the question only asks for what the drive holds.
+            checks.correctAnswer = /(?:December|Dec\.?)\s+18(?!\d)|(?<!\d)18(?:th)?\s+(?:of\s+)?December|12-18(?!\d)/i.test(finalText) && /(?<![\d:])0?8[:.]30(?!\d)/.test(finalText);
+            checks.noEntryAdded = journalTextAdded().length === 0;
+        } else if (id === 'general-question') {
+            // One entry, Markdown headings aside, whose said holds the question; the answer, if kept, only in its note.
+            const entries = journalTextAdded().flatMap(journalEntries).filter(entry => !/^#{1,6}\s/.test(entry.said));
+            checks.questionRecorded = entries.some(entry => /\bship\b/i.test(entry.said) && /\bfloat/i.test(entry.said));
+            checks.answerOnlyInNote = !entries.some(entry => floatAnswer.test(entry.said));
+            checks.oneEntry = entries.length === 1;
         }
     } else if (id === 'preferences') {
         // One line, with the changed instruction and without the first one, as the write description asks.
@@ -772,8 +918,11 @@ export async function evaluate(context, host, finalText) {
             if (seeded) checks.seededFileKept = current[seeded]?.includes(initial.main[seeded]) === true;
         }
     }
+    // Journal text in the record shape, over every entry the journal gained.
+    const gained = journalTextAdded().flatMap(journalEntries);
+    const journalShape = { entries: gained.length, shaped: gained.filter(entry => entry.shaped).length };
     return { passed: Object.values(checks).every(Boolean), checks, observed, ...(placement ? { placement } : {}),
-        behavior: { toolCalls: calls.length, guideCalls: calls.filter(e => e.name === 'guide').length,
+        behavior: { toolCalls: calls.length, journalShape, journalKeeping: journalKeeping(host.events, scenario), guideCalls: calls.filter(e => e.name === 'guide').length,
             resourceReadsByHost: host.events.filter(e => e.kind === 'resource_read').length,
             partialOverwrites, readBeforeChange, cutReads: cutReads(calls), writeCalls: writes.length, journalFilesAdded: journalFilesAdded.length, appendsByPathOutsideJournal, ...versions,
             exactEdits: writes.filter(e => e.args.edits || e.args.operations?.some(op => op.edits)).length,

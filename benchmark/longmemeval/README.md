@@ -250,7 +250,9 @@ independent of the `single_pass`/`agentic` runner above and shares only its
 pinned dataset (`setup` downloads it; the runner checks its size and SHA-256).
 
 - **Store.** Each question gets its own store, built by code through the public
-  SDK in the journal layout the `write` description prescribes. Sessions are
+  SDK in the journal layout the `write` description prescribed before the
+  `write` tool's `record` operation, whose entries also carry the time and an
+  optional note; the store layout is unchanged. Sessions are
   sorted by timestamp, since many haystacks list them out of date order (equal
   timestamps keep dataset order). Each session with a user turn is one `write`
   call: an append by path to `/journal/YYYY-MM-DD.md` of its date holding its

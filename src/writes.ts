@@ -8,6 +8,11 @@ import type { DriveFile, MetadataSchema, PlannedFileContent, PlannedFileWrite, W
 const requestMaxBytes = 6_029_312;
 const maximumInputBytes = 300_000;
 const maximumRequestDocuments = 1000;
+const destinationsMessage = 'Destination paths must be distinct within one write.';
+/** INVALID_INPUT for two operations of one write that target one file or path, naming them by their request index. */
+const sharedTarget = (message: string, first: number, second: number) =>
+    new MemDriveError('INVALID_INPUT', message, { details: { operations: [first, second] } });
+
 export const writeBatchLimit = 100;
 const maximumCleanupBatches = 32;
 const knownRejected = new Set([400, 401, 403, 404, 413, 422, 429]);
@@ -168,10 +173,16 @@ export function fileWriter(handle: Handle, name: string, schema: MetadataSchema,
      * Append paths must differ from each other and from the paths of creates.
      */
     async function resolveAppends(inputs: Input[], branchSettings: ReturnType<typeof branchRead>, change: WriteChange, signal?: AbortSignal) {
-        const paths = inputs.flatMap(input => input.op === 'append' && input.path !== undefined ? [input.path] : []);
-        const creates = new Set(inputs.flatMap(input => input.op === 'create' ? [input.records.file.path] : []));
-        requireInput(new Set(paths).size === paths.length && !paths.some(path => creates.has(path)),
-            'Destination paths must be distinct within one write.');
+        const claimed = new Map<string, number>();
+        inputs.forEach((input, index) => {
+            if (input.op !== 'append' || input.path === undefined) return;
+            if (claimed.has(input.path)) throw sharedTarget(destinationsMessage, claimed.get(input.path)!, index);
+            claimed.set(input.path, index);
+        });
+        inputs.forEach((input, index) => {
+            if (input.op === 'create' && claimed.has(input.records.file.path)) throw sharedTarget(destinationsMessage, claimed.get(input.records.file.path)!, index);
+        });
+        const paths = [...claimed.keys()];
         const found = new Map<string, string[]>(paths.map(path => [path, []]));
         if (paths.length) {
             let response;
@@ -217,7 +228,12 @@ export function fileWriter(handle: Handle, name: string, schema: MetadataSchema,
         const branchSettings = branchRead(branch);
         const inputs = await resolveAppends(parsed, branchSettings, change, signal);
         const targetIds = inputs.flatMap(input => input.op === 'create' ? [] : [input.fileId]);
-        requireInput(new Set(targetIds).size === targetIds.length, 'Target file IDs must be distinct within one write.');
+        const targeted = new Map<string, number>();
+        inputs.forEach((input, index) => {
+            if (input.op === 'create') return;
+            if (targeted.has(input.fileId)) throw sharedTarget('Target file IDs must be distinct within one write.', targeted.get(input.fileId)!, index);
+            targeted.set(input.fileId, index);
+        });
         if (track) {
             track.created.push(...inputs.flatMap(input => input.op === 'create' ? [input.records.file.fileId] : []));
             track.changed.push(...targetIds);
@@ -228,12 +244,13 @@ export function fileWriter(handle: Handle, name: string, schema: MetadataSchema,
             input.op === 'create' ? input : planEdit(input, originals.get(input.fileId), change, schema, chunker, { signal })));
         // Only new paths are checked: creates and moves. An update that keeps its
         // path never fails on it, even when a concurrent create shares that path.
-        const destinations = new Map<string, string>();
-        for (const plan of plans) {
+        const destinations = new Map<string, string>(), destinationIndexes = new Map<string, number>();
+        for (const [index, plan] of plans.entries()) {
             if (plan.op === 'delete' || (plan.op === 'update' && plan.file.path === originals.get(plan.file.fileId)?.path)) continue;
             const file = plan.op === 'create' ? plan.records.file : plan.file;
-            requireInput(!destinations.has(file.path), 'Destination paths must be distinct within one write.');
+            if (destinations.has(file.path)) throw sharedTarget(destinationsMessage, destinationIndexes.get(file.path)!, index);
             destinations.set(file.path, file.fileId);
+            destinationIndexes.set(file.path, index);
         }
         // Best effort: a concurrent writer can still claim a path between this
         // check and the write below. LambdaDB has no conditional write yet.

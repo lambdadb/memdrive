@@ -1058,6 +1058,10 @@ import { createFileTools, fileToolError, fileToolGuide, fileToolGuideTopics } fr
 const tools = createFileTools({
     drive,
     tools: ['guide', 'read', 'tree', 'list', 'search', 'findText', 'write'],
+    // Required with write: the user's IANA time zone, in which journal entries are dated,
+    // and the agent's display name, which names it on the journal's note lines.
+    timeZone: 'Europe/Berlin',
+    agentName: 'Claude',
     // Optional: every write tool call becomes a checkpointed write with this name,
     // unique across host restarts.
     checkpoint: () => ({ name: `turn-${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}` }),
@@ -1229,7 +1233,7 @@ write would publish, so its message tells the agent not to write again and to
 tell the user; the host reads main and rolls it back to its latest checkpoint
 before any further write.
 
-`createFileTools({ drive, tools, checkpoint?, actor?, now? })` also attributes
+`createFileTools({ drive, tools, checkpoint?, actor?, now?, timeZone, agentName })` also attributes
 the agent's writes (see [File attribution](#file-attribution)): `actor` is passed
 as `by` on every `write` call, and the result of `now()`, called once per `write`
 call, as `time`. `actor` and `now` are validated when the tools are created and
@@ -1238,6 +1242,81 @@ with `by` or `time` fails with `INVALID_INPUT` before any storage request, so th
 agent cannot name itself or date its writes. Results carry the attribution fields
 unchanged.
 
+The `write` tool also offers `{ op: 'record', said, note? }`, alone or as a batch
+item, which keeps a journal entry: `said` is the user's message in their wording
+and `note` one short sentence of the agent's own, at most 300 Unicode code points
+as given (a longer one fails with `INVALID_INPUT` and a message to shorten it). The model passes no
+path, date or time. The tools turn the record into an ordinary append by path,
+with the paragraph join, to `/journal/YYYY-MM-DD.md` of the day of `now()` (the
+system clock without `now`) in `timeZone`, and store one Markdown list item:
+
+```
+- 14:05 <said>
+  - <agentName> → <note>
+```
+
+`HH:MM` is the 24-hour minute in that time zone; an entry without a note is the
+`said` lines alone, and the user's line carries no name. Every later line of
+`said` is indented by four spaces and the note line by two:
+
+```
+- 14:05 Which tent should I take?
+    It is for two people.
+
+    We hike in May.
+  - Claude → Recommended the Alder 2.
+```
+
+In CommonMark that is one list item whose later `said` lines continue it and
+whose note line is a nested item; Markdown a user typed in `said`, such as a list, heading or fence, is
+rendered inside the item. Four spaces put a `said` line past the three spaces of
+indentation a heading or code fence may have, so the chunker's heading scan
+does not read a `#` line or a fence in `said` as one, and the heading path of
+the rest of the file is unaffected. A blank line inside `said` is kept as a line
+of the four-space indent alone, so the entry has no empty line, while a reader
+that splits text at whitespace-only lines sees several paragraphs. Nothing in
+`said` is escaped or reworded, except that, as in every append, its line breaks
+are stored as `\n` and the whitespace at its end is dropped. A note longer than
+300 code points as given fails with `INVALID_INPUT`; the stored note has its
+whitespace runs collapsed to one space, and a note that is empty after trimming
+counts as no note. Because no later `said` line starts with exactly two spaces
+and a dash, the last line of an entry is its note line exactly when it is two
+spaces, `- `, a name without `→`, ` → ` and the note; the name runs to the first
+`→`, and `said` is recovered by removing `- HH:MM ` from the first line, the note
+line and four spaces after each line break. Records of one call share one append, and
+each returns the append's result. Without `now`, a call with records reads the
+system clock once, and that reading dates the entries and is the write's `time`,
+so an entry's minute matches its file's `modifiedAt`. Another operation in the
+same call that changes the day's journal file, or moves a file to its path,
+fails with `INVALID_INPUT` and a message to make that change in a separate call:
+the SDK's errors for two operations of one write sharing a target file or
+destination path carry `details.operations`, the two operations' indexes in the
+request, which the tools check against the record's append; a call without such
+a conflict makes no extra request. `drive.write`, the storage format and
+`beforeWrite` are unchanged: a `beforeWrite` the host's drive adds sees the
+append.
+
+`agentName` is the agent's display name on note lines, such as `Claude`; it is
+separate from `actor`, which identifies who wrote a file for attribution. It is
+required whenever `write` is in the allowlist, is trimmed, and must then be 1–64
+code points on one line, without control characters, lone surrogates, line or
+paragraph separators or `→`; `createFileTools` fails with `INVALID_INPUT` otherwise. The
+model passes no name.
+
+`timeZone`, an IANA time zone name such as `Europe/Berlin` or `UTC`, is required
+whenever `write` is in the allowlist, and `createFileTools` fails with
+`INVALID_INPUT` without it or with a name the runtime's `Intl` does not know. A
+host must pass the user's time zone: with a wrong one, entries near midnight go
+to the previous or next day's file and every entry shows a time the user does
+not recognize, and with the server's zone a user elsewhere gets the server's day.
+Through the tools, a `create` and an `append` by path under `/journal/` fail with
+`INVALID_INPUT` and a message to use `record`, so the agent cannot choose a
+journal day or format. An `append` by `fileId` to a journal file is not refused,
+because telling that a `fileId` names a journal file would take a read before
+the write; `update` (edits, moves and replacement) and `delete` of journal files
+stay allowed, since the user may ask to change saved text, and a move into
+`/journal/` is not refused either.
+
 Tool names, descriptions and schemas are the text every client delivers to a
 model once it has loaded the tools, so the descriptions carry everything
 ordinary use needs, including when to use each tool: `write`, for example, says what to save and not to wait to be
@@ -1245,18 +1324,20 @@ asked. `write` offers `append`, says it adds content as a new
 paragraph at the end of a file without reading it, says that replacing a file's whole content needs
 the version from a read that returned all of it and to reread on
 `FILE_CHANGED`, says its results identify files without their
-content, and says to record each user message that says, asks or requests
-something as an entry appended to `/journal/YYYY-MM-DD.md` for the day it was
-said, or to `/journal/undated.md` when the date is unknown. An entry is in the
-user's wording, with only what it takes to understand it alone, such as what a
-reply refers to, and no note about what is unspecified or unconfirmed and no
-result the agent worked out; long pasted material such as code, a log or a
-document is described instead of copied. Earlier entries stay as they are: a
-differing statement is added as a new entry that also says what the earlier
-entry said and when, without rewriting the earlier one or noting which is
-correct or current, unless the user asks to change the saved text.
-It also says to save a document the user asks the agent to write, keep or
-maintain instead of the journal: under `/people/` when
+content, and says to record each user message with `record`: `said` is the
+message in the user's wording, with only what it takes to understand it alone,
+such as what a reply refers to, and long pasted material such as code, a log or
+a document is described in it instead of copied; not to record a question that
+only asks for what the drive already holds; and, for a question or request, to
+add `note`, one short sentence of the agent's own saying what came of it, such as
+what it recommended or decided, or the file it made. It says that the tool dates each
+entry and keeps it in `/journal/`, one file per day, which only `record` adds
+to. Earlier entries stay as they are: a differing statement is recorded with a
+note saying what the earlier entry said and when, without rewriting the earlier
+one or saying which is correct or current, unless the user asks to change the
+saved text.
+It also says to save the document itself outside the journal when the user asks
+the agent to write, keep or maintain one: under `/people/` when
 it is about a person, one file per person; under `/projects/<name>/` when it is
 something the user is making or doing, such as a plan, a draft or a schedule, in the
 folder of the work it belongs to, even when it is that folder's only file; and
@@ -1275,12 +1356,10 @@ validates none of these paths; they are ordinary files.
 
 The default layout has consequences for hosts:
 
-- The day in a journal path is the day the agent believes it is. The SDK does
-  not give the model the current date: `now` dates writes, and the times in
-  tool results describe files, not the user's day. Give the model the current
-  date in the user's time zone, for example in the host's instructions. Without
-  a date the agent uses `/journal/undated.md`, which then receives every entry
-  and grows without a daily bound.
+- The day of a journal file and the time of an entry are the host's: `now()` in
+  `timeZone`. The model does not choose them, and it still does not learn the
+  current date from the tools: the times in tool results describe files. A host
+  that wants the model to know the date gives it in its instructions.
 - Every agent on the drive appends to one file per day, so writers in separate
   processes meet on the same path. As described in
   [What the SDK does not do](#what-the-sdk-does-not-do), concurrent appends can
@@ -1288,7 +1367,8 @@ The default layout has consequences for hosts:
   leave two files at one path, after which appends and reads by that path fail
   with `PATH_AMBIGUOUS`. A host with more than one writing process must
   serialize writes per drive.
-- The layout assumes one user per drive: journal entries do not say who spoke,
+- The layout assumes one user per drive: the user's line of an entry carries no
+  name (the note line names the agent),
   and `/preferences.md` and `/profile.md` are shared by everyone who writes to
   the drive.
 
@@ -1448,14 +1528,16 @@ layout (the daily journal, `/people/`, `/projects/<name>/`, `/knowledge/`),
 what belongs in `/preferences.md` and `/profile.md`, naming other files for their subject and
 confirming it before adding to them, keeping both
 statements when new information conflicts with what is saved (the new
-one as a journal entry with append that also says what
+one recorded with a note that says what
 the earlier one said and when, with its date when it has one, without
-noting which is correct or current; the later one is current when it
+saying which is correct or current; the later one is current when it
 updates the earlier one, and when the two contradict each other about the
 same fact, the agent tells the user both and asks which is correct), which
-messages to record and what a journal entry holds (the user's wording with
+messages to record and what a record holds (a `said` in the user's wording with
 its examples, qualifications and corrections, only what it takes to understand
-the entry alone, and a description instead of a copy of long pasted material),
+it alone, and a description instead of a copy of long pasted material, and a
+`note` of the agent's own saying what came of a question or request or what a
+differing earlier entry said and when),
 how other saved content, such as documents the user asks for, keeps detailed
 passages and why they matter instead of generic summaries and distinguishes an
 added summary from quoted wording, what each write error means, moves and

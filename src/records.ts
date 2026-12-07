@@ -28,7 +28,8 @@ export function requirePath(path: unknown): string {
     return normalized;
 }
 
-const actorName = (value: unknown) => typeof value === 'string' && value.trim() !== ''
+/** A valid actor name: a nonblank string of at most 256 UTF-8 bytes without control characters or lone surrogates. */
+export const actorName = (value: unknown): value is string => typeof value === 'string' && value.trim() !== ''
     && !/[\p{Cc}\p{Surrogate}]/u.test(value) && encoder.encode(value).length <= 256;
 /** A new actor of the string names among `user` and `agent`, or undefined when there are none. */
 const actorOf = (user: unknown, agent: unknown): FileActor | undefined => typeof user === 'string'

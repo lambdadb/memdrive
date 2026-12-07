@@ -34,6 +34,8 @@ const cases = id => {
             ['write', { op: 'update', fileId: id, edits: [{ oldText: 'Original', newText: '' }] }],
             ['write', { op: 'append', path: '/log', content: 'Entry.' }], ['write', { op: 'append', fileId: id, content: 'Entry.' }],
             ['write', { operations: [{ op: 'append', path: '/log', content: 'Entry.' }, { op: 'create', path: '/plan', content }] }],
+            ['write', { op: 'record', said: 'I moved the review to Friday.' }], ['write', { op: 'record', said: 'Which tent?', note: 'Recommended the Alder 2.' }],
+            ['write', { operations: [{ op: 'record', said: 'Keep the plan.' }, { op: 'create', path: '/plan', content }] }],
             ['findText', { query: 'a.b', prefix: '/notes/', filter: { field: 'metadata.topic', op: 'eq', value: 'plan' } }],
             ['findText', { cursor: 'opaque' }],
         ];
@@ -66,6 +68,8 @@ const cases = id => {
             ['write', { op: 'append', path: '/log', content: '' }], ['write', { op: 'append', path: '/log' }],
             ['write', { op: 'append', fileId: id, content: 'Entry.', newPath: '/moved' }],
             ['write', { operations: [{ op: 'append', path: '/log', content: 'Entry.', metadata: {} }] }],
+            ['write', { op: 'record' }], ['write', { op: 'record', said: '' }], ['write', { op: 'record', said: 'Entry.', note: 'x'.repeat(301) }],
+            ['write', { operations: [{ op: 'record', said: 'Entry.', path: '/journal/2026-01-01.md' }] }], ['write', { op: 'record', said: 'Entry.', note: 1 }],
             // Combinations the schemas leave to the SDK: exactly one of fileId, path or paths; cursor alone; a query
             // without cursor; one operation's fields, or operations alone.
             ['read', { fileId: id, paths: ['/one'] }], ['read', { path: '/one', paths: ['/two'] }], ['read', { startLine: 1 }],
@@ -122,7 +126,7 @@ test('the tools accept every named valid input and reject every named invalid on
         metadataSchema: { topic: { type: 'string' }, year: { type: 'number' }, enabled: { type: 'boolean' } } });
     const [{ fileId }] = await drive.write({ operations: [{ op: 'create', path: '/seed.md', content: 'Original' },
         { op: 'create', path: '/plan', content: 'one\ntwo\nthree\nfour\n' }] });
-    const tools = createFileTools({ drive, tools: names });
+    const tools = createFileTools({ timeZone: 'UTC', agentName: 'Assistant', drive, tools: names });
     const outcome = async (name, input) => {
         try { await tools.execute(name, structuredClone(input)); return 'ok'; } catch (error) { return error.code; }
     };
@@ -143,10 +147,11 @@ function generated({ id, other, version }) {
     const fields = product({ path: ['/new.md'], content: ['New', ''], metadata: [{ topic: 'plan' }], fileId: [id], version: [version], newPath: ['/moved.md'],
         edits: [[{ oldText: 'Original', newText: 'Changed' }]],
         operations: [[{ op: 'delete', fileId: other }], [{ op: 'update', fileId: other, content: 'x' }], [{ op: 'append', path: '/log.md', content: 'e' }]] });
-    const write = [undefined, 'create', 'update', 'append', 'delete'].flatMap(op => fields.map(input => op === undefined ? input : { op, ...input }));
+    const write = [undefined, 'create', 'update', 'append', 'delete', 'record'].flatMap(op => fields.map(input => op === undefined ? input : { op, ...input }));
     const items = [{ op: 'create', path: '/b.md', content: 'x', fileId: other }, { op: 'append', path: '/b.md', content: '' }, { op: 'update', fileId: other },
         { op: 'delete', fileId: other, path: '/x' }, { op: 'update', fileId: other, path: '/x', newPath: '/y' },
-        { op: 'delete', fileId: other, version }, { op: 'append', path: '/b.md', content: 'x', version }];
+        { op: 'delete', fileId: other, version }, { op: 'append', path: '/b.md', content: 'x', version },
+        { op: 'record', said: 'x' }, { op: 'record', said: 'x', note: 'y', path: '/b.md' }, { op: 'record', said: 'x', version }];
     return [...read.map(input => ['read', input]), ...list.map(input => ['list', input]), ...findText.map(input => ['findText', input]),
         ...write.map(input => ['write', input]), ...items.map(item => ['write', { operations: [item] }])];
 }
@@ -162,7 +167,7 @@ test('generated inputs: the schemas reject nothing the reference shape accepts, 
         const [seed, other] = await drive.write({ operations: [{ op: 'create', path: '/seed.md', content: 'Original' }, { op: 'create', path: '/other.md', content: 'Other' }] });
         if (checkpointed) await drive.checkpoint({ name: 'setup' });
         let turn = 0;
-        const tools = createFileTools({ drive, tools: names, ...(checkpointed ? { checkpoint: () => ({ name: `turn-${++turn}` }) } : {}) });
+        const tools = createFileTools({ timeZone: 'UTC', agentName: 'Assistant', drive, tools: names, ...(checkpointed ? { checkpoint: () => ({ name: `turn-${++turn}` }) } : {}) });
         const state = () => JSON.stringify([...fixture.collections], (_, value) => value instanceof Map ? [...value] : value instanceof Set ? [...value] : value);
         return { tools, state, id: seed.fileId, other: other.fileId, version: (await drive.read({ fileId: seed.fileId })).version };
     };
@@ -195,7 +200,7 @@ test('generated inputs: the schemas reject nothing the reference shape accepts, 
             } else assert.notEqual(await outcome(shared.tools, name, input), 'INVALID_INPUT', label);
         }
     }
-    assert.deepEqual(counts, { read: 512, list: 64, findText: 64, write: 7694 });
+    assert.deepEqual(counts, { read: 512, list: 64, findText: 64, write: 9236 });
 });
 
 test('every catalog schema compiles under strict Ajv', () => {
@@ -218,9 +223,9 @@ test('write defines each operation schema once, referenced by the batch items', 
     const [write] = getFileToolDefinitions({ tools: ['write'] }).map(tool => tool.inputSchema);
     const text = JSON.stringify(write);
     // One schema per operation: its op const appears once in the whole schema.
-    for (const op of ['create', 'update', 'append', 'delete'])
+    for (const op of ['create', 'update', 'append', 'delete', 'record'])
         assert.equal(text.split(`"const":"${op}"`).length, 2, `one ${op} schema`);
-    assert.deepEqual(Object.keys(write.$defs), ['create', 'update', 'append', 'delete']);
+    assert.deepEqual(Object.keys(write.$defs), ['create', 'update', 'append', 'delete', 'record']);
     // The single form declares every operation's properties at the top level.
     for (const definition of Object.values(write.$defs))
         for (const property of Object.keys(definition.properties)) assert(Object.hasOwn(write.properties, property), property);
@@ -230,7 +235,7 @@ test('static and drive-bound definitions are identical for every selection', asy
     const fixture = fileClient();
     const drive = await MemDrive.create({ client: fixture.client, name: 'schema-fixture' });
     for (const selection of [names, ['write', 'read'], ['guide'], []])
-        assert.deepEqual(createFileTools({ drive, tools: selection }).definitions, getFileToolDefinitions({ tools: selection }));
+        assert.deepEqual(createFileTools({ timeZone: 'UTC', agentName: 'Assistant', drive, tools: selection }).definitions, getFileToolDefinitions({ tools: selection }));
 });
 
 test('advertised input properties carry types and descriptions through nested operation and filter schemas', () => {

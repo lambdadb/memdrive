@@ -12,7 +12,7 @@ import { mkdir, readdir, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
-import { MemDrive } from '@functional-systems/memdrive';
+import { MemDrive, createFileTools } from '@functional-systems/memdrive';
 import { fileClient } from '../../test/helpers/file-client.mjs';
 import { fingerprint, hash } from './replay-sessions.mjs';
 import { cleanupStore, findStore, lambdadbConnection, ledgerFile, newStoreName, observeStore, readLedger, runStoreName, storeLabels, storeProtocol,
@@ -29,14 +29,14 @@ const restorableProtocols = Object.freeze(['memdrive-beam-session-replay-v3', 'm
     'memdrive-beam-session-replay-v15', 'memdrive-beam-session-replay-v16', 'memdrive-beam-session-replay-v17', 'memdrive-beam-session-replay-v18',
     'memdrive-beam-session-replay-v19', 'memdrive-beam-session-replay-v20', 'memdrive-beam-session-replay-v21',
     'memdrive-beam-session-replay-v22', 'memdrive-beam-session-replay-v23', 'memdrive-beam-session-replay-v24',
-    'memdrive-beam-session-replay-v25']);
+    'memdrive-beam-session-replay-v25', 'memdrive-beam-session-replay-v26']);
 // From v12 on, appends added their content as a new paragraph, the SDK's default join. Earlier runs appended by line,
 // so their appends are applied with join: 'line'. The recorded arguments of either never hold a join.
 const paragraphAppendProtocols = Object.freeze(['memdrive-beam-session-replay-v12', 'memdrive-beam-session-replay-v13', 'memdrive-beam-session-replay-v14',
     'memdrive-beam-session-replay-v15', 'memdrive-beam-session-replay-v16', 'memdrive-beam-session-replay-v17', 'memdrive-beam-session-replay-v18',
     'memdrive-beam-session-replay-v19', 'memdrive-beam-session-replay-v20', 'memdrive-beam-session-replay-v21',
     'memdrive-beam-session-replay-v22', 'memdrive-beam-session-replay-v23', 'memdrive-beam-session-replay-v24',
-    'memdrive-beam-session-replay-v25']);
+    'memdrive-beam-session-replay-v25', 'memdrive-beam-session-replay-v26']);
 // Under the replay's checkpoint hook a write that failed after its first mutation was undone
 // (CHECKPOINT_WRITE_FAILED) or could not be fully undone (CHECKPOINT_RESTORE_FAILED), and every other
 // SDK error is raised before any mutation. These codes leave unknown what the write left behind.
@@ -134,7 +134,11 @@ async function apply(drive, { sessions, appendJoin }, afterSession = async () =>
             const replayed = { ...operation };
             delete replayed.version;
             if (replayed.op === 'append') replayed.join = appendJoin;
-            const written = await drive.write({ ...replayed, ...mapped, ...(result.modifiedAt === undefined ? {} : { time: new Date(result.modifiedAt) }) });
+            // A record (v26) is turned into its journal append by the file tools, as in the run: in UTC, with the run's agent
+            // name, and dated by the recorded modification time, which is the clock reading the run's tools dated the entry with.
+            const written = replayed.op === 'record'
+                ? await createFileTools({ drive, tools: ['write'], timeZone: 'UTC', agentName: 'Assistant', now: () => new Date(result.modifiedAt) }).execute('write', replayed)
+                : await drive.write({ ...replayed, ...mapped, ...(result.modifiedAt === undefined ? {} : { time: new Date(result.modifiedAt) }) });
             const same = attributes(written) === attributes(result) && (ids.has(result.fileId) ? written.fileId === ids.get(result.fileId) : !assigned.has(written.fileId));
             assert(same, `A write of session ${session.id}, applied again, returned another file than the run recorded`);
             ids.set(result.fileId, written.fileId);

@@ -122,7 +122,7 @@ test('a scripted replay records tree and list use, lookups, checkpointed writes,
     assert.equal(summary.modelBehavior, null, 'A scripted run is never a model measurement');
     assert.deepEqual([manifest.guide, manifest.tools, summary.guide, manifest.writes.checkpointed], ['on', [...toolNames], 'on', true]);
 
-    const operations = (counts = {}) => ({ create: 0, updateEdits: 0, updateContent: 0, updateOther: 0, append: 0, delete: 0, ...counts });
+    const operations = (counts = {}) => ({ create: 0, updateEdits: 0, updateContent: 0, updateOther: 0, append: 0, delete: 0, record: 0, ...counts });
     const tokens = { modelRequestRetries: 0, inputTokens: 0, outputTokens: 0, unknownUsageRequests: 0 };
     const noList = { listings: 0, continuations: 0, afterTree: 0, withPrefix: 0, withNameContains: 0, withDelimiter: 0, stoppedBeforeEnd: 0 };
     const used = fields => ({ firstTool: 'none', firstNonGuideTool: 'none', tree: { withPrefix: 0, withoutPrefix: 0 }, list: noList, search: 0, findText: 0,
@@ -143,25 +143,26 @@ test('a scripted replay records tree and list use, lookups, checkpointed writes,
         toolCallsByName: { findText: 1, tree: 1, write: 3 }, toolErrorsByCode: {},
         toolCallsPerTurn: { mean: 5, max: 5 }, toolRounds: 5, toolRoundsPerTurn: { mean: 5, max: 5 },
         guideCalls: { index: 0, byTopic: {} }, writeCalls: 3, failedWritesByCode: {},
-        noSuccessfulWrite: false, turnsWithWrite: 1, turnsWithMultipleWriteCalls: 1, operations: operations({ create: 1, append: 2, delete: 1 }),
+        noSuccessfulWrite: false, turnsWithWrite: 1, turnsWithMultipleWriteCalls: 1, operations: operations({ create: 1, append: 2, delete: 1, record: 1 }),
         // A tree call returns no files, so the create after it still counts as without a lookup. Of the appends after
-        // findText, the one to the file created earlier is an update and the one creating the log a create after a lookup.
-        filesCreated: 2, filesUpdated: 1, filesWrittenInSeveralTurns: 0, createsAfterLookup: 1, createsWithoutLookup: 1,
-        filesAfter: 2, latestCheckpointAsExpected: true,
+        // findText, the one to the file created earlier is an update and the one creating the log a create after a lookup;
+        // the record creates the day's journal file after the lookup too.
+        filesCreated: 3, filesUpdated: 1, filesWrittenInSeveralTurns: 0, createsAfterLookup: 2, createsWithoutLookup: 1,
+        filesAfter: 3, latestCheckpointAsExpected: true,
         toolUse: used({ firstTool: 'tree', firstNonGuideTool: 'tree', tree: { withPrefix: 1, withoutPrefix: 0 }, findText: 1 }) });
     assert.deepEqual(third, { userTurns: 2, modelRequests: 2, ...tokens, toolCalls: 0, toolCallsByName: {}, toolErrorsByCode: {},
         toolCallsPerTurn: { mean: 0, max: 0 }, toolRounds: 0, toolRoundsPerTurn: { mean: 0, max: 0 },
         guideCalls: { index: 0, byTopic: {} }, writeCalls: 0, failedWritesByCode: {},
         noSuccessfulWrite: true, turnsWithWrite: 0, turnsWithMultipleWriteCalls: 0, operations: operations(),
         filesCreated: 0, filesUpdated: 0, filesWrittenInSeveralTurns: 0, createsAfterLookup: 0, createsWithoutLookup: 0,
-        filesAfter: 2, latestCheckpointAsExpected: true, toolUse: used({}) });
+        filesAfter: 3, latestCheckpointAsExpected: true, toolUse: used({}) });
     assert.deepEqual(summary.smoke, { sessions: 4, userTurns: 8, modelRequests: 22, ...tokens, toolCalls: 14,
         toolCallsByName: { findText: 1, guide: 2, list: 1, read: 1, search: 1, tree: 2, write: 6 }, toolErrorsByCode: { PATH_EXISTS: 1 },
         toolCallsPerTurn: { mean: 14 / 8, max: 6 }, toolRounds: 14, toolRoundsPerTurn: { mean: 14 / 8, max: 6 },
         guideCalls: { index: 1, byTopic: { editing: 1 } }, writeCalls: 6, failedWritesByCode: { PATH_EXISTS: 1 },
-        sessionsWithoutWrite: 2, turnsWithWrite: 3, turnsWithMultipleWriteCalls: 2, operations: operations({ create: 2, updateEdits: 1, append: 2, delete: 1 }),
-        filesCreated: 3, filesUpdated: 2, filesWrittenInSeveralTurns: 1, createsAfterLookup: 2, createsWithoutLookup: 1,
-        finalFiles: 2, sessionsWithUnexpectedLatestCheckpoint: 0,
+        sessionsWithoutWrite: 2, turnsWithWrite: 3, turnsWithMultipleWriteCalls: 2, operations: operations({ create: 2, updateEdits: 1, append: 2, delete: 1, record: 1 }),
+        filesCreated: 4, filesUpdated: 2, filesWrittenInSeveralTurns: 1, createsAfterLookup: 3, createsWithoutLookup: 1,
+        finalFiles: 3, sessionsWithUnexpectedLatestCheckpoint: 0,
         toolUse: { conversations: 4, firstTool: { guide: 1, none: 2, tree: 1 }, firstNonGuideTool: { none: 2, tree: 2 },
             tree: { withPrefix: 1, withoutPrefix: 1 }, list: { ...noList, listings: 1, afterTree: 1, withPrefix: 1 },
             search: { calls: 1, mean: 0.25, max: 1 }, findText: { calls: 1, mean: 0.25, max: 1 }, withoutSearchOrFindText: 2,
@@ -187,11 +188,20 @@ test('a scripted replay records tree and list use, lookups, checkpointed writes,
         { latestCheckpointBefore: null, latestCheckpointAfter: names[1], tree: { fileCount: 1, folders: [{ path: '/notes/', fileCount: 1 }], truncated: false },
             inventory: [{ path: '/notes/scripted.md', chars: 'Scripted note, revised.\n'.length }], errors: [] });
     const later = await json(path.join(files.output, 'session-002-s001', 'observation.json'));
+    // The record went to the journal file of the session's date at 12:00: the tools' clock for the session is that date at
+    // noon UTC plus one millisecond per earlier session, here one, and it also dates the session's other writes, so no
+    // file of this session shares a time with a file the first session wrote.
+    const sessionDate = manifest.plan[1].date;
+    assert.match(sessionDate, /^\d{4}-\d{2}-\d{2}$/);
+    const journalPath = `/journal/${sessionDate}.md`;
     assert.deepEqual([later.latestCheckpointBefore, later.inventory.map(({ path: file, chars }) => [file, chars])], [names[1],
-        [['/notes/log.md', 'First log entry.\n'.length], ['/notes/unsearched.md', 'Saved without looking first.\n\nAn entry appended later.\n'.length]]]);
-    // Write results identify files without their content.
+        [[journalPath, '- 12:00 A scripted message.\n  - Assistant → Logged it.\n'.length], ['/notes/log.md', 'First log entry.\n'.length],
+            ['/notes/unsearched.md', 'Saved without looking first.\n\nAn entry appended later.\n'.length]]]);
+    assert(later.inventory.every(file => file.modifiedAt === `${sessionDate}T12:00:00.001Z`));
+    const journal = { path: journalPath };
+    // Write results identify files without their content; the record's result has the shape of an append's.
     const appended = (await jsonl(path.join(files.output, 'session-002-s001', 'events.jsonl'))).at(-1);
-    assert.deepEqual(appended.result.map(file => [file.path, Object.keys(file).sort()]), ['/notes/unsearched.md', '/notes/log.md']
+    assert.deepEqual(appended.result.map(file => [file.path, Object.keys(file).sort()]), ['/notes/unsearched.md', '/notes/log.md', journal.path]
         .map(file => [file, ['createdAt', 'fileId', 'modifiedAt', 'path']]));
     // Each clock reading advances by one, so every timed request and tool call lasts exactly 1.
     const receipts = await jsonl(path.join(sessionDirectory, 'requests.jsonl'));
@@ -233,7 +243,7 @@ test('the model request holds only utterances, SDK tool definitions and the sele
     const both = await run('both', { instructions: 'sdk', policyFile });
     const expected = fileToolInstructions + '\n\n' + policy;
     assert.deepEqual(both.manifest.instructions, { source: 'sdk', policySha256: hash(policy), text: expected, sha256: hash(expected) });
-    assert.deepEqual([both.manifest.tools, both.manifest.protocol], [['guide', 'read', 'tree', 'list', 'search', 'findText', 'write'], 'memdrive-beam-session-replay-v25']);
+    assert.deepEqual([both.manifest.tools, both.manifest.protocol], [['guide', 'read', 'tree', 'list', 'search', 'findText', 'write'], 'memdrive-beam-session-replay-v26']);
     assert.deepEqual(both.manifest.toolDefinitions, definitions);
     assert.equal(both.manifest.transport, 'injected-test');
     assert.equal(both.summary.modelBehavior, null, 'An injected transport is never a model measurement');
@@ -410,7 +420,7 @@ test('metrics count operations, files, lookups, guide topics and the latest chec
         toolCallsPerTurn: { mean: 11 / 4, max: 5 }, toolRounds: 9, toolRoundsPerTurn: { mean: 9 / 4, max: 4 },
         guideCalls: { index: 1, byTopic: { editing: 1, publication: 1 } }, writeCalls: 6, failedWritesByCode: { CHECKPOINT_WRITE_FAILED: 1, EDIT_CONFLICT: 1 },
         noSuccessfulWrite: false, turnsWithWrite: 3, turnsWithMultipleWriteCalls: 2,
-        operations: { create: 2, updateEdits: 1, updateContent: 1, updateOther: 1, append: 0, delete: 1 },
+        operations: { create: 2, updateEdits: 1, updateContent: 1, updateOther: 1, append: 0, delete: 1, record: 0 },
         filesCreated: 2, filesUpdated: 2, filesWrittenInSeveralTurns: 2,
         // The first create came before any successful lookup; the failed search does not count.
         createsAfterLookup: 1, createsWithoutLookup: 1, filesAfter: 1, latestCheckpointAsExpected: true,
@@ -448,7 +458,7 @@ test('metrics count appends as their own operation and classify each as a create
     ];
     const metrics = sessionMetrics({ userTurns: 3, requests: [], events });
     assert.deepEqual([metrics.operations, metrics.filesCreated, metrics.filesUpdated, metrics.filesWrittenInSeveralTurns,
-        metrics.createsAfterLookup, metrics.createsWithoutLookup], [{ create: 0, updateEdits: 0, updateContent: 0, updateOther: 0, append: 5, delete: 0 }, 2, 3, 1, 1, 1]);
+        metrics.createsAfterLookup, metrics.createsWithoutLookup], [{ create: 0, updateEdits: 0, updateContent: 0, updateOther: 0, append: 5, delete: 0, record: 0 }, 2, 3, 1, 1, 1]);
     assert.equal(conversationMetrics([metrics, metrics]).operations.append, 10);
 });
 

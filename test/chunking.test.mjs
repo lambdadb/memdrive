@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { create } from '@functional-systems/memdrive';
+import { create, createFileTools } from '@functional-systems/memdrive';
 // Internal splitter of the boundary strategy; not part of the public API.
 import { chunkSpans, headingContext } from '../dist/esm/chunking.js';
 import { fileClient } from './helpers/file-client.mjs';
@@ -253,6 +253,21 @@ test('fences, comments, front matter and indentation hide or reveal headings as 
     assert.deepEqual(paths(text, after(text, 'body')), [[], ['Title']]); // A byte-order mark does not hide the first heading.
     text = '# A\u2028B\n```x\u2028y\n# no\n```\n## C \\#\nbody';
     assert.deepEqual(paths(text, after(text, 'body')), [[], ['A B', 'C \\#']]); // U+2028 stays inside a line; an escaped `#` stays.
+});
+
+test('a record whose said holds a heading line and an unclosed fence leaves the heading path of the rest of the file alone', async () => {
+    const drive = await create({ client: fileClient().client, name: 'record-headings' });
+    await drive.write({ op: 'create', path: '/journal/2026-03-02.md', content: '# 2026-03-02\n' });
+    const tools = createFileTools({ drive, tools: ['write'], timeZone: 'UTC', agentName: 'Assistant', now: () => new Date('2026-03-02T10:00:00Z') });
+    await tools.execute('write', { op: 'record', said: 'Here is my plan:\n# Budget\n```\nstill open', note: 'Kept the plan.' });
+    await tools.execute('write', { op: 'record', said: 'Later entry.' });
+    await drive.write({ op: 'append', path: '/journal/2026-03-02.md', content: '## Evening\nbody' });
+    const text = (await drive.read({ path: '/journal/2026-03-02.md' })).content;
+    // Said's later lines are indented four spaces, past the three a heading or fence may have, so neither "# Budget" nor the
+    // fence counts; the note line, at two spaces, is plain text.
+    assert.match(text, /\n {4}# Budget\n {4}```\n {4}still open\n {2}- Assistant → Kept the plan\.\n/);
+    assert.deepEqual(paths(text, after(text, '# Budget'), after(text, 'Later entry'), after(text, 'body')),
+        [[], ['2026-03-02'], ['2026-03-02'], ['2026-03-02', 'Evening']]);
 });
 
 test('HTML comments hide headings and fences wherever they open outside code, until the next -->', () => {

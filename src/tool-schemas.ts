@@ -47,10 +47,13 @@ export function fileToolSchemas() {
     const remove = object({ op: { type: 'string', const: 'delete', description: 'Delete a file and its chunks by stable fileId.' }, fileId, version: deleteVersion }, ['op', 'fileId']);
     const append = { ...object({ op: { type: 'string', const: 'append', description: 'Add content as a new paragraph at the end of a file by exactly one of path or stable fileId, without reading it. By path, creates the file when the path has none.' },
         fileId, path, content: { ...content, minLength: 1 } }, ['op', 'content']), oneOf: [{ required: ['fileId'] }, { required: ['path'] }] };
+    const said = { type: 'string', minLength: 1, description: 'The user\'s message in their wording.' };
+    const note = { type: 'string', maxLength: 300, description: 'Optional: one short sentence of your own, at most 300 characters.' };
+    const record = object({ op: { type: 'string', const: 'record', description: 'Add a journal entry of the user\'s message; the tool adds the date and time.' }, said, note }, ['op', 'said']);
     // Each operation schema is defined once in $defs and referenced by the batch items. The single form is one object
     // with every operation's properties and no top-level union, so which of them a single operation takes is left to
     // the SDK, which rejects any other combination, as it does for the batch items behind a client that ignores them.
-    const operationDefs = { create, update, append, delete: remove };
+    const operationDefs = { create, update, append, delete: remove, record };
     const operation = { type: 'object', oneOf: Object.keys(operationDefs).map(name => ({ $ref: `#/$defs/${name}` })) };
     const operations = described(array(operation, 100), 'One to 100 write operations. Not transactional; a failure can leave partial work.');
     const searchProperties = { query: { type: 'string', minLength: 1,
@@ -84,7 +87,7 @@ export function fileToolSchemas() {
         }),
         findText: withFilter(continuation({ query: { type: 'string', minLength: 1, description: 'Nonempty literal string to find case-insensitively in originals.', examples: ['E-4172'] }, prefix: described(string, 'Absolute path prefix to narrow the literal scan.', ['/notes/']),
             filter: { type: 'object', $ref: '#/$defs/filter', description: 'Optional declared-metadata filter; use metadata.<field> names.' }, limit: { ...limit(100), description: 'Maximum literal matches per page, 1–100; defaults to 20. An empty page may still return next.' } })),
-        write: { ...object({ ...create.properties, ...updateProperties, version, op: { type: 'string', enum: ['create', 'update', 'append', 'delete'], description: 'Single write operation, with the fields of one operations item. Omit when using operations for a batch.' },
+        write: { ...object({ ...create.properties, ...updateProperties, version, said, note, op: { type: 'string', enum: ['create', 'update', 'append', 'delete', 'record'], description: 'Single write operation, with the fields of one operations item. Omit when using operations for a batch.' },
             fileId, operations }),
         $defs: operationDefs },
     };

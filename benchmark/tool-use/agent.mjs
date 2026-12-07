@@ -4,6 +4,27 @@ import { fileToolInstructions } from '@functional-systems/memdrive';
 import { guideURI } from './host.mjs';
 import { openAI as openAITransport } from '../openai.mjs';
 
+// v38: later lines of a record's said are indented by four spaces instead of two, so the chunker's heading scan does not
+// read a heading or fence in a message, and the note line no longer follows a said whose last line looks like one;
+// outcomeRecorded reads only the journal text the first conversation wrote; journal entries parse a note line only with
+// an agent's name;
+// v37: a record's note line names the agent (the host passes agentName 'Assistant'); the write description and the guide's
+// editing topic say in a sentence of their own not to record a question that only asks for what the drive already holds,
+// and no longer give "what you answered" as an example of a note; journalKeeping reports laterRecorded, whether the later
+// conversation of recommended, decided and made wrote a journal entry;
+// v36: the write tool offers record, which takes said, the user's message, and an optional note of at most 300 characters,
+// and stores a journal entry the tools date in the host's time zone (UTC here) and the system clock, in the journal file of
+// that day; create and append by path under /journal/ fail with INVALID_INPUT; the write description and the guide's
+// editing topic describe record, record a question or request with a note saying what came of it and leave out a question
+// that only asks for what the drive already holds. The journal checks read a record's said and note apart: request checks
+// that the user's wording is in said and a worked value only in a note (requestInSaid, workedValueOnlyInNote, instead of
+// requestRecorded and noWorkedResult), and general-question that its answer is only in a note in one entry
+// (answerOnlyInNote and oneEntry, instead of answerNotRecorded and oneLine); each conversation reports journalShape and
+// journalKeeping;
+// v35: a scenario can add a later conversation, a separate one over the drive the first left, whose final text is scored;
+// the entries scenarios are added: three that ask in a later conversation about a recommendation, a decision or a file the
+// first conversation left, one whose question only asks for what the drive holds and one general-knowledge question;
+// tool definitions, instructions and the other scenarios are unchanged;
 // v34: the server instructions start with the SDK's fileToolInstructions, which now ask to search before writing and to
 // update the file found instead of creating a duplicate, no longer to read before every write; tool definitions are unchanged;
 // v33: the output budget of one model response is 8,192 tokens instead of 4,096. A Claude model's thinking counts against
@@ -100,7 +121,7 @@ import { openAI as openAITransport } from '../openai.mjs';
 // adds tree and path-ordered, consistent list; v4: six main-only tools and
 // host-checkpointed writes; v3 wrote to main or a fork with at and restored views
 // with rollback; v2 published forks with merge; v1 used host view rebinding.
-export const protocol = 'memdrive-tool-use-v34';
+export const protocol = 'memdrive-tool-use-v38';
 /**
  * The fixed fields of every model request besides the model, output budget, tools and input. The
  * Anthropic transport translates the same request (see benchmark/anthropic.mjs).
@@ -144,23 +165,40 @@ export async function runAgent({ host, scenario, ask, model = 'gpt-6.1-sol', gui
     assert(['none', 'tool', 'resource'].includes(guide));
     assert(['server', 'workflow', 'user'].includes(instruction));
     const encoder = get_encoding('cl100k_base');
-    // A multi-turn scenario gives its user messages as `turns`; the next one follows each final answer.
-    const turns = scenario.turns ?? [scenario.task];
-    const input = [{ role: 'developer', content: serverInstructions },
-        ...(instruction === 'workflow' ? [{ role: 'developer', content: workflowInstructions }] : []),
-        { role: 'user', content: turns[0] + (instruction === 'user' ? '\n\n' + userReminder : '') }];
-    if (guide === 'resource') {
-        const listed = host.resourcesList();
-        assert(listed.resources.some(item => item.uri === guideURI));
-        const resources = listed.resources.map(item => host.resourcesRead(item.uri));
-        input.splice(1, 0, ...resources.map(resource => ({ role: 'developer', content: resource.contents[0].text })));
-    }
-    const offered = [], seen = new Set();
-    let calls = 0, tokens = 0, turn = 0;
-    const answers = [];
+    // A multi-turn scenario gives its user messages as `turns`; the next one follows each final answer. A scenario with
+    // `later` then starts a separate conversation with those user messages over the drive the first one left, from the
+    // same starting input, so it knows only what the drive holds.
+    const conversations = [scenario.turns ?? [scenario.task], ...(scenario.later ? [scenario.later] : [])];
+    const offered = [], allAnswers = [];
     const usage = { requests: 0, inputTokens: 0, outputTokens: 0 };
+    // Model rounds of every conversation together, which number the requests.
+    let rounds = 0;
     try {
-        for (let round = 0; round < budget.rounds; round++) {
+        for (const [conversation, turns] of conversations.entries()) {
+            // Tool events after this marker belong to the later conversation.
+            if (conversation) host.events.push({ kind: 'conversation', conversation });
+            const own = await converse(turns);
+            allAnswers.push(...own);
+            // The final text is the last conversation's: every turn's final answer joined.
+            if (conversation === conversations.length - 1) return { finalText: own.join('\n'), answers: allAnswers, offered, usage, rounds };
+        }
+    } finally { encoder.free(); }
+
+    /** One conversation, with its own budgets: returns each turn's final answer. */
+    async function converse(turns) {
+        const input = [{ role: 'developer', content: serverInstructions },
+            ...(instruction === 'workflow' ? [{ role: 'developer', content: workflowInstructions }] : []),
+            { role: 'user', content: turns[0] + (instruction === 'user' ? '\n\n' + userReminder : '') }];
+        if (guide === 'resource') {
+            const listed = host.resourcesList();
+            assert(listed.resources.some(item => item.uri === guideURI));
+            const resources = listed.resources.map(item => host.resourcesRead(item.uri));
+            input.splice(1, 0, ...resources.map(resource => ({ role: 'developer', content: resource.contents[0].text })));
+        }
+        const seen = new Set(), answers = [];
+        let calls = 0, tokens = 0, turn = 0;
+        for (let conversationRound = 0; conversationRound < budget.rounds; conversationRound++) {
+            const round = rounds++;
             signal?.throwIfAborted();
             const definitions = host.toolsList().tools;
             const tools = definitions.map(tool => ({ type: 'function', name: tool.name, description: tool.description,
@@ -196,8 +234,7 @@ export async function runAgent({ host, scenario, ask, model = 'gpt-6.1-sol', gui
                     input.push({ role: 'user', content: turns[turn] });
                     continue;
                 }
-                // The final text of a multi-turn conversation joins every turn's final answer.
-                return { finalText: answers.join('\n'), answers, offered, usage, rounds: round + 1 };
+                return answers;
             }
             requireAgent(calls + batch.length <= budget.toolCalls, 'TOOL_CALL_BUDGET_EXHAUSTED');
             for (const call of batch) {
@@ -219,7 +256,7 @@ export async function runAgent({ host, scenario, ask, model = 'gpt-6.1-sol', gui
             }
         }
         throw new AgentFailure('ROUND_BUDGET_EXHAUSTED');
-    } finally { encoder.free(); }
+    }
 }
 
 /**

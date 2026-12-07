@@ -163,7 +163,7 @@ export async function runEvaluation({ output, mode = 'model', provider = 'openai
             result.agent = await runAgent({ host, scenario: context.scenario, ask, model, guide: entry.guide, instruction,
                 signal });
             result.stage = 'evaluate';
-            result.evaluation = await evaluate(context, host, result.agent.finalText);
+            result.evaluation = await evaluate(context, host, result.agent.finalText, result.agent.answers);
             result.status = result.evaluation.passed ? 'passed' : 'failed';
         } catch (error) {
             let code = 'EVALUATION_ERROR';
