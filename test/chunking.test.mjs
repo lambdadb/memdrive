@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { create, createFileTools } from '@functional-systems/memdrive';
 // Internal splitter of the boundary strategy; not part of the public API.
-import { chunkSpans, headingContext } from '../dist/esm/chunking.js';
+import { chunkSpans, headingContext, journalNoteLines } from '../dist/esm/chunking.js';
+import { isNoteLine } from '../dist/esm/journal.js';
 import { fileClient } from './helpers/file-client.mjs';
 
 /** Spans partition the text exactly, in order, each within the 800-code-point cap. */
@@ -119,13 +120,13 @@ test('the cap counts code points and offsets are UTF-16 with non-BMP characters'
     assert.deepEqual(spansOf('😀'.repeat(900)), ['😀'.repeat(800), '😀'.repeat(100)]);
 });
 
-test('boundary originals record version 3; version 1 originals stay readable and keep their version until rewritten', async () => {
+test('boundary originals record version 4; version 1 originals stay readable and keep their version until rewritten', async () => {
     const fixture = fileClient();
     const drive = await create({ client: fixture.client, name: 'versions', chunking: { strategy: 'boundary' } });
     const docs = () => fixture.collections.get('versions').branches.get('main').docs;
     const file = await drive.write({ op: 'create', path: '/journal/a.md', content: 'First entry.' });
     const original = () => docs().get(`file:${file.fileId}`);
-    assert.deepEqual(original().chunking, { strategy: 'boundary', version: '3' });
+    assert.deepEqual(original().chunking, { strategy: 'boundary', version: '4' });
     // An original written before this version, with its chunks.
     original().chunking = { strategy: 'boundary', version: '1' };
     assert.equal((await drive.read({ fileId: file.fileId })).content, 'First entry.');
@@ -134,14 +135,14 @@ test('boundary originals record version 3; version 1 originals stay readable and
     await drive.write({ op: 'update', fileId: file.fileId, newPath: '/journal/b.md' });
     assert.deepEqual(original().chunking, { strategy: 'boundary', version: '1' });
     await drive.write({ op: 'append', fileId: file.fileId, content: 'Second entry.' });
-    assert.deepEqual(original().chunking, { strategy: 'boundary', version: '3' });
+    assert.deepEqual(original().chunking, { strategy: 'boundary', version: '4' });
     assert.deepEqual((await drive.search({ query: 'entry', mode: 'keyword' })).hits.map(hit => hit.content), ['First entry.\n\nSecond entry.\n']);
     const none = await create({ client: fixture.client, name: 'whole', chunking: { strategy: 'none' } });
     const whole = await none.write({ op: 'create', path: '/a.md', content: 'Text.' });
     assert.deepEqual(fixture.collections.get('whole').branches.get('main').docs.get(`file:${whole.fileId}`).chunking, { strategy: 'none', version: '1' });
 });
 
-test('an update resending the stored content keeps version 1; a move that finds the chunks missing chunks again under version 3', async () => {
+test('an update resending the stored content keeps version 1; a move that finds the chunks missing chunks again under version 4', async () => {
     const fixture = fileClient();
     const drive = await create({ client: fixture.client, name: 'rechunk', chunking: { strategy: 'boundary' } });
     const docs = () => fixture.collections.get('rechunk').branches.get('main').docs;
@@ -156,7 +157,7 @@ test('an update resending the stored content keeps version 1; a move that finds 
     // Chunks lost, for example to racing writers in separate processes, are written again by a move.
     for (const id of stored) docs().delete(id);
     await drive.write({ op: 'update', fileId: file.fileId, newPath: '/journal/b.md' });
-    assert.deepEqual(original().chunking, { strategy: 'boundary', version: '3' });
+    assert.deepEqual(original().chunking, { strategy: 'boundary', version: '4' });
     assert.equal(chunkIds().length, 1);
     assert.deepEqual((await drive.search({ query: 'entry', mode: 'keyword' })).hits.map(hit => hit.path), ['/journal/b.md']);
 });
@@ -167,7 +168,7 @@ async function storedChunks(path, content, strategy = 'boundary') {
     const drive = await create({ client: fixture.client, name: 'headings', chunking: { strategy } });
     const file = await drive.write({ op: 'create', path, content });
     const docs = [...fixture.collections.get('headings').branches.get('main').docs.values()];
-    assert.deepEqual(docs.find(doc => doc.kind === 'file').chunking, { strategy: 'boundary', version: '3' });
+    assert.deepEqual(docs.find(doc => doc.kind === 'file').chunking, { strategy: 'boundary', version: '4' });
     return docs.filter(doc => doc.kind === 'chunk' && doc.fileId === file.fileId).sort((a, b) => a.start - b.start)
         .map(({ content: text, start, end, embeddingText }) => ({ text, start, end, embeddingText }));
 }
@@ -337,6 +338,144 @@ test('a version 2 Markdown original keeps its chunks through a move and gains he
     assert.deepEqual(chunks().map(chunk => chunk.id), stored);
     assert(chunks().every(chunk => chunk.embeddingText === chunk.content));
     await drive.write({ op: 'append', fileId: file.fileId, content: 'c' });
-    assert.deepEqual(original().chunking, { strategy: 'boundary', version: '3' });
+    assert.deepEqual(original().chunking, { strategy: 'boundary', version: '4' });
     assert.deepEqual(chunks().map(chunk => chunk.embeddingText.slice(0, chunk.embeddingText.length - chunk.content.length)), ['', 'A\n\n']);
+});
+
+test('a note line is two spaces, a dash, a name of 1 to 64 code points without →, " →" and a note of up to 300, or nothing', () => {
+    for (const line of ['  - Assistant → Kept the plan.', '  - A →', '  - A → x', `  - ${'n'.repeat(64)} → ${'x'.repeat(300)}`,
+        '  - Claude Code → a → b', '  - 😀 → note'])
+        assert(isNoteLine(line), JSON.stringify(line));
+    for (const line of ['   - A → x', ' - A → x', '  -A → x', '  - A→ x', '  - A →x', '  -  A → x', '  - A  → x', '  - → x',
+        `  - ${'n'.repeat(65)} → x`, `  - A → ${'x'.repeat(301)}`, '  - A\u0007B → x', '  - A → x\n', '- 09:00 said', '    said'])
+        assert(!isNoteLine(line), JSON.stringify(line));
+    // Only a note line that directly follows a line that is neither blank nor a note line is left out.
+    const text = '  - A → first\n- 09:00 said\n  - A → kept\n  - A → second\n\n  - A → after blank\r\n- 10:00 x\r\n  - A → crlf';
+    assert.deepEqual(journalNoteLines(text).map(({ start, end }) => text.slice(start, end)), ['  - A → kept\n', '  - A → crlf']);
+    assert.deepEqual(journalNoteLines(''), []);
+});
+
+/** A journal of `count` records written by the file tools, with or without notes, and its stored chunks in source order. */
+async function journal({ count = 40, notes = true, path = '/journal/2026-03-02.md', said = index => `Entry ${index}: ${'word '.repeat(10 + (index * 7) % 30)}done.` } = {}) {
+    const fixture = fileClient();
+    const drive = await create({ client: fixture.client, name: 'journal', chunking: { strategy: 'boundary' } });
+    const tools = createFileTools({ drive, tools: ['write'], timeZone: 'UTC', agentName: 'Assistant', now: () => new Date('2026-03-02T10:00:00Z') });
+    for (let index = 0; index < count; index++) {
+        const note = typeof notes === 'function' ? notes(index) : notes ? `Answered question ${index} with ${'detail '.repeat(index % 20)}and a plan.` : undefined;
+        const result = await tools.execute('write', { op: 'record', said: said(index), ...(note === undefined ? {} : { note }) });
+        assert(!result.error, JSON.stringify(result.error));
+    }
+    let content = (await drive.read({ path: '/journal/2026-03-02.md' })).content;
+    if (path !== '/journal/2026-03-02.md') {
+        await drive.write({ op: 'create', path, content });
+        content = (await drive.read({ path })).content;
+    }
+    const file = (await drive.read({ path }));
+    const docs = [...fixture.collections.get('journal').branches.get('main').docs.values()];
+    const chunks = docs.filter(doc => doc.kind === 'chunk' && doc.fileId === file.fileId).sort((a, b) => a.start - b.start)
+        .map(({ content: text, start, end, embeddingText }) => ({ text, start, end, embeddingText }));
+    return { fixture, drive, content, chunks, original: docs.find(doc => doc.id === `file:${file.fileId}`) };
+}
+const withoutNotes = text => text.split('\n').filter(line => !isNoteLine(line)).join('\n');
+const counted = (text, notes) => [...text].length - notes.reduce((sum, range) => sum + [...text.slice(range.start, range.end)].length, 0);
+
+test('a journal without notes is chunked exactly as before', async () => {
+    const { content, chunks, original } = await journal({ notes: false });
+    assert.equal(journalNoteLines(content).length, 0);
+    const spans = chunkSpans(content);
+    assert(spans.length > 2);
+    assert.deepEqual(chunks.map(({ text, start, end }) => ({ text, start, end })), spans);
+    assert.deepEqual(chunks.map(chunk => chunk.embeddingText), headingContext(content, spans));
+    assert.deepEqual(original.chunking, { strategy: 'boundary', version: '4' });
+});
+
+test('journal note lines take no room in a chunk and are left out of its indexed text, which equals the journal without notes', async () => {
+    const noted = await journal(), plain = await journal({ notes: false });
+    const notes = journalNoteLines(noted.content);
+    assert.equal(notes.length, 40);
+    // Offsets round-trip and the spans partition the file.
+    assert.equal(noted.chunks.map(chunk => chunk.text).join(''), noted.content);
+    for (const chunk of noted.chunks) assert.equal(noted.content.slice(chunk.start, chunk.end), chunk.text);
+    for (const [index, chunk] of noted.chunks.entries()) {
+        // The window counts only code points outside note lines: 400 to 800, the last chunk aside.
+        const own = notes.filter(range => range.start >= chunk.start && range.end <= chunk.end).map(range => ({ start: range.start - chunk.start, end: range.end - chunk.start }));
+        assert(counted(chunk.text, own) <= 800);
+        if (index < noted.chunks.length - 1) assert(counted(chunk.text, own) >= 400);
+        // No chunk begins with a note line or cuts one; the stored text keeps the notes.
+        assert(!isNoteLine(chunk.text.split('\n')[0]));
+        assert(notes.every(range => range.end <= chunk.start || range.start >= chunk.end || (range.start >= chunk.start && range.end <= chunk.end)));
+        assert.equal(chunk.embeddingText, withoutNotes(chunk.text));
+    }
+    assert(noted.chunks.some(chunk => chunk.text.includes('  - Assistant → ')));
+    // As many statements per chunk as without notes: the same chunks, indexed alike.
+    assert.equal(withoutNotes(noted.content), plain.content);
+    assert.deepEqual(noted.chunks.map(chunk => chunk.embeddingText), plain.chunks.map(chunk => chunk.embeddingText));
+    assert(noted.chunks.length < chunkSpans(noted.content).length);
+});
+
+test('multi-line said, blank lines inside said, entries without notes and entries longer than the window', async () => {
+    const said = index => index % 5 === 0 ? `Long ${index}. ${'Sentence with several words. '.repeat(70)}`
+        : index % 3 === 0 ? `First line ${index}\nsecond line\n\nafter a blank line` : `Short ${index}.`;
+    const notes = index => index % 2 ? undefined : `Note for ${index}.`;
+    const noted = await journal({ count: 30, said, notes }), plain = await journal({ count: 30, said, notes: false });
+    assert.equal(journalNoteLines(noted.content).length, 15);
+    assert.equal(noted.chunks.map(chunk => chunk.text).join(''), noted.content);
+    for (const chunk of noted.chunks) {
+        assert(!isNoteLine(chunk.text.split('\n')[0]));
+        assert.equal(chunk.embeddingText, withoutNotes(chunk.text));
+    }
+    // A long entry is split inside its said; its note stays with the entry's last said line.
+    const long = noted.content.indexOf('  - Assistant → Note for 0.');
+    const holder = noted.chunks.find(chunk => chunk.start <= long && chunk.end > long);
+    assert(holder.start > noted.content.indexOf('Long 0.') && holder.text.includes('Sentence with several words.'));
+    assert.deepEqual(noted.chunks.map(chunk => chunk.embeddingText), plain.chunks.map(chunk => chunk.embeddingText));
+});
+
+test('note-like lines outside /journal/, a journal of notes alone and the none strategy are indexed as before', async () => {
+    const outside = await journal({ path: '/notes/copy.md' });
+    const spans = chunkSpans(outside.content);
+    assert.deepEqual(outside.chunks.map(({ text, start, end }) => ({ text, start, end })), spans);
+    assert.deepEqual(outside.chunks.map(chunk => chunk.embeddingText), headingContext(outside.content, spans));
+    // Note lines with no entry before them, at the start of a file or after another note line, count and are indexed.
+    const fixture = fileClient();
+    const drive = await create({ client: fixture.client, name: 'notes', chunking: { strategy: 'boundary' } });
+    const only = Array.from({ length: 30 }, (_, index) => `  - Assistant → Note ${index} ${'x'.repeat(60)}`).join('\n') + '\n';
+    await drive.write({ op: 'create', path: '/journal/only.md', content: only });
+    const docs = [...fixture.collections.get('notes').branches.get('main').docs.values()].filter(doc => doc.kind === 'chunk').sort((a, b) => a.start - b.start);
+    assert.deepEqual(docs.map(doc => doc.content), chunkSpans(only).map(span => span.text));
+    assert(docs.every(doc => doc.embeddingText === doc.content));
+    const whole = await create({ client: fixture.client, name: 'whole', chunking: { strategy: 'none' } });
+    const text = '- 09:00 said\n  - Assistant → note\n';
+    await whole.write({ op: 'create', path: '/journal/a.md', content: text });
+    assert.deepEqual([...fixture.collections.get('whole').branches.get('main').docs.values()].filter(doc => doc.kind === 'chunk').map(doc => doc.embeddingText), [text]);
+});
+
+test('search finds journal entries by their said, not their note, and returns the stored text with notes and a verified range', async () => {
+    const { fixture, drive, content } = await journal({ count: 3, said: index => `Statement ${index} about gardening.`, notes: index => `Replied with tomatoes ${index}.` });
+    const outside = await drive.write({ op: 'create', path: '/notes/copy.md', content });
+    fixture.matchTerms = true;
+    const hits = (await drive.search({ query: 'gardening', mode: 'keyword' })).hits.filter(hit => hit.path.startsWith('/journal/'));
+    assert.equal(hits.length, 1);
+    assert.match(hits[0].content, /  - Assistant → Replied with tomatoes 0\./);
+    assert.equal(content.slice(hits[0].range.start, hits[0].range.end), hits[0].content);
+    // A word only the notes hold matches the copy outside the journal alone.
+    assert.deepEqual((await drive.search({ query: 'tomatoes', mode: 'keyword' })).hits.map(hit => hit.fileId), [outside.fileId]);
+});
+
+test('a version 3 journal original keeps its chunks through a move and is cut without its notes when written again', async () => {
+    const { fixture, drive } = await journal({ count: 20 });
+    const docs = () => fixture.collections.get('journal').branches.get('main').docs;
+    const file = await drive.read({ path: '/journal/2026-03-02.md' });
+    const original = () => docs().get(`file:${file.fileId}`);
+    const stored = () => [...docs().values()].filter(doc => doc.kind === 'chunk' && doc.fileId === file.fileId);
+    // As written by version 3: embedded with their notes.
+    original().chunking = { strategy: 'boundary', version: '3' };
+    for (const doc of stored()) doc.embeddingText = doc.content;
+    const before = stored().map(doc => doc.id);
+    await drive.write({ op: 'update', fileId: file.fileId, newPath: '/journal/2026-03-03.md' });
+    assert.deepEqual([original().chunking, stored().map(doc => doc.id)], [{ strategy: 'boundary', version: '3' }, before]);
+    assert(stored().some(doc => doc.embeddingText.includes('  - Assistant → ')));
+    await drive.write({ op: 'append', fileId: file.fileId, content: '- 11:00 later' });
+    assert.deepEqual(original().chunking, { strategy: 'boundary', version: '4' });
+    assert(stored().every(doc => !doc.embeddingText.includes('  - Assistant → ')));
 });

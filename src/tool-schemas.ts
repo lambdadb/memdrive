@@ -1,4 +1,5 @@
 import { fileToolGuideTopics } from './tool-guide.js';
+import { noteLimit } from './journal.js';
 
 // Provider-independent JSON Schema. Public SDK methods remain the authority for
 // semantic checks such as declared metadata, UTF-8 limits and valid file IDs.
@@ -48,7 +49,7 @@ export function fileToolSchemas() {
     const append = { ...object({ op: { type: 'string', const: 'append', description: 'Add content as a new paragraph at the end of a file by exactly one of path or stable fileId, without reading it. By path, creates the file when the path has none.' },
         fileId, path, content: { ...content, minLength: 1 } }, ['op', 'content']), oneOf: [{ required: ['fileId'] }, { required: ['path'] }] };
     const said = { type: 'string', minLength: 1, description: 'The user\'s message in their wording.' };
-    const note = { type: 'string', maxLength: 300, description: 'Optional: one short sentence of your own, at most 300 characters.' };
+    const note = { type: 'string', maxLength: noteLimit, description: `Optional: one short sentence of your own, at most ${noteLimit} characters.` };
     const record = object({ op: { type: 'string', const: 'record', description: 'Add a journal entry of the user\'s message; the tool adds the date and time.' }, said, note }, ['op', 'said']);
     // Each operation schema is defined once in $defs and referenced by the batch items. The single form is one object
     // with every operation's properties and no top-level union, so which of them a single operation takes is left to

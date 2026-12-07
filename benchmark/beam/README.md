@@ -344,7 +344,7 @@ writes: every append chunks and embeds its whole file again, as it did in the
 run.
 
 The run must be a finished LambdaDB replay (`summary.json` reports `cleanup:
-"retained"`) of protocol `memdrive-beam-session-replay-v3` to `-v9` or `-v11` to `-v26`, whose
+"retained"`) of protocol `memdrive-beam-session-replay-v3` to `-v9` or `-v11` to `-v27`, whose
 write events share one format, made with checkpointed writes, with a ledger of
 `memdrive-beam-session-replay-store-v3` (some v3 and v4 runs have `-store-v2`
 ledgers and are refused); other protocols, fixture runs and unfinished runs are
@@ -361,7 +361,7 @@ recorded arguments of an append hold no `join`, so the restore gives each append
 the join of its run's protocol: `join: 'paragraph'` for v12 and later runs,
 whose appends added a new paragraph, and `join: 'line'` for earlier runs, which
 appended by line. The
-harness passes no `by`, so files have no actors. A v26 run's tools passed the
+harness passes no `by`, so files have no actors. The tools of v26 and later runs passed the
 session's clock reading as every write's `time`; earlier runs passed none, so their
 times were the SDK's clock at each operation. Either way each recorded result
 carries the file's `createdAt` and `modifiedAt`, and the restore passes that
@@ -444,7 +444,9 @@ What an answering model can see:
   than one page returns, which files' matches come first can differ;
 - chunks: the store is chunked by the SDK build that restores it, not the one
   that made the original store. Boundary chunking is version 1 before commit
-  `8ef58c7`, version 2 from it and version 3 from `db1a2ac`; the run's
+  `8ef58c7`, version 2 from it, version 3 from `db1a2ac` and version 4, which
+  leaves a journal file's note lines out of a chunk's window and indexed text,
+  from the build of replay protocol v27; the run's
   `sourceCommit` tells which made the original store. Where the versions
   differ, `search` hits, ranges and scores can differ even with identical files,
   and ranking can vary between two stores of the same files. Compare
@@ -601,7 +603,16 @@ tool name, and `perTurn`, the model request time and tool-call time of each
 turn, in milliseconds. Wall time per turn is not recorded. Fixture timings
 show only local overhead.
 
-This is protocol `memdrive-beam-session-replay-v26`: the `write` tool offers
+This is protocol `memdrive-beam-session-replay-v27`: the boundary chunker
+leaves a journal file's note lines out of a chunk's 800-code-point window and
+out of its indexed text (see the [README](../../README.md#structured-text-chunking)),
+so a chunk of `/journal/` holds as many entries as it would without notes and
+keyword and semantic search rank entries by what the user said; search still
+returns the stored text with its notes. Runs of
+`memdrive-beam-session-replay-v26` chunked note lines like other lines; they
+are otherwise the same as v27, with the same tools and store layout, and a v26
+run [restored](#restoring-a-runs-store) by the current build is chunked as v27.
+Since v26, the `write` tool offers
 `record`, which takes the user's message as `said` and an optional `note` and
 stores a journal entry that the tools format and date, and the `write`
 description and the guide's `editing` topic describe it; a `create` or an
@@ -799,7 +810,7 @@ node benchmark/beam/replay.mjs --questions --run artifacts/beam-replay/live-1 \
   --output artifacts/beam-replay/live-1-questions --env-file /path/to/evaluation.env
 ```
 
-The run must use replay protocol `memdrive-beam-session-replay-v26`, `-v25`, `-v24`, `-v23`, `-v22`, `-v21`, `-v20`, `-v19`, `-v18`, `-v17`, `-v16`, `-v15`, `-v14`, `-v13`, `-v12`, `-v11`, `-v9`, `-v8`, `-v7`, `-v6`, `-v5`, `-v4` or `-v3`
+The run must use replay protocol `memdrive-beam-session-replay-v27`, `-v26`, `-v25`, `-v24`, `-v23`, `-v22`, `-v21`, `-v20`, `-v19`, `-v18`, `-v17`, `-v16`, `-v15`, `-v14`, `-v13`, `-v12`, `-v11`, `-v9`, `-v8`, `-v7`, `-v6`, `-v5`, `-v4` or `-v3`
 (whose stores hold the same documents, but a store of a v16 run or earlier opens
 only after cleanup and a restore, see above; the stage offers its own current read
 tools whatever the run offered) and `--backend lambdadb`, have

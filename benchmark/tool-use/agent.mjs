@@ -4,6 +4,9 @@ import { fileToolInstructions } from '@functional-systems/memdrive';
 import { guideURI } from './host.mjs';
 import { openAI as openAITransport } from '../openai.mjs';
 
+// v39: the boundary chunker leaves a journal file's note lines out of a chunk's window and indexed text, so search
+// ranks journal entries by what the user said and a journal chunk holds as many entries as without notes; scenarios,
+// tools and scoring are unchanged.
 // v38: later lines of a record's said are indented by four spaces instead of two, so the chunker's heading scan does not
 // read a heading or fence in a message, and the note line no longer follows a said whose last line looks like one;
 // outcomeRecorded reads only the journal text the first conversation wrote; journal entries parse a note line only with
@@ -121,7 +124,7 @@ import { openAI as openAITransport } from '../openai.mjs';
 // adds tree and path-ordered, consistent list; v4: six main-only tools and
 // host-checkpointed writes; v3 wrote to main or a fork with at and restored views
 // with rollback; v2 published forks with merge; v1 used host view rebinding.
-export const protocol = 'memdrive-tool-use-v38';
+export const protocol = 'memdrive-tool-use-v39';
 /**
  * The fixed fields of every model request besides the model, output budget, tools and input. The
  * Anthropic transport translates the same request (see benchmark/anthropic.mjs).

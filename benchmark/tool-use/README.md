@@ -379,6 +379,9 @@ Protocol `memdrive-tool-use-v33` runs sent server instructions whose
 the file read, with the same tool definitions and scoring. Protocol
 `memdrive-tool-use-v34` runs had neither later conversations nor the entries
 scenarios, with the same tool definitions, instructions and other scenarios.
+Protocol `memdrive-tool-use-v38` runs chunked and indexed a journal file's note
+lines like its other lines, so search results in the read scenarios could
+differ, with the same tools, scenarios and scoring.
 Protocol `memdrive-tool-use-v37` runs indented later `said` lines by two spaces,
 so a `#` line or a fence in a message could change the heading path of the rest
 of the day's journal file, and their `outcomeRecorded` also counted journal text
@@ -392,7 +395,7 @@ journal entries by path to a file it dated, and their `request` and
 journal text (`noWorkedResult`, `answerNotRecorded`) and asked for one line
 (`oneLine`). None
 of them validates the current wording, catalog, scoring and budget (protocol
-`memdrive-tool-use-v38`). `--instruction` independently
+`memdrive-tool-use-v39`). `--instruction` independently
 selects `server` (default), `workflow` (additional developer workflow text), or
 `user` (an explicit reminder appended to the task). Workflow injection approximates
 a loaded bundled skill; skill discovery/loading itself is not tested. Compare

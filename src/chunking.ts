@@ -1,13 +1,38 @@
+import { isNoteLine } from './journal.js';
+
+/** A UTF-16 range of a source text. */
+type Range = { start: number; end: number };
+
 // Exact source partitions: UTF-16 offsets for slice(), a Unicode-code-point cap.
 // In the second half of each window, a span ends at the last paragraph break, else
 // line end, else sentence end, else whitespace, else at the cap. A line of at most
 // 401 code points with its line break, such as a short line of a journal entry, is
 // never split; an entry of several lines can be split between its lines.
 // English sentence detection is deliberate; other languages are not optimized.
-export function chunkSpans(text: string): Array<{start: number; end: number; text: string}> {
+// `uncounted`, sorted and disjoint whole lines such as `journalNoteLines` returns, take
+// no room in the window: its 800 code points and the floor of its second half count
+// only the code points outside them, and a span that would end inside one of them or
+// right before it ends after it instead, so a span never begins with one.
+export function chunkSpans(text: string, uncounted: Range[] = []): Array<{start: number; end: number; text: string}> {
     const limit = 800;
     const offsets = [0];
-    for (const char of text) offsets.push(offsets.at(-1)! + char.length);
+    // counted[i]: the code points before point i that lie outside `uncounted`.
+    const counted = [0];
+    let range = 0;
+    for (const char of text) {
+        const at = offsets.at(-1)!;
+        while (range < uncounted.length && uncounted[range]!.end <= at) range++;
+        const inside = range < uncounted.length && uncounted[range]!.start <= at;
+        offsets.push(at + char.length);
+        counted.push(counted.at(-1)! + (inside ? 0 : 1));
+    }
+    // The first point at or after `from` before which `count` more code points are counted, or the last point.
+    const reach = (from: number, count: number) => {
+        let low = from, high = offsets.length - 1;
+        const target = counted[from]! + count;
+        while (low < high) { const mid = (low + high) >>> 1; if (counted[mid]! >= target) high = mid; else low = mid + 1; }
+        return low;
+    };
     const paragraphs = [...text.matchAll(/\r?\n[\t ]*\r?\n(?:\s*\r?\n)*/gu)].map(m => m.index + m[0].length);
     // `\r\n`, `\n` and a lone `\r` end a line, as in ranged reads. A line-end boundary never
     // falls between `\r` and `\n`; the cap fallback can.
@@ -23,19 +48,56 @@ export function chunkSpans(text: string): Array<{start: number; end: number; tex
         return boundaries[low - 1]! >= floor ? boundaries[low - 1] : undefined;
     };
     const spans: Array<{start: number; end: number; text: string}> = [];
+    range = 0;
     for (let point = 0; point < offsets.length - 1;) {
-        const last = Math.min(point + limit, offsets.length - 1), start = offsets[point]!;
+        const last = reach(point, limit), start = offsets[point]!;
         let end = offsets[last]!;
         if (last < offsets.length - 1) {
             // Avoid tiny fragments caused by an early heading, line or short sentence.
-            const floor = offsets[point + Math.max(1, Math.floor(limit / 2))]!;
+            const floor = offsets[reach(point, Math.max(1, Math.floor(limit / 2)))]!;
             end = lastBoundary(paragraphs, floor, end) ?? lastBoundary(lines, floor, end)
                 ?? lastBoundary(sentences, floor, end) ?? lastBoundary(words, floor, end) ?? end;
+            while (range < uncounted.length && uncounted[range]!.end <= end) range++;
+            if (range < uncounted.length && uncounted[range]!.start <= end) end = uncounted[range]!.end;
         }
         spans.push({ start, end, text: text.slice(start, end) });
         while (offsets[point]! < end) point++;
     }
     return spans;
+}
+
+/**
+ * The note lines of a journal file that `chunkSpans` does not count and the indexed text leaves out: each line that
+ * `isNoteLine` accepts and that directly follows a line that is neither blank nor such a note line, as a `record`
+ * entry's note line follows the entry's last `said` line. Each range covers the line with its line break, if any.
+ * Lines end at `\r\n`, `\r` or `\n`. Other lines, including a note-like line at the start of the file, after a blank
+ * line or after another note line, are counted and indexed as in any file.
+ */
+export function journalNoteLines(text: string): Range[] {
+    const ranges: Range[] = [];
+    let afterText = false;
+    for (const match of text.matchAll(/([^\r\n]*)(\r\n|\r|\n|$)/gu)) {
+        const [whole, line] = match, note = isNoteLine(line!);
+        if (afterText && note) ranges.push({ start: match.index, end: match.index + whole.length });
+        afterText = !note && line!.trim() !== '';
+        if (match.index + whole.length >= text.length) break;
+    }
+    return ranges;
+}
+
+/**
+ * The text of `span` without the parts of `ranges` inside it; ranges are sorted and disjoint and lie wholly inside or
+ * outside each span, as `chunkSpans` cuts them. A span left without text other than whitespace keeps its whole text.
+ */
+export function withoutRanges(span: { start: number; end: number; text: string }, ranges: Range[]): string {
+    let kept = '', at = span.start;
+    for (const range of ranges) {
+        if (range.end <= span.start || range.start >= span.end) continue;
+        kept += span.text.slice(at - span.start, range.start - span.start);
+        at = range.end;
+    }
+    kept += span.text.slice(at - span.start);
+    return kept.trim() ? kept : span.text;
 }
 
 /** YAML front matter at the start of a Markdown file. It is not a heading source. */
@@ -127,12 +189,13 @@ function markdownHeadings(text: string): Heading[] {
 /**
  * The embedding text of each span of a Markdown file: the titles of the headings in force
  * where the span's text begins, one per line and each cut to its first 100 code points,
- * then a blank line and the span's text. Headings in force are the nearest of each level
- * above that point, without deeper ones that a shallower heading closed; a heading the
- * span's text begins with is left out, as the text shows it. Without such headings the
- * embedding text is the span's text. Spans must be in source order.
+ * then a blank line and the span's indexed text (`indexed`, by default its text). Headings
+ * in force are the nearest of each level above that point, without deeper ones that a
+ * shallower heading closed; a heading the span's text begins with is left out, as the text
+ * shows it. Without such headings the embedding text is the indexed text. Spans must be in
+ * source order.
  */
-export function headingContext(text: string, spans: Array<{ start: number; text: string }>): string[] {
+export function headingContext(text: string, spans: Array<{ start: number; text: string; indexed?: string }>): string[] {
     const headings = markdownHeadings(text), stack: Heading[] = [];
     let next = 0;
     return spans.map(span => {
@@ -143,6 +206,7 @@ export function headingContext(text: string, spans: Array<{ start: number; text:
         }
         const own = headings[next]?.start === at ? headings[next]!.level : 7;
         const titles = stack.filter(heading => heading.level < own && heading.title).map(heading => heading.title);
-        return titles.length ? `${titles.join('\n')}\n\n${span.text}` : span.text;
+        const body = span.indexed ?? span.text;
+        return titles.length ? `${titles.join('\n')}\n\n${body}` : body;
     });
 }

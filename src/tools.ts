@@ -6,6 +6,7 @@ import { fileToolSchemas } from './tool-schemas.js';
 import { editRequest, textEnd } from './edits.js';
 import { treeBucketLimit } from './tree.js';
 import { actorName, requireActor, requireTime } from './records.js';
+import { agentNameLimit, isNoteAgentName, journalFolder, noteLimit, noteLine } from './journal.js';
 import { defaultMaxChars, largestMaxChars, lineCounter, readRange } from './read-range.js';
 import type { DriveFile, FileActor, FileDrive, FileVersion, ReadFileRangeOptions, RequestOptions } from './types.js';
 
@@ -331,13 +332,10 @@ function writeResult(input: Record<string, unknown>, result: unknown) {
     return Array.isArray(result) ? result.map((file, index) => own(operations[index], file)) : own(operations[0], result);
 }
 
-/** The journal folder: only `record` adds to it, and `create` and `append` by path are refused there. */
-const journalFolder = '/journal/';
+// Only `record` adds to the journal folder, and `create` and `append` by path are refused there.
 const inJournal = (path: unknown) => typeof path === 'string' && path.normalize('NFC').startsWith(journalFolder);
 const journalMessage = 'Journal entries are written only with op record, which takes said and an optional note and adds the date and time; '
     + 'to change saved text in /journal/, update the file by fileId.';
-/** The longest `record` note, in Unicode code points as given, as the schema's maxLength counts them. */
-const noteLimit = 300;
 const lineBreak = /\r\n|\r|\n/g;
 
 /**
@@ -357,15 +355,14 @@ function journalClock(timeZone: unknown) {
     };
 }
 
-/** The longest agent name, in Unicode code points. */
-const agentNameLimit = 64;
 /**
  * The host's agent name for note lines: trimmed, a valid actor name (nonblank, no control characters or lone
- * surrogates), at most 64 code points, without line or paragraph separators, or `→`, which ends the name on a note line.
+ * surrogates) and a name the note-line grammar accepts: at most 64 code points, without line or paragraph separators,
+ * or `→`, which ends the name on a note line.
  */
 function requireAgentName(value: unknown) {
     const name = typeof value === 'string' ? value.trim() : '';
-    requireInput(actorName(name) && [...name].length <= agentNameLimit && !/[\u2028\u2029→]/u.test(name),
+    requireInput(actorName(name) && isNoteAgentName(name),
         `agentName must be the agent's display name, such as Claude: one line of 1–${agentNameLimit} characters without →.`);
     return name;
 }
@@ -382,8 +379,9 @@ function requireAgentName(value: unknown) {
  * end are dropped. A note longer than 300 code points as given is refused; the stored note is its whitespace runs, line
  * breaks included, collapsed to one space, and a note that is empty after trimming counts as no note. Because no `said`
  * line after the first starts with exactly two spaces and a dash, the last line of a block is its note line exactly when
- * it is two spaces, `- `, a name without `→`, ` →`, and a space and the note; the name runs to the first `→`. `said` is
- * recovered by removing `- HH:MM ` from the first line, that note line and four spaces after each line break.
+ * `isNoteLine` (journal.ts) accepts it: two spaces, `- `, a name without `→`, ` →`, and a space and the note; the name
+ * runs to the first `→`. `said` is recovered by removing `- HH:MM ` from the first line, that note line and four spaces
+ * after each line break. The boundary chunker leaves such note lines out of its window and of the indexed text.
  */
 function journalEntry(operation: unknown, minute: string, agentName: string) {
     requireInput(isObject(operation) && keysOnly(operation, ['op', 'said', 'note']) && typeof operation.said === 'string' && /\S/u.test(operation.said)
@@ -394,7 +392,7 @@ function journalEntry(operation: unknown, minute: string, agentName: string) {
     const note = (operation.note as string | undefined)?.trim().replace(/\s+/gu, ' ');
     const said = operation.said as string;
     const block = `- ${minute} ${said.slice(0, textEnd(said)).replace(lineBreak, line => `${line}    `)}`;
-    return note ? `${block}\n  - ${agentName} → ${note}` : block;
+    return note ? `${block}\n${noteLine(agentName, note)}` : block;
 }
 
 /**

@@ -1,5 +1,6 @@
 import { keysOnly } from './config.js';
-import { chunkSpans, headingContext, markdownFrontMatter } from './chunking.js';
+import { chunkSpans, headingContext, journalNoteLines, markdownFrontMatter, withoutRanges } from './chunking.js';
+import { journalFolder } from './journal.js';
 import { checkAbort, MemDriveError, requireInput } from './errors.js';
 import type { ChunkingOptions, DoclingChunker, RequestOptions } from './types.js';
 
@@ -67,13 +68,17 @@ export function textChunker(configuration: ChunkingOptions, backend?: DoclingChu
                 .map(chunk => ({ ...chunk, contextualized: chunk.text })));
             return { chunks, resolved: { strategy: 'docling', version: backend!.id } };
         }
-        const spans = (strategy === 'none' ? [{ text: content, start: 0, end: content.length }] : chunkSpans(content))
-            .filter(chunk => chunk.text.trim());
+        // A journal file's note lines take no room in a boundary chunk's window and are left out of its indexed text;
+        // its stored text keeps them.
+        const notes = strategy !== 'none' && path.startsWith(journalFolder) ? journalNoteLines(content) : [];
+        const spans = (strategy === 'none' ? [{ text: content, start: 0, end: content.length }] : chunkSpans(content, notes))
+            .filter(chunk => chunk.text.trim()).map(chunk => ({ ...chunk, indexed: withoutRanges(chunk, notes) }));
         // Boundary version 2 prefers line ends to sentence ends; version 3 keeps its spans
-        // and embeds Markdown chunks with their heading path. Originals keep the version
-        // of their stored chunks until the file is chunked again.
-        const embedded = strategy !== 'none' && format === 'md' ? headingContext(content, spans) : spans.map(chunk => chunk.text);
-        const chunks = spans.map((chunk, index) => ({ ...chunk, contextualized: embedded[index]! }));
-        return { chunks, resolved: strategy === 'none' ? { strategy: 'none', version: '1' } : { strategy: 'boundary', version: '3' } };
+        // and embeds Markdown chunks with their heading path; version 4 cuts and embeds a
+        // journal file's chunks without its note lines and keeps every other file's chunks.
+        // Originals keep the version of their stored chunks until the file is chunked again.
+        const embedded = strategy !== 'none' && format === 'md' ? headingContext(content, spans) : spans.map(chunk => chunk.indexed);
+        const chunks = spans.map(({ indexed: _, ...chunk }, index) => ({ ...chunk, contextualized: embedded[index]! }));
+        return { chunks, resolved: strategy === 'none' ? { strategy: 'none', version: '1' } : { strategy: 'boundary', version: '4' } };
     };
 }

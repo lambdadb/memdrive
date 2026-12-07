@@ -17,7 +17,8 @@ export const managedEmbedding = { mode: 'managed', provider: 'openai', model: 't
     dimensions: 1536, similarity: 'cosine' } as const;
 /**
  * The chunk field holding the text that is embedded: the heading path and chunk text of a
- * Markdown boundary chunk, Docling's contextualized text, or else the chunk text. Managed
+ * Markdown boundary chunk, without a journal file's note lines, Docling's contextualized text,
+ * or else the chunk text. Managed
  * chunks embed it through the native `sources` form, and keyword search matches it.
  */
 export const embeddingTextField = 'embeddingText';

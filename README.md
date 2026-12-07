@@ -86,7 +86,8 @@ the SDK exposes: keep a version by creating a checkpoint.
 `drive.search()` ranks file chunks with semantic retrieval by default; the `search` file tool uses hybrid retrieval when the model gives no `mode` (see below). Choose `mode: 'keyword'` for analyzed terms or `mode: 'hybrid'` for Bayesian lexical and vector fusion. Retrieval never switches modes automatically. The store defaults to LambdaDB's `standard` analyzer and OpenAI's managed `text-embedding-3-small` embeddings. Set `textSearch.analyzers` when creating a store to select other supported analyzers (see below). The default boundary splitter uses paragraph, line, sentence or whitespace boundaries with an 800-code-point cap and embeds Markdown chunks with their heading path; an optional local Docling adapter supports structured text as described below. Each hit carries the stable file ID, path, metadata and a chunk preview. When the chunk's location is verified against the exact original, the hit also includes a UTF-16 `range` that can be passed to JavaScript's `slice`.
 
 Keyword and hybrid search match terms in the text each chunk is embedded with:
-for a Markdown boundary chunk its heading path and chunk text (see
+for a Markdown boundary chunk its heading path and chunk text, without the note
+lines of a journal file (see
 [Structured text chunking](#structured-text-chunking)), for a Docling chunk
 Docling's contextualized text, and otherwise the chunk text. They match through
 the store's text analyzers; semantic search does not use them.
@@ -271,6 +272,34 @@ introduction followed directly by text, without a blank line, can end a chunk
 while its body starts the next one, as a heading followed by a blank line
 already could.
 
+In a journal file, whose path starts with `/journal/`, the boundary splitter
+sets the note lines of [`record`](#shared-file-tools) entries apart. A note line here
+is a line of exactly the shape the tools write: two spaces, `- `, a name of 1 to
+64 code points that starts and ends with a character other than whitespace and
+has no `→`, control character or line or paragraph separator, then ` →` and
+either nothing or a space and a note of 1 to 300 code points without line
+breaks; and it must directly follow a line that is neither blank nor itself
+such a line, as an entry's note line follows its last `said` line. A note-like
+line at the start of the file, after a blank line or after another note line
+is ordinary text, so a file of note lines alone is chunked as any other file.
+Note lines take no room in the window: its 800 code points and the floor of its
+second half count only the code points outside them, so a chunk holds as many
+entries as the same journal without notes would, and where a span ends is chosen
+by the same preference order. A span that would end inside a note line or right
+before one ends after it instead, so an entry's note stays in the chunk of the
+entry's last `said` line and no span begins with a note line. The text that is
+indexed for keyword and semantic search is the span without its note lines and
+their line breaks (with the heading path, for a Markdown journal file, as
+below); it equals the indexed text of the same journal without notes. Because
+every such note line follows a counted line that is not blank, a span always
+keeps other text; a span left with only whitespace would be indexed with its
+whole text. The chunk text, its offsets, search previews, ranges and reranking
+input stay the exact source span, notes included. Files outside `/journal/`,
+the `none` strategy and other lines of a journal file are chunked as before.
+Under the Docling strategy, or `auto` with a Docling adapter, a journal file is a
+Markdown file that Docling chunks, and its note lines are indexed with the rest
+of its contextualized text.
+
 For a Markdown path (`.md` or `.markdown`), the text that is embedded for a
 boundary chunk starts with the chunk's heading path: the titles of the headings
 in force where the chunk's text begins, one per line, then a blank line and the
@@ -314,17 +343,23 @@ returned text does not contain (see the measurement in
 path when a file is chunked: a move between a Markdown and a non-Markdown path
 keeps the stored chunks, as every move does, until the file is chunked again.
 
-Originals record these chunks as `{ strategy: 'boundary', version: '3' }`.
-Version `3` cuts the same spans as version `2` and adds the heading path to the
-embedded text of Markdown chunks. Version `1` did not prefer line ends. Where
+Originals record these chunks as `{ strategy: 'boundary', version: '4' }`.
+Version `4` sets journal note lines apart as described above and cuts and
+embeds every other file as version `3`, which cuts the same spans as version
+`2` and adds the heading path to the embedded text of Markdown chunks. Version `1` did not prefer line ends. Where
 `Intl.Segmenter` is available it already ended sentences at line breaks, so it
 differed only when a later sentence end in the window lay inside a line and it
 cut there; without `Intl.Segmenter` a line break counted only as whitespace,
-after sentence ends. Version `1` and `2` chunks stay readable and searchable. A
-file is chunked again, under version `3`, when a write changes its content or
+after sentence ends. Version `1` to `3` chunks stay readable and searchable. A
+file is chunked again, under version `4`, when a write changes its content or
 metadata or when an update finds its chunks missing, including a move; a move
 with its chunks present, or an update that resends the stored content and
-metadata, keeps the chunks and their version. Docling's front matter and
+metadata, keeps the chunks and their version. A journal file written before
+version `4` therefore keeps chunks that count and index its note lines until a
+write changes it: each `record` appends to the day's file and chunks that file
+again, so an existing store's journal mixes version `4` files for the days
+written since and older files for earlier days, and a move into or out of
+`/journal/` with the chunks present keeps them as they were cut. Docling's front matter and
 heading-only fallbacks use the same splitter under the adapter's identity and
 embed their text unchanged.
 
@@ -1283,7 +1318,9 @@ counts as no note. Because no later `said` line starts with exactly two spaces
 and a dash, the last line of an entry is its note line exactly when it is two
 spaces, `- `, a name without `→`, ` → ` and the note; the name runs to the first
 `→`, and `said` is recovered by removing `- HH:MM ` from the first line, the note
-line and four spaces after each line break. Records of one call share one append, and
+line and four spaces after each line break. The boundary chunker leaves such
+note lines out of a chunk's window and indexed text (see
+[Structured text chunking](#structured-text-chunking)). Records of one call share one append, and
 each returns the append's result. Without `now`, a call with records reads the
 system clock once, and that reading dates the entries and is the write's `time`,
 so an entry's minute matches its file's `modifiedAt`. Another operation in the
