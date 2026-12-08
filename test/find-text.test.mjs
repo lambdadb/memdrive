@@ -33,11 +33,12 @@ test('findText verifies original-case Unicode matches, overlaps and excerpt offs
         content: '🙂A.*\r\n', range: { startLine: 1, endLine: 1, start: 797, end: 804 },
         context: { content: content.slice(717), range: { start: 717, end: content.length } },
     }]);
-    // Both candidates under the quoted prefix's native ancestor come from one batch, which
-    // LambdaDB narrows to the originals containing the literal as given, ignoring case.
+    // Both candidates under the quoted prefix's native ancestor come from one batch, sized by
+    // the default limit, which LambdaDB narrows to the originals containing the literal as
+    // given, ignoring case.
     const candidates = fixture.calls.filter(call => call.kind === 'query' && call.request.fields?.include?.includes('body'));
     assert.equal(candidates.length, 1);
-    assert.equal(candidates[0].request.size, 16);
+    assert.equal(candidates[0].request.size, 20);
     const { bool } = candidates[0].request.query;
     assert.deepEqual(bool.slice(0, -1).map(clause => clause.queryString.defaultField), ['kind', 'ancestorPaths', 'metadata.topic']);
     assert.deepEqual(bool.at(-1), { substring: { field: 'body', value: '🙂a.*\r\n', ignoreCase: true }, occur: 'filter' });
@@ -75,6 +76,10 @@ test('findText bounds each scan page and continues through files after an empty 
         }) };
     };
     const id = index => `file:11111111-1111-4111-8111-${String(index).padStart(12, '0')}`;
+    // A batch requests as many originals as the page can still take hits, and at least 16.
+    const { result: whole, queries: wholeQueries } = await queries({ at, query: 'match', limit: 100 });
+    assert.deepEqual([whole.hits.map(hit => [hit.path, hit.range.start]), whole.next], [[['/file-18', 0], ['/file-18', 6]], undefined]);
+    assert.deepEqual(wholeQueries, [['desc', 1, false, '"file"'], ['asc', 100, true, 'match']]);
     // The upper bound is the last original in scope, read without the substring clause; the batch
     // selects only the matching original, and resuming inside it needs only its exact read.
     const { result: selected, queries: selectedQueries } = await queries({ at, query: 'match', limit: 1 });
@@ -85,7 +90,8 @@ test('findText bounds each scan page and continues through files after an empty 
     assert.deepEqual(restQueries, [['asc', 1, true, id(18)]]);
 
     // When LambdaDB refuses the clause for a budget, the batch is sent again without it.
-    // One upper-bound query and one batch of 16 originals, instead of one query per original.
+    // One upper-bound query and one batch of 16 originals, instead of one query per original:
+    // a limit of 1 does not shrink the batch.
     fixture.substringBudget = () => 'documents';
     const effective = list => list.filter(([, , , last]) => last !== 'match');
     const { result: first, queries: firstQueries } = await queries({ at, query: 'match', limit: 1 });
@@ -111,32 +117,46 @@ test('findText bounds each scan page and continues through files after an empty 
 });
 
 /**
- * Reference pages of the original scan, which examined one original per native
- * query and at most 16 per page. Live scans end at their upper bound without next;
- * snapshot scans end with an empty page.
+ * Reference pages of a scan that examines the given originals one at a time. A page
+ * first finishes the file the previous page stopped inside, then examines at most
+ * max(limit - hits so far, 16) further originals, and a page that examines fewer ends
+ * the scan. Live scans end at their upper bound, the last original, without next;
+ * snapshot scans end with a short, possibly empty, page.
  */
 function referencePages(files, matchesOf, limit, live) {
     const pages = [];
-    let hits = [], examined = 0;
-    const flush = () => { pages.push(hits); hits = []; examined = 0; };
-    files.forEach((file, index) => {
-        if (examined === 16) flush();
-        examined++;
-        const matches = matchesOf(file);
-        matches.forEach((match, position) => {
-            hits.push(match);
-            if (hits.length !== limit) return;
-            if (position < matches.length - 1) {
-                flush();
-                // The next page resumes inside this file and counts it.
-                examined = 1;
-            } else if (!live || index < files.length - 1) flush();
-        });
-    });
-    const full = examined === 16;
-    pages.push(hits);
-    if (!live && full) pages.push([]);
-    return pages;
+    let index = 0, from = 0;
+    /** Examine files[index] from match `from`: 'resume' or 'next' when the page stops, 'end' at the upper bound. */
+    const examine = hits => {
+        const matches = matchesOf(files[index]);
+        for (let position = from; position < matches.length; position++) {
+            hits.push(matches[position]);
+            if (hits.length === limit && position < matches.length - 1) {
+                from = position + 1;
+                return 'resume';
+            }
+            if (hits.length === limit) break;
+        }
+        from = 0;
+        index++;
+        if (live && index === files.length) return 'end';
+        return hits.length === limit ? 'next' : undefined;
+    };
+    for (;;) {
+        const hits = [];
+        let stop = from > 0 ? examine(hits) : undefined;
+        if (stop === undefined) {
+            const size = Math.max(limit - hits.length, 16);
+            let examined = 0;
+            while (stop === undefined && examined < size && index < files.length) {
+                examined++;
+                stop = examine(hits);
+            }
+            stop ??= examined < size ? 'end' : 'next';
+        }
+        pages.push(hits);
+        if (stop === 'end') return pages;
+    }
 }
 
 test('batched findText pages equal the one-original-per-query reference over the originals LambdaDB selects, with or without the substring clause', async () => {
@@ -200,12 +220,14 @@ test('batched findText pages equal the one-original-per-query reference over the
             }
         }
     }
-    // The 41-original unfiltered scan reads 3 batches where the original scan issued one query per original.
+    // The 81 hits in the 33 of 41 originals that contain the literal take one batch of 100
+    // originals on one page, where one query per original would take 41.
     fixture.substringBudget = undefined;
     const before = fixture.calls.length;
     let page = await drive.findText({ at: checkpoint, query: 'ab', limit: 100 });
     while (page.next) page = await drive.findText(page.next);
-    assert.equal(fixture.calls.slice(before).filter(call => call.kind === 'query').length, 3);
+    assert.equal(page.hits.length, 81);
+    assert.deepEqual(fixture.calls.slice(before).filter(call => call.kind === 'query').map(call => call.request.size), [100]);
 });
 
 test('findText reads a batch again without the substring clause when LambdaDB answers it with HTTP 400, whatever the message', async () => {
@@ -277,7 +299,8 @@ test('a batched findText page validates its native batch and never resumes a del
     const [a, b, c] = files;
     for (const [label, response] of [
         ['descending', envelope([b, a])], ['duplicate', envelope([a, a])], ['tombstone', envelope([a, { ...b, kind: 'tombstone' }])],
-        ['oversized', envelope(Array.from({ length: 17 }, () => a))], ['short total', envelope([a, b], { total: 3 })],
+        // The default limit of 20 requests a batch of 20 originals.
+        ['oversized', envelope(Array.from({ length: 21 }, () => a))], ['short total', envelope([a, b], { total: 3 })],
         ['offloaded', { isDocsInline: false, docsUrl: 'https://example.invalid/docs', total: 3, docs: [] }],
         ['offloaded without docs', { isDocsInline: false, total: 3 }],
     ]) {
@@ -381,6 +404,61 @@ test('a findText scan continues across pages read with and without the substring
             assert.deepEqual(pathsAndStarts(pages), reference, `${view.kind} ${first}`);
         }
     }
+    fixture.substringBudget = undefined;
+});
+
+/** Scan to the end and record the size of every ascending original read: batches and resumed files. */
+async function scanSizes(fixture, drive, request) {
+    const before = fixture.calls.length;
+    const pages = await scanAll(drive, request);
+    return { pages, sizes: fixture.calls.slice(before).filter(call => call.kind === 'query' && call.request.sort[0].id === 'asc')
+        .map(call => call.request.size) };
+}
+
+test('a findText page takes up to its limit of hits from as many matching originals', async () => {
+    const { fixture, name, drive } = await setup();
+    // 49 of 99 originals mention the path once; the last original in scope does not.
+    const docs = seed(fixture, name, Array.from({ length: 99 }, (_, index) => index % 2 ? 'See /notes/plan.md.' : 'hay'));
+    const expected = docs.filter((_, index) => index % 2).map(doc => [doc.path, 4]);
+    const { at: saved } = await drive.checkpoint({ at, name: 'paths' });
+    for (const view of [at, saved]) {
+        const whole = await scanSizes(fixture, drive, { at: view, query: '/notes/plan.md', limit: 100 });
+        assert.equal(whole.pages.length, 1, view.kind);
+        assert.deepEqual(pathsAndStarts(whole.pages), expected, view.kind);
+        assert.deepEqual(whole.sizes, [100], view.kind);
+        // The default limit pages the same hits in ID order, each file once, and the short last batch ends the scan.
+        const paged = await scanSizes(fixture, drive, { at: view, query: '/notes/plan.md' });
+        assert.deepEqual(paged.pages.map(page => page.hits.length), [20, 20, 9], view.kind);
+        assert.deepEqual(pathsAndStarts(paged.pages), expected, view.kind);
+        assert.deepEqual(paged.sizes, [20, 20, 20], view.kind);
+    }
+});
+
+test('a findText page that stops inside a file resumes there and sizes its batch by the hits left', async () => {
+    const { fixture, name, drive } = await setup();
+    const docs = seed(fixture, name, Array.from({ length: 30 }, () => 'Needle needle NEEDLE'));
+    const expected = docs.flatMap(doc => [0, 7, 14].map(start => [doc.path, start]));
+    const { at: saved } = await drive.checkpoint({ at, name: 'resume' });
+    for (const view of [at, saved]) {
+        const { pages, sizes } = await scanSizes(fixture, drive, { at: view, query: 'needle', limit: 20 });
+        assert.deepEqual(pages.map(page => page.hits.length), [20, 20, 20, 20, 10], view.kind);
+        assert.deepEqual(pathsAndStarts(pages), expected, view.kind);
+        // A resumed file is read alone; the batch after it requests the hits the page can still take.
+        assert.deepEqual(sizes, [20, 1, 19, 1, 18, 20, 1, 19], view.kind);
+    }
+});
+
+test('a findText batch read without the substring clause examines at least 16 originals for a small limit', async () => {
+    const { fixture, name, drive } = await setup();
+    seed(fixture, name, Array.from({ length: 40 }, (_, index) => index === 19 || index === 36 ? 'a match' : 'hay'));
+    fixture.substringBudget = () => 'documents';
+    const small = await scanSizes(fixture, drive, { at, query: 'match', limit: 1 });
+    assert.deepEqual(small.pages.map(page => page.hits.map(hit => hit.path)), [[], ['/f/20'], [], ['/f/37'], []]);
+    // Each refused batch is sent again without the clause, for the same 16 originals.
+    assert.deepEqual(small.sizes, Array(10).fill(16));
+    const whole = await scanSizes(fixture, drive, { at, query: 'match', limit: 100 });
+    assert.deepEqual(whole.pages.map(page => page.hits.map(hit => hit.path)), [['/f/20', '/f/37']]);
+    assert.deepEqual(whole.sizes, [100, 100]);
     fixture.substringBudget = undefined;
 });
 
