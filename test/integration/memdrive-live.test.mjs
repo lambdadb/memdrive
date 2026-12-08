@@ -469,15 +469,15 @@ test('live file store writes main and forks, searches, lists, checkpoints and ro
         assert.deepEqual(await main.deleteCheckpoint({ at: namesKept }, options()), { at: namesKept });
         t.diagnostic('nameContains found ASCII and Korean filename substrings case-sensitively on main, a fork, a checkpoint and a latest view.');
 
-        // LambdaDB accepts the substring filters: with 20 originals in scope, more than one findText batch reads,
-        // the one that contains a literal comes back in a single page without next only when LambdaDB selected it
-        // (reading every original would end the first page after 16 of them, with next). The scan is the upper bound
+        // LambdaDB accepts the substring filters: with 20 originals in scope and a limit of 16, whose batch reads 16
+        // originals, the one that contains a literal comes back in a single page without next only when LambdaDB
+        // selected it (reading every original would end the first page after 16 of them, with next). The scan is the upper bound
         // and one batch, without a retry. list sends one request, and LambdaDB answers it with the one matching
         // original: without its selection the page would hold all 20, which the SDK's own comparison would hide.
         const selection = await main.write({ operations: Array.from({ length: 20 }, (_, index) => ({ op: 'create',
             path: `/selection/${index === 13 ? 'periwinkle' : 'plain'}-${index}.md`, content: index === 13 ? 'A periwinkle-4471 marker.' : `Plain note ${index}.` })) }, options());
         let sent = queries;
-        const selected = await main.findText({ query: 'PERIWINKLE-4471', prefix: '/selection/' }, options());
+        const selected = await main.findText({ query: 'PERIWINKLE-4471', prefix: '/selection/', limit: 16 }, options());
         assert.deepEqual([selected.hits.map(hit => [hit.fileId, hit.content]), selected.next, queries - sent],
             [[[selection[13].fileId, 'periwinkle-4471']], undefined, 2]);
         sent = listings;

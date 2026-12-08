@@ -74,12 +74,13 @@ test('live findText enumerates original occurrences and resumes on main, forks a
             { op: 'create', path: '/scan/excluded.txt', content: body, metadata: { topic: 'exclude' } },
             { op: 'create', path: '/outside.txt', content: body, metadata: keep },
         ] }, options());
-        const query = { at, query: '🙂a.*\r\n', prefix: '/scan/', filter: { field: 'metadata.topic', op: 'eq', value: 'keep' } };
+        // A limit of 16 keeps each batch below the 18 originals in scope.
+        const query = { at, query: '🙂a.*\r\n', prefix: '/scan/', filter: { field: 'metadata.topic', op: 'eq', value: 'keep' }, limit: 16 };
         phase = 'Select the matching original among 18 filtered fork originals';
         const firstQueries = queries;
         const first = await main.findText(query, options());
         // LambdaDB selects only the original that contains the literal, so the upper bound and one short batch end
-        // the scan; reading all 18 candidates took a second batch.
+        // the scan; reading all 18 candidates would fill the batch of 16 and end the page with next.
         assert.equal(queries - firstQueries, 2);
         assert.equal(first.consistency, 'live');
         assert.equal(first.next, undefined);
