@@ -28,7 +28,8 @@ type Page = { result: FindTextResult; next?: Scan };
 const kind = { queryString: { query: '"file"', defaultField: 'kind' }, occur: 'filter' };
 const encoder = new TextEncoder();
 const contextUnits = 80;
-const filesPerPage = 16;
+/** The fewest originals a page's batch requests, however few hits the page still has room for. */
+const minimumBatch = 16;
 const token = 't1';
 const fingerprintPattern = /^[0-9a-f]{64}$/;
 const incarnationPattern = /^[0-9a-f]{32}$/;
@@ -211,7 +212,6 @@ export function fileTextFinder(handle: Handle, name: string, schema: MetadataSch
             return undefined;
         }
 
-        let examined = 0;
         if (resume) {
             // Continue inside exactly the file the previous page stopped in. Its own
             // query keeps originals inserted before it out of this page; the ID alone
@@ -230,11 +230,16 @@ export function fileTextFinder(handle: Handle, name: string, schema: MetadataSch
             if (stopped) return stopped;
             if (resume.id === upper) return { result };
             after = resume.id;
-            examined = 1;
         }
-        // One batch fills the rest of the page. Originals fetched after a stop are
-        // refetched by the next page, so none is skipped.
-        const size = filesPerPage - examined;
+        // One batch fills the rest of the page, sized by the hits the page can still take.
+        // With the substring clause LambdaDB returns only originals containing the literal,
+        // so each normally yields at least one hit, and more originals than the page has
+        // room for would only download bodies that the next page fetches again. The minimum
+        // covers a batch read without the clause after LambdaDB refuses it: the local match
+        // alone then selects, so the batch counts originals examined rather than matching
+        // ones, and a small limit must not shrink it to a few originals per page.
+        // Originals fetched after a stop are refetched by the next page, so none is skipped.
+        const size = Math.max(limit - result.hits.length, minimumBatch);
         const docs = await originals(ref, [...clauses, ...afterId(after)], size, signal, { literal: scan.query });
         for (const doc of docs) {
             const file = decodeFile(doc, schema);
