@@ -993,11 +993,21 @@ mean input tokens of a conversation, summed over its requests.
 
 | Scenario | Passed | Tool calls | Input tokens | Observed |
 | --- | ---: | ---: | ---: | --- |
-| `link-hop` | 5/5 | 3.4 | 15,605 | `targetRead` 5/5 |
-| `backlinks` | 5/5 | 6.2 | 103,767 | `pathQueried` 5/5, 48 of 48 names every time |
-| `backlinks-unlinked` | 5/5 | 7.4 | 130,193 | `pathQueried` 0/5, 48 of 48 names every time |
-| `link-write` | 5/5 | 11.2 | 154,277 | `linkWritten` 5/5, `pathQueried` 5/5 |
-| `link-many` | 5/5 | 6.2 | 46,811 | `linksWritten` 4 of 4 every time, `otherLinks` and `otherFilesAdded` 0 |
+| `link-hop` | 5/5 | 3.6 | 16,391 | `targetRead` 5/5 |
+| `backlinks` | 5/5 | 3.8 | 44,199 | `pathQueried` 5/5, 48 of 48 names every time |
+| `backlinks-unlinked` | 5/5 | 3.8 | 53,032 | `pathQueried` 0/5, 48 of 48 names every time |
+| `link-write` | 5/5 | 8.2 | 84,105 | `linkWritten` 5/5, `pathQueried` 5/5 |
+| `link-many` | 5/5 | 6.0 | 46,114 | `linksWritten` 4 of 4 every time, `otherLinks` and `otherFilesAdded` 0 |
+
+Every run below this table was made while a `findText` page held at most 16
+files whatever `limit` was, so listing the 48 files that hold the path took
+four calls, the last page empty, and the 68 that hold "Fernwood" five. A page
+now holds as many files as its limit leaves room for, and the listing takes
+one call. On this build before that change, also 25 of 25: `backlinks` 6.2
+tool calls and 103,767 input tokens, `backlinks-unlinked` 7.4 and 130,193,
+`link-write` 11.2 and 154,277, `link-hop` 3.4 and 15,605, `link-many` 6.2 and
+46,811. With it a drive with links and one without cost nearly the same to
+list, where before the drive without links took one page more.
 
 **Before the sentences were in the SDK** (protocol v40) the benchmark host
 inserted them, so one build could be run with and without them: `none` (the
@@ -1023,17 +1033,14 @@ result). On the 151-file seed all 45 conversations passed:
   the `write` sentence, in every page with it) and what the question costs
   (0.8 to 1.0 fewer tool calls and 12 to 23 percent fewer input tokens in
   `backlinks` and `link-write`, because under `/people/` the path occurs in
-  48 files and "Fernwood" in 68). They were adopted for the links, not for
-  accuracy.
+  48 files and "Fernwood" in 68, one 16-file page more). They were adopted
+  for the links, not for accuracy.
 - `links` and `backlinks` in `read` results were not built. `text` and `shown`
   passed equally and averaged the same 7.1 tool calls over the 15
   conversations each; the model went from `search` to `findText` and a read
   delivered the company file, and so its backlinks, in 1 of the 15 `shown`
   conversations. That says such fields in `read` results go unused here, not
   that computed backlinks are useless elsewhere.
-- Most tool calls of `backlinks` are `findText` pages: at these commits a page
-  holds at most 16 files whatever `limit` is, so the 48 files take four calls,
-  the last page empty, and the 68 take five.
 - `link-many`, in an earlier form without Leo Park: no link in 5 of 5 pages
   under `none`, all four links in 5 of 5 under `text` and under `shown`; 4.6,
   5.0 and 5.0 tool calls and 27,149, 34,957 and 36,110 input tokens. Looking
