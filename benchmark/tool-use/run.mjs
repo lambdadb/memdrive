@@ -6,7 +6,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs, parseEnv } from 'node:util';
-import { MemDrive, fileToolGuide, fileToolGuideTopics } from '@functional-systems/memdrive';
+import { MemDrive, fileToolGuide, fileToolGuideTopics, fileToolSkills } from '@functional-systems/memdrive';
 import { createHost } from './host.mjs';
 import { prepareScenario, scenarios, selectScenarios, evaluate, retrievalMetrics, aggregateRetrieval, aggregatePlacement, aggregateReadBeforeChange, aggregateLinks,
     linkSeeds, newStoreName } from './scenarios.mjs';
@@ -168,7 +168,7 @@ export async function runEvaluation({ output, mode = 'model', provider = 'openai
         linkSeeds: selected.some(item => item.group === 'links') ? linkSeeds : null,
         package: JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8')),
         sourceCommit: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(),
-        sources, guide: fileToolGuide, guideTopics: fileToolGuideTopics, prompts: { serverInstructions, workflowInstructions, userReminder }, scenarios };
+        sources, guide: fileToolGuide, guideTopics: fileToolGuideTopics, guideSkills: fileToolSkills, prompts: { serverInstructions, workflowInstructions, userReminder }, scenarios };
     output = path.resolve(output);
     await mkdir(path.dirname(output), { recursive: true });
     await mkdir(output); // Existing runs cannot be overwritten or replayed as fresh measurements.

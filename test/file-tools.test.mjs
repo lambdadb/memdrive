@@ -632,7 +632,7 @@ test('the guide tool returns each procedure by name from its own catalog, and th
     for (const rule of [/Survey first with tree, list and search/, /Never change, move or delete anything under \/journal\/: it records what was said then/,
         /wait for their approval before changing, moving, merging or deleting anything: you cannot restore earlier versions yourself\./,
         /Apply each change by fileId\. Move a file by updating it with newPath\. Merge two files by adding what only the other holds to the file you keep, then deleting the other\. Delete a file chosen for what it says with the version from a read that returned all of it\./,
-        /keep that layout instead of forcing the defaults/, /as the editing topic says/, /Then verify/])
+        /keep that layout instead of forcing the defaults/, /follow the editing topic: in \/preferences\.md and \/profile\.md a changed line replaces the earlier one, and elsewhere both stay/, /Then verify/])
         assert.match(tidy, rule);
     const memory = fileToolSkills['import-client-memory'].content;
     for (const rule of [/Use only the memory this client actually shows you, in this conversation or through its own memory tools\. Do not reconstruct, guess or fill in/,

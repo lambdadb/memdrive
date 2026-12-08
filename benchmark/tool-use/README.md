@@ -641,7 +641,7 @@ What the scenarios cannot tell apart:
   that puts its memory in its instructions shows it. A client that shows its
   memory through its own memory tools, or a memory the user pastes, is not
   covered. The message text is the harness's, not any client's.
-- `sourceNoted` accepts any word starting with import in the file, so a file
+- `sourceNoted` accepts the word import, imported or importing in the file, so a file
   that says it was imported once for several items passes; whether each line
   names its source and the import date is not checked, and neither is a date
   the model invented.

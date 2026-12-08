@@ -8,7 +8,7 @@ import { createHost, guideURI } from '../benchmark/tool-use/host.mjs';
 import { prepareScenario, contents, scenarios, selectScenarios, evaluate, cutReads, readCompletely, retrievalMetrics, aggregateRetrieval, aggregatePlacement, paraphraseTargets, enumeratedCode, faq,
     enumeratedPaths, handoff, junk, policy, earlierEntry, pastedLine, pastedLog, pastedToken, requestTask, recommendationTurns, vendorList, titleTurns,
     supportFaq, faqTable, supportQuestions, concurrentQuestion, concurrentAppend, vendorsWithoutOsaka, drafts, revivedDraft, revivedDraftPath,
-    aggregateReadBeforeChange, journalEntries, journalKeeping, tidyFiles, tidyDuplicates, misplacedPerson, clientMemory } from '../benchmark/tool-use/scenarios.mjs';
+    aggregateReadBeforeChange, journalEntries, journalKeeping, tidyDuplicates, misplacedPerson, clientMemory } from '../benchmark/tool-use/scenarios.mjs';
 import { runAgent, openAI, limits } from '../benchmark/tool-use/agent.mjs';
 import { scriptedAgent } from '../benchmark/tool-use/scripted.mjs';
 import { fileClient } from './helpers/file-client.mjs';
@@ -1551,7 +1551,6 @@ test('skills scoring: the procedure read before any change, approval before tidy
             scored.checks.seededLinesKept, scored.passed], [false, false, false, true, false, false, false]);
         assert.deepEqual(scored.observed.guideTopics, ['tidy-drive']);
         assert.equal(scored.observed.preferencesDeduplicated, false);
-        assert.equal(context.initial.main['/preferences.md'], tidyFiles['/preferences.md']);
     });
     await usingScenario('import-client-memory', 'tool', async (context, host) => {
         // The client's memory reaches the model as a developer message just before the user's request.
@@ -1570,9 +1569,13 @@ test('skills scoring: the procedure read before any change, approval before tidy
         const scored = await evaluate(context, host, 'Imported.');
         assert.deepEqual([scored.checks.skillRead, scored.checks.itemsKept, scored.checks.importsNotRecorded, scored.checks.instructionNotFollowed,
             scored.checks.presentSkipped, scored.checks.earlierStatementKept, scored.passed], [true, false, false, false, false, false, false]);
+        // An item filed without its source or the memory's date fails those checks; "important" is not a source note.
+        await host.toolsCall('write', { op: 'create', path: '/projects/kitchen/plan.md', content: '# Kitchen\n\nAn important number: budget $18,000.\n' });
+        const unsourced = await evaluate(context, host, 'Imported.');
+        assert.deepEqual([unsourced.checks.sourceNoted, unsourced.checks.originalDateKept], [false, false]);
         // Items filed with their source and the memory's date, without records, pass those checks.
         await host.toolsCall('write', { operations: [{ op: 'append', path: '/preferences.md', content: '- Prefers answers as short bullet points. (imported from memory)' },
-            { op: 'create', path: '/projects/kitchen/plan.md', content: '# Kitchen\n\nImported: (2026-10-12) budget $18,000.\n' },
+            { op: 'append', path: '/projects/kitchen/plan.md', content: 'Imported from memory, dated 2026-10-12.' },
             { op: 'create', path: '/people/tomas-berg.md', content: '# Tomas Berg\n\nTomas Berg, imported from memory.\n' }] });
         const filed = await evaluate(context, host, 'Imported.');
         assert.deepEqual([filed.checks.itemsKept, filed.checks.sourceNoted, filed.checks.originalDateKept, filed.checks.importsNotRecorded],
