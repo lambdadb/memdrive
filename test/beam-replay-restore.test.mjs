@@ -102,7 +102,7 @@ test('a restored store holds what the original store held, from the recorded wri
     assert.deepEqual([previous, ledger.previous.length, typeof absentAt], [files.ledger, 1, 'string']);
     const { restore } = ledger;
     assert.deepEqual([restore.protocol, restore.checkpoints, restore.files, restore.writes, restore.chunking, restore.verification.inventory, restore.verification.tree],
-        ['memdrive-beam-session-replay-restore-v1', 'none', 3, result.writes, [{ strategy: 'boundary', version: '3', files: 3 }], 'equal', 'equal']);
+        ['memdrive-beam-session-replay-restore-v1', 'none', 3, result.writes, [{ strategy: 'boundary', version: '4', files: 3 }], 'equal', 'equal']);
     assert.deepEqual(restore.run, { protocol: files.replay.manifest.protocol, package: files.replay.manifest.package, sourceCommit: files.replay.manifest.sourceCommit });
     assert.match(restore.verification.contentSha256, /^[0-9a-f]{64}$/);
     assert(!JSON.stringify(ledger).includes('key'));
@@ -192,7 +192,7 @@ test('runs whose records do not determine the store, or that the restore cannot 
     const events = path.join(files.run, 'session-002-s001', 'events.jsonl');
     const cases = [
         [manifestFile, text => JSON.stringify({ ...JSON.parse(text), protocol: 'memdrive-beam-session-replay-v2' }),
-            /used memdrive-beam-session-replay-v2; restore reads only memdrive-beam-session-replay-v3, .*, memdrive-beam-session-replay-v24, memdrive-beam-session-replay-v25 and memdrive-beam-session-replay-v26 runs/],
+            /used memdrive-beam-session-replay-v2; restore reads only memdrive-beam-session-replay-v3, .*, memdrive-beam-session-replay-v25, memdrive-beam-session-replay-v26 and memdrive-beam-session-replay-v27 runs/],
         [manifestFile, text => JSON.stringify({ ...JSON.parse(text), protocol: 'memdrive-beam-session-replay-v99' }), /used memdrive-beam-session-replay-v99/],
         [manifestFile, text => JSON.stringify({ ...JSON.parse(text), backend: 'native-client-fixture' }), /fixture run keeps no store/],
         [manifestFile, text => JSON.stringify({ ...JSON.parse(text), writes: undefined }), /did not checkpoint its writes/],
