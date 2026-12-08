@@ -1,4 +1,4 @@
-import { fileToolGuideTopics } from './tool-guide.js';
+import { fileToolGuideTopics, fileToolSkills } from './tool-guide.js';
 import { noteLimit } from './journal.js';
 
 // Provider-independent JSON Schema. Public SDK methods remain the authority for
@@ -76,7 +76,7 @@ export function fileToolSchemas() {
         offset: { type: 'integer', minimum: 0, description: 'Continuation offset from read.next; forward next unchanged with its revision.' },
         revision: { type: 'string', pattern: '^[0-9a-f]{64}$', description: 'Original revision from read.next. Restart without offset and revision on READ_VERSION_CHANGED.' } };
     return {
-        guide: object({ topic: { type: 'string', enum: Object.keys(fileToolGuideTopics), description: 'Detailed guide topic. Omit for the index.', examples: ['editing'] } }),
+        guide: object({ topic: { type: 'string', enum: [...Object.keys(fileToolGuideTopics), ...Object.keys(fileToolSkills)], description: 'Detailed guide topic. Omit for the index.', examples: ['editing'] } }),
         // A paths batch takes no other property; exactly one of fileId, path or paths is left to the SDK.
         read: { ...object({ fileId, path, paths: { ...array(path, 100), uniqueItems: true, description: 'One to 100 distinct absolute paths. Missing files are omitted; range options are unavailable for batches.' }, ...ranges }),
             dependencies: { offset: ['revision'], paths: { maxProperties: 1 } } },

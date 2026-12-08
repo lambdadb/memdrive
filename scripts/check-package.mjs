@@ -54,6 +54,9 @@ try {
     if (typeof sdk.fileToolInstructions !== 'string' || !sdk.fileToolInstructions) throw new Error('Missing shared file-tool instructions');
     for (const { topic } of sdk.fileToolGuide.topics) {
         if (sdk.fileToolGuideTopics[topic].version !== sdk.fileToolGuide.version) throw new Error('Mismatched guide version');
+    }
+    for (const { topic } of sdk.fileToolGuide.skills) {
+        if (sdk.fileToolSkills[topic].version !== sdk.fileToolGuide.version) throw new Error('Mismatched skill version');
     }`;
     run(process.execPath, ['--input-type=module', '-e', `import * as sdk from ${JSON.stringify(pkg.name)}; ${assertion}`]);
     // The re-exported client is the pinned dependency's own class, not a copy.

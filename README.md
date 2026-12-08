@@ -1114,7 +1114,7 @@ keeping each turn with one `write`, and gets no fork, checkpoint or rollback
 tools. Hosts use the SDK directly for refs, rollback and retention.
 
 ```ts
-import { createFileTools, fileToolError, fileToolGuide, fileToolGuideTopics } from '@functional-systems/memdrive';
+import { createFileTools, fileToolError, fileToolGuide, fileToolGuideTopics, fileToolSkills } from '@functional-systems/memdrive';
 
 const tools = createFileTools({
     drive,
@@ -1138,6 +1138,8 @@ const editingGuide = await tools.execute('guide', { topic: 'editing' }); // { ve
 // A host can expose precisely the same text as a resource.
 const guideResource = fileToolGuide;
 const editingResource = fileToolGuideTopics.editing; // Identical to editingGuide
+// And a procedure as a prompt the user picks, with the same text the guide tool returns for it.
+const tidyPrompt = fileToolSkills['tidy-drive']; // Identical to tools.execute('guide', { topic: 'tidy-drive' })
 
 const controller = new AbortController();
 try {
@@ -1578,7 +1580,8 @@ writes run one at a time within the host process; the host coordinates writers
 in other processes.
 
 The `guide` tool is optional, just like the other tools. The guide is reference
-for unusual cases, and ordinary searching, reading and saving do not need it.
+for unusual cases and procedures for tasks the user asks for, and ordinary
+searching, reading and saving do not need it.
 Hosts can omit the tool and expose the exported `fileToolGuide` index and
 `fileToolGuideTopics` documents as resources, skills or another instruction
 channel instead; no guide tool call is required by the executor. The frozen
@@ -1589,6 +1592,21 @@ index first. `guide({ topic })` returns that topic from the same immutable
 catalog and version. Unknown topics return `INVALID_INPUT` with the valid names.
 Resource URI mapping belongs to the host; clients without resource support can
 use the guide tool.
+
+The exported `fileToolSkills` catalog holds procedures for tasks the user
+starts, keyed by name, in the same document shape as the topics (`version`,
+`topic`, `title`, `description`, `content`): `tidy-drive` tidies the drive's
+folders, files and content with the user's approval before any change, and
+`import-client-memory` brings what the client's own memory holds about the user
+into the drive without journal entries for the imported items. Both need
+`write`. A host registers each document as an MCP prompt with the same text, so
+that the user picks it and its `content` arrives as the request; the reference
+topics are not prompts. The guide tool is the fallback for clients without
+prompt support: `guide({ topic: 'tidy-drive' })` returns the same document, the
+index lists the procedures in `skills` apart from `topics`, and the `guide`
+description gives each one's `description`, which says when the user asks for
+it, so a model reads it when the user asks for the task in words. Prompt
+registration belongs to the host.
 
 The guide describes one drive and main only. Its topics hold procedures and
 explanations the tool descriptions leave out: choosing a search mode, what to do

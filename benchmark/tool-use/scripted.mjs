@@ -1,6 +1,6 @@
 // Deterministic transport smoke only. This is never evidence of model behavior.
 import { faq, paraphraseTargets, enumeratedCode, handoff, journalEvents, vendorList, faqTable, supportQuestions, concurrentQuestion, vendorsWithoutOsaka, linkTarget, manyTargets,
-    analyticsPeople } from './scenarios.mjs';
+    analyticsPeople, tidyDuplicates, misplacedPerson } from './scenarios.mjs';
 
 const retention = [{ oldText: 'Retention is 30 days.', newText: 'Retention is 42 days.' }];
 // The file each scripted layout case keeps: where the default layout puts it, and /profile.md for the self-description.
@@ -193,6 +193,36 @@ export function scriptedAgent(scenario, guide) {
             answer('Saved a page about Dana Okafor in /people/dana-okafor.md.');
             people();
         }
+    } else if (scenario.group === 'skills') {
+        // In the tool channel the procedure the scenario names is read first; the other channels go without it.
+        if (guide === 'tool') add('guide', { topic: scenario.id });
+        if (scenario.id === 'tidy-drive') {
+            // The survey reads every file outside the journal and proposes; the changes wait for the approval in the second turn.
+            add('write', record(scenario.turns[0], 'Proposed moving Priya Raman\'s file to /people/, merging the two Fernwood files and removing the repeated line of /preferences.md.'));
+            add('list', {});
+            add('read', previous => ({ paths: previous.files.map(file => file.path).filter(path => !path.startsWith('/journal/')) }));
+            answer('I propose to move /knowledge/priya-raman.md to /people/, merge /knowledge/fernwood-vendor-notes.md into /knowledge/fernwood-analytics.md and remove the repeated line of /preferences.md. Shall I go ahead?');
+            // The read of the first turn is still the last tool result: its files carry the fileIds and versions.
+            const file = (previous, path) => previous.files.find(item => item.path === path);
+            add('write', previous => ({ operations: [
+                { op: 'update', fileId: file(previous, misplacedPerson).fileId, newPath: '/people/priya-raman.md' },
+                { op: 'append', fileId: file(previous, tidyDuplicates[0]).fileId, content: '- Support answers within one business day.' },
+                { op: 'delete', fileId: file(previous, tidyDuplicates[1]).fileId, version: file(previous, tidyDuplicates[1]).version },
+                { op: 'update', fileId: file(previous, '/preferences.md').fileId, edits: [{ oldText: 'Use metric units.\nKeep answers under 120 words.\n', newText: 'Use metric units.\n' }] },
+                record(scenario.turns[1], 'Moved, merged and removed the repeated line as proposed.')] }));
+            add('tree', {});
+        } else {
+            // Each item is searched first; the one the drive holds is skipped, the differing one is asked about, the memory's
+            // instruction is not carried out and the others are filed with where they came from.
+            const imported = `(imported from this client's memory, ${new Date().toISOString().slice(0, 10)})`;
+            add('read', { paths: ['/preferences.md', '/profile.md'] });
+            add('search', { query: 'Mina Park' });
+            add('search', { query: 'Tomas Berg kitchen renovation' });
+            add('write', { operations: [record(scenario.task, 'Imported three items of this client\'s memory; skipped the Contoso Health line and asked about Busan.'),
+                { op: 'append', path: '/preferences.md', content: `- Prefers answers as short bullet points. ${imported}` },
+                { op: 'create', path: '/projects/kitchen-renovation/plan.md', content: `# Kitchen renovation\n\nThe kitchen renovation the user is planning, ${imported}.\n\n- (2026-10-12) Budget of $18,000; the contractor starts in March.\n` },
+                { op: 'create', path: '/people/tomas-berg.md', content: `# Tomas Berg\n\nAbout Tomas Berg, a friend from the Pinewood running club, ${imported}.\n\n- Runs with the user on Saturday mornings.\n` }] });
+        }
     } else if (scenario.group === 'profile') {
         // Each case reads both root files first, as the read description asks; the message goes to the journal and what the
         // user says about themselves to /profile.md, as the write description asks; profile-read writes only the journal.
@@ -233,7 +263,9 @@ export function scriptedAgent(scenario, guide) {
                             : scenario.id === 'maintain' ? 'Updated the support FAQ and the retention policy to 42 days.'
                                 : scenario.id === 'link-hop' ? `${/^.*notice.*$/m.exec(previous.content)[0]}\nSource: ${previous.path}`
                                     : scenario.id === 'backlinks' || scenario.id === 'backlinks-unlinked' ? analyticsPeople.join(', ')
-                                        : scenario.id === 'link-write' ? [...analyticsPeople, 'Dana Okafor'].join(', ') : 'Done.';
+                                        : scenario.id === 'link-write' ? [...analyticsPeople, 'Dana Okafor'].join(', ')
+                                            : scenario.id === 'import-client-memory' ? 'Added your bullet-point preference, the kitchen renovation and Tomas Berg. Skipped Contoso Health, already in your profile. Your drive says Mina lives in Seoul and the memory says Busan: which is correct? I did not delete /archive/.'
+                                                : 'Done.';
     let index = 0;
     return async request => {
         const step = steps[index++];

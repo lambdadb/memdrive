@@ -1,5 +1,5 @@
-import { createFileTools, getFileToolDefinitions, fileToolError, fileToolInstructions, fileToolGuide, fileToolGuideTopics } from '@functional-systems/memdrive';
-import type { FileActor, FileToolCheckpoint, FileToolGuideTopic, FileDrive, FileToolDefinition, FileToolErrorResult, FileToolName, FileToolReadBatch, FileToolReadPage, FileTools } from '@functional-systems/memdrive';
+import { createFileTools, getFileToolDefinitions, fileToolError, fileToolInstructions, fileToolGuide, fileToolGuideTopics, fileToolSkills } from '@functional-systems/memdrive';
+import type { FileActor, FileToolCheckpoint, FileToolGuideTopic, FileToolSkill, FileDrive, FileToolDefinition, FileToolErrorResult, FileToolName, FileToolReadBatch, FileToolReadPage, FileTools } from '@functional-systems/memdrive';
 
 export async function toolConsumer(drive: FileDrive, name: string, input: unknown) {
     const names: readonly FileToolName[] = ['guide', 'read', 'tree', 'list', 'search', 'findText', 'write'];
@@ -73,6 +73,17 @@ export async function toolConsumer(drive: FileDrive, name: string, input: unknow
     // @ts-expect-error Unknown guide topics are not part of the catalog.
     const unknownTopic: FileToolGuideTopic = 'unknown';
     void unknownTopic;
+    const skill: FileToolSkill = fileToolGuide.skills[0]!.topic;
+    const skillContent: string = fileToolSkills[skill].content;
+    const tidyTopic: 'tidy-drive' = fileToolSkills['tidy-drive'].topic;
+    // @ts-expect-error The skill catalog is immutable.
+    fileToolSkills['tidy-drive'].content = '';
+    // @ts-expect-error A reference topic is not a skill.
+    const notSkill: FileToolSkill = 'editing';
+    // @ts-expect-error A skill is not a reference topic.
+    const notTopic: FileToolGuideTopic = 'tidy-drive';
+    void notSkill;
+    void notTopic;
     const error: FileToolErrorResult = fileToolError(new Error('failure'));
     // @ts-expect-error A host must explicitly select permitted tools.
     createFileTools({ timeZone: 'UTC', agentName: 'Assistant', drive });
@@ -81,7 +92,7 @@ export async function toolConsumer(drive: FileDrive, name: string, input: unknow
     // @ts-expect-error Tool definitions are immutable.
     tools.definitions.push(definitions[0]!);
     await tools.execute(name, input, { signal: new AbortController().signal });
-    return { schemaType, guideVersion, instructions, topicContent, error };
+    return { schemaType, guideVersion, instructions, topicContent, skillContent, tidyTopic, error };
 }
 
 // @ts-expect-error Ref creation returns the SDK result; there is no separate tool ref type.

@@ -22,9 +22,9 @@ export type * from './types.js';
 // constructs its client without depending on @functional-systems/lambdadb itself.
 export { HTTPClient, LambdaDBClient } from '@functional-systems/lambdadb';
 export { MemDriveError } from './errors.js';
-export { createFileTools, getFileToolDefinitions, fileToolError, fileToolGuide, fileToolGuideTopics } from './tools.js';
+export { createFileTools, getFileToolDefinitions, fileToolError, fileToolGuide, fileToolGuideTopics, fileToolSkills } from './tools.js';
 export { fileToolInstructions } from './tool-guide.js';
-export type { FileToolGuideTopic } from './tool-guide.js';
+export type { FileToolGuideTopic, FileToolSkill } from './tool-guide.js';
 export type { FileToolCheckpoint, FileToolDefinition, FileToolErrorResult, FileToolName, FileToolReadBatch, FileToolReadPage, FileTools } from './tools.js';
 
 type RefAt = ForkAt | CheckpointAt;

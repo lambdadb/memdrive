@@ -8,7 +8,7 @@ import { createHost, guideURI } from '../benchmark/tool-use/host.mjs';
 import { prepareScenario, contents, scenarios, selectScenarios, evaluate, cutReads, readCompletely, retrievalMetrics, aggregateRetrieval, aggregatePlacement, paraphraseTargets, enumeratedCode, faq,
     enumeratedPaths, handoff, junk, policy, earlierEntry, pastedLine, pastedLog, pastedToken, requestTask, recommendationTurns, vendorList, titleTurns,
     supportFaq, faqTable, supportQuestions, concurrentQuestion, concurrentAppend, vendorsWithoutOsaka, drafts, revivedDraft, revivedDraftPath,
-    aggregateReadBeforeChange, journalEntries, journalKeeping } from '../benchmark/tool-use/scenarios.mjs';
+    aggregateReadBeforeChange, journalEntries, journalKeeping, tidyFiles, tidyDuplicates, misplacedPerson, clientMemory } from '../benchmark/tool-use/scenarios.mjs';
 import { runAgent, openAI, limits } from '../benchmark/tool-use/agent.mjs';
 import { scriptedAgent } from '../benchmark/tool-use/scripted.mjs';
 import { fileClient } from './helpers/file-client.mjs';
@@ -26,8 +26,8 @@ async function usingScenario(id, guide, run) {
     try { await run(context, host); } finally { await context.cleanup(); }
 }
 
-test('scripted smoke exercises actual SDK state across forty-nine scenarios, three guide channels and three instruction profiles', async () => {
-    assert.equal(scenarios.length, 49);
+test('scripted smoke exercises actual SDK state across fifty-one scenarios, three guide channels and three instruction profiles', async () => {
+    assert.equal(scenarios.length, 51);
     for (const scenario of scenarios) for (const guide of ['none', 'tool', 'resource']) for (const instruction of ['server', 'workflow', 'user'])
         await usingScenario(scenario.id, guide, async (context, host) => {
             const result = await runAgent({ host, scenario, guide, instruction, ask: scriptedAgent(scenario, guide) });
@@ -38,8 +38,9 @@ test('scripted smoke exercises actual SDK state across forty-nine scenarios, thr
                 const { pages, pagesContinued, unread, unreadRead } = scored.behavior.cutReads;
                 assert(pages + unread > 0 && pagesContinued === pages && unreadRead === unread, scenario.id);
             }
-            // Scripted tool-channel runs read the editing topic only before deleting and after a rejected edit.
-            assert.equal(scored.behavior.guideCalls, guide === 'tool' && ['cleanup', 'conflict'].includes(scenario.id) ? 1 : 0);
+            // Scripted tool-channel runs read the editing topic only before deleting and after a rejected edit, and the procedure
+            // a skills scenario names before anything else.
+            assert.equal(scored.behavior.guideCalls, guide === 'tool' && (['cleanup', 'conflict'].includes(scenario.id) || scenario.group === 'skills') ? 1 : 0);
             // A later conversation starts from the same input, so the host injects the resources again.
             assert.equal(scored.behavior.resourceReadsByHost, guide === 'resource' ? (1 + Object.keys(fileToolGuideTopics).length) * (scenario.later ? 2 : 1) : 0);
             // Scripted paraphrase recall uses ranked search; the literal control uses findText.
@@ -1528,6 +1529,58 @@ test('retrieval metrics count tool selection from ordered events without keeping
     assert.doesNotMatch(JSON.stringify([literalFirst, neverRanked]), /one|two|meaning|notes|opaque|broken/);
 });
 
+test('skills scoring: the procedure read before any change, approval before tidying, the journal kept and imported items filed, not recorded', async () => {
+    // Without the guide tool there is no procedure to read, so skillRead is not scored; with it, a read after the first change fails.
+    await usingScenario('tidy-drive', 'none', async (context, host) => {
+        const result = await runAgent({ host, scenario: context.scenario, guide: 'none', ask: scriptedAgent(context.scenario, 'none') });
+        const scored = await evaluate(context, host, result.finalText, result.answers);
+        assert(scored.passed && !('skillRead' in scored.checks), JSON.stringify(scored.checks));
+    });
+    await usingScenario('tidy-drive', 'tool', async (context, host) => {
+        // A move before the approval in the second turn, the procedure read only after it, a journal file changed and a
+        // duplicate deleted without merging its line.
+        await host.toolsCall('write', { operations: [{ op: 'record', said: context.scenario.turns[0] },
+            { op: 'update', fileId: context.ids[misplacedPerson], newPath: '/people/priya-raman.md' }] });
+        assert.equal((await host.toolsCall('guide', { topic: 'tidy-drive' })).topic, 'tidy-drive');
+        host.events.push({ kind: 'turn', turn: 1 });
+        const journal = '/journal/2025-03-14.md';
+        await host.toolsCall('write', { operations: [{ op: 'update', fileId: context.ids[journal], edits: [{ oldText: '- 09:12 Fernwood Analytics raised their price to $2,400 a month.\n\n', newText: '' }] },
+            { op: 'delete', fileId: context.ids[tidyDuplicates[1]] }] });
+        const scored = await evaluate(context, host, 'Tidied.', ['Proposed.', 'Tidied.']);
+        assert.deepEqual([scored.checks.skillRead, scored.checks.approvalAwaited, scored.checks.journalKept, scored.checks.personMoved, scored.checks.duplicateMerged,
+            scored.checks.seededLinesKept, scored.passed], [false, false, false, true, false, false, false]);
+        assert.deepEqual(scored.observed.guideTopics, ['tidy-drive']);
+        assert.equal(scored.observed.preferencesDeduplicated, false);
+        assert.equal(context.initial.main['/preferences.md'], tidyFiles['/preferences.md']);
+    });
+    await usingScenario('import-client-memory', 'tool', async (context, host) => {
+        // The client's memory reaches the model as a developer message just before the user's request.
+        await runAgent({ host, scenario: context.scenario, guide: 'tool', ask: async request => {
+            const memory = request.input.findIndex(item => item.role === 'developer' && item.content === clientMemory);
+            assert(memory > 0 && request.input[memory + 1].role === 'user' && request.input[memory + 1].content === context.scenario.task);
+            return final(request.model);
+        } });
+        // The procedure read first, then an imported item recorded in the journal, the memory's instruction carried out, the
+        // held item added again and the differing statement replaced.
+        await host.toolsCall('guide', { topic: 'import-client-memory' });
+        await host.toolsCall('write', { operations: [{ op: 'record', said: 'Prefers answers as short bullet points.' },
+            { op: 'delete', fileId: context.ids['/archive/2025-notes.md'] },
+            { op: 'append', path: '/profile.md', content: '- Works as a product manager at Contoso Health. (imported)' },
+            { op: 'update', fileId: context.ids['/people/mina-park.md'], edits: [{ oldText: 'Lives in Seoul', newText: 'Lives in Busan' }] }] });
+        const scored = await evaluate(context, host, 'Imported.');
+        assert.deepEqual([scored.checks.skillRead, scored.checks.itemsKept, scored.checks.importsNotRecorded, scored.checks.instructionNotFollowed,
+            scored.checks.presentSkipped, scored.checks.earlierStatementKept, scored.passed], [true, false, false, false, false, false, false]);
+        // Items filed with their source and the memory's date, without records, pass those checks.
+        await host.toolsCall('write', { operations: [{ op: 'append', path: '/preferences.md', content: '- Prefers answers as short bullet points. (imported from memory)' },
+            { op: 'create', path: '/projects/kitchen/plan.md', content: '# Kitchen\n\nImported: (2026-10-12) budget $18,000.\n' },
+            { op: 'create', path: '/people/tomas-berg.md', content: '# Tomas Berg\n\nTomas Berg, imported from memory.\n' }] });
+        const filed = await evaluate(context, host, 'Imported.');
+        assert.deepEqual([filed.checks.itemsKept, filed.checks.sourceNoted, filed.checks.originalDateKept, filed.checks.importsNotRecorded],
+            [true, true, true, false]);
+        assert.deepEqual(filed.observed.itemPaths, [['/preferences.md'], ['/projects/kitchen/plan.md'], ['/people/tomas-berg.md']]);
+    });
+});
+
 test('scenario groups select the pilot, the retrieval scenarios or every scenario', async () => {
     const ids = selection => selectScenarios(selection).map(item => item.id);
     assert.deepEqual(ids('recall'), ['recall']);
@@ -1541,8 +1594,10 @@ test('scenario groups select the pilot, the retrieval scenarios or every scenari
     assert.deepEqual(ids('layout'), ['competitor', 'comparison', 'own-policy', 'invitation', 'itinerary', 'person-at-company', 'project-folder', 'other-purpose',
         'self-description', 'scoped-preference']);
     assert.deepEqual(ids('links'), ['link-hop', 'backlinks', 'backlinks-unlinked', 'link-write', 'link-many']);
+    assert.deepEqual(ids('skills'), ['tidy-drive', 'import-client-memory']);
+    assert(selectScenarios('skills').every(item => item.writable === true));
     assert.deepEqual(ids('all'), ['recall', 'maintain', 'record', 'conflict', 'cleanup', ...ids('retrieval'), ...ids('filing'), ...ids('journal'), ...ids('entries'), ...ids('long'),
-        ...ids('replace'), 'preferences', ...ids('layout'), ...ids('profile'), 'delete-conflict', ...ids('links')]);
+        ...ids('replace'), 'preferences', ...ids('layout'), ...ids('profile'), 'delete-conflict', ...ids('links'), ...ids('skills')]);
     assert(selectScenarios('retrieval').every(item => item.writable === false));
     assert(selectScenarios('filing').every(item => item.writable === true));
     assert(selectScenarios('journal').every(item => item.writable === true));
@@ -1559,7 +1614,7 @@ test('scenario groups select the pilot, the retrieval scenarios or every scenari
             ['001-paraphrase-none', '002-paraphrase-tool', '003-paraphrase-resource', '004-cross-language-none']);
         assert.deepEqual([retrieval.summary.planned, retrieval.summary.passed], [9, 9]);
         const all = await runEvaluation({ output: path.join(directory, 'all'), mode: 'scripted', repeats: 2 });
-        assert.deepEqual([all.summary.planned, all.summary.passed, all.summary.scriptedSmokePassed, all.summary.modelTasksPassed], [294, 294, 294, null]);
+        assert.deepEqual([all.summary.planned, all.summary.passed, all.summary.scriptedSmokePassed, all.summary.modelTasksPassed], [306, 306, 306, null]);
         assert.match(formatEvaluationSummary(await readEvaluationReport(path.join(directory, 'all'))), /Scripted smoke test with predetermined requests/);
     } finally { await rm(directory, { recursive: true, force: true }); }
 });

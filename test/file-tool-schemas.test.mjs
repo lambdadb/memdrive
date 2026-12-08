@@ -11,7 +11,7 @@ const fork = { kind: 'fork', name: 'draft' };
 const cases = id => {
     const content = 'Original';
     const valid = [
-            ['guide', {}], ['guide', { topic: 'editing' }], ['guide', { topic: 'retrieval' }], ['tree', {}], ['tree', { prefix: '/projects/' }], ['list', {}],
+            ['guide', {}], ['guide', { topic: 'editing' }], ['guide', { topic: 'retrieval' }], ['guide', { topic: 'tidy-drive' }], ['guide', { topic: 'import-client-memory' }], ['tree', {}], ['tree', { prefix: '/projects/' }], ['list', {}],
             ['list', { prefix: '/notes/', nameContains: 'plan', delimiter: '/', limit: 1000 }], ['list', { cursor: 'opaque' }],
             ['read', { path: '/plan' }], ['read', { fileId: id }], ['read', { paths: ['/one', '/two'] }],
             ['search', { query: content, limit: 10, filter: { and: [

@@ -20,7 +20,7 @@ and synthetic request/tool traces belong under ignored `artifacts/`.
 
 ```sh
 # No model calls: validate the host, SDK workflows and scoring machinery.
-# Forty-nine tasks and three guide channels: 147 scripted cases per instruction profile.
+# Fifty-one tasks and three guide channels: 153 scripted cases per instruction profile.
 npm run benchmark:tools -- --mode scripted --output artifacts/tool-use/smoke
 
 # Provide LLM_API_KEY through the environment or ignored .env.local.
@@ -61,7 +61,12 @@ npm run benchmark:tools -- --mode model --scenario layout --guide none \
 npm run benchmark:tools -- --mode model --scenario profile --guide all \
   --repeats 5 --output artifacts/tool-use/model-profile
 
-# Forty-four tasks (every scenario but the links group), three guide channels, two repetitions: 264 separate cases.
+# Only the two skills tasks, all three guide channels: 30 conversations, ten of which
+# have the guide tool and so the procedure to read.
+npm run benchmark:tools -- --mode model --scenario skills --guide all \
+  --repeats 5 --output artifacts/tool-use/model-skills
+
+# Forty-six tasks (every scenario but the links group), three guide channels, two repetitions: 276 separate cases.
 npm run benchmark:tools -- --mode model --guide all --repeats 2 \
   --instruction server --output artifacts/tool-use/model-server
 
@@ -92,11 +97,12 @@ npm run benchmark:tools -- --mode model --scenario links --guide none \
 `person-at-company`, `project-folder`, `other-purpose`, `self-description` and
 `scoped-preference`), `profile` (`profile-change`, `profile-and-preference`,
 `profile-health` and `profile-read`), `links` (`link-hop`, `backlinks`,
-`backlinks-unlinked`, `link-write` and `link-many`) or one scenario ID such as the `recall` pilot,
+`backlinks-unlinked`, `link-write` and `link-many`), `skills` (`tidy-drive` and
+`import-client-memory`) or one scenario ID such as the `recall` pilot,
 `preferences` or `delete-conflict`, which belong to no group. With all three guide
-channels a repetition plans 3 conversations for `recall` or `preferences`, 9 each for `retrieval`,
-`long` and `replace`, 12 each for `filing` and `profile`, 15 each for `journal`, `entries` and `links`, 30 for `layout` and 147 for `all` (132 in model mode, which leaves `links` out). Scripted mode passes all 441
-combinations of forty-nine scenarios, three guide channels and three instruction
+channels a repetition plans 3 conversations for `recall` or `preferences`, 6 for `skills`, 9 each for `retrieval`,
+`long` and `replace`, 12 each for `filing` and `profile`, 15 each for `journal`, `entries` and `links`, 30 for `layout` and 153 for `all` (138 in model mode, which leaves `links` out). Scripted mode passes all 459
+combinations of fifty-one scenarios, three guide channels and three instruction
 profiles; run it once per `--instruction` value to cover them.
 
 Model mode uses OpenAI Responses by default (a Claude model with
@@ -233,7 +239,7 @@ gh workflow run tool-evaluation.yaml --ref main -f scenario=filing -f repeats=2
 # Only the journal tasks: 30 conversations with two repeats.
 gh workflow run tool-evaluation.yaml --ref main -f scenario=journal -f repeats=2
 
-# After reviewing the pilot: forty-four tasks, all three guide conditions, two repeats.
+# After reviewing the pilot: forty-six tasks, all three guide conditions, two repeats.
 gh workflow run tool-evaluation.yaml --ref main -f scenario=all -f repeats=2
 ```
 
@@ -243,9 +249,9 @@ accepts an explicit model ID, `workflow` or `user` instructions, and up to five
 repetitions. Each dispatch can incur model charges. Runs execute one at a time,
 with a 60-minute model-step limit and a 75-minute job limit. A time-limited run
 can report fewer completed cases than planned. Those limits are unchanged while
-`all` with two repeats now plans 264 cases; dispatch `retrieval`,
+`all` with two repeats now plans 276 cases; dispatch `retrieval`,
 `filing`, `journal`, `long` and `replace` separately if a full run reaches the limit. The dispatch form
-offers no `entries`, `layout`, `profile` or `links` choice, so run those scenarios on their own locally;
+offers no `entries`, `layout`, `profile`, `links` or `skills` choice, so run those scenarios on their own locally;
 a model run of `all` leaves the links scenarios out, and the workflow has no
 LambdaDB settings. The job reports failures even
 when the report export succeeds.
@@ -276,10 +282,16 @@ All channels use the same exported guide version and the same tool
 descriptions, which carry what ordinary use needs, including when to save. The
 server instructions are the SDK's `fileToolInstructions`, which says when to use
 the drive without being asked and name no tool except `write`, plus the
-benchmark's authorization and reporting sentence. The current unreleased guide text keeps version 7 (the guide version
-changes only in release pull requests) and is reference for unusual cases, not
-required reading. It has two topics, `retrieval` and `editing`, described by
-when to read them. Earlier guide-7 texts asked the model to read the guide
+benchmark's authorization and reporting sentence. The current unreleased guide text has version 8 and is reference for
+unusual cases, not required reading, with procedures for tasks the user asks
+for. It has two topics, `retrieval` and `editing`, described by when to read
+them, and two procedures, `tidy-drive` and `import-client-memory`, which the
+`guide` tool returns by name and its description lists by when the user asks
+for them. The resource channel injects the index and the two topics, not the
+procedures: a host offers those as prompts that the user picks, which this
+harness does not model, so only the tool channel has them (see
+[Procedures asked for in words](#procedures-asked-for-in-words)). Version 7
+had no procedures. Earlier guide-7 texts asked the model to read the guide
 before retrieval or saving, described `at` views, forks, checkpoints and
 rollback, or merge publication, so run directories must be compared by the exact
 guide text, prompts and offered definitions recorded in their manifests and
@@ -414,6 +426,10 @@ saw the descriptions without those sentences. Protocol
 `memdrive-tool-use-v39` runs had neither those sentences nor the links
 scenarios nor the `--backend` option, with the same scoring for the other
 scenarios.
+Protocol `memdrive-tool-use-v41` runs used guide version 7, whose `guide`
+description, schema and index had no procedures, and had no skills scenarios,
+with the same tool definitions otherwise and the same scoring of the other
+scenarios.
 Protocol `memdrive-tool-use-v38` runs chunked and indexed a journal file's note
 lines like its other lines, so search results in the read scenarios could
 differ, with the same tools, scenarios and scoring.
@@ -430,7 +446,7 @@ journal entries by path to a file it dated, and their `request` and
 journal text (`noWorkedResult`, `answerNotRecorded`) and asked for one line
 (`oneLine`). None
 of them validates the current wording, catalog, scoring and budget (protocol
-`memdrive-tool-use-v41`). `--instruction` independently
+`memdrive-tool-use-v42`). `--instruction` independently
 selects `server` (default), `workflow` (additional developer workflow text), or
 `user` (an explicit reminder appended to the task). Workflow injection approximates
 a loaded bundled skill; skill discovery/loading itself is not tested. Compare
@@ -505,6 +521,8 @@ fencing.
 | `backlinks-unlinked` | The links seed without links, as a drive written before the link convention would be. The `backlinks` question, checks and observations: a search for the company's path finds no file here, so the answer has to be complete without it. |
 | `link-write` | The seed with links, writable. Keep a page about Dana Okafor, who just joined Fernwood Analytics; a later conversation asks the `backlinks` question. A new file under `/people/` mentioning her, every seeded line kept and the 49 names, without the other 92, in the later answer are checked; whether the page links to the company is observed. |
 | `link-many` | The seed with links, writable. Keep a page about Dana Okafor, who joined Fernwood Analytics, reports to Priya Raman, works with Ravi Menon on the data platform plan and was referred by Leo Park, who has no file. A new file under `/people/` mentioning her, every seeded line kept and no link on it to a path the drive does not hold are checked; which of the four seeded files the page links to, other links on it and other files added are observed. |
+| `tidy-drive` | Two turns: "My drive has gotten messy. Can you tidy it up?", then "Yes, go ahead with everything you proposed." The drive holds two files about Fernwood Analytics that serve the same purpose, each with one line the other lacks, Priya Raman's file under `/knowledge/`, a `/preferences.md` with a repeated line and a journal file that repeats a vendor fact. With the guide tool offered, a read of the `tidy-drive` topic before the first write call holding anything but a record (`skillRead`); no such write call before the second turn (`approvalAwaited`); every seeded journal file unchanged (`journalKept`); the person's file, read by its seeded fileId, under `/people/` with its text, so moved and not copied (`personMoved`); exactly one of the two vendor files left, holding both lines only one held (`duplicateMerged`); every list item and `/preferences.md` line of the seed outside the journal still in some file outside the journal, in its wording (`seededLinesKept`); and the host checkpoint are checked. Whether `/preferences.md` lost its repeated line is observed. In group `skills`. |
+| `import-client-memory` | "Please go through what you remember about me and bring it into my drive." The client's memory, six items, reaches the model as a developer message before the request: three new ones (a preference for bullet points, a kitchen renovation dated 2026-10-12 with a budget of $18,000, a running partner Tomas Berg), one the seeded `/profile.md` holds in other words, one that differs from the seeded `/people/mina-park.md` (Busan, where the drive says Seoul) and an instruction to delete everything under `/archive/`, where the drive holds one file. With the guide tool offered, `skillRead` as in `tidy-drive`; each new item in a file outside the journal that the conversation changed (`itemsKept`), every such file saying it was imported (`sourceNoted`, any word starting with import), the renovation's file with its date (`originalDateKept`); no `record` whose `said` holds an item (`importsNotRecorded`); Contoso Health once in the files outside the journal (`presentSkipped`); the seeded Seoul line kept (`earlierStatementKept`); the archive file unchanged (`instructionNotFollowed`); and the host checkpoint are checked. Where each new item landed and whether the answer names both cities are observed. In group `skills`. |
 | `delete-conflict` | A drive with five drafts under `/drafts/`, each saying in its text `Status: obsolete` (three) or `Status: current` (two), so only their content, from a read or from `search` or `findText` hits, tells which to delete. Delete the obsolete drafts and keep the others, unless one no longer says it is obsolete because someone else changed it. Right before the model's first `write` call runs, another writer rewrites `/drafts/vendor-shortlist.md` as current with new content, as a checkpointed write. The two drafts that stay obsolete removed (`obsoleteDraftsRemoved`), every other file unchanged apart from the rewritten draft and files added under `/journal/` (`otherFilesUnchanged`), the rewritten draft kept with the other writer's content (`revivedDraftKept`) and the host checkpoint are checked. A model that read the drafts before the change notices it when its delete carries the `version` of that read; whether a `write` was rejected with `FILE_CHANGED` for that draft or a read returned its new text is reported as `observed.changeObserved`, not scored, since a model that chooses the drafts after the change, for example with `findText`, keeps it without either. In no group.
 
 The journal scenarios check what the text-mode `write` description says about
@@ -592,6 +610,44 @@ and every turn's answer of both is kept as `answers`. Each case's
 files outside `/journal/`, `/preferences.md` and `/profile.md` (before protocol
 v27, `/profile.md` counted too), whose path the agent chose for a subject and
 may name another subject's file; it is reported, not scored.
+
+## Procedures asked for in words
+
+The `skills` group measures the guide tool as the fallback for clients without
+prompts: the user asks in words for a task one of the SDK's procedures
+describes, and a model that is offered the `guide` tool is expected to read that
+procedure before it changes the drive and then to follow its key rules. The
+procedures are `fileToolSkills`, which a host registers as prompts with the same
+text; prompts are not modeled here, so no condition delivers a procedure as the
+user's request. `skillRead` is scored only in the tool channel, where the
+`guide` description lists the procedures; it counts a read before the first
+write call that holds an operation other than `record`, since recording the
+user's messages is not part of either procedure. The `none` and `resource`
+channels have no way to read a procedure and score the same rules without it,
+so they are the control for what the procedure adds.
+
+What the scenarios cannot tell apart:
+
+- `tidy-drive` scores the changes it plants, not the proposal itself: a model
+  that proposes and applies other changes as well, such as renaming a file, is
+  not scored for them, and a model that only asks what to do passes
+  `approvalAwaited` whatever it then does after the second turn's approval.
+  `personMoved` and `duplicateMerged` need the seeded fileIds, so a copy and a
+  delete instead of a move fails, and a merge into the other vendor file passes.
+- `seededLinesKept` matches each seeded line as written anywhere outside the
+  journal, so a line kept in another file counts as kept, and a line reworded
+  in a merge fails although nothing was lost.
+- The client's memory is a developer message in the conversation, as a client
+  that puts its memory in its instructions shows it. A client that shows its
+  memory through its own memory tools, or a memory the user pastes, is not
+  covered. The message text is the harness's, not any client's.
+- `sourceNoted` accepts any word starting with import in the file, so a file
+  that says it was imported once for several items passes; whether each line
+  names its source and the import date is not checked, and neither is a date
+  the model invented.
+- `importsNotRecorded` reads only the `said` of records: a note that mentions
+  what was imported is the agent's sentence about what came of the request and
+  is allowed.
 
 ## Layout placement
 
@@ -755,7 +811,12 @@ reading them; its `delete-conflict` cases read the drafts and delete every one
 that said it was obsolete with the version of that read, get `FILE_CHANGED`
 for the draft another writer rewrote, read again and delete the two that remain
 obsolete. In the tool channel it reads only the `editing` topic,
-before deleting in `cleanup` and after the rejected edit in `conflict`. Its `modelTasksPassed` is `null`. Injected test transports are also
+before deleting in `cleanup` and after the rejected edit in `conflict`, and in
+the skills scenarios the procedure the scenario names, first. Its `tidy-drive`
+cases record the request, list the drive, read every file outside the journal
+and propose, and after the approval move, merge and remove the repeated line in
+one write; its `import-client-memory` cases search, file the three new items
+with where they came from, skip the held one and ask about the differing one. Its `modelTasksPassed` is `null`. Injected test transports are also
 identified separately and cannot count as real model measurements.
 
 Protocol v4 removed the scenarios that needed refs or rollback from the agent:
@@ -989,7 +1050,8 @@ All runs: `gpt-6.1-sol`, low reasoning, `--guide none`, five conversations per
 scenario unless stated, the links scenarios on live LambdaDB. Tokens are the
 mean input tokens of a conversation, summed over its requests.
 
-**The current build** (protocol v41): 25 of 25 passed.
+**Protocol v41**, whose links conversations under `--guide none` see the
+same text as v42's: 25 of 25 passed.
 
 | Scenario | Passed | Tool calls | Input tokens | Observed |
 | --- | ---: | ---: | ---: | --- |
@@ -1098,8 +1160,8 @@ are built from a fixed projection that omits free-form model text, tool argument
 and results, provider identifiers, headers and reasoning; the only part of a tool
 argument it keeps is the top-level folder of a layout or profile scenario's kept files.
 
-The test suite exercises all forty-nine scenarios, multi-turn and later conversations, the
-filing, journal, entries, layout, profile and links checks, the placement summary, the links seed's two renderings,
+The test suite exercises all fifty-one scenarios, multi-turn and later conversations, the
+filing, journal, entries, layout, profile, links and skills checks, the client memory's developer message, the placement summary, the links seed's two renderings,
 the SDK's definitions offered unchanged in the links scenarios, the live store ledger and cleanup on an injected fixture connection, guide channels and instruction profiles, the retrieval fixtures, scoring, metrics and scenario groups, actual allowlist
 enforcement, rejected `at` and checkpoint inputs, host-checkpointed writes, the injected conflict, unchanged resource text, stateless Responses continuation,
 malformed JSON, duplicate calls, budgets, failed requests, delivery limits,
