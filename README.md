@@ -2,7 +2,7 @@
 
 TypeScript file SDK backed by LambdaDB. MemDrive accepts an initialized LambdaDB client. The application owns connection credentials and transport.
 
-The package is `@functional-systems/memdrive`, licensed under Apache-2.0. It supports ESM, CommonJS, TypeScript, Node.js 20.12+, and browser bundlers.
+The package is `@functional-systems/memdrive`, licensed under Apache-2.0. It supports ESM, CommonJS and TypeScript consumers on Node.js 22 or later.
 
 MemDrive pins `@functional-systems/lambdadb` `0.16.0` and re-exports its `LambdaDBClient` and `HTTPClient`. Import them from `@functional-systems/memdrive` so the client always matches the SDK; do not install a separate copy of the LambdaDB client for MemDrive.
 
@@ -440,8 +440,8 @@ a local adapter. A changed tokenizer file requires explicitly creating a new
 adapter. Each drive object uses the adapter passed to the `create` or `open`
 call that returned it.
 
-The package root remains browser-compatible without `docling.rs`;
-the `/docling` subpath is Node-only.
+The package root works without `docling.rs`; only the `/docling` subpath
+loads it.
 
 ## Read a bounded text range
 

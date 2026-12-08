@@ -50,8 +50,8 @@ const toolCall = (request, id, name, args) => ({ model: request.model, status: '
     output: [{ type: 'function_call', call_id: id, name, arguments: typeof args === 'string' ? args : JSON.stringify(args) }] });
 
 // Like fetch, reject with the signal's reason, also when already aborted. A real request
-// keeps the event loop alive until the session deadline aborts it; on Node 20 the
-// deadline's own timer does not, so hold a timer until then.
+// keeps the event loop alive until the session deadline aborts it; the deadline's own
+// `AbortSignal.timeout` timer does not, so hold a timer until then.
 const untilAborted = (request, { signal }) => new Promise((resolve, reject) => {
     const pending = setInterval(() => {}, 1000);
     const abort = () => { clearInterval(pending); reject(signal.reason); };
@@ -473,7 +473,7 @@ test('a CLI failure names the error code and status without its message, cause o
     assert.deepEqual(describeFailure(undefined).error, 'Error');
 });
 
-// Node's fetch rejects a failed connection like this on 20.12 and 24: the network error, whose
+// Node's fetch rejects a failed connection like this on 22 and 24: the network error, whose
 // message names the address, is the cause. `null` stands for a cause without a code.
 const connectionFailure = code => new TypeError('fetch failed', { cause: Object.assign(new Error('connect 192.0.2.7:443 detail'), code ? { code } : {}) });
 
@@ -656,7 +656,7 @@ test('a rejection keeps its error type and code only when they are short identif
 
 test('neither the session\'s abort nor the per-attempt timeout is sent again', async () => {
     // The session's signal aborts while the request is in flight; fetch rejects with its reason.
-    // `untilAborted` keeps the event loop alive as an open request would, which Node 20's timeout signal does not.
+    // `untilAborted` keeps the event loop alive as an open request would, which a timeout signal does not.
     const session = new AbortController();
     let attempts = 0;
     const inFlight = (url, options) => { attempts++; return untilAborted(url, options); };

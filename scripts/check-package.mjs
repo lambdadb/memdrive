@@ -3,7 +3,6 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync, copyFileSync, readdirSync, rmSync, mkdirSync, cpSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { build } from 'esbuild';
 
 const args = process.argv.slice(2);
 const live = args.includes('--live');
@@ -71,11 +70,6 @@ try {
         copyFileSync(join(root, 'test/types', file), join(temporary, file));
     copyFileSync(join(root, 'test/types/tsconfig.json'), join(temporary, 'tsconfig.json'));
     run(process.execPath, [resolve(root, 'node_modules/typescript/bin/tsc'), '-p', join(temporary, 'tsconfig.json')]);
-    await build({
-        stdin: { contents: `export { create, open, destroy, MemDrive, LambdaDBClient, createFileTools, getFileToolDefinitions, fileToolError, fileToolInstructions, fileToolGuide, fileToolGuideTopics } from ${JSON.stringify(pkg.name)};`,
-            resolveDir: temporary, sourcefile: 'consumer.js' },
-        bundle: true, platform: 'browser', format: 'esm', target: 'es2022', write: false,
-    });
     mkdirSync(join(temporary, 'test/helpers'), { recursive: true });
     copyFileSync(join(root, 'test/helpers/file-client.mjs'), join(temporary, 'test/helpers/file-client.mjs'));
     copyFileSync(join(root, 'test/memdrive-files.test.mjs'), join(temporary, 'test/memdrive-files.test.mjs'));
@@ -108,7 +102,7 @@ try {
         copyFileSync(join(temporary, archive.filename), join(output, archive.filename));
         writeFileSync(join(output, 'npm-pack.json'), `${JSON.stringify([archive], null, 2)}\n`);
     }
-    console.log(`Verified ${pkg.name}@${pkg.version}: ${paths.size} packaged files; clean ESM, CommonJS, TypeScript and browser consumers.`);
+    console.log(`Verified ${pkg.name}@${pkg.version}: ${paths.size} packaged files; clean ESM, CommonJS and TypeScript consumers.`);
 } finally {
     rmSync(temporary, { recursive: true, force: true });
 }

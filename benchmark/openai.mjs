@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
  * A request that produced no response is retried: the service rejected it with HTTP 429 or
  * a 5xx status, or `fetch` failed before a response (refused, reset, closed, DNS,
  * TLS or connect timeout; Node's fetch rejects with `TypeError('fetch failed')` and the
- * network error as `cause`, alike on Node 20.12 and 24; it reports a redirect, which
+ * network error as `cause`, alike on Node 22 and 24; it reports a redirect, which
  * `redirect: 'error'` refuses, the same way). Up to four retries wait 5, 15, 45 and 135 seconds, 200 seconds
  * in all, which spans a per-minute rate-limit window, a brief outage or a dropped network
  * connection; a longer one fails the request as before.

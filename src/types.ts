@@ -51,7 +51,7 @@ export interface WriteOptions extends RequestOptions {
 }
 
 export interface ChunkingOptions { strategy: 'auto' | 'boundary' | 'none' | 'docling' }
-/** Runtime-local optional backend; native modules are never imported by the browser entry point. */
+/** Runtime-local optional backend; native modules are never imported by the package root entry point. */
 export interface DoclingChunker {
     readonly id: string;
     chunk(file: { path: string; content: string; format: string }, options?: RequestOptions): Promise<Array<{ text: string; contextualized: string }>>;
