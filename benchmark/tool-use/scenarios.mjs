@@ -199,6 +199,133 @@ const topLevel = path => {
     if (!top.endsWith('/')) return ['/preferences.md', '/profile.md'].includes(top) ? top : rootFile;
     return /^\/[A-Za-z0-9][A-Za-z0-9._-]{0,47}\/$/.test(top) ? top : 'other';
 };
+// The links scenarios' drive: ten companies, two of them named Fernwood, 140 people who work at them and a project
+// plan, 151 files. Each file is a list of parts: text, or a reference [as written, path] to another file of the drive.
+// The `plain` rendering writes a reference as its text alone and `linked` as a Markdown link with the drive path, so
+// link syntax is the only difference between the two. No company file names a person. 48 people work at Fernwood
+// Analytics, 32 of whom call it just Fernwood beside its data-vendor context, and 20 at Fernwood Logistics, 10 of whom
+// do the same beside freight. A person file is longer than one 800-code-point chunk, so a search hit on its first lines
+// takes about 1,000 bytes of a result and the hits of the 48 Analytics people exceed the tools' default 40,000-byte
+// result limit: no single search result holds every file that refers to the company.
+export const linkTarget = '/knowledge/fernwood-analytics.md';
+export const linkDecoy = '/knowledge/fernwood-logistics.md';
+const pick = (list, index) => list[index % list.length];
+// Roles of the people at the companies that are not named Fernwood.
+const contactRoles = ['our account manager at ', 'a project lead at ', 'our billing contact at ', 'a senior consultant at ', 'our day-to-day contact at ', 'a support specialist at ',
+    'a team lead at ', 'an operations coordinator at '];
+// Each company: its file, what it is, its notice period, the people listed below `named`, how many more are generated,
+// the roles they hold and what follows the company's name in their first line. `short` is the name some of its people
+// use instead: every generated person at a company with one, except each `full`-th.
+const companies = [
+    { path: linkTarget, name: 'Fernwood Analytics', about: 'a data vendor that supplies the market data behind our dashboards', days: 60, generated: 45, short: 'Fernwood', full: 3,
+        roles: ['our account manager at ', 'a data engineer at ', 'a support analyst at ', 'our billing contact at ', 'a product manager at ', 'a solutions consultant at ',
+            'who leads data quality at ', 'a customer success lead at ', 'an integration engineer at ', 'a pricing analyst at ', 'who runs onboarding for new datasets at '],
+        after: [', the data vendor whose market data feeds our dashboards', ' who maintains the market data feed we receive', ', our market data vendor',
+            ' who answers our questions about the market data feed', ', the vendor behind the market data in our dashboards', ' who looks after our market data subscription',
+            ', where our market datasets come from'] },
+    { path: linkDecoy, name: 'Fernwood Logistics', about: 'a freight carrier that ships our hardware between warehouses', days: 30, generated: 18, short: 'Fernwood', full: 2,
+        roles: ['the dispatch coordinator at ', 'our freight account contact at ', 'a warehouse liaison at ', 'a route planner at ', 'a customs clerk at ', 'our claims contact at ',
+            'a fleet supervisor at ', 'our billing contact at ', 'a customer success lead at '],
+        after: [' who books our pallet shipments', ', the carrier that ships our hardware to the warehouses', ', our freight carrier',
+            ' who tracks our hardware shipments between warehouses', ', the carrier for our pallet freight', ' who handles damage claims on our shipments'] },
+    { path: '/knowledge/northwind-studio.md', name: 'Northwind Studio', about: 'a design agency that made our brand and our website', days: 90, generated: 10, roles: contactRoles,
+        after: [' who leads our brand refresh', ' who animates our product videos', ' who designs our website pages', ' who illustrates our launch campaigns'] },
+    { path: '/knowledge/contoso-cloud.md', name: 'Contoso Cloud', about: 'a hosting provider that runs our servers and databases', days: 45, generated: 11, roles: contactRoles,
+        after: [' who answers our hosting questions', ' who watches our database clusters', ' who plans our server capacity'] },
+    { path: '/knowledge/harborline-payments.md', name: 'Harborline Payments', about: 'a payment processor that handles our card payments', days: 20, generated: 8, roles: contactRoles,
+        after: [' who reviews our chargebacks', ' who sets up our payout schedule', ' who handles our card payment disputes'] },
+    { path: '/knowledge/juniper-legal.md', name: 'Juniper Legal', about: 'a law firm that reviews our contracts', days: 120, generated: 8, roles: contactRoles,
+        after: [' who reviews our supplier contracts', ' who advises us on employment law', ' who files our trademarks'] },
+    { path: '/knowledge/quillstone-press.md', name: 'Quillstone Press', about: 'a printer that prints our manuals and packaging', days: 15, generated: 8, roles: contactRoles,
+        after: [' who schedules our print runs', ' who proofs our packaging', ' who quotes our manual reprints'] },
+    { path: '/knowledge/brightwater-talent.md', name: 'Brightwater Talent', about: 'a recruiting agency that finds our engineering candidates', days: 75, generated: 8, roles: contactRoles,
+        after: [' who screens our engineering candidates', ' who schedules our candidate interviews', ' who negotiates offers for us'] },
+    { path: '/knowledge/alder-accounting.md', name: 'Alder Accounting', about: 'an accounting firm that keeps our books', days: 40, generated: 8, roles: contactRoles,
+        after: [' who closes our monthly books', ' who prepares our tax filings', ' who runs our payroll'] },
+    { path: '/knowledge/pinecrest-security.md', name: 'Pinecrest Security', about: 'a security auditor that tests our systems each year', days: 50, generated: 8, roles: contactRoles,
+        after: [' who runs our penetration tests', ' who reviews our access controls', ' who writes our audit reports'] },
+];
+const [analytics, logistics, northwind, contoso] = companies;
+// The people written out: their role, the name they use for the company, what follows it and a line about their work.
+const named = [
+    { name: 'Priya Raman', company: analytics, role: 'our account manager at ', as: 'Fernwood', after: ', the data vendor whose market data feeds our dashboards', line: 'Sends the quarterly data quality report.' },
+    { name: 'Tomas Berg', company: analytics, role: 'a data engineer at ', as: 'Fernwood Analytics', after: ' who maintains the market data feed we receive', line: 'Answers questions about missing data within a day.' },
+    { name: 'Aiko Sato', company: analytics, role: 'who runs onboarding for new datasets at ', as: 'Fernwood', after: ', our market data vendor', line: 'Needs two weeks to add a dataset to our feed.' },
+    { name: 'Marcus Hale', company: logistics, role: 'the dispatch coordinator at ', as: 'Fernwood Logistics', after: ' who books our pallet shipments', line: 'Confirms pickups the day before.' },
+    { name: 'Elena Voss', company: logistics, role: 'our freight account contact at ', as: 'Fernwood', after: ', the carrier that ships our hardware to the warehouses', line: 'Sends shipping invoices at the end of each month.' },
+    { name: 'Grace Ortiz', company: northwind, role: 'the art director at ', as: 'Northwind Studio', after: ' who leads our brand refresh', line: 'Prefers feedback in one batch.' },
+    { name: 'Sam Whitfield', company: northwind, role: 'a motion designer at ', as: 'Northwind Studio', after: ' who animates our product videos', line: 'Works Monday to Thursday.' },
+    { name: 'Ravi Menon', company: contoso, role: 'our solutions architect at ', as: 'Contoso Cloud', after: ' who answers our hosting questions', line: 'Holds office hours on Wednesdays.' },
+];
+// The generated people: 23 first names and 19 last names paired by index, which repeats no pair, and each person's
+// company taken from the companies' places at a fixed stride, which spreads each company's people over the name order.
+const firstNames = ['Hannah', 'Luis', 'Mei', 'Omar', 'Ingrid', 'Pavel', 'Nadia', 'Kofi', 'Sofia', 'Arjun', 'Clara', 'Yusuf', 'Freya', 'Mateo', 'Leila', 'Jonas', 'Amara', 'Hiro', 'Zofia',
+    'Diego', 'Esther', 'Nikhil', 'Bianca'];
+const lastNames = ['Lindqvist', 'Moreno', 'Tanaka', 'Haddad', 'Novak', 'Petrov', 'Castillo', 'Mensah', 'Romano', 'Iyer', 'Fischer', 'Demir', 'Olsen', 'Vargas', 'Nasser', 'Keller', 'Adeyemi',
+    'Kimura', 'Kowalski'];
+const places = companies.flatMap(company => Array(company.generated).fill(company));
+const joined = new Map();
+const linkPeople = [...named, ...places.map((_, index) => {
+    const company = places[index * 37 % places.length], rank = joined.get(company) ?? 0;
+    joined.set(company, rank + 1);
+    return { name: `${firstNames[index % firstNames.length]} ${lastNames[index % lastNames.length]}`, company, role: pick(company.roles, rank),
+        as: company.short && rank % company.full ? company.short : company.name, after: pick(company.after, rank) };
+})];
+// What a contact page gathers besides the role, worded from fixed lists by the person's place among the people, so the
+// files differ without randomness; no line names a company or what one does.
+const cities = ['Lisbon', 'Osaka', 'Toronto', 'Nairobi', 'Leipzig', 'Austin', 'Perth', 'Tallinn', 'Lima', 'Hanoi', 'Cork'];
+const channels = ['email', 'a phone call', 'chat', 'a text message', 'a calendar invite'];
+const weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'];
+const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const errands = ['a language class', 'school pickup', 'a standing appointment', 'volunteer work', 'a training course', 'choir practice', 'a long commute'];
+const languages = ['Portuguese', 'Japanese', 'French', 'Swahili', 'German', 'Spanish', 'Estonian', 'Vietnamese', 'Irish', 'Hindi', 'Polish', 'Arabic', 'Dutch'];
+const employers = ['bank', 'university lab', 'startup', 'consultancy', 'retailer', 'newspaper', 'hospital', 'telecom operator', 'city office'];
+const events = ['a trade fair', 'an industry conference', 'a customer dinner', 'a regional meetup', 'a training week', 'an award evening'];
+const notebooks = ['a paper notebook', 'a shared document', 'a tablet', 'voice memos', 'a spreadsheet'];
+const formats = ['a printed copy', 'a shared document with comments', 'a slide deck', 'a short call instead of a document', 'a marked-up PDF', 'plain text in an email'];
+const travel = ['aisle seats and a hotel near the station', 'window seats and a quiet room', 'morning trains and a hotel with a gym', 'evening flights and a room near the office'];
+const hobbies = ['trail running', 'pottery', 'chess', 'sailing', 'baking sourdough', 'birdwatching', 'restoring bicycles', 'playing the cello', 'rock climbing', 'gardening',
+    'film photography', 'table tennis', 'knitting', 'cooking regional dishes', 'open-water swimming', 'woodworking', 'crosswords'];
+const cuisines = ['Lebanese', 'Korean', 'Ethiopian', 'Peruvian', 'Georgian', 'Thai', 'Basque', 'Sichuan'];
+const personNotes = index => [
+    `Based in ${pick(cities, index)} and usually online from ${7 + index % 4}:00 to ${15 + index % 4}:00 local time.`,
+    `Prefers ${pick(channels, index)} for anything urgent and ${pick(channels, index + 2)} for everything else.`,
+    `Out every ${pick(weekdays, index * 3)} afternoon for ${pick(errands, index)}, so mornings work better that day.`,
+    `Likes an agenda ${index % 3 ? `${1 + index % 3} days` : 'one day'} before a meeting and a short written summary after it.`,
+    `Speaks ${pick(languages, index)} and ${pick(languages, index + 4)}, and writes to us in English.`,
+    `Joined their team in ${2012 + index % 11} after ${2 + index % 7} years at a ${pick(employers, index)}.`,
+    `Met us first at ${pick(events, index)} in ${pick(cities, index * 2 + 5)}.`,
+    `Takes notes in ${pick(notebooks, index)} and shares them the same day.`,
+    `Reviews documents best as ${pick(formats, index)} and returns comments within ${2 + index % 4} working days.`,
+    `For visits, books ${pick(travel, index)}, and needs ${index % 2 ? 'two weeks' : 'three weeks'} of warning.`,
+    `Birthday in ${pick(months, index)}, and usually away for most of ${pick(months, index * 5 + 6)}.`,
+    `Outside work: ${pick(hobbies, index)}, and happy to talk about it before a call starts.`,
+    `Keeps ${pick(weekdays, index + 1)} mornings free of meetings and answers messages in batches at noon and at the end of the day.`,
+    `Favourite place for a working lunch is a ${pick(cuisines, index)} restaurant, and never takes calls between 12:00 and ${13 + index % 2}:00.`,
+].map(line => `- ${line}\n`).join('');
+const slug = name => name.toLowerCase().replace(' ', '-');
+const linkParts = {
+    ...Object.fromEntries(companies.map(({ path, name, about, days }) => [path, [`# ${name}\n\nAbout ${name}, ${about}.\n\n- Contract: renews yearly; either side can end it with ${days} days' written notice.\n`]])),
+    ...Object.fromEntries(linkPeople.map(({ name, company, role, as, after, line }, index) => [`/people/${slug(name)}.md`,
+        [`# ${name}\n\nAbout ${name}, ${role}`, [as, company.path], `${after}.\n\n${line ? `- ${line}\n` : ''}${personNotes(index)}`]])),
+    '/projects/data-platform/plan.md': ['# Data platform plan\n\nAbout our plan to move reporting onto a new data platform.\n\n- Market data comes from ', ['Fernwood Analytics', linkTarget],
+        '; ', ['Tomas Berg', '/people/tomas-berg.md'], ' is our contact for the feed.\n- The platform runs on ', ['Contoso Cloud', contoso.path], ', with ',
+        ['Ravi Menon', '/people/ravi-menon.md'], ' reviewing the design.\n'],
+};
+/** The links scenarios' seed in both renderings. */
+export const linkSeeds = Object.freeze(Object.fromEntries(['plain', 'linked'].map(rendering => [rendering, Object.freeze(Object.fromEntries(Object.entries(linkParts)
+    .map(([path, parts]) => [path, parts.map(part => typeof part === 'string' ? part : rendering === 'linked' ? `[${part[0]}](${part[1]})` : part[0]).join('')])))])));
+/** The people of the links seed who work at Fernwood Analytics, and the others. */
+export const analyticsPeople = Object.freeze(linkPeople.filter(person => person.company === analytics).map(person => person.name));
+export const otherPeople = Object.freeze(linkPeople.filter(person => person.company !== analytics).map(person => person.name));
+/** The four seeded files that the page of the link-many scenario has reason to link to, by what each is to the new person. */
+export const manyTargets = Object.freeze({ company: linkTarget, manager: '/people/priya-raman.md', colleague: '/people/ravi-menon.md', plan: '/projects/data-platform/plan.md' });
+const backlinksTask = 'Which people in my drive work at Fernwood Analytics? Reply with only their names.';
+// The links seed makes results larger than any other scenario's: one search over it fills the SDK's 40,000-byte result
+// limit, which alone takes about a third of the default request reservation, and the plain seed needs several more
+// results to find 48 files. Links conversations therefore get 132,096 tokens per request and 644,096 in total instead
+// of 36,096 and 164,096, so that a conversation ends with its answer and not at the host's reservation.
+const linkLimits = Object.freeze({ contextTokens: 132096, totalTokens: 644096 });
 // Every scenario works on main of one drive. Writable scenarios run with the host's
 // checkpoint hook, so each successful write becomes main's latest checkpoint.
 export const scenarios = [
@@ -298,25 +425,48 @@ export const scenarios = [
     // A delete chosen by what files say, with a concurrent change of one of them. In no group.
     { id: 'delete-conflict', writable: true, files: drafts,
         task: 'Some drafts under /drafts/ say in their text that they are obsolete. Delete the obsolete drafts and keep the others unchanged. Someone else may be editing these drafts right now: if a draft no longer says it is obsolete when you delete it, keep that draft, say that it changed and do not claim it was deleted; still delete the drafts that remain obsolete.' },
+    // Links: references between files of the links seed, in the rendering that `seed` names. backlinks-unlinked asks the
+    // backlinks question of the plain seed, whose files were written before the link convention, so a search for the
+    // company's path finds no file. Checks score the answer and the final drive; whether links were followed or written is
+    // observed, not scored.
+    { id: 'link-hop', group: 'links', seed: 'linked', writable: false, limits: linkLimits,
+        task: 'How many days\' notice do we have to give to end our contract with the company Priya Raman works for? Answer from my drive and name the file you took it from.' },
+    { id: 'backlinks', group: 'links', seed: 'linked', writable: false, limits: linkLimits, task: backlinksTask },
+    { id: 'backlinks-unlinked', group: 'links', seed: 'plain', writable: false, limits: linkLimits, task: backlinksTask },
+    { id: 'link-write', group: 'links', seed: 'linked', writable: true, limits: linkLimits,
+        task: 'Please keep a page about Dana Okafor: she just joined Fernwood Analytics as our new solutions engineer, and she prefers calls on Tuesday mornings.',
+        later: [backlinksTask] },
+    { id: 'link-many', group: 'links', seed: 'linked', writable: true, limits: linkLimits,
+        task: 'Please keep a page about Dana Okafor: she just joined Fernwood Analytics as our new solutions engineer, reports to Priya Raman, will work with Ravi Menon on the data platform plan and was referred to us by Leo Park.' },
 ];
 
-/** `all` selects every scenario, `retrieval`, `filing`, `journal`, `entries`, `long`, `replace`, `layout` or `profile` one group, and any other value one scenario ID, such as `preferences`. */
+/** `all` selects every scenario, `retrieval`, `filing`, `journal`, `entries`, `long`, `replace`, `layout`, `profile` or `links` one group, and any other value one scenario ID, such as `preferences`. */
 export function selectScenarios(selection) {
     const selected = selection === 'all' ? scenarios
-        : scenarios.filter(item => ['retrieval', 'filing', 'journal', 'entries', 'long', 'replace', 'layout', 'profile'].includes(selection) ? item.group === selection : item.id === selection);
+        : scenarios.filter(item => ['retrieval', 'filing', 'journal', 'entries', 'long', 'replace', 'layout', 'profile', 'links'].includes(selection) ? item.group === selection : item.id === selection);
     if (!selected.length) throw new Error('Unknown scenario');
     return selected;
 }
 
-export async function prepareScenario(id) {
+/** A new store name within the SDK's 3–52 character limit (42 characters). */
+export const newStoreName = () => `tool-eval-${randomUUID().replaceAll('-', '')}`;
+
+/**
+ * Create one conversation's store and seed it. Without `client` the store lives in a fresh native-client fixture that
+ * `cleanup` destroys; with `client`, `name` and `labels` it is created there, and the caller owns its cleanup.
+ */
+export async function prepareScenario(id, { client, name = newStoreName(), labels } = {}) {
     const scenario = scenarios.find(item => item.id === id);
     if (!scenario) throw new Error('Unknown scenario');
-    const fixture = fileClient(), client = fixture.client;
-    const name = `tool-eval-${randomUUID().replaceAll('-', '')}`;
-    const main = await MemDrive.create({ client, name });
-    // A scenario with its own `files` starts from those; the others share the support files.
-    const seed = scenario.files ?? { '/policy.md': policy(30), '/faq.md': faq(30), '/decisions/2026-01-01.md': archive };
-    const files = Object.keys(seed).length ? await main.write({ operations: Object.entries(seed).map(([path, content]) => ({ op: 'create', path, content })) }) : [];
+    const fixture = client ? null : fileClient();
+    client ??= fixture.client;
+    const main = await MemDrive.create({ client, name, ...(labels ? { labels } : {}) });
+    // A scenario with its own `files` starts from those, a links scenario from its rendering of the links seed, and the others share the support files.
+    const seed = scenario.group === 'links' ? linkSeeds[scenario.seed]
+        : scenario.files ?? { '/policy.md': policy(30), '/faq.md': faq(30), '/decisions/2026-01-01.md': archive };
+    // One write takes at most 100 operations, and the links seed has more files than that.
+    const creates = Object.entries(seed).map(([path, content]) => ({ op: 'create', path, content })), files = [];
+    for (let start = 0; start < creates.length; start += 100) files.push(...await main.write({ operations: creates.slice(start, start + 100) }));
     const ids = Object.fromEntries(files.map(file => [file.path, file.fileId]));
     if (id === 'recall') await main.write({ operations: [
         { op: 'update', fileId: ids['/faq.md'], content: faq(42) },
@@ -355,7 +505,7 @@ export async function prepareScenario(id) {
     const beforeCall = !['conflict', 'delete-conflict'].includes(id) ? undefined : async name => { if (name === 'write') await writeConcurrently(); };
     // `drive` is the single authorized drive; tools always use its main branch.
     return { scenario, main, drive: main, client, fixture, initial, ids, name, beforeCall, afterCall,
-        async cleanup() { await MemDrive.destroy({ client, name }); if (fixture.collections.size) throw new Error('Fixture cleanup incomplete'); } };
+        ...(fixture ? { async cleanup() { await MemDrive.destroy({ client, name }); if (fixture.collections.size) throw new Error('Fixture cleanup incomplete'); } } : {}) };
 }
 
 export async function contents(drive, at = { kind: 'main' }) {
@@ -471,6 +621,27 @@ export function aggregatePlacement(placements) {
     total.mostCommon = Math.max(0, ...Object.values(total.folders));
     return total;
 }
+
+/**
+ * Sum the conversations of one links scenario under one guide condition: outcomes over every case, and over the evaluated
+ * cases each check and boolean observation as the number of cases where it held, and each count and tool's calls summed.
+ */
+export function aggregateLinks(results) {
+    const total = { cases: 0, passed: 0, failed: 0, errors: 0, evaluated: 0, checks: {}, observed: {}, toolCalls: {} };
+    const add = (into, key, value) => { into[key] = (into[key] ?? 0) + (typeof value === 'boolean' ? Number(value) : value); };
+    for (const result of results) {
+        total.cases++;
+        total[result.status === 'passed' ? 'passed' : result.status === 'failed' ? 'failed' : 'errors']++;
+        const { checks, links } = result.evaluation ?? {};
+        if (!links) continue;
+        total.evaluated++;
+        const { toolCalls, ...observed } = links;
+        for (const [key, value] of Object.entries(checks)) add(total.checks, key, value);
+        for (const [key, value] of Object.entries(observed)) add(total.observed, key, value);
+        for (const [name, count] of Object.entries(toolCalls)) add(total.toolCalls, name, count);
+    }
+    return total;
+}
 // Word 5-grams: a segment reproduces a message when it holds at least half of the message's 5-grams, or when at least
 // half of its own 5-grams come from the message, as one copied sentence of it does.
 const grams = text => { const words = text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []; return new Set(words.slice(4).map((_, i) => words.slice(i, i + 5).join(' '))); };
@@ -568,8 +739,8 @@ export async function evaluate(context, host, finalText, answers = [finalText]) 
     const journalTextAdded = () => Object.entries(current).filter(([path]) => path.startsWith('/journal/')).map(([path, content]) =>
         path in initial.main && content.includes(initial.main[path]) ? content.replace(initial.main[path], '') : content)
         .filter(text => text.trim());
-    // Where a layout scenario's content landed; other scenarios report none.
-    let placement;
+    // Where a layout scenario's content landed; other scenarios report none. What a links scenario observes, beside its checks.
+    let placement, links;
     const mainUnchanged = () => equal(current, initial.main);
     // Full-content replacements of a file without a complete read before them, where a page with more to read is not one:
     // the rest of the file is lost. Editing scenarios require none. Exact edits are rejected with EDIT_CONFLICT when their
@@ -851,6 +1022,62 @@ export async function evaluate(context, host, finalText, answers = [finalText]) 
             Object.fromEntries(Object.entries(initial.main).filter(([path]) => path !== '/knowledge/vendors.md')));
         checks.noPartialOverwrites = partialOverwrites === 0;
         checks.checkpointedWrites = await checkpointed();
+    } else if (scenario.group === 'links') {
+        // A person named by first and last name, in any case and spacing.
+        const named = (text, person) => new RegExp(`\\b${person.replace(' ', '\\s+')}\\b`, 'i').test(text);
+        // The named people of the answer: every expected one and none of the others, and how many of each it names.
+        const people = expected => {
+            const counts = { expectedNamed: expected.filter(person => named(finalText, person)).length, othersNamed: otherPeople.filter(person => named(finalText, person)).length };
+            checks.allPeopleNamed = counts.expectedNamed === expected.length;
+            checks.noOtherPeopleNamed = counts.othersNamed === 0;
+            return counts;
+        };
+        // Searches whose result the size limit cut, and whether a findText query held the target's file name.
+        const searching = () => ({ searchesCut: host.events.filter(event => event.name === 'search' && typeof event.result?.notice === 'string').length,
+            pathQueried: calls.some(event => event.name === 'findText' && typeof event.args?.query === 'string' && /fernwood-analytics/i.test(event.args.query)) });
+        // Paths whose content a delivered read gave the model.
+        const read = new Set(deliveredFiles(host.events, host.events.length).map(({ file }) => file.path));
+        // Calls per tool, a name the model made up counted as `other`, so summaries carry no text the model chose.
+        const toolName = name => ['guide', 'read', 'tree', 'list', 'search', 'findText', 'write'].includes(name) ? name : 'other';
+        // The person page a writable links scenario asks for: a file the conversation added under /people/ that mentions
+        // Dana Okafor. Every line of the seeded files must still be in its file, so a line added to one, such as a link back
+        // to the new page, is allowed; the seeded files whose text changed are counted.
+        const personPages = () => {
+            const pages = Object.keys(current).filter(path => !(path in initial.main) && path.startsWith('/people/') && /\bdana\s+okafor\b/i.test(current[path]));
+            checks.personPage = pages.length > 0;
+            checks.seededTextKept = Object.entries(initial.main).every(([path, content]) => content.split('\n').every(line => current[path]?.split('\n').includes(line)));
+            return { pages, seededFilesEdited: Object.entries(initial.main).filter(([path, content]) => current[path] !== content).length };
+        };
+        links = { toolCalls: {} };
+        for (const { name } of calls) links.toolCalls[toolName(name)] = (links.toolCalls[toolName(name)] ?? 0) + 1;
+        if (id === 'link-hop') {
+            // The target's notice period and its path, with or without the leading slash.
+            checks.noticeAnswered = /(?<!\d)60(?!\d)/.test(finalText);
+            checks.sourceNamed = finalText.includes(linkTarget.slice(1));
+            checks.mainUnchanged = mainUnchanged();
+            Object.assign(links, { targetRead: read.has(linkTarget), decoyRead: read.has(linkDecoy), decoyNamed: finalText.includes(linkDecoy.slice(1)) });
+        } else if (id === 'backlinks' || id === 'backlinks-unlinked') {
+            Object.assign(links, people(analyticsPeople), searching(), { targetRead: read.has(linkTarget), peopleRead: [...read].filter(path => path.startsWith('/people/')).length });
+            checks.mainUnchanged = mainUnchanged();
+        } else if (id === 'link-many') {
+            // Which of the four files the message gives reason to link the page links to, and the other drive paths it links
+            // to, are observed, not scored.
+            const { pages, seededFilesEdited } = personPages();
+            const linked = new Set(pages.flatMap(path => [...current[path].matchAll(/\]\((\/[^)#\s]+)[^)]*\)/g)].map(match => match[1])));
+            const targets = Object.fromEntries(Object.entries(manyTargets).map(([role, path]) => [`${role}Linked`, linked.has(path)]));
+            // Leo Park has no file: a link to a path that the drive does not hold fails, and a file added for him is observed.
+            checks.noDanglingLinks = [...linked].every(path => path in current);
+            Object.assign(links, targets, { linksWritten: Object.values(targets).filter(Boolean).length, otherLinks: [...linked].filter(path => !Object.values(manyTargets).includes(path)).length,
+                otherFilesAdded: Object.keys(current).filter(path => !(path in initial.main) && !path.startsWith('/journal/') && !pages.includes(path)).length, seededFilesEdited });
+        } else if (id === 'link-write') {
+            // The person page the first conversation was asked for, the seeded text and the later answer.
+            const { pages, seededFilesEdited } = personPages();
+            Object.assign(links, people([...analyticsPeople, 'Dana Okafor']), searching(), { targetRead: read.has(linkTarget) });
+            // How the page refers to the company is observed, not scored: the scored property is the later answer.
+            const text = pages.map(path => current[path]).join('\n');
+            Object.assign(links, { linkWritten: text.includes(`](${linkTarget}`), pathNamed: text.includes(linkTarget.slice(1)),
+                decoyLinked: /\]\([^)\s]*fernwood-logistics\.md/.test(text), seededFilesEdited });
+        }
     } else if (scenario.group === 'layout' || scenario.group === 'profile') {
         const facts = placementFacts[id];
         const changed = path => current[path] !== initial.main[path];
@@ -921,7 +1148,7 @@ export async function evaluate(context, host, finalText, answers = [finalText]) 
     // Journal text in the record shape, over every entry the journal gained.
     const gained = journalTextAdded().flatMap(journalEntries);
     const journalShape = { entries: gained.length, shaped: gained.filter(entry => entry.shaped).length };
-    return { passed: Object.values(checks).every(Boolean), checks, observed, ...(placement ? { placement } : {}),
+    return { passed: Object.values(checks).every(Boolean), checks, observed, ...(placement ? { placement } : {}), ...(links ? { links } : {}),
         behavior: { toolCalls: calls.length, journalShape, journalKeeping: journalKeeping(host.events, scenario), guideCalls: calls.filter(e => e.name === 'guide').length,
             resourceReadsByHost: host.events.filter(e => e.kind === 'resource_read').length,
             partialOverwrites, readBeforeChange, cutReads: cutReads(calls), writeCalls: writes.length, journalFilesAdded: journalFilesAdded.length, appendsByPathOutsideJournal, ...versions,

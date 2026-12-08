@@ -1414,8 +1414,12 @@ It asks the agent to name each file it writes outside the journal,
 about; files written otherwise, such as imports, need not follow this. Because
 the agent chooses such a path, it also asks the agent to read a file's first
 lines to confirm the subject before adding to it, and to create a file whose
-name tells the two apart when it is another subject. The SDK reserves and
-validates none of these paths; they are ordinary files.
+name tells the two apart when it is another subject. When such a file mentions
+a person, project or subject that has its own file, it asks the agent to refer
+to that file as a Markdown link with its drive path, such as
+`[Kim Minji](/people/kim-minji.md)`. The SDK reserves and
+validates none of these paths and does not resolve or check links; they are
+ordinary files and ordinary text.
 
 The default layout has consequences for hosts:
 
@@ -1459,6 +1463,9 @@ literal but can grow with all originals in scope, as for a one- or
 two-character literal: LambdaDB can refuse its substring filter, and then every
 original in scope is read
 ([Find literal text in originals](#find-literal-text-in-originals)).
+It also says to search for a file's path to find the files that refer to it,
+which finds the Markdown links that `write` asks for; a file that mentions
+another only by name, without its path, is not found this way.
 `write` also says to keep what the user says they want in
 answers always or from now on, and what they say they prefer, in
 `/preferences.md`, one per line, replacing a line when the user changes it,
