@@ -173,6 +173,9 @@ export async function readEvaluationReport(directory) {
         guideVersion: manifest.guide.version, plan,
         readOnlyScenarios: (manifest.scenarios ?? []).filter(item => item.writable === false && plan.some(entry => entry.scenario === item.id)).map(item => item.id),
         limits: { rounds, toolCalls, contextTokens, totalTokens, outputTokens, resultBytes, requestSeconds },
+        // The bounds a planned scenario replaces, by scenario ID; every other bound and scenario follows `limits`.
+        scenarioLimits: Object.fromEntries((manifest.scenarios ?? []).filter(item => item.limits && plan.some(entry => entry.scenario === item.id))
+            .map(item => [item.id, { contextTokens: item.limits.contextTokens, totalTokens: item.limits.totalTokens }])),
         sources: manifest.sources }, summary, cases };
 }
 

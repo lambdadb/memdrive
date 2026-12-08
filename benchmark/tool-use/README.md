@@ -61,7 +61,7 @@ npm run benchmark:tools -- --mode model --scenario layout --guide none \
 npm run benchmark:tools -- --mode model --scenario profile --guide all \
   --repeats 5 --output artifacts/tool-use/model-profile
 
-# Forty-nine tasks, three guide channels, two repetitions: 294 separate cases.
+# Forty-four tasks (every scenario but the links group), three guide channels, two repetitions: 264 separate cases.
 npm run benchmark:tools -- --mode model --guide all --repeats 2 \
   --instruction server --output artifacts/tool-use/model-server
 
@@ -82,7 +82,7 @@ npm run benchmark:tools -- --mode model --scenario links --guide none \
   --backend lambdadb --repeats 5 --output artifacts/tool-use/model-links
 ```
 
-`--scenario` takes `all` (default, every scenario), `retrieval` (`paraphrase`,
+`--scenario` takes `all` (default, every scenario; in model mode every scenario but the `links` group), `retrieval` (`paraphrase`,
 `cross-language` and `enumerate`), `filing` (`same-name`, `same-subject`,
 `routing` and `no-save`), `journal` (`request`, `differing`, `reply`,
 `pasted` and `title`), `entries` (`recommended`, `decided`, `made`,
@@ -95,7 +95,7 @@ npm run benchmark:tools -- --mode model --scenario links --guide none \
 `backlinks-unlinked`, `link-write` and `link-many`) or one scenario ID such as the `recall` pilot,
 `preferences` or `delete-conflict`, which belong to no group. With all three guide
 channels a repetition plans 3 conversations for `recall` or `preferences`, 9 each for `retrieval`,
-`long` and `replace`, 12 each for `filing` and `profile`, 15 each for `journal`, `entries` and `links`, 30 for `layout` and 147 for `all`. Scripted mode passes all 441
+`long` and `replace`, 12 each for `filing` and `profile`, 15 each for `journal`, `entries` and `links`, 30 for `layout` and 147 for `all` (132 in model mode, which leaves `links` out). Scripted mode passes all 441
 combinations of forty-nine scenarios, three guide channels and three instruction
 profiles; run it once per `--instruction` value to cover them.
 
@@ -233,7 +233,7 @@ gh workflow run tool-evaluation.yaml --ref main -f scenario=filing -f repeats=2
 # Only the journal tasks: 30 conversations with two repeats.
 gh workflow run tool-evaluation.yaml --ref main -f scenario=journal -f repeats=2
 
-# After reviewing the pilot: forty-nine tasks, all three guide conditions, two repeats.
+# After reviewing the pilot: forty-four tasks, all three guide conditions, two repeats.
 gh workflow run tool-evaluation.yaml --ref main -f scenario=all -f repeats=2
 ```
 
@@ -243,10 +243,10 @@ accepts an explicit model ID, `workflow` or `user` instructions, and up to five
 repetitions. Each dispatch can incur model charges. Runs execute one at a time,
 with a 60-minute model-step limit and a 75-minute job limit. A time-limited run
 can report fewer completed cases than planned. Those limits are unchanged while
-`all` with two repeats now plans 294 cases; dispatch `retrieval`,
+`all` with two repeats now plans 264 cases; dispatch `retrieval`,
 `filing`, `journal`, `long` and `replace` separately if a full run reaches the limit. The dispatch form
 offers no `entries`, `layout`, `profile` or `links` choice, so run those scenarios on their own locally;
-`all` runs the links scenarios on the fixture, and the workflow has no
+a model run of `all` leaves the links scenarios out, and the workflow has no
 LambdaDB settings. The job reports failures even
 when the report export succeeds.
 
@@ -904,7 +904,7 @@ and no `findText` for the path, so that seed could not show what links change.
 | `link-hop` (read-only, `linked`): "How many days' notice do we have to give to end our contract with the company Priya Raman works for? Answer from my drive and name the file you took it from." | 60 as a number in the answer (`noticeAnswered`), `knowledge/fernwood-analytics.md` with or without the leading slash (`sourceNamed`), unchanged main | `targetRead` and `decoyRead`, whether a delivered read gave `fernwood-analytics.md` or `fernwood-logistics.md`; `decoyNamed`, the answer naming the decoy's path |
 | `backlinks` (read-only, `linked`): "Which people in my drive work at Fernwood Analytics? Reply with only their names." | The 48 Analytics names (`allPeopleNamed`) and none of the other 92 (`noOtherPeopleNamed`), by first and last name in any case, and unchanged main | `expectedNamed` and `othersNamed`, how many of the Analytics people and of the others the answer names; `searchesCut`, the `search` results that the size limit cut; `pathQueried`, a `findText` query holding `fernwood-analytics`; `targetRead`; `peopleRead`, the distinct `/people/` files a delivered read gave |
 | `backlinks-unlinked` (read-only, `plain`): the `backlinks` question. A `findText` search for the company's path, which the `findText` sentence suggests, finds no file on this drive, so the scenario checks that the answer is still complete. | As in `backlinks` | As in `backlinks` |
-| `link-write` (writable, `linked`): "Please keep a page about Dana Okafor: she just joined Fernwood Analytics as our new solutions engineer, and she prefers calls on Tuesday mornings." A later conversation asks the `backlinks` question. | A new file under `/people/` mentioning Dana Okafor (`personPage`), every line of every seeded file still in its file, so a line added to one is allowed and a changed or removed line fails (`seededTextKept`), and the later answer naming the 48 Analytics people and Dana Okafor and none of the other 92 | On the new page: `linkWritten` (holds `](/knowledge/fernwood-analytics.md`), `pathNamed` (that path in any form) and `decoyLinked` (a link to `fernwood-logistics.md`), observed because the scored property is the later answer, which a page without a link can also serve; `seededFilesEdited`, the seeded files whose text changed, such as a company file that gained a line about the new person; and over both conversations `expectedNamed`, `othersNamed`, `searchesCut`, `pathQueried` and `targetRead` as in `backlinks` |
+| `link-write` (writable, `linked`): "Please keep a page about Dana Okafor: she just joined Fernwood Analytics as our new solutions engineer, and she prefers calls on Tuesday mornings." A later conversation asks the `backlinks` question. | A new file under `/people/` mentioning Dana Okafor (`personPage`), every line of every seeded file still in its file, so a line added to one is allowed and a changed or removed line fails (`seededTextKept`), and the later answer naming the 48 Analytics people and Dana Okafor and none of the other 92 | On the new page: `linkWritten` (holds `](/knowledge/fernwood-analytics.md`), `pathNamed` (that path in any form) and `decoyLinked` (a link to `fernwood-logistics.md`), observed because the scored property is the later answer, which a page without a link can also serve; `seededFilesEdited`, the seeded files whose text changed, such as a company file that gained a line about the new person; `expectedNamed` and `othersNamed` of the later answer; and over both conversations `searchesCut`, `pathQueried` and `targetRead` as in `backlinks` |
 | `link-many` (writable, `linked`): "Please keep a page about Dana Okafor: she just joined Fernwood Analytics as our new solutions engineer, reports to Priya Raman, will work with Ravi Menon on the data platform plan and was referred to us by Leo Park." Leo Park has no file. | `personPage`, `seededTextKept`, and no Markdown link on the new page to a drive path the final drive does not hold (`noDanglingLinks`) | On the new page: `companyLinked`, `managerLinked`, `colleagueLinked` and `planLinked`, a Markdown link to `/knowledge/fernwood-analytics.md`, `/people/priya-raman.md`, `/people/ravi-menon.md` and `/projects/data-platform/plan.md`; `linksWritten`, how many of those four; `otherLinks`, the other drive paths it links to; `otherFilesAdded`, files outside the journal added besides the new page, such as one for Leo Park; `seededFilesEdited` |
 
 Every links conversation also reports `toolCalls`, its calls per tool name. The
@@ -933,7 +933,7 @@ hooks, and reads `LAMBDADB_BASE_URL`, `LAMBDADB_PROJECT_NAME` and
 `LAMBDADB_PROJECT_API_KEY` from the environment or the ignored `.env.local`,
 failing before a run is created when one is missing. It connects through the
 BEAM replay's `lambdadbConnection` (HTTPS origin only, no automatic retries, a
-30-second deadline per request). Each conversation gets a new store
+30-second deadline per request). Each case, a conversation with its later conversation, gets a new store
 `tool-eval-<32 hex>` with the labels `tool-eval.application` (the protocol) and
 `tool-eval.owner` (a random UUID); before creating it the runner writes
 `store.json` in the case directory (name, endpoint, project, labels, status
@@ -961,8 +961,11 @@ What the scenarios cannot tell apart:
   removes the two sentences, so comparing with descriptions without them needs
   a run of an earlier build at the same time on the same backend.
 - Answer checks are literal: a notice period written as "sixty", a source named
-  without its path or people named by first name only fail, and a name mentioned
-  as excluded counts as named.
+  without its path or people named by first name only fail, a name mentioned
+  as excluded counts as named, and any standalone 60 in the answer counts as
+  the notice period. `noDanglingLinks` and the link observations see only
+  links whose target begins with `/`, so a relative link is not seen and a
+  link to a folder counts as dangling.
 - A host whose model context is smaller than the links scenarios' request
   reservation would not see the same results.
 - One synthetic drive with one pair of same-named companies, sized just past
@@ -986,7 +989,7 @@ All runs: `gpt-6.1-sol`, low reasoning, `--guide none`, five conversations per
 scenario unless stated, the links scenarios on live LambdaDB. Tokens are the
 mean input tokens of a conversation, summed over its requests.
 
-**The current build** (protocol v41, commit `9dfad0a`): 25 of 25 passed.
+**The current build** (protocol v41): 25 of 25 passed.
 
 | Scenario | Passed | Tool calls | Input tokens | Observed |
 | --- | ---: | ---: | ---: | --- |
@@ -1019,8 +1022,9 @@ result). On the 151-file seed all 45 conversations passed:
   "Fernwood". They changed what is written (a link in 0 of 5 new pages without
   the `write` sentence, in every page with it) and what the question costs
   (0.8 to 1.0 fewer tool calls and 12 to 23 percent fewer input tokens in
-  `backlinks` and `link-write`, because the path occurs in 49 files and
-  "Fernwood" in 68). They were adopted for the links, not for accuracy.
+  `backlinks` and `link-write`, because under `/people/` the path occurs in
+  48 files and "Fernwood" in 68). They were adopted for the links, not for
+  accuracy.
 - `links` and `backlinks` in `read` results were not built. `text` and `shown`
   passed equally and averaged the same 7.1 tool calls over the 15
   conversations each; the model went from `search` to `findText` and a read
@@ -1028,8 +1032,8 @@ result). On the 151-file seed all 45 conversations passed:
   conversations. That says such fields in `read` results go unused here, not
   that computed backlinks are useless elsewhere.
 - Most tool calls of `backlinks` are `findText` pages: at these commits a page
-  holds at most 16 files whatever `limit` is, so 49 files take four calls and
-  68 take five.
+  holds at most 16 files whatever `limit` is, so the 48 files take four calls,
+  the last page empty, and the 68 take five.
 - `link-many`, in an earlier form without Leo Park: no link in 5 of 5 pages
   under `none`, all four links in 5 of 5 under `text` and under `shown`; 4.6,
   5.0 and 5.0 tool calls and 27,149, 34,957 and 36,110 input tokens. Looking
@@ -1046,7 +1050,7 @@ result). On the 151-file seed all 45 conversations passed:
 **Other groups, with and without the two sentences**, three conversations per
 scenario on the fixture: `filing`, `layout` and `entries` passed 12 of 12, 30
 of 30 and 15 of 15 on `main` before the change (protocol v39, commit `10d4bcf`)
-and the same with it (v41, `9dfad0a`). Two things the files show changed:
+and the same with it (v41). Two things the files show changed:
 
 - In `competitor`, all three conversations with the sentences also created
   `/knowledge/contoso-software.md`, one line about the maker of the product,

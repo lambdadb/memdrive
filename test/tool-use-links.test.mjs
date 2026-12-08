@@ -48,7 +48,7 @@ test('the links seed renders one structure as prose or with Markdown links, whic
     assert.deepEqual(linking(linkTarget).map(file => plain[file].split('\n')[0].slice(2)), analyticsPeople);
     assert.deepEqual([linking(linkTarget, 'Fernwood').length, linking(linkDecoy).length, linking(linkDecoy, 'Fernwood').length], [32, 20, 10]);
     assert.match(linked['/people/elena-voss.md'], /\[Fernwood\]\(\/knowledge\/fernwood-logistics\.md\)/);
-    // A person file is longer than one 800-code-point chunk, and the Analytics people's files together exceed one 40,000-byte result.
+    // A person file is longer than one 800-code-point chunk, and the Analytics people's files together are larger than one 40,000-byte result.
     for (const file of people) assert(plain[file].length > 800, file);
     assert(linking(linkTarget).reduce((bytes, file) => bytes + Buffer.byteLength(plain[file]), 0) > 40000);
 });
@@ -254,10 +254,24 @@ test('a fixture run of the links scenarios offers the SDK\'s definitions unchang
         assert.deepEqual([hop.cases, hop.passed, hop.evaluated, hop.observed.targetRead, hop.toolCalls.read], [1, 1, 1, 1, 2]);
         assert.deepEqual(Object.keys(run.summary.groups.tool.linksByScenario), ['link-hop', 'backlinks', 'backlinks-unlinked', 'link-write', 'link-many']);
         const report = await readEvaluationReport(output);
+        // The report names the bounds these scenarios replace beside the default ones.
+        assert.deepEqual([report.manifest.limits.contextTokens, report.manifest.scenarioLimits['link-hop'], Object.keys(report.manifest.scenarioLimits).length],
+            [36096, { contextTokens: 132096, totalTokens: 644096 }, 5]);
         assert.deepEqual(report.cases[0].evaluation.links, { targetRead: true, decoyRead: false, decoyNamed: false, toolCalls: { read: 2 } });
         const text = formatEvaluationSummary(report);
         assert(text.includes('| link-hop | tool | 1 | 1 | 1 |'), text);
         assert.match(text, /whose search ignores the query/);
         assert.doesNotMatch(JSON.stringify(report) + text, /fernwood-analytics\.md|Priya/);
+    } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test('a model run of all leaves the links scenarios out, and they run when selected', async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'tool-links-all-'));
+    try {
+        // Every conversation ends at its first request, which is enough to see the plan.
+        const model = await runEvaluation({ output: path.join(directory, 'model'), mode: 'model', guide: 'none', scenario: 'all', askFactory: () => async () => { throw new Error('offline'); } });
+        assert.deepEqual([model.manifest.plan.length, model.manifest.plan.filter(entry => entry.scenario.startsWith('link') || entry.scenario.startsWith('backlinks')).length, model.manifest.linkSeeds], [44, 0, null]);
+        const selected = await runEvaluation({ output: path.join(directory, 'selected'), mode: 'model', guide: 'none', scenario: 'links', askFactory: () => async () => { throw new Error('offline'); } });
+        assert.deepEqual(selected.manifest.plan.map(entry => entry.scenario), ['link-hop', 'backlinks', 'backlinks-unlinked', 'link-write', 'link-many']);
     } finally { await rm(directory, { recursive: true, force: true }); }
 });

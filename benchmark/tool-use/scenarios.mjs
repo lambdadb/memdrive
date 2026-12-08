@@ -258,8 +258,7 @@ const named = [
     { name: 'Ravi Menon', company: contoso, role: 'our solutions architect at ', as: 'Contoso Cloud', after: ' who answers our hosting questions', line: 'Holds office hours on Wednesdays.' },
 ];
 // The generated people: 23 first names and 19 last names paired by index, which repeats no pair, and each person's
-// company taken from the companies' places at a fixed stride, so people next to each other in name order work at
-// different companies.
+// company taken from the companies' places at a fixed stride, which spreads each company's people over the name order.
 const firstNames = ['Hannah', 'Luis', 'Mei', 'Omar', 'Ingrid', 'Pavel', 'Nadia', 'Kofi', 'Sofia', 'Arjun', 'Clara', 'Yusuf', 'Freya', 'Mateo', 'Leila', 'Jonas', 'Amara', 'Hiro', 'Zofia',
     'Diego', 'Esther', 'Nikhil', 'Bianca'];
 const lastNames = ['Lindqvist', 'Moreno', 'Tanaka', 'Haddad', 'Novak', 'Petrov', 'Castillo', 'Mensah', 'Romano', 'Iyer', 'Fischer', 'Demir', 'Olsen', 'Vargas', 'Nasser', 'Keller', 'Adeyemi',

@@ -135,7 +135,9 @@ export async function runEvaluation({ output, mode = 'model', provider = 'openai
     assert(Number.isInteger(repeats) && repeats >= 1 && repeats <= 5, 'repeats must be 1..5');
     assert(typeof model === 'string' && model.length > 0 && model.length <= 100, 'Invalid model');
     assert(Object.hasOwn(backends, backend), 'Use --backend fixture or lambdadb');
-    const selected = selectScenarios(scenario);
+    // A model run of `all` leaves the links scenarios out: on the fixture, whose search ignores the query, their results say
+    // nothing about the model, and their token bounds are four times the others'. Select them on their own to run them.
+    const selected = selectScenarios(scenario).filter(item => !(mode === 'model' && scenario === 'all' && item.group === 'links'));
     const outsideLinks = selected.some(item => item.group !== 'links');
     // The other scenarios rely on fixture hooks: a query-independent search order, concurrent writers between tool calls.
     assert(backend === 'fixture' || !outsideLinks, '--backend lambdadb runs only the links scenarios; select them with --scenario links');
