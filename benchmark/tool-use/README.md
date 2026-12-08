@@ -982,7 +982,83 @@ What the scenarios cannot tell apart:
 
 ### Measurements
 
-TODO(measurements)
+All runs: `gpt-6.1-sol`, low reasoning, `--guide none`, five conversations per
+scenario unless stated, the links scenarios on live LambdaDB. Tokens are the
+mean input tokens of a conversation, summed over its requests.
+
+**The current build** (protocol v41, commit `9dfad0a`): 25 of 25 passed.
+
+| Scenario | Passed | Tool calls | Input tokens | Observed |
+| --- | ---: | ---: | ---: | --- |
+| `link-hop` | 5/5 | 3.4 | 15,605 | `targetRead` 5/5 |
+| `backlinks` | 5/5 | 6.2 | 103,767 | `pathQueried` 5/5, 48 of 48 names every time |
+| `backlinks-unlinked` | 5/5 | 7.4 | 130,193 | `pathQueried` 0/5, 48 of 48 names every time |
+| `link-write` | 5/5 | 11.2 | 154,277 | `linkWritten` 5/5, `pathQueried` 5/5 |
+| `link-many` | 5/5 | 6.2 | 46,811 | `linksWritten` 4 of 4 every time, `otherLinks` and `otherFilesAdded` 0 |
+
+**Before the sentences were in the SDK** (protocol v40) the benchmark host
+inserted them, so one build could be run with and without them: `none` (the
+plain seed and unchanged descriptions), `text` (the linked seed and the two
+sentences) and `shown` (`text`, a third sentence in the `read` description and
+`links` and `backlinks`, computed by the host, on every file of a `read`
+result). On the 151-file seed all 45 conversations passed:
+
+| Scenario | | `none` | `text` | `shown` |
+| --- | --- | ---: | ---: | ---: |
+| `link-hop` | tool calls | 3.6 | 3.8 | 3.0 |
+| | input tokens | 18,113 | 17,149 | 15,924 |
+| `backlinks` | tool calls | 7.0 | 6.2 | 5.6 |
+| | input tokens | 129,041 | 99,722 | 93,958 |
+| | `pathQueried` | 0/5 | 5/5 | 5/5 |
+| `link-write` | tool calls | 12.4 | 11.4 | 12.8 |
+| | input tokens | 184,680 | 161,652 | 182,119 |
+| | `linkWritten` | 0/5 | 5/5 | 5/5 |
+
+- The sentences did not change a single outcome: without links the model told
+  the 48 Analytics people from the 20 at Fernwood Logistics by the words around
+  "Fernwood". They changed what is written (a link in 0 of 5 new pages without
+  the `write` sentence, in every page with it) and what the question costs
+  (0.8 to 1.0 fewer tool calls and 12 to 23 percent fewer input tokens in
+  `backlinks` and `link-write`, because the path occurs in 49 files and
+  "Fernwood" in 68). They were adopted for the links, not for accuracy.
+- `links` and `backlinks` in `read` results were not built. `text` and `shown`
+  passed equally and averaged the same 7.1 tool calls over the 15
+  conversations each; the model went from `search` to `findText` and a read
+  delivered the company file, and so its backlinks, in 1 of the 15 `shown`
+  conversations. That says such fields in `read` results go unused here, not
+  that computed backlinks are useless elsewhere.
+- Most tool calls of `backlinks` are `findText` pages: at these commits a page
+  holds at most 16 files whatever `limit` is, so 49 files take four calls and
+  68 take five.
+- `link-many`, in an earlier form without Leo Park: no link in 5 of 5 pages
+  under `none`, all four links in 5 of 5 under `text` and under `shown`; 4.6,
+  5.0 and 5.0 tool calls and 27,149, 34,957 and 36,110 input tokens. Looking
+  up the paths cost about 30 percent more input tokens for that page.
+- With Leo Park, under `text`: 5 of 5 passed, the four links every time, and
+  no link to him and no file for him; 6.4 tool calls and 49,282 input tokens.
+- The two sentences on the plain seed, which became `backlinks-unlinked`: 5 of
+  5 in `backlinks` (7.4 tool calls, 130,143 input tokens, the same as `none`)
+  and 5 of 5 in `link-hop` (4.0 tool calls). The model did not search for the
+  path there and found the people by name.
+- On the earlier 13-file seed all 45 conversations passed too, as described
+  with the seed above.
+
+**Other groups, with and without the two sentences**, three conversations per
+scenario on the fixture: `filing`, `layout` and `entries` passed 12 of 12, 30
+of 30 and 15 of 15 on `main` before the change (protocol v39, commit `10d4bcf`)
+and the same with it (v41, `9dfad0a`). Two things the files show changed:
+
+- In `competitor`, all three conversations with the sentences also created
+  `/knowledge/contoso-software.md`, one line about the maker of the product,
+  and linked it and `/knowledge/contoso-ledger.md` to each other; without the
+  sentences there was only the product's file. The model made a file for a
+  subject it had something to say about so that it could link to it, which it
+  did not do for Leo Park.
+- In `own-policy`, two of three conversations wrote the user's company into
+  `/profile.md` as a link to its new file under `/knowledge/`.
+
+No conversation of these groups wrote a link to a path that the drive did not
+hold.
 
 ## Reproducibility and evidence
 
