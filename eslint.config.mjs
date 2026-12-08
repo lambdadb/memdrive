@@ -9,7 +9,7 @@ export default [
     { files: ['benchmark/**/*.mjs'], languageOptions: { globals: globals.node } },
     {
         files: ['src/**/*.ts'],
-        languageOptions: { globals: globals.browser },
+        languageOptions: { globals: globals.node },
         rules: {
             // The compiler owns unused declarations, including type-only names.
             '@typescript-eslint/no-unused-vars': 'off',

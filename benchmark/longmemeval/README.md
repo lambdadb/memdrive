@@ -17,7 +17,7 @@ retain their original protocol and runtime.
 
 ## Ingest once
 
-Use Node.js 20.12+ from the repository root. Build the SDK before running the benchmark.
+Use Node.js 22+ from the repository root. Build the SDK before running the benchmark.
 
 ```sh
 npm ci

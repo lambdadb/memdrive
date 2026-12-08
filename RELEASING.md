@@ -151,11 +151,11 @@ npm run check:package
 npm run test:live
 ```
 
-The runtime supports Node.js 20.12+; release and live tooling use Node.js 24.
-Ordinary CI covers Node.js 20.12 and 24 without live credentials.
+The runtime supports Node.js 22+; release and live tooling use Node.js 24.
+Ordinary CI covers Node.js 22 and 24 without live credentials.
 
 The publication workflow packs once, checks the archive allowlist, installs into
-a clean project, verifies ESM, CommonJS, TypeScript and browser consumers, and
+a clean project, verifies ESM, CommonJS and TypeScript consumers, and
 runs live tests against that installed archive. It retains the tarball and npm
 pack manifest only after validation succeeds. Publication checks the retained
 SHA-512 digest and embedded source identity, then verifies registry integrity,

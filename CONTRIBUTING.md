@@ -4,7 +4,7 @@ MemDrive is a standalone TypeScript SDK backed by the LambdaDB TypeScript client
 
 ## Development workflow
 
-Use Node.js 20.12 or later and npm. Start new work from the latest `origin/main` in a dedicated task worktree, then submit a focused pull request targeting `main`. Continue related work in the existing task branch and worktree. Squash ordinary pull requests.
+Use Node.js 22 or later and npm. Start new work from the latest `origin/main` in a dedicated task worktree, then submit a focused pull request targeting `main`. Continue related work in the existing task branch and worktree. Squash ordinary pull requests.
 
 ```sh
 npm ci
@@ -15,11 +15,11 @@ npm test
 npm run check:package
 ```
 
-`npm test` builds ESM and CommonJS distributions, compiles public TypeScript consumers and executes the unit tests. `check:package` packs the distribution, installs the tarball in an isolated temporary project with normal npm registry resolution, and checks ESM, CommonJS, TypeScript and browser consumers. These commands do not call a live database or model. Run `npm ci` first to install the pinned build and validation tools.
+`npm test` builds ESM and CommonJS distributions, compiles public TypeScript consumers and executes the unit tests. `check:package` packs the distribution, installs the tarball in an isolated temporary project with normal npm registry resolution, and checks ESM, CommonJS and TypeScript consumers. These commands do not call a live database or model. Run `npm ci` first to install the pinned build and validation tools.
 
 ## Source and package boundaries
 
-- `src/` contains the browser-compatible SDK. Use Web APIs in the core runtime. The optional `src/docling.ts` adapter is a separate Node-only entry point; do not import it from the package root.
+- `src/` contains the SDK, which runs on Node.js 22 or later. The optional `src/docling.ts` adapter is a separate entry point because it loads the optional native `docling.rs` package; do not import it from the package root.
 - `test/` contains unit regressions and public type consumers. Use small synthetic inputs without credentials or captured personal data.
 - `benchmark/` contains repository-owned evaluations outside the SDK. LongMemEval and original BEAM consume the public file SDK. File tools, model adapters and evidence scoring live in the benchmark. Keep datasets and run outputs under ignored `artifacts/`.
 - `scripts/` contains local version and distribution validation.
@@ -63,7 +63,7 @@ Development builds are identified by their package version and
 `memdriveSourceCommit`, and evaluations record the exact guide text. The first
 release containing the file-SDK guide resets its version to `1`; until that
 release pull request, the current unreleased value stays unchanged.
-The installed-package check exercises ESM, CommonJS, TypeScript and browser
+The installed-package check exercises ESM, CommonJS and TypeScript
 imports, the tool catalog and a subset of the unit suites against the installed
 archive.
 

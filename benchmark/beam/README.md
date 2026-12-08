@@ -12,7 +12,7 @@ the runner.
 
 ## Prepare pinned source data
 
-Install Node.js 20.12 or later and Python 3.11 or later with `pyarrow`. From the
+Install Node.js 22 or later and Python 3.11 or later with `pyarrow`. From the
 repository root:
 
 ```sh
@@ -241,7 +241,7 @@ A model request is sent again only when it got no response. It is retried
 when the service rejected it with HTTP 429 or a 5xx status, or the connection
 failed before a response (refused, reset or closed, a DNS or TLS failure, or a
 connect timeout; Node's `fetch` rejects with `TypeError: fetch failed` and the
-network error as its cause, alike on Node 20.12 and 24; it reports a redirect,
+network error as its cause, alike on Node 22 and 24; it reports a redirect,
 which the transport refuses, the same way). Up to four retries wait 5,
 15, 45 and 135 seconds, 200 seconds in all: enough for a per-minute rate-limit
 window, a brief outage or a dropped network connection, after which the

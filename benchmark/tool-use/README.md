@@ -14,7 +14,7 @@ no MCP transport, server deployment or client compatibility claim.
 
 ## Run
 
-Use Node 20.12+ and run `npm ci` first. Outputs must use a new directory. Runs
+Use Node 22+ and run `npm ci` first. Outputs must use a new directory. Runs
 and synthetic request/tool traces belong under ignored `artifacts/`.
 
 ```sh

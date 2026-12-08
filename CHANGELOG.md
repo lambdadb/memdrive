@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+Runtime requirements change:
+
+- Require Node.js 22 or later (`engines.node` is `>=22`); npm warns when the package is installed on an older Node.js and fails with `engine-strict`. Node.js 20 reached its end of life in April 2026, and on it every segment `Intl.Segmenter` returns holds its own copy of the segmented string, so boundary chunking, which segments a whole file into sentences, takes memory proportional to the number of sentences times the length of the text: a 94,890-character text of 3,000 sentences held about 290 MB on Node.js 20.12.2 and 20.20.2 and about 4 MB on Node.js 22.0.0, 22.23.5 and 24.23.0.
+- Browser bundlers are no longer supported: the package is built and tested only for Node.js.
+
 Replace the memory SDK with a file SDK: a thin file abstraction over LambdaDB
 collections, branches and tags. The SDK exposes what LambdaDB supports and holds
 no state between calls other than in-process per-branch queues for
