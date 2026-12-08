@@ -237,15 +237,27 @@ repair invalid model output; invalid tool JSON is returned to the model as a
 recorded tool error. `--sessions` and `--turns` limit the sessions and the
 utterances per session. Each output directory must be new.
 
-A model request is sent again only when it got no response: the service
-rejected it with HTTP 429 or a 5xx status, or the connection failed before a
-response (refused, reset or closed, a DNS or TLS failure, or a connect
-timeout; Node's `fetch` rejects with `TypeError: fetch failed` and the network
-error as its cause, alike on Node 20.12 and 24; it reports a redirect, which
-the transport refuses, the same way). Up to four retries wait 5,
+A model request is sent again only when it got no response. It is retried
+when the service rejected it with HTTP 429 or a 5xx status, or the connection
+failed before a response (refused, reset or closed, a DNS or TLS failure, or a
+connect timeout; Node's `fetch` rejects with `TypeError: fetch failed` and the
+network error as its cause, alike on Node 20.12 and 24; it reports a redirect,
+which the transport refuses, the same way). Up to four retries wait 5,
 15, 45 and 135 seconds, 200 seconds in all: enough for a per-minute rate-limit
 window, a brief outage or a dropped network connection, after which the
-request fails as before. A failed connection may have reached the service,
+request fails as before. A request the service rejected with HTTP 400 is sent
+again once, unchanged, after 5 seconds, and fails if that attempt is rejected
+with 400 too. A 400 usually means that the request itself is wrong, but in
+three long replays an ordinary request was rejected with 400 and failed the
+conversation, and in each case the identical request, rebuilt from the run's
+records and sent again later, returned HTTP 200. The resend is counted apart
+from the four retries: it neither uses one of them nor moves their waits, so
+the next retry after it waits as long as it would have without it, a 400 after
+the retries are spent is still sent again once, and a request is sent at most
+six times. A resent 400 means that the conversation went on after a rejection
+that a run without the resend would have failed on; its receipt records it
+(see below). Any other status (401, 403, 404, 413, 422 and so on) fails the
+request at once. A failed connection may have reached the service,
 which may have run the request; sending it again is acceptable because these
 requests keep no state on the service (`store: false`) and have no side
 effect, so a duplicate costs tokens and nothing else, and a lost response was
@@ -344,7 +356,7 @@ writes: every append chunks and embeds its whole file again, as it did in the
 run.
 
 The run must be a finished LambdaDB replay (`summary.json` reports `cleanup:
-"retained"`) of protocol `memdrive-beam-session-replay-v3` to `-v9` or `-v11` to `-v27`, whose
+"retained"`) of protocol `memdrive-beam-session-replay-v3` to `-v9` or `-v11` to `-v28`, whose
 write events share one format, made with checkpointed writes, with a ledger of
 `memdrive-beam-session-replay-store-v3` (some v3 and v4 runs have `-store-v2`
 ledgers and are refused); other protocols, fixture runs and unfinished runs are
@@ -477,9 +489,9 @@ per-session values. A turn is one user utterance.
   `unknownUsageRequests`: utterances sent, model requests, reported tokens and
   requests without valid usage. A request and its retries are one request, and
   only the attempt that returned a response reports usage;
-- `modelRequestRetries`: attempts that got no response (HTTP 429 or 5xx, or
-  a failed connection) and that the transport sent again. The conversation
-  total is 0 for a run that needed none;
+- `modelRequestRetries`: attempts that got no response and that the
+  transport sent again (after HTTP 429 or 5xx or a failed connection, or once
+  after HTTP 400). The conversation total is 0 for a run that needed none;
 - `toolCalls`, `toolCallsByName`, `toolErrorsByCode`: every model tool call,
   including rejected ones, by name and by error code;
 - `toolCallsPerTurn`: mean and maximum number of tool calls per turn, over
@@ -583,11 +595,16 @@ number of transcript items it sent; the outcome's `retries` lists, in order,
 each attempt that got no response and was followed by a wait for a retry
 (which the session deadline can cut short): its HTTP status, or its connection
 error's code (a short fixed string such as `ECONNRESET`, or `FETCH_FAILED`
-when the error has none), `[]` when there was none. A failed outcome's `error`
+when the error has none), or for a resent HTTP 400 `{ status: 400, errorType,
+errorCode }`, `[]` when there was none. A failed outcome's `error`
 is `{ code: "MODEL_HTTP_ERROR", status }` or `{ code: "REQUEST_FAILED" }`,
 which has `cause`, the last connection error's code or `REQUEST_TIMEOUT`, when
-the connection failed or the request timed out. Receipts never hold an error
-response body, a header or an error message), `events.jsonl` (the model's tool calls
+the connection failed or the request timed out. A resent 400's entry and, for
+a status that is not retried, `MODEL_HTTP_ERROR` also have `errorType` and
+`errorCode`, the `type` and `code` of the `error` object of a JSON response
+body, each only when it is 1 to 64 lowercase letters, digits, `_` or `.`;
+receipts of runs before v28 have neither. Receipts never hold any other part
+of an error response body, a header or an error message), `events.jsonl` (the model's tool calls
 and results, with each write's checkpoint name), `observation.json` and
 `result.json`. Receipts can
 contain provider response IDs and opaque reasoning. Keep runs under ignored
@@ -603,7 +620,16 @@ tool name, and `perTurn`, the model request time and tool-call time of each
 turn, in milliseconds. Wall time per turn is not recorded. Fixture timings
 show only local overhead.
 
-This is protocol `memdrive-beam-session-replay-v27`: the boundary chunker
+This is protocol `memdrive-beam-session-replay-v28`: a model request the
+service rejected with HTTP 400 is sent again once, as the [retry
+policy](#session-replay-how-a-model-uses-the-file-tools) above describes, a
+receipt's `retries` records the resend with the first rejection's `errorType`
+and `errorCode`, and a request that fails with an HTTP status records the
+error's `errorType` and `errorCode`. Runs of `memdrive-beam-session-replay-v27`
+sent no request again after a 400, so a single 400 failed the session and
+ended the run, and their receipts record only statuses; they are otherwise the
+same, with the same tools and store layout, and their failure counts are not
+comparable with v28. Since v27, the boundary chunker
 leaves a journal file's note lines out of a chunk's 800-code-point window and
 out of its indexed text (see the [README](../../README.md#structured-text-chunking)),
 so a chunk of `/journal/` holds as many entries as it would without notes and
@@ -810,7 +836,7 @@ node benchmark/beam/replay.mjs --questions --run artifacts/beam-replay/live-1 \
   --output artifacts/beam-replay/live-1-questions --env-file /path/to/evaluation.env
 ```
 
-The run must use replay protocol `memdrive-beam-session-replay-v27`, `-v26`, `-v25`, `-v24`, `-v23`, `-v22`, `-v21`, `-v20`, `-v19`, `-v18`, `-v17`, `-v16`, `-v15`, `-v14`, `-v13`, `-v12`, `-v11`, `-v9`, `-v8`, `-v7`, `-v6`, `-v5`, `-v4` or `-v3`
+The run must use replay protocol `memdrive-beam-session-replay-v28`, `-v27`, `-v26`, `-v25`, `-v24`, `-v23`, `-v22`, `-v21`, `-v20`, `-v19`, `-v18`, `-v17`, `-v16`, `-v15`, `-v14`, `-v13`, `-v12`, `-v11`, `-v9`, `-v8`, `-v7`, `-v6`, `-v5`, `-v4` or `-v3`
 (whose stores hold the same documents, but a store of a v16 run or earlier opens
 only after cleanup and a restore, see above; the stage offers its own current read
 tools whatever the run offered) and `--backend lambdadb`, have
@@ -884,7 +910,7 @@ upstream revision and the pinned `src/prompts.py` hash, and its text hash is
 pinned in the runner. The judge is `gpt-4.1-mini-2025-04-14` at temperature 0
 (`--judge-model` overrides it). Each rubric item is judged once: a judge request
 is sent again only when it got no response, after an HTTP 429 or 5xx rejection
-or a failed connection, as in the
+or a failed connection, or once after an HTTP 400 rejection, as in the
 [replay](#session-replay-how-a-model-uses-the-file-tools), never after a
 response, whatever it holds. Its returned model and usage are validated. Reasoning models reject temperature 0: `--judge-effort
 low|medium|high` sends `reasoning_effort` instead of a temperature, which is
@@ -906,9 +932,10 @@ revision, and the classification. Each asked question has a directory with
 `transcript.jsonl`, `requests.jsonl` (receipts with `retries`, as in the replay),
 `events.jsonl` (with `elapsedMs`),
 `judge.jsonl` (one record per rubric item: score, reason, judge text, usage,
-`elapsedMs` or a failure code with `httpStatus` or `cause` as in a receipt,
+`elapsedMs` or a failure code with `httpStatus`, with `errorType` and
+`errorCode`, or `cause` as in a receipt,
 and `retries`, the HTTP status or connection error code of each attempt that
-was sent again) and `result.json` (answer, tool calls by name,
+was sent again, a resent 400 with its `errorType` and `errorCode`) and `result.json` (answer, tool calls by name,
 whether `search`, `read` or `findText` was called, the question's `toolUse`,
 tokens, `modelRequestRetries`, the judge items with their `retries`, and
 timing). `summary.json` is rewritten after every question. Its `tokens.answer`
@@ -923,7 +950,11 @@ unjudged (failed or with a failed judge request). Compare classes separately.
 Injected test transports report `measured: false`. With `--amendments on`
 (default) the stage also judges amended rubric items and reports
 `amendedScores` beside `scores`; see [amendments](#amendments). The stage
-protocol is `memdrive-beam-replay-questions-v21`: with `--answer-policy-file`
+protocol is `memdrive-beam-replay-questions-v22`: an answer or judge request
+rejected with HTTP 400 is sent again once, as in the replay, and recorded with
+its `errorType` and `errorCode`; `-v21` was the same stage failing a question
+or a rubric item on a single 400, so its failed and unjudged counts are not
+comparable with v22. Since v21, with `--answer-policy-file`
 and a run that had the SDK instructions, the answers' developer message starts
 with the current `fileToolInstructions`, which ask to search before writing, no
 longer to read before every write; `-v20` was the same stage with the earlier
@@ -1009,14 +1040,15 @@ stored, without asking anything and without a store. It needs only
 accepts the output of the earlier question protocols
 (`memdrive-beam-replay-questions-v1` to `-v15`) and of the
 [reference](#reference-the-same-questions-without-memory)
-(`memdrive-beam-replay-reference-v1`), whose files have the same format. Its manifest records the protocol of the stage output it read
+(`memdrive-beam-replay-reference-v1` and `-v2`), whose files have the same format. Its manifest records the protocol of the stage output it read
 (`answers.protocol`; manifests written before that field have none), since
 rejudge outputs of v4 to v16 stages are otherwise alike. Its own protocol is
-`memdrive-beam-replay-rejudge-v5`: with `--amendments on` it applies the
+`memdrive-beam-replay-rejudge-v6`: with `--amendments on` it applies the
 amendments file of the prepared manifest's split, as stage v8 and later do,
-and it retries judge requests as in the stage, each outcome recording its
-`retries` and `tokens` their total. `-v4` retried only HTTP 429 and 5xx
-rejections and is otherwise the same; `-v3` also read the single 100K file;
+and it sends judge requests again as in the stage, each outcome recording its
+`retries` and `tokens` their total. `-v5` sent no judge request again after an
+HTTP 400 and is otherwise the same; `-v4` also retried only HTTP 429 and 5xx
+rejections; `-v3` also read the single 100K file;
 `-v2` also sent every judge request once; `-v1` had no amendments.
 The `answers.protocol` field is additive and changes no judging, score or other
 output, so it did not change the rejudge protocol. Each rubric item of each answered question is judged
@@ -1117,7 +1149,9 @@ counts, `metrics.cachedInputTokens`, and for `cited` `record` (the cited
 messages and the user and assistant turns shown). There is no `events.jsonl`.
 `summary.json` has the stage's `questions`, `scores`, `amendedScores`,
 `tokens` (with `answer.cachedInput`), `timing` and `questionResults`, and no
-`retrieval` or `store`. The protocol is `memdrive-beam-replay-reference-v1`.
+`retrieval` or `store`. The protocol is `memdrive-beam-replay-reference-v2`,
+which sends a request rejected with HTTP 400 again once, as the question stage
+does; `-v1` sent it once and is otherwise the same.
 
 Limits: the `cited` variant depends on the annotation's source IDs, which are
 incomplete for some question types (some knowledge-update, contradiction and

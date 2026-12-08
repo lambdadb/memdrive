@@ -26,6 +26,9 @@ import { answerRules, developerText, referenceFrames, sessionBlock, turnText, wi
 import { assertOwner, findStore, lambdadbConnection } from '../beam/replay-store.mjs';
 import { modelRetry, requestFailure } from '../openai.mjs';
 
+// v12: an answer or judge request rejected with HTTP 400 is sent again once, unchanged, apart from the retries after HTTP
+// 429, 5xx and failed connections, and its retries record it with the error's type and code; a request that fails with an
+// HTTP status records the error's type and code too. Texts and tool definitions are unchanged.
 // v11: the memory arm's developer message, the SDK's fileToolInstructions, now asks to search before writing and to update
 // the file found, no longer to read before every write; the tool definitions are unchanged.
 // v10: the read, list and findText input schemas have no top-level oneOf; which properties go together is left to the
@@ -47,12 +50,12 @@ import { modelRetry, requestFailure } from '../openai.mjs';
 // instead of the chunk text alone; v3: in text mode the search tool searches in hybrid mode when the model gives no
 // mode, and its description and schema say so; v2: each search tool result keeps its ranked hits within the tools' result size limit (40,000 bytes of JSON),
 // with a notice counting the lowest-ranked hits left out; v1 returned every ranked hit. The reference arms use no
-// tools, so they also resume and read v1 to v10 runs.
-const runProtocol = 'memdrive-longmemeval-memory-arm-v11';
+// tools, so they also resume and read v1 to v11 runs.
+const runProtocol = 'memdrive-longmemeval-memory-arm-v12';
 const referenceProtocols = Object.freeze(['memdrive-longmemeval-memory-arm-v1', 'memdrive-longmemeval-memory-arm-v2',
     'memdrive-longmemeval-memory-arm-v3', 'memdrive-longmemeval-memory-arm-v4', 'memdrive-longmemeval-memory-arm-v5',
     'memdrive-longmemeval-memory-arm-v6', 'memdrive-longmemeval-memory-arm-v7', 'memdrive-longmemeval-memory-arm-v8',
-    'memdrive-longmemeval-memory-arm-v9', 'memdrive-longmemeval-memory-arm-v10', runProtocol]);
+    'memdrive-longmemeval-memory-arm-v9', 'memdrive-longmemeval-memory-arm-v10', 'memdrive-longmemeval-memory-arm-v11', runProtocol]);
 const storeProtocol = 'memdrive-longmemeval-journal-store-v1';
 const questionTypes = Object.freeze(['single-session-user', 'single-session-assistant', 'single-session-preference', 'multi-session',
     'temporal-reasoning', 'knowledge-update']);
@@ -310,16 +313,18 @@ export function judgePrompt(question, response) {
 
 /**
  * One judge request; upstream's label is `'yes' in completion.strip().lower()`. Only a request
- * that got no response is retried (by the transport). A failure records its code, never a body.
+ * that got no response is sent again (by the transport, under its retry policy). A failure records
+ * its code and the transport's HTTP status with the error's type and code, or cause, never a body.
  */
 export async function judgeAnswer({ judge, model, effort, question, answer, clock = () => performance.now() }) {
     const started = clock(), retries = [], template = judgeTemplateKey(question);
     const request = { model, ...judgeSettings(effort), messages: [{ role: 'user', content: judgePrompt(question, answer) }] };
     let response;
     try { response = await judge(request, { onRetry: status => retries.push(status) }); } catch (error) {
-        const { status, cause } = requestFailure(error);
+        const { status, cause, errorType, errorCode } = requestFailure(error);
         return { status: 'failed', code: 'JUDGE_REQUEST_FAILED', template, retries, elapsedMs: clock() - started,
-            ...(status === undefined ? {} : { httpStatus: status }), ...(cause === undefined ? {} : { cause }) };
+            ...(status === undefined ? {} : { httpStatus: status }), ...(cause === undefined ? {} : { cause }),
+            ...(errorType === undefined ? {} : { errorType }), ...(errorCode === undefined ? {} : { errorCode }) };
     }
     const content = response?.choices?.[0]?.message?.content, usage = response?.usage ?? null;
     const outcome = { template, model: response?.model ?? null, content: typeof content === 'string' ? content : null, usage, retries, elapsedMs: clock() - started };

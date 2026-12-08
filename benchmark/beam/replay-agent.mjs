@@ -9,6 +9,9 @@ import { get_encoding } from 'tiktoken';
 import { createFileTools, fileToolError, getFileToolDefinitions } from '@functional-systems/memdrive';
 import { openAI as openAITransport, requestFailure } from '../openai.mjs';
 
+// v28: a model request rejected with HTTP 400 is sent again once, unchanged, apart from the retries after HTTP 429, 5xx
+// and failed connections, and receipts record it among the retries with the error's type and code; a request that fails
+// with an HTTP status records the error's type and code too. The tools and the store layout are unchanged.
 // v27: the boundary chunker leaves a journal file's note lines out of a chunk's window and indexed text, so a chunk of
 // /journal/ holds as many said lines as without notes and search ranks entries by what the user said; the tools, the
 // store layout and what search returns are unchanged.
@@ -67,7 +70,7 @@ import { openAI as openAITransport, requestFailure } from '../openai.mjs';
 // `list`, and returned each written file's content; v2 offered six tools without
 // `tree` and an unordered, eventual `list`; v1 used 16 tools with an `at` view
 // selector and published forks with merge. Their runs are not comparable.
-export const protocol = 'memdrive-beam-session-replay-v27';
+export const protocol = 'memdrive-beam-session-replay-v28';
 /**
  * Replay protocols whose retained stores the question stage reads: from v3 on, stores share one document layout. Stores
  * created under v16 and earlier have an earlier index layout and open only after cleanup and a restore.
@@ -77,7 +80,7 @@ export const readableProtocols = Object.freeze(['memdrive-beam-session-replay-v3
     'memdrive-beam-session-replay-v12', 'memdrive-beam-session-replay-v13', 'memdrive-beam-session-replay-v14', 'memdrive-beam-session-replay-v15',
     'memdrive-beam-session-replay-v16', 'memdrive-beam-session-replay-v17', 'memdrive-beam-session-replay-v18', 'memdrive-beam-session-replay-v19',
     'memdrive-beam-session-replay-v20', 'memdrive-beam-session-replay-v21', 'memdrive-beam-session-replay-v22', 'memdrive-beam-session-replay-v23', 'memdrive-beam-session-replay-v24',
-    'memdrive-beam-session-replay-v25', 'memdrive-beam-session-replay-v26', protocol]);
+    'memdrive-beam-session-replay-v25', 'memdrive-beam-session-replay-v26', 'memdrive-beam-session-replay-v27', protocol]);
 /** The SDK's whole agent catalog, in its documented order. `--guide off` leaves out `guide`. */
 export const toolNames = Object.freeze(['guide', 'read', 'tree', 'list', 'search', 'findText', 'write']);
 export const guideSettings = Object.freeze(['on', 'off']);
@@ -167,7 +170,7 @@ export function createToolHost({ drive, resultBytes = limits.resultBytes, tools:
  * Each settled receipt and each tool event carries `elapsedMs` measured with `clock`; a
  * receipt's time includes rejected attempts and the waits before their retries, and its
  * `retries` lists each attempt the transport sent again: its HTTP status, or its connection
- * error's code.
+ * error's code, or for a resent HTTP 400 its status with the error's type and code.
  */
 export async function runSession({ session, turns = session.turns.length, call, ask, model, instructions = null, definitions,
     budget = limits, signal, state = { input: [], requests: [], events: [], userTurns: 0 }, hooks = {}, clock = () => performance.now(), date = null }) {
@@ -260,7 +263,8 @@ export async function runSession({ session, turns = session.turns.length, call, 
 /**
  * OpenAI `responses` or `chat/completions` requests with the replay's request timeout. Only a
  * request that produced no response, rejected with HTTP 429 or 5xx or failed at the
- * connection, is sent again; see `benchmark/openai.mjs`.
+ * connection, is retried, and one rejected with HTTP 400 is sent again once; see
+ * `benchmark/openai.mjs`.
  */
 export const openAI = options => openAITransport({ ...options, requestSeconds: limits.requestSeconds });
 

@@ -15,7 +15,9 @@ import { amendedScoreSummary, amendmentCounts, amendmentRecord, answerMetrics, c
 import { dateOf, hash, loadSessions, stripMarker } from './replay-sessions.mjs';
 import { modelRetry } from '../openai.mjs';
 
-export const referenceProtocol = 'memdrive-beam-replay-reference-v1';
+// v2: an answer or judge request rejected with HTTP 400 is sent again once, unchanged, apart from the retries after HTTP
+// 429, 5xx and failed connections, as in the question stage; v1 sent it once.
+export const referenceProtocol = 'memdrive-beam-replay-reference-v2';
 /** `user`: every user turn of the conversation; `cited`: only the turns a question's annotation cites. */
 export const referenceVariants = Object.freeze(['user', 'cited']);
 /** Which cited turns the `cited` variant shows: the user's only, or the dataset assistant's as well. */
@@ -184,7 +186,7 @@ export function summarizeReference(manifest, results) {
             ...(Object.hasOwn(result, 'amendedScore') ? { amendedScore: result.amendedScore, amendedJudge: result.amendedJudge?.status ?? null } : {}),
             ...(result.record ? { record: result.record } : {}) })),
         limitations: ['A comparison point for the memory path, not an upper bound: the model still has to find what matters in what it is given, and single runs vary by a few points.',
-            'Rubric judge only: one judgment per rubric item with upstream BEAM\'s unified judge prompt and one run; only a request that got no response (HTTP 429 or 5xx, or a failed connection) was sent again. Not a reproduction of the BEAM paper\'s scores.',
+            'Rubric judge only: one judgment per rubric item with upstream BEAM\'s unified judge prompt and one run; only a request that got no response was sent again (after HTTP 429 or 5xx or a failed connection, or once after HTTP 400). Not a reproduction of the BEAM paper\'s scores.',
             ...(amended ? [`amendedScores judge amended rubric items with their replacement text and leave out excluded questions (benchmark/beam/amendments/${manifest.source.split}.json); scores are the original dataset's.`] : []),
             ...(manifest.variant === 'cited' ? ['The cited variant shows the turns the annotation names as evidence; for some question types those IDs are incomplete, so a low score can mean missing evidence rather than a wrong answer.'] : []),
             'needs_assistant and not_replayed questions cite messages the memory path never received; scores are reported per class and must not be pooled across classes.',
@@ -276,7 +278,7 @@ export async function runReference({ run, manifest: manifestFile, conversation, 
             result.answer = finalText(state.requests.at(-1).response);
         } catch (error) {
             result.error = { code: error instanceof ReplayFailure && failureCodes.includes(error.code) ? error.code : 'REPLAY_ERROR',
-                message: 'Inspect the request receipts; only model requests that got no response (HTTP 429 or 5xx, or a failed connection) were retried. Not judged.' };
+                message: 'Inspect the request receipts; only model requests that got no response were sent again (after HTTP 429 or 5xx or a failed connection, or once after HTTP 400). Not judged.' };
         }
         const answeredAt = clock();
         result.metrics = { ...answerMetrics(state),

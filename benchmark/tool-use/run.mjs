@@ -144,7 +144,8 @@ export async function runEvaluation({ output, mode = 'model', provider = 'openai
                 const file = path.join(directory, `request-${options.round}.json`);
                 result.receipts.push(receipt);
                 await writeJSON(file, receipt);
-                // Each attempt the transport sent again: its HTTP status, or its connection error's code.
+                // Each attempt the transport sent again: its HTTP status, or its connection error's code, or a resent HTTP 400
+                // with its error's type and code.
                 const retries = [];
                 try {
                     receipt.response = await transport(request, { ...options, onRetry: status => retries.push(status) });
@@ -169,7 +170,7 @@ export async function runEvaluation({ output, mode = 'model', provider = 'openai
             let code = 'EVALUATION_ERROR';
             if (error instanceof AgentFailure && agentFailureCodes.includes(error.code)) code = error.code;
             else if (signal?.aborted && error === signal.reason) code = 'MODEL_PHASE_TIMEOUT';
-            result.error = { code, message: 'Inspect the stage, request receipts and tool events; only model requests that got no response (HTTP 429 or 5xx, or a failed connection) were retried.' };
+            result.error = { code, message: 'Inspect the stage, request receipts and tool events; only model requests that got no response were sent again (after HTTP 429 or 5xx or a failed connection, or once after HTTP 400).' };
         } finally {
             result.events = host?.events ?? [];
             result.retrieval = retrievalMetrics(result.events);

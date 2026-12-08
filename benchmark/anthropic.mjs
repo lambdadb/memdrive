@@ -100,10 +100,12 @@ function responsesResponse(message) {
 
 /**
  * One Messages API request per call, each attempt bounded by `requestSeconds`, with `modelRetry`:
- * only HTTP 429 and 5xx and connections that failed before a response are sent again; the
- * session's abort and the request timeout are not. `client` defaults to a zero-argument SDK client
+ * HTTP 429 and 5xx and connections that failed before a response are retried, an HTTP 400 is sent
+ * again once, and nothing else is sent again, neither the session's abort nor the request timeout.
+ * `client` defaults to a zero-argument SDK client
  * (credentials from `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or an `ant auth login` profile), or
- * one with `key`. Failures carry only what `requestFailure` records: an HTTP status or a cause code.
+ * one with `key`. Failures carry only what `requestFailure` records: an HTTP status, with the error's type and
+ * code for a rejection that is not retried, or a cause code.
  */
 export function anthropic({ client, key, effort, requestSeconds, wait = delay }) {
     assert(Number.isSafeInteger(requestSeconds) && requestSeconds > 0, 'Invalid request timeout');
@@ -124,7 +126,8 @@ export function anthropic({ client, key, effort, requestSeconds, wait = delay })
                     return { retry: code, error: failed(code) };
                 }
                 if (error instanceof Anthropic.APIError && Number.isInteger(error.status)) {
-                    if (!retryable(error.status)) throw httpFailure(error.status);
+                    // `error.error` is the parsed error response body, when the body was JSON. `withRetry` sends a 400 again once.
+                    if (!retryable(error.status)) throw httpFailure(error.status, error.error);
                     return { retry: error.status, error: httpFailure(error.status) };
                 }
                 throw error;

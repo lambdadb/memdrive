@@ -235,7 +235,7 @@ test('an append records a statement without a read, counts as no edit, move or d
     });
 });
 
-test('Responses adapter uses stateless requests, retries only HTTP 429 and 5xx rejections and never saves credential echoes', async () => {
+test('Responses adapter uses stateless requests, retries HTTP 429 and 5xx rejections, sends a 400 again once and never saves credential echoes', async () => {
     let requests = 0;
     const key = 'synthetic-secret', waits = [];
     const failing = status => openAI({ key, wait: async ms => { waits.push(ms); }, fetcher: async (url, options) => {
@@ -250,6 +250,9 @@ test('Responses adapter uses stateless requests, retries only HTTP 429 and 5xx r
     requests = 0;
     await assert.rejects(failing(401)({ model: 'test' }, {}), /Model HTTP 401/);
     assert.equal(requests, 1);
+    requests = 0;
+    await assert.rejects(failing(400)({ model: 'test' }, {}), error => /Model HTTP 400/.test(error.message) && !error.message.includes('sensitive'));
+    assert.equal(requests, 2);
     const echo = openAI({ key, fetcher: async () => new Response(JSON.stringify({ value: key })) });
     await assert.rejects(echo({}, {}), /credential/);
 });
@@ -270,10 +273,26 @@ test('a case records each request\'s retries in its receipt, the summary and the
         const { modelRequestRetries, inputTokens, outputTokens } = run.summary.groups.none;
         assert.deepEqual([modelRequestRetries, inputTokens, outputTokens], [1, 10, 5]);
         assert.deepEqual(run.manifest.retry, { httpStatuses: '429, 500-599',
-        fetchFailures: 'any fetch failure with a cause before a response; not an abort or the request timeout', delaysMs: [5000, 15000, 45000, 135000] });
+        fetchFailures: 'any fetch failure with a cause before a response; not an abort or the request timeout', delaysMs: [5000, 15000, 45000, 135000],
+        resendOnce: { httpStatus: 400, delayMs: 5000 } });
         const report = await readEvaluationReport(output);
         assert.deepEqual([report.cases[0].requests[0].retries, report.summary.groups.none.modelRequestRetries], [[520], 1]);
-        assert.match(formatEvaluationSummary(report), /HTTP 429 or 5xx, or a failed connection\): 1\./);
+        assert.match(formatEvaluationSummary(report), /HTTP 429 or 5xx or a failed connection, or once after HTTP 400\): 1\./);
+
+        // A 400 then a response: the receipt, the summary and the report record the resend with the rejection's error type and
+        // code, and nothing else of the rejection.
+        const resentOutput = path.join(directory, 'resent');
+        let sent = 0;
+        const resending = openAI({ key: 'synthetic-key', wait: async () => {}, fetcher: async (url, options) => ++sent === 1
+            ? new Response(JSON.stringify({ error: { type: 'invalid_request_error', code: 'private-Code', message: 'private-message' } }),
+                { status: 400, headers: { 'x-request-id': 'private-header' } })
+            : new Response(JSON.stringify(final(JSON.parse(options.body).model))) });
+        const resent = await runEvaluation({ output: resentOutput, mode: 'model', guide: 'none', scenario: 'recall', askFactory: () => resending });
+        const saved = await readFile(path.join(resentOutput, resent.manifest.plan[0].id, 'request-0.json'), 'utf8');
+        assert.deepEqual([sent, resent.results[0].receipts[0].status, JSON.parse(saved).retries, resent.summary.groups.none.modelRequestRetries],
+            [2, 'completed', [{ status: 400, errorType: 'invalid_request_error' }], 1]);
+        assert(!saved.includes('private-'));
+        assert.deepEqual((await readEvaluationReport(resentOutput)).cases[0].requests[0].retries, [{ status: 400, errorType: 'invalid_request_error' }]);
 
         // A connection that keeps failing: the codes reach the receipt, the summary and the report, and the last is the cause.
         const dropped = path.join(directory, 'dropped');
@@ -322,9 +341,11 @@ test('evaluation export preserves diagnostic outcomes without provider payloads 
         const run = await runEvaluation({ output, mode: 'model', scenario: 'recall',
             askFactory: (_, guide) => {
                 if (guide === 'none') return async () => ({ ...final('private-returned-model'), id: 'private-response-id' });
-                if (guide === 'tool') return async () => {
+                if (guide === 'tool') return async (request, { onRetry }) => {
+                    // A resent 400 entry with anything besides its status, type and code is not exported.
+                    onRetry({ status: 400, errorType: 'invalid_request_error', message: 'private-retry-message' });
                     throw Object.assign(new Error('private-response-body'), { code: 'MODEL_HTTP_ERROR', status: 429,
-                        headers: { authorization: 'private-header' } });
+                        errorType: 'rate_limit_error', errorCode: 'private-Code', headers: { authorization: 'private-header' } });
                 };
                 return async (request, { round }) => round === 0 ? response(request.model, [
                     { type: 'reasoning', id: 'private-reasoning-id', encrypted_content: 'private-reasoning' },
@@ -343,6 +364,8 @@ test('evaluation export preserves diagnostic outcomes without provider payloads 
         assert.equal(mismatch.requests[0].expectedModelMatched, false);
         assert.equal(http.errorCode, 'MODEL_REQUEST_FAILED');
         assert.equal(http.requests[0].httpStatus, 429);
+        // The error type and code are exported only when they are short identifiers.
+        assert.deepEqual([http.requests[0].httpErrorType, http.requests[0].httpErrorCode, http.requests[0].retries], ['rate_limit_error', undefined, undefined]);
         assert.equal(passed.evaluation.checks.correctAnswer, true);
         assert.equal(passed.evaluation.behavior.resourceReadsByHost, 1 + Object.keys(fileToolGuideTopics).length);
         assert(passed.finalTextLength > 0);
