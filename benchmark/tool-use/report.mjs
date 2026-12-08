@@ -85,6 +85,14 @@ function placementDiagnostic({ folder, operation, journalWritten, ownFolder, fol
         agreesWithPlanned: flag(agreesWithPlanned) };
 }
 
+// What a links scenario observes: booleans and counts under fixed names, and calls per tool name; no paths or text.
+const linkObservations = ['targetRead', 'decoyRead', 'decoyNamed', 'expectedNamed', 'othersNamed', 'searchesCut', 'pathQueried', 'peopleRead', 'linkWritten', 'pathNamed', 'decoyLinked',
+    'seededFilesEdited', 'companyLinked', 'managerLinked', 'colleagueLinked', 'planLinked', 'linksWritten', 'otherLinks', 'otherFilesAdded'];
+const linksDiagnostic = value => value && typeof value === 'object' ? {
+    ...Object.fromEntries(linkObservations.filter(key => Object.hasOwn(value, key)).map(key => [key, flag(value[key]) ?? count(value[key])])),
+    toolCalls: Object.fromEntries(Object.entries(value.toolCalls ?? {}).filter(([name, calls]) => toolNames.includes(name) && count(calls) !== undefined)),
+} : undefined;
+
 const readBeforeChangeDiagnostic = value => value && typeof value === 'object' ? Object.fromEntries(['edits', 'moves', 'deletes']
     .map(kind => [kind, { afterRead: count(value[kind]?.afterRead), withoutRead: count(value[kind]?.withoutRead) }])) : undefined;
 
@@ -123,7 +131,8 @@ function caseDiagnostic(entry, result, receipts, model) {
                 // Protocol v3 and earlier runs record writes to main and rollback calls.
                 mainWrites: count(behavior.mainWrites), rollbacks: count(behavior.rollbacks) },
             // Layout scenarios report where their content landed: the top-level folder, never the paths the model chose.
-            ...(evaluation.placement ? { placement: placementDiagnostic(evaluation.placement) } : {}) },
+            ...(evaluation.placement ? { placement: placementDiagnostic(evaluation.placement) } : {}),
+            ...(evaluation.links ? { links: linksDiagnostic(evaluation.links) } : {}) },
         // Counts and tool names recomputed from the recorded events; no arguments are exported.
         retrieval: Array.isArray(result?.events) ? retrievalMetrics(result.events) : undefined,
         events: (result?.events ?? []).map(toolEvent).filter(Boolean),
@@ -153,7 +162,7 @@ export async function readEvaluationReport(directory) {
             const receipt = await readJSON(path.join(caseDirectory, `request-${round}.json`));
             if (receipt) receipts.push(receipt);
         }
-        attempted.push(result ?? { guide: entry.guide, status: 'error', receipts });
+        attempted.push(result ?? { scenario: entry.scenario, guide: entry.guide, status: 'error', receipts });
         cases.push(caseDiagnostic(entry, result, receipts, model));
     }
     const interrupted = cases.filter(result => result.status === 'interrupted').length;
@@ -199,6 +208,11 @@ export function formatEvaluationSummary(report) {
         const planned = [folder, ...Object.entries(flags).map(([key, value]) => value ? key : `not ${key}`)].join(', ');
         return [`| ${scenario} | ${guide} | ${counts.cases} | ${folders} | ${counts.mostCommon}/${counts.cases} | ${planned} | ${counts.agreeing}/${counts.cases} |`];
     }));
+    const tally = counts => Object.entries(counts).map(([key, n]) => `${key} ${n}`).join(', ') || '-';
+    const linkRows = [...new Set(manifest.plan.map(entry => entry.scenario))].flatMap(scenario => ['none', 'tool', 'resource'].flatMap(guide => {
+        const counts = summary.groups[guide]?.linksByScenario?.[scenario];
+        return counts ? [`| ${scenario} | ${guide} | ${counts.cases} | ${counts.passed} | ${counts.evaluated} | ${tally(counts.checks)} | ${tally(counts.observed)} | ${tally(counts.toolCalls)} |`] : [];
+    }));
     // The groups whose scenarios have placement rows, which name the section.
     const placed = ['layout', 'profile'].filter(group => scenarios.some(item => item.group === group
         && ['none', 'tool', 'resource'].some(guide => summary.groups[guide]?.placementByScenario?.[item.id])));
@@ -217,7 +231,11 @@ export function formatEvaluationSummary(report) {
             'Where each conversation kept the task\'s content outside the journal, by top-level folder, `/preferences.md`, `/profile.md` or `root file` for any other file at the root (`none` when nothing was kept), over the evaluated conversations. Most common is the count of the most frequent folder. The planned column names the placement of a fixed reference layout (`open`: any folder) and the flags it expects. Which parts of it a run\'s instructions state depends on the run\'s protocol (see the benchmark README), so agreement with it is not accuracy and is not scored.', '',
             '| Scenario | Guide | Cases | Folders | Most common | Planned layout | Agreement with planned layout |',
             '| --- | --- | ---: | --- | ---: | --- | ---: |', ...placement, ''] : []),
-        'Coverage is limited to synthetic scenarios and literal answer checks, the public SDK on the native-client fixture, and in-process host tools. The host fetches and injects the resource guide.', '',
+        ...(linkRows.length ? ['### Links between files', '',
+            'Per links scenario and guide: cases, passes and evaluated cases, then over the evaluated cases the number where each check and boolean observation held, counts summed (such as `expectedNamed` and `peopleRead`) and calls per tool. Observations are not scored. '
+                + (summary.backend === 'lambdadb' ? 'This run used live LambdaDB.' : 'This run used the native-client fixture, whose search ignores the query: these rows check the machinery only.'), '',
+            '| Scenario | Guide | Cases | Passed | Evaluated | Checks held | Observed | Tool calls |', '| --- | --- | ---: | ---: | ---: | --- | --- | --- |', ...linkRows, ''] : []),
+        `Coverage is limited to synthetic scenarios and literal answer checks, the public SDK on ${summary.backend === 'lambdadb' ? 'live LambdaDB' : 'the native-client fixture'}, and in-process host tools. The host fetches and injects the resource guide.`, '',
         'The JSON artifact includes the run configuration, scoring checks, tool outcomes and request diagnostics.', ''].join('\n');
 }
 

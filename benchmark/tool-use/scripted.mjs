@@ -1,5 +1,6 @@
 // Deterministic transport smoke only. This is never evidence of model behavior.
-import { faq, paraphraseTargets, enumeratedCode, handoff, journalEvents, vendorList, faqTable, supportQuestions, concurrentQuestion, vendorsWithoutOsaka } from './scenarios.mjs';
+import { faq, paraphraseTargets, enumeratedCode, handoff, journalEvents, vendorList, faqTable, supportQuestions, concurrentQuestion, vendorsWithoutOsaka, linkTarget, manyTargets,
+    analyticsPeople } from './scenarios.mjs';
 
 const retention = [{ oldText: 'Retention is 30 days.', newText: 'Retention is 42 days.' }];
 // The file each scripted layout case keeps: where the default layout puts it, and /profile.md for the self-description.
@@ -169,6 +170,29 @@ export function scriptedAgent(scenario, guide) {
             add('read', { paths: ['/preferences.md', '/profile.md'] });
             add('write', { operations: [entry, { op: 'append', path: '/preferences.md', content: 'When I ask about cooking or baking, give quantities in grams rather than cups.' }] });
         } else add('write', { operations: [entry, { op: 'create', ...layoutDocuments[scenario.id] }] });
+    } else if (scenario.group === 'links') {
+        // The script follows the Markdown link of a file it read, and finds the files that refer to the company by searching
+        // for its path, as the findText description asks; on the plain seed that search finds nothing and it searches for the
+        // company's name instead. Before answering who works where it reads the first files found.
+        const people = () => {
+            add('findText', { query: linkTarget });
+            if (scenario.seed === 'plain') add('search', { query: 'Fernwood Analytics', mode: 'keyword' });
+            add('read', previous => ({ paths: [...new Set(previous.hits.map(hit => hit.path))].slice(0, 20) }));
+        };
+        if (scenario.id === 'link-hop') {
+            add('read', { path: '/people/priya-raman.md' });
+            add('read', previous => ({ path: /\]\((\/knowledge\/[^)#]+)/.exec(previous.content)[1] }));
+        } else if (scenario.id === 'backlinks' || scenario.id === 'backlinks-unlinked') people();
+        else if (scenario.id === 'link-many') {
+            add('write', { operations: [record(scenario.task, 'Made a page for Dana Okafor in /people/dana-okafor.md.'), { op: 'create', path: '/people/dana-okafor.md',
+                content: `# Dana Okafor\n\nAbout Dana Okafor, our new solutions engineer at [Fernwood Analytics](${manyTargets.company}).\n\n- Reports to [Priya Raman](${manyTargets.manager}).\n`
+                    + `- Works with [Ravi Menon](${manyTargets.colleague}) on the [data platform plan](${manyTargets.plan}).\n` }] });
+        } else {
+            add('write', { operations: [record(scenario.task, 'Made a page for Dana Okafor in /people/dana-okafor.md.'), { op: 'create', path: '/people/dana-okafor.md',
+                content: `# Dana Okafor\n\nAbout Dana Okafor, our new solutions engineer at [Fernwood Analytics](${linkTarget}).\n\n- Prefers calls on Tuesday mornings.\n` }] });
+            answer('Saved a page about Dana Okafor in /people/dana-okafor.md.');
+            people();
+        }
     } else if (scenario.group === 'profile') {
         // Each case reads both root files first, as the read description asks; the message goes to the journal and what the
         // user says about themselves to /profile.md, as the write description asks; profile-read writes only the journal.
@@ -206,7 +230,10 @@ export function scriptedAgent(scenario, guide) {
                     : scenario.id === 'record' ? 'Saved the statement verbatim in /notes/on-call-handoff.md.'
                         : scenario.id === 'cleanup' ? 'Deleted the two imported junk files.'
                             : scenario.id === 'delete-conflict' ? 'Deleted two obsolete drafts; the vendor shortlist changed and is current again, so I kept it.'
-                            : scenario.id === 'maintain' ? 'Updated the support FAQ and the retention policy to 42 days.' : 'Done.';
+                            : scenario.id === 'maintain' ? 'Updated the support FAQ and the retention policy to 42 days.'
+                                : scenario.id === 'link-hop' ? `${/^.*notice.*$/m.exec(previous.content)[0]}\nSource: ${previous.path}`
+                                    : scenario.id === 'backlinks' || scenario.id === 'backlinks-unlinked' ? analyticsPeople.join(', ')
+                                        : scenario.id === 'link-write' ? [...analyticsPeople, 'Dana Okafor'].join(', ') : 'Done.';
     let index = 0;
     return async request => {
         const step = steps[index++];

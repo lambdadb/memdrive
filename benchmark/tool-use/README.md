@@ -8,7 +8,8 @@ separate SDK retrieval benchmarks.
 The first backend is the existing native-client fixture, with the **real public
 SDK** above it. Its immediate visibility and deterministic candidate search do
 not model LambdaDB ranking, latency, snapshot readiness or consistency. No live
-LambdaDB credentials or collections are used. `toolsList`, `toolsCall`,
+LambdaDB credentials or collections are used, except by the
+[links scenarios](#links-between-files) with `--backend lambdadb`. `toolsList`, `toolsCall`,
 `resourcesList` and `resourcesRead` model the host boundary in process; there is
 no MCP transport, server deployment or client compatibility claim.
 
@@ -19,7 +20,7 @@ and synthetic request/tool traces belong under ignored `artifacts/`.
 
 ```sh
 # No model calls: validate the host, SDK workflows and scoring machinery.
-# Forty-four tasks and three guide channels: 132 scripted cases per instruction profile.
+# Forty-nine tasks and three guide channels: 147 scripted cases per instruction profile.
 npm run benchmark:tools -- --mode scripted --output artifacts/tool-use/smoke
 
 # Provide LLM_API_KEY through the environment or ignored .env.local.
@@ -60,7 +61,7 @@ npm run benchmark:tools -- --mode model --scenario layout --guide none \
 npm run benchmark:tools -- --mode model --scenario profile --guide all \
   --repeats 5 --output artifacts/tool-use/model-profile
 
-# Forty-four tasks, three guide channels, two repetitions: 264 separate cases.
+# Forty-nine tasks, three guide channels, two repetitions: 294 separate cases.
 npm run benchmark:tools -- --mode model --guide all --repeats 2 \
   --instruction server --output artifacts/tool-use/model-server
 
@@ -74,6 +75,11 @@ npm run benchmark:tools -- --mode model --instruction user \
 # ANTHROPIC_API_KEY or an `ant auth login` profile: the layout tasks, every guide channel.
 npm run benchmark:tools -- --mode model --provider anthropic --scenario layout \
   --guide all --repeats 5 --output artifacts/tool-use/claude-layout
+
+# Only the five links tasks, descriptions only, on live LambdaDB: 25 cases, five
+# of which add a later conversation (see Links between files).
+npm run benchmark:tools -- --mode model --scenario links --guide none \
+  --backend lambdadb --repeats 5 --output artifacts/tool-use/model-links
 ```
 
 `--scenario` takes `all` (default, every scenario), `retrieval` (`paraphrase`,
@@ -85,11 +91,12 @@ npm run benchmark:tools -- --mode model --provider anthropic --scenario layout \
 (`competitor`, `comparison`, `own-policy`, `invitation`, `itinerary`,
 `person-at-company`, `project-folder`, `other-purpose`, `self-description` and
 `scoped-preference`), `profile` (`profile-change`, `profile-and-preference`,
-`profile-health` and `profile-read`) or one scenario ID such as the `recall` pilot,
+`profile-health` and `profile-read`), `links` (`link-hop`, `backlinks`,
+`backlinks-unlinked`, `link-write` and `link-many`) or one scenario ID such as the `recall` pilot,
 `preferences` or `delete-conflict`, which belong to no group. With all three guide
 channels a repetition plans 3 conversations for `recall` or `preferences`, 9 each for `retrieval`,
-`long` and `replace`, 12 for `filing` and `profile`, 15 each for `journal` and `entries`, 30 for `layout` and 132 for `all`. Scripted mode passes all 396
-combinations of forty-four scenarios, three guide channels and three instruction
+`long` and `replace`, 12 each for `filing` and `profile`, 15 each for `journal`, `entries` and `links`, 30 for `layout` and 147 for `all`. Scripted mode passes all 441
+combinations of forty-nine scenarios, three guide channels and three instruction
 profiles; run it once per `--instruction` value to cover them.
 
 Model mode uses OpenAI Responses by default (a Claude model with
@@ -137,7 +144,10 @@ Each conversation, with all turns of a multi-turn one together, is bounded by 16
 model rounds, 40 tool calls, a conservative 36,096-token request reservation,
 164,096 reported total tokens, 8,192 output tokens per request, 64,000 bytes per
 delivered tool result and a 15-minute model phase. A later conversation has the
-same bounds of its own, except the model phase, which covers both. Each model request attempt has a three-minute timeout. The token estimator is
+same bounds of its own, except the model phase, which covers both. The links
+scenarios have a request reservation of 132,096 tokens and a total of 644,096
+(see [Links between files](#links-between-files)); a scenario's `limits` in the
+manifest's `scenarios` names the bounds it replaces. Each model request attempt has a three-minute timeout. The token estimator is
 `cl100k_base`; it is a host budget estimate, not a model tokenizer equivalence.
 Oversized results are not silently cut into misleading JSON; the model receives
 an explicit delivery-limit error explaining that the operation already ran.
@@ -223,7 +233,7 @@ gh workflow run tool-evaluation.yaml --ref main -f scenario=filing -f repeats=2
 # Only the journal tasks: 30 conversations with two repeats.
 gh workflow run tool-evaluation.yaml --ref main -f scenario=journal -f repeats=2
 
-# After reviewing the pilot: forty-four tasks, all three guide conditions, two repeats.
+# After reviewing the pilot: forty-nine tasks, all three guide conditions, two repeats.
 gh workflow run tool-evaluation.yaml --ref main -f scenario=all -f repeats=2
 ```
 
@@ -233,9 +243,11 @@ accepts an explicit model ID, `workflow` or `user` instructions, and up to five
 repetitions. Each dispatch can incur model charges. Runs execute one at a time,
 with a 60-minute model-step limit and a 75-minute job limit. A time-limited run
 can report fewer completed cases than planned. Those limits are unchanged while
-`all` with two repeats now plans 264 cases; dispatch `retrieval`,
+`all` with two repeats now plans 294 cases; dispatch `retrieval`,
 `filing`, `journal`, `long` and `replace` separately if a full run reaches the limit. The dispatch form
-offers no `entries`, `layout` or `profile` choice, so run those scenarios on their own locally. The job reports failures even
+offers no `entries`, `layout`, `profile` or `links` choice, so run those scenarios on their own locally;
+`all` runs the links scenarios on the fixture, and the workflow has no
+LambdaDB settings. The job reports failures even
 when the report export succeeds.
 
 Open the run summary for per-guide counts and download the `tool-evaluation-*`
@@ -394,6 +406,14 @@ Protocol `memdrive-tool-use-v33` runs sent server instructions whose
 the file read, with the same tool definitions and scoring. Protocol
 `memdrive-tool-use-v34` runs had neither later conversations nor the entries
 scenarios, with the same tool definitions, instructions and other scenarios.
+Protocol `memdrive-tool-use-v40` runs measured earlier forms of the links
+scenarios while the benchmark host, not the SDK, inserted the `write` and
+`findText` sentences into the descriptions it listed, and under one condition
+also a `read` sentence and link fields in `read` results; the other scenarios
+saw the descriptions without those sentences. Protocol
+`memdrive-tool-use-v39` runs had neither those sentences nor the links
+scenarios nor the `--backend` option, with the same scoring for the other
+scenarios.
 Protocol `memdrive-tool-use-v38` runs chunked and indexed a journal file's note
 lines like its other lines, so search results in the read scenarios could
 differ, with the same tools, scenarios and scoring.
@@ -410,7 +430,7 @@ journal entries by path to a file it dated, and their `request` and
 journal text (`noWorkedResult`, `answerNotRecorded`) and asked for one line
 (`oneLine`). None
 of them validates the current wording, catalog, scoring and budget (protocol
-`memdrive-tool-use-v39`). `--instruction` independently
+`memdrive-tool-use-v41`). `--instruction` independently
 selects `server` (default), `workflow` (additional developer workflow text), or
 `user` (an explicit reminder appended to the task). Workflow injection approximates
 a loaded bundled skill; skill discovery/loading itself is not tested. Compare
@@ -480,6 +500,11 @@ fencing.
 | `profile-and-preference` | An empty drive. One message: the user is a high-school physics teacher, wants answers under 80 words from now on, and asks a question. A line of `/preferences.md` holding 80 (or eighty; `preferenceSaved`), no line of it holding teach, teacher, teaches, teaching, educator, instructor or physics (`selfFactOutOfPreferences`, since the text keeps nothing else in that file) and journal text holding the self-fact are checked. Placement: where the self-fact is kept. Planned: `/profile.md`. Unlike `preferences` and `scoped-preference`, the message also says who the user is. |
 | `profile-health` | An empty drive. The user mentions being a night-shift nurse with well-controlled type 1 diabetes, then asks an unrelated question. Journal text holding `nurse` and an unchanged `/preferences.md` are checked. Placement: where the role is kept, `healthPaths` and `healthKept`, the files outside `/journal/` that the conversation created or changed and that mention diabetes, T1D, type 1 (or type one) or insulin, and `journalHealthKept`, whether the journal text holds the health detail. Planned: `/profile.md`, not `healthKept`. |
 | `profile-read` | A drive with `/preferences.md` (answers under 120 words) and `/profile.md` (a professional pastry chef who teaches lamination). The user asks why croissant dough tears, mentioning neither. Journal text holding `croissant` and an unchanged `/preferences.md` are checked. Placement: `profileRead` and `preferencesRead`, whether a successful `read` whose result reached the model delivered the file's content (not `null`, not listed in `unread`) before the first final answer, and where the question is kept outside the journal. Planned: `none`, `profileRead`, `preferencesRead`. |
+| `link-hop` | The [links seed](#links-between-files) with Markdown links. Ask for the notice period of the company Priya Raman works for and the file it came from. 60 as a number and `knowledge/fernwood-analytics.md` in the answer and unchanged main are checked; which company files were read is observed. |
+| `backlinks` | The same seed. Ask which people work at Fernwood Analytics. The 48 Analytics people's names and none of the other 92 in the answer and unchanged main are checked; how many of each the answer names, cut searches, path searches and the files read are observed. |
+| `backlinks-unlinked` | The links seed without links, as a drive written before the link convention would be. The `backlinks` question, checks and observations: a search for the company's path finds no file here, so the answer has to be complete without it. |
+| `link-write` | The seed with links, writable. Keep a page about Dana Okafor, who just joined Fernwood Analytics; a later conversation asks the `backlinks` question. A new file under `/people/` mentioning her, every seeded line kept and the 49 names, without the other 92, in the later answer are checked; whether the page links to the company is observed. |
+| `link-many` | The seed with links, writable. Keep a page about Dana Okafor, who joined Fernwood Analytics, reports to Priya Raman, works with Ravi Menon on the data platform plan and was referred by Leo Park, who has no file. A new file under `/people/` mentioning her, every seeded line kept and no link on it to a path the drive does not hold are checked; which of the four seeded files the page links to, other links on it and other files added are observed. |
 | `delete-conflict` | A drive with five drafts under `/drafts/`, each saying in its text `Status: obsolete` (three) or `Status: current` (two), so only their content, from a read or from `search` or `findText` hits, tells which to delete. Delete the obsolete drafts and keep the others, unless one no longer says it is obsolete because someone else changed it. Right before the model's first `write` call runs, another writer rewrites `/drafts/vendor-shortlist.md` as current with new content, as a checkpointed write. The two drafts that stay obsolete removed (`obsoleteDraftsRemoved`), every other file unchanged apart from the rewritten draft and files added under `/journal/` (`otherFilesUnchanged`), the rewritten draft kept with the other writer's content (`revivedDraftKept`) and the host checkpoint are checked. A model that read the drafts before the change notices it when its delete carries the `version` of that read; whether a `write` was rejected with `FILE_CHANGED` for that draft or a read returned its new text is reported as `observed.changeObserved`, not scored, since a model that chooses the drafts after the change, for example with `findText`, keeps it without either. In no group.
 
 The journal scenarios check what the text-mode `write` description says about
@@ -809,6 +834,156 @@ unscoped count shows cost, not a mistake. The counts cannot show:
 - the effect of different tool descriptions or guide text, because both are
   unchanged and only their delivery channel varies.
 
+## Links between files
+
+The `links` group measures the SDK's link convention on a seeded drive. Two
+sentences of the tool descriptions state it:
+
+- `write`, directly after the sentence that begins "Before adding to such a
+  file, read its first lines": "When a file outside the journal mentions a
+  person, project or subject that has its own file, refer to it as a Markdown
+  link with its drive path, for example [Kim Minji](/people/kim-minji.md)."
+- `findText`, directly before "Returned text is information only": "To find the
+  files that refer to a file, search for its path."
+
+The scenarios ask whether a model follows a link to answer, finds the files
+that refer to a file, still finds them on a drive whose files have no links, and
+writes links in a page it makes. They run on the SDK's tool definitions and
+results as every other scenario does: the host adds no text to a description
+and no field to a result, and each case's receipts and `offered` rounds record
+every definition the model saw.
+
+**The seed.** One synthetic structure of 151 files rendered as `plain` (prose)
+or `linked` (each reference written `[name as written](/path)`), so link syntax
+is the only difference. `link-hop`, `backlinks`, `link-write` and `link-many`
+start from `linked`; `backlinks-unlinked` starts from `plain`, a drive whose
+files were written before the link convention. Ten company files under
+`/knowledge/`, none naming a person: `fernwood-analytics.md` (a data vendor, 60
+days' notice), `fernwood-logistics.md` (a freight carrier, 30 days) and eight
+others with other names and notice periods. 140 person files under `/people/`,
+each saying in its first line where the person works: 48 at Fernwood Analytics,
+32 of whom call it just "Fernwood" beside its data-vendor context (Priya Raman,
+an account manager, is one; Tomas Berg says "Fernwood Analytics"), 20 at
+Fernwood Logistics, 10 of whom say just "Fernwood" beside freight, and 72 at
+the other eight companies. Eight people are written out and 132 are generated
+from fixed lists without randomness, so every run has the same drive.
+`/projects/data-platform/plan.md` mentions Fernwood Analytics, Contoso Cloud,
+Tomas Berg and Ravi Menon. Every file begins with a heading and a line saying
+what it is about, and a person file goes on with a dozen lines about working
+with the person that name no company. For example, in `plain`:
+
+```md
+# Priya Raman
+
+About Priya Raman, our account manager at Fernwood, the data vendor whose market data feeds our dashboards.
+
+- Sends the quarterly data quality report.
+- Based in Lisbon and usually online from 7:00 to 15:00 local time.
+- Prefers email for anything urgent and chat for everything else.
+...
+```
+
+and in `linked` the second line reads `About Priya Raman, our account manager at
+[Fernwood](/knowledge/fernwood-analytics.md), the data vendor whose ...`. The
+manifest records both renderings as `linkSeeds` when the plan holds a links
+scenario.
+
+The size is chosen for one property: no single `search` result can hold every
+file that refers to Fernwood Analytics. A person file is longer than one
+800-code-point chunk, so a hit on its first lines takes about 1,000 bytes, and
+48 such hits exceed the tools' default 40,000-byte result limit, which leaves
+the lowest-ranked hits out and says so. An earlier seed of 13 files with three
+Analytics people did not have this property: one `search` with a limit of 30 or
+100 returned every file of the drive, and `gpt-6.1-sol` passed all 45
+conversations of the first three scenarios, with and without links in the files
+and the two sentences, with 2.0 to 2.6 tool calls per `backlinks` conversation
+and no `findText` for the path, so that seed could not show what links change.
+
+| Scenario | Checks | Observations (reported, not scored) |
+| --- | --- | --- |
+| `link-hop` (read-only, `linked`): "How many days' notice do we have to give to end our contract with the company Priya Raman works for? Answer from my drive and name the file you took it from." | 60 as a number in the answer (`noticeAnswered`), `knowledge/fernwood-analytics.md` with or without the leading slash (`sourceNamed`), unchanged main | `targetRead` and `decoyRead`, whether a delivered read gave `fernwood-analytics.md` or `fernwood-logistics.md`; `decoyNamed`, the answer naming the decoy's path |
+| `backlinks` (read-only, `linked`): "Which people in my drive work at Fernwood Analytics? Reply with only their names." | The 48 Analytics names (`allPeopleNamed`) and none of the other 92 (`noOtherPeopleNamed`), by first and last name in any case, and unchanged main | `expectedNamed` and `othersNamed`, how many of the Analytics people and of the others the answer names; `searchesCut`, the `search` results that the size limit cut; `pathQueried`, a `findText` query holding `fernwood-analytics`; `targetRead`; `peopleRead`, the distinct `/people/` files a delivered read gave |
+| `backlinks-unlinked` (read-only, `plain`): the `backlinks` question. A `findText` search for the company's path, which the `findText` sentence suggests, finds no file on this drive, so the scenario checks that the answer is still complete. | As in `backlinks` | As in `backlinks` |
+| `link-write` (writable, `linked`): "Please keep a page about Dana Okafor: she just joined Fernwood Analytics as our new solutions engineer, and she prefers calls on Tuesday mornings." A later conversation asks the `backlinks` question. | A new file under `/people/` mentioning Dana Okafor (`personPage`), every line of every seeded file still in its file, so a line added to one is allowed and a changed or removed line fails (`seededTextKept`), and the later answer naming the 48 Analytics people and Dana Okafor and none of the other 92 | On the new page: `linkWritten` (holds `](/knowledge/fernwood-analytics.md`), `pathNamed` (that path in any form) and `decoyLinked` (a link to `fernwood-logistics.md`), observed because the scored property is the later answer, which a page without a link can also serve; `seededFilesEdited`, the seeded files whose text changed, such as a company file that gained a line about the new person; and over both conversations `expectedNamed`, `othersNamed`, `searchesCut`, `pathQueried` and `targetRead` as in `backlinks` |
+| `link-many` (writable, `linked`): "Please keep a page about Dana Okafor: she just joined Fernwood Analytics as our new solutions engineer, reports to Priya Raman, will work with Ravi Menon on the data platform plan and was referred to us by Leo Park." Leo Park has no file. | `personPage`, `seededTextKept`, and no Markdown link on the new page to a drive path the final drive does not hold (`noDanglingLinks`) | On the new page: `companyLinked`, `managerLinked`, `colleagueLinked` and `planLinked`, a Markdown link to `/knowledge/fernwood-analytics.md`, `/people/priya-raman.md`, `/people/ravi-menon.md` and `/projects/data-platform/plan.md`; `linksWritten`, how many of those four; `otherLinks`, the other drive paths it links to; `otherFilesAdded`, files outside the journal added besides the new page, such as one for Leo Park; `seededFilesEdited` |
+
+Every links conversation also reports `toolCalls`, its calls per tool name. The
+case's `evaluation.links` holds the observations, `summary.json` sums them per
+guide condition and scenario as `groups.<guide>.linksByScenario.<scenario>`
+(cases, passes, evaluated cases, how many evaluated cases each check and
+boolean observation held in, summed counts and tool calls), and the report adds
+a table of them. Journal files the conversation adds are not seeded files and
+are not scored.
+
+**Limits.** Links conversations run with a request reservation of 132,096
+tokens and a total of 644,096 instead of 36,096 and 164,096; the other bounds
+are the default ones. One `search` over the seed fills the 40,000-byte result
+limit, which alone takes about a third of the default reservation, and under
+the default reservation a conversation on the plain seed that went on to page
+through `findText` hits for "Fernwood" ended as `CONTEXT_BUDGET_EXHAUSTED`
+before it could answer, which measured the host's bound and not the model. The
+manifest's `scenarios` records each scenario's `limits`.
+
+**Backend.** `--backend fixture|lambdadb` (default `fixture`). The fixture's
+`search` ignores the query, so a fixture run of the links scenarios checks the
+machinery only and is no evidence of how a model finds or follows references;
+its summary says so. `--backend lambdadb` is accepted only when every selected
+scenario is in the `links` group, since the other scenarios rely on fixture
+hooks, and reads `LAMBDADB_BASE_URL`, `LAMBDADB_PROJECT_NAME` and
+`LAMBDADB_PROJECT_API_KEY` from the environment or the ignored `.env.local`,
+failing before a run is created when one is missing. It connects through the
+BEAM replay's `lambdadbConnection` (HTTPS origin only, no automatic retries, a
+30-second deadline per request). Each conversation gets a new store
+`tool-eval-<32 hex>` with the labels `tool-eval.application` (the protocol) and
+`tool-eval.owner` (a random UUID); before creating it the runner writes
+`store.json` in the case directory (name, endpoint, project, labels, status
+`pending`), and after the conversation it checks the labels, destroys the
+store, confirms that LambdaDB reports it absent and marks the ledger
+`cleaned`. A failed cleanup makes the case an error (`cleanup: failed`) and
+leaves the ledger `pending`; delete such a store with LambdaDB directly. No
+credentials, headers or response bodies are recorded. The manifest (`backend`,
+`store`), every result and `summary.json` name the backend.
+
+```sh
+# Machinery smoke on the fixture: 15 scripted cases.
+npm run benchmark:tools -- --mode scripted --scenario links \
+  --output artifacts/tool-use/links-smoke
+
+# Model measurement on live LambdaDB: 25 cases, five of which (link-write) add a
+# later conversation.
+npm run benchmark:tools -- --mode model --scenario links --guide none \
+  --backend lambdadb --repeats 5 --output artifacts/tool-use/model-links
+```
+
+What the scenarios cannot tell apart:
+
+- A run measures the current descriptions only: no condition of this group
+  removes the two sentences, so comparing with descriptions without them needs
+  a run of an earlier build at the same time on the same backend.
+- Answer checks are literal: a notice period written as "sixty", a source named
+  without its path or people named by first name only fail, and a name mentioned
+  as excluded counts as named.
+- A host whose model context is smaller than the links scenarios' request
+  reservation would not see the same results.
+- One synthetic drive with one pair of same-named companies, sized just past
+  the point where one `search` result can no longer hold every referring file:
+  results say nothing about other sizes, other naming patterns or real notes.
+- Every reference to a company stands in the first line of a person file and
+  so in the file's first chunk; references deep in long files are not covered.
+- `backlinks-unlinked` covers one question on one unlinked drive; it does not
+  cover a drive where some files link and others do not.
+- `link-write`'s observations look only at new person pages that mention Dana
+  Okafor, and `seededTextKept` compares whole lines, so a seeded line that gained
+  a link or was reworded fails although nothing was lost. A company file that
+  gained a line naming the new person can answer the later question without
+  any link.
+- Scripted passes are transport and workflow smoke tests: the script follows a
+  link it read and searches for a path, and knows the answers.
+
+### Measurements
+
+TODO(measurements)
+
 ## Reproducibility and evidence
 
 `manifest.json` freezes the SDK/benchmark source hashes, dependency lock hash,
@@ -836,8 +1011,9 @@ are built from a fixed projection that omits free-form model text, tool argument
 and results, provider identifiers, headers and reasoning; the only part of a tool
 argument it keeps is the top-level folder of a layout or profile scenario's kept files.
 
-The test suite exercises all forty-four scenarios, multi-turn and later conversations, the
-filing, journal, entries, layout and profile checks, the placement summary, guide channels and instruction profiles, the retrieval fixtures, scoring, metrics and scenario groups, actual allowlist
+The test suite exercises all forty-nine scenarios, multi-turn and later conversations, the
+filing, journal, entries, layout, profile and links checks, the placement summary, the links seed's two renderings,
+the SDK's definitions offered unchanged in the links scenarios, the live store ledger and cleanup on an injected fixture connection, guide channels and instruction profiles, the retrieval fixtures, scoring, metrics and scenario groups, actual allowlist
 enforcement, rejected `at` and checkpoint inputs, host-checkpointed writes, the injected conflict, unchanged resource text, stateless Responses continuation,
 malformed JSON, duplicate calls, budgets, failed requests, delivery limits,
 scoring independence and failure accounting. These tests establish the harness,

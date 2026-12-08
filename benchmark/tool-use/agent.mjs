@@ -4,6 +4,12 @@ import { fileToolInstructions } from '@functional-systems/memdrive';
 import { guideURI } from './host.mjs';
 import { openAI as openAITransport } from '../openai.mjs';
 
+// v41: the write description asks a file outside the journal to refer to a person, project or subject that has its own
+// file as a Markdown link with its drive path, and the findText description says to search for a file's path to find the
+// files that refer to it. The links scenarios (link-hop, backlinks, backlinks-unlinked, link-write and link-many) are
+// added on a seeded drive of 151 files, with their own request and total token bounds and an option to run them on live
+// LambdaDB; other scenarios and scoring are unchanged. v40 named runs of earlier forms of these scenarios, made while
+// the benchmark host, not the SDK, inserted these two sentences into the descriptions;
 // v39: the boundary chunker leaves a journal file's note lines out of a chunk's window and indexed text, so search
 // ranks journal entries by what the user said and a journal chunk holds as many entries as without notes; scenarios,
 // tools and scoring are unchanged.
@@ -124,7 +130,7 @@ import { openAI as openAITransport } from '../openai.mjs';
 // adds tree and path-ordered, consistent list; v4: six main-only tools and
 // host-checkpointed writes; v3 wrote to main or a fork with at and restored views
 // with rollback; v2 published forks with merge; v1 used host view rebinding.
-export const protocol = 'memdrive-tool-use-v39';
+export const protocol = 'memdrive-tool-use-v41';
 /**
  * The fixed fields of every model request besides the model, output budget, tools and input. The
  * Anthropic transport translates the same request (see benchmark/anthropic.mjs).
