@@ -243,7 +243,7 @@ test('the model request holds only utterances, SDK tool definitions and the sele
     const both = await run('both', { instructions: 'sdk', policyFile });
     const expected = fileToolInstructions + '\n\n' + policy;
     assert.deepEqual(both.manifest.instructions, { source: 'sdk', policySha256: hash(policy), text: expected, sha256: hash(expected) });
-    assert.deepEqual([both.manifest.tools, both.manifest.protocol], [['guide', 'read', 'tree', 'list', 'search', 'findText', 'write'], 'memdrive-beam-session-replay-v27']);
+    assert.deepEqual([both.manifest.tools, both.manifest.protocol], [['guide', 'read', 'tree', 'list', 'search', 'findText', 'write'], 'memdrive-beam-session-replay-v28']);
     assert.deepEqual(both.manifest.toolDefinitions, definitions);
     assert.equal(both.manifest.transport, 'injected-test');
     assert.equal(both.summary.modelBehavior, null, 'An injected transport is never a model measurement');
@@ -494,7 +494,7 @@ function scriptedHTTP(statuses, body = request => reply(request)) {
     } }) };
 }
 
-test('the Responses transport sends a bounded request again only after an HTTP 429 or 5xx rejection or a failed connection, with growing waits', async () => {
+test('the Responses transport retries a bounded request only after an HTTP 429 or 5xx rejection or a failed connection, with growing waits', async () => {
     assert.throws(() => openAI({ key: ' ' }), /Missing LLM_API_KEY/);
     const once = scriptedHTTP([200], () => ({ status: 'completed' }));
     assert.deepEqual(await once.ask({ model: 'm', input: [] }), { status: 'completed' });
@@ -534,8 +534,8 @@ test('the Responses transport sends a bounded request again only after an HTTP 4
     assert.deepEqual([offline.seen.length, offline.retried, offline.waits],
         [5, ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ETIMEDOUT'], [5000, 15000, 45000, 135000]]);
 
-    // Other statuses, other rejections and any 2xx response are never sent again.
-    for (const status of [400, 401, 404]) {
+    // Other statuses than 429, 5xx and 400 (sent again once, see below), other rejections and any 2xx response are never sent again.
+    for (const status of [401, 403, 404, 413, 422]) {
         const rejected = scriptedHTTP([status, 200]);
         await assert.rejects(rejected.ask({ model: 'm', input: [] }), error => error.status === status);
         assert.deepEqual([rejected.seen.length, rejected.retried, rejected.waits], [1, [], []]);
@@ -560,6 +560,98 @@ test('the Responses transport sends a bounded request again only after an HTTP 4
         await assert.rejects(local({ model: 'm', input: [] }, {}), error => error === thrown);
         assert.deepEqual([attempts, requestFailure(thrown)], [1, { code: 'REQUEST_FAILED' }]);
     }
+});
+
+// A fetcher that answers each attempt with the next of `replies`: a status with an optional body, where 200 is a
+// completed response. The service's text that must never be recorded is marked `private-`.
+function rejectionsThen(replies) {
+    const seen = [], waits = [], retried = [];
+    const fetcher = async (url, options) => {
+        seen.push(options.body);
+        const [status, body = 'private-detail'] = replies[seen.length - 1];
+        if (status === 200) return new Response(JSON.stringify({ status: 'completed' }));
+        return new Response(body, { status, headers: { 'x-request-id': 'private-header' } });
+    };
+    const ask = openAI({ key: 'synthetic-key', fetcher, wait: async ms => { waits.push(ms); } });
+    const send = () => ask({ model: 'm', input: [] }, { onRetry: entry => retried.push(entry) });
+    return { seen, waits, retried, send };
+}
+const errorBody = (type, code) => JSON.stringify({ error: { message: 'private-message', param: 'private-param', type, code } });
+
+test('an HTTP 400 is sent again once, unchanged, apart from the retries, and recorded with its error type and code', async () => {
+    // A 400 then a response completes; the resend is recorded with the first rejection's identifiers.
+    const healed = rejectionsThen([[400, errorBody('invalid_request_error', 'first_code')], [200]]);
+    assert.deepEqual(await healed.send(), { status: 'completed' });
+    assert.deepEqual([healed.seen.length, healed.retried, healed.waits],
+        [2, [{ status: 400, errorType: 'invalid_request_error', errorCode: 'first_code' }], [5000]]);
+    assert.equal(healed.seen[1], healed.seen[0]);
+    assert(!JSON.stringify(healed.retried).includes('private-'));
+
+    // A second 400 fails the request with its own identifiers, and no third attempt is sent.
+    const refused = rejectionsThen([[400, errorBody('invalid_request_error', 'first_code')], [400, errorBody('server_error', 'second_code')], [200]]);
+    const error = await refused.send().catch(failure => failure);
+    assert.deepEqual([requestFailure(error), refused.seen.length, refused.waits],
+        [{ code: 'MODEL_HTTP_ERROR', status: 400, errorType: 'server_error', errorCode: 'second_code' }, 2, [5000]]);
+    assert.deepEqual(refused.retried, [{ status: 400, errorType: 'invalid_request_error', errorCode: 'first_code' }]);
+    assert(!JSON.stringify([error.message, requestFailure(error), refused.retried]).includes('private-'));
+
+    // A 400 after retries is sent again once without using a retry or moving their waits: the next 429 waits
+    // 45 seconds, as it would have without the 400.
+    const between = rejectionsThen([[429], [429], [400], [429], [200]]);
+    await between.send();
+    assert.deepEqual([between.seen.length, between.retried, between.waits], [5, [429, 429, { status: 400 }, 429], [5000, 15000, 5000, 45000]]);
+    // A 400 after the four retries are spent still gets its resend.
+    const late = rejectionsThen([[429], [429], [429], [429], [400], [200]]);
+    await late.send();
+    assert.deepEqual([late.seen.length, late.retried, late.waits], [6, [429, 429, 429, 429, { status: 400 }], [5000, 15000, 45000, 135000, 5000]]);
+    // After the resend, the four retries are all still there and end as before, with the last status.
+    const spent = rejectionsThen([[400], [429], [429], [429], [429], [503], [200]]);
+    const outlasted = await spent.send().catch(failure => failure);
+    assert.deepEqual([requestFailure(outlasted), spent.seen.length, spent.retried, spent.waits],
+        [{ code: 'MODEL_HTTP_ERROR', status: 503 }, 6, [{ status: 400 }, 429, 429, 429, 429], [5000, 5000, 15000, 45000, 135000]]);
+
+    // The session's deadline ends the wait before the resend, without another request.
+    const deadline = new AbortController();
+    let attempts = 0;
+    const cut = openAI({ key: 'synthetic-key', fetcher: async () => { attempts++; return new Response('', { status: 400 }); },
+        wait: (ms, signal) => { deadline.abort(new Error('session deadline')); return delay(ms, signal); } });
+    await assert.rejects(cut({ model: 'm', input: [] }, { signal: deadline.signal }), /session deadline/);
+    assert.equal(attempts, 1);
+
+    // 401, 403 and 422 still fail at once, with their identifiers.
+    for (const status of [401, 403, 422]) {
+        const rejected = rejectionsThen([[status, errorBody('invalid_request_error', null)], [200]]);
+        const failure = await rejected.send().catch(thrown => thrown);
+        assert.deepEqual([requestFailure(failure), rejected.seen.length, rejected.retried, rejected.waits],
+            [{ code: 'MODEL_HTTP_ERROR', status, errorType: 'invalid_request_error' }, 1, [], []]);
+    }
+});
+
+test('a rejection keeps its error type and code only when they are short identifiers, and nothing else of the body', async () => {
+    const rejectedWith = async body => {
+        let attempts = 0;
+        const ask = openAI({ key: 'synthetic-key', wait: assert.fail, fetcher: async () => { attempts++; return new Response(body, { status: 422 }); } });
+        const error = await ask({ model: 'm', input: [] }, {}).catch(failure => failure);
+        assert.equal(attempts, 1);
+        assert(!JSON.stringify([error.message, requestFailure(error)]).includes('private-'));
+        return requestFailure(error);
+    };
+    assert.deepEqual(await rejectedWith(errorBody('invalid_request_error', 'context_length_exceeded')),
+        { code: 'MODEL_HTTP_ERROR', status: 422, errorType: 'invalid_request_error', errorCode: 'context_length_exceeded' });
+    // A value that is not 1 to 64 lowercase letters, digits, _ or . is left out on its own.
+    assert.deepEqual(await rejectedWith(errorBody('server.error_2', 'private-Code')), { code: 'MODEL_HTTP_ERROR', status: 422, errorType: 'server.error_2' });
+    for (const [type, code] of [['Invalid', 'x'.repeat(65)], ['invalid_request_error\n', 42], ['', null]])
+        assert.deepEqual(await rejectedWith(errorBody(type, code)), { code: 'MODEL_HTTP_ERROR', status: 422 }, JSON.stringify([type, code]));
+    // A body that is not JSON, or JSON without an error object, records the status alone.
+    for (const body of ['private-detail', '{"error":"invalid_request_error"}', 'null', ''])
+        assert.deepEqual(await rejectedWith(body), { code: 'MODEL_HTTP_ERROR', status: 422 }, body);
+    // So does a body whose read fails.
+    const unreadable = new ReadableStream({ start: controller => controller.error(new TypeError('terminated private-detail')) });
+    assert.deepEqual(await rejectedWith(unreadable), { code: 'MODEL_HTTP_ERROR', status: 422 });
+    // A 400 whose body cannot be read is sent again once all the same, recorded by its status alone.
+    const unread = rejectionsThen([[400, new ReadableStream({ start: controller => controller.error(new TypeError('terminated private-detail')) })], [200]]);
+    await unread.send();
+    assert.deepEqual([unread.seen.length, unread.retried], [2, [{ status: 400 }]]);
 });
 
 test('neither the session\'s abort nor the per-attempt timeout is sent again', async () => {
@@ -621,7 +713,18 @@ test('a replay records each request\'s retries in its receipt, metrics and summa
     const { modelRequests, modelRequestRetries, inputTokens, outputTokens } = recovered.results[0].metrics;
     assert.deepEqual([modelRequests, modelRequestRetries, inputTokens, outputTokens, recovered.summary.smoke.modelRequestRetries], [1, 1, 3, 2, 1]);
     assert.deepEqual(recovered.manifest.retry, { httpStatuses: '429, 500-599',
-        fetchFailures: 'any fetch failure with a cause before a response; not an abort or the request timeout', delaysMs: [5000, 15000, 45000, 135000] });
+        fetchFailures: 'any fetch failure with a cause before a response; not an abort or the request timeout', delaysMs: [5000, 15000, 45000, 135000],
+        resendOnce: { httpStatus: 400, delayMs: 5000 } });
+
+    // A 400 then a response: the receipt records the resend with the rejection's identifiers and nothing else of it.
+    let sent = 0;
+    const resent = await run('resent', { ask: openAI({ key: 'synthetic-key', wait: async () => {}, fetcher: async (url, options) => ++sent === 1
+        ? new Response(errorBody('invalid_request_error', 'private-Code'), { status: 400, headers: { 'x-request-id': 'private-header' } })
+        : new Response(JSON.stringify(reply(JSON.parse(options.body)))) }) });
+    const resentReceipt = await outcome('resent');
+    assert.deepEqual([resent.summary.complete, sent, resentReceipt.retries, resent.results[0].metrics.modelRequestRetries],
+        [true, 2, [{ status: 400, errorType: 'invalid_request_error' }], 1]);
+    assert(!JSON.stringify(resentReceipt).includes('private-'));
 
     const outage = scriptedHTTP([503]);
     const failed = await run('outage', outage);

@@ -29,14 +29,16 @@ const restorableProtocols = Object.freeze(['memdrive-beam-session-replay-v3', 'm
     'memdrive-beam-session-replay-v15', 'memdrive-beam-session-replay-v16', 'memdrive-beam-session-replay-v17', 'memdrive-beam-session-replay-v18',
     'memdrive-beam-session-replay-v19', 'memdrive-beam-session-replay-v20', 'memdrive-beam-session-replay-v21',
     'memdrive-beam-session-replay-v22', 'memdrive-beam-session-replay-v23', 'memdrive-beam-session-replay-v24',
-    'memdrive-beam-session-replay-v25', 'memdrive-beam-session-replay-v26', 'memdrive-beam-session-replay-v27']);
+    'memdrive-beam-session-replay-v25', 'memdrive-beam-session-replay-v26', 'memdrive-beam-session-replay-v27',
+    'memdrive-beam-session-replay-v28']);
 // From v12 on, appends added their content as a new paragraph, the SDK's default join. Earlier runs appended by line,
 // so their appends are applied with join: 'line'. The recorded arguments of either never hold a join.
 const paragraphAppendProtocols = Object.freeze(['memdrive-beam-session-replay-v12', 'memdrive-beam-session-replay-v13', 'memdrive-beam-session-replay-v14',
     'memdrive-beam-session-replay-v15', 'memdrive-beam-session-replay-v16', 'memdrive-beam-session-replay-v17', 'memdrive-beam-session-replay-v18',
     'memdrive-beam-session-replay-v19', 'memdrive-beam-session-replay-v20', 'memdrive-beam-session-replay-v21',
     'memdrive-beam-session-replay-v22', 'memdrive-beam-session-replay-v23', 'memdrive-beam-session-replay-v24',
-    'memdrive-beam-session-replay-v25', 'memdrive-beam-session-replay-v26', 'memdrive-beam-session-replay-v27']);
+    'memdrive-beam-session-replay-v25', 'memdrive-beam-session-replay-v26', 'memdrive-beam-session-replay-v27',
+    'memdrive-beam-session-replay-v28']);
 // Under the replay's checkpoint hook a write that failed after its first mutation was undone
 // (CHECKPOINT_WRITE_FAILED) or could not be fully undone (CHECKPOINT_RESTORE_FAILED), and every other
 // SDK error is raised before any mutation. These codes leave unknown what the write left behind.

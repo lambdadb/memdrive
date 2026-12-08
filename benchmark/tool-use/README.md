@@ -107,18 +107,31 @@ Model requests use the transport and
 of the BEAM session replay: a request that got no response and no usage, because
 the service rejected it with HTTP 429 or 5xx or its connection failed, is sent
 again up to four times after 5, 15, 45 and 135 seconds, and then fails as
-before. Request timeouts, the 15-minute model phase, which also ends a wait,
-and 2xx responses, including `incomplete` ones, are never sent again. Each
+before. A request rejected with HTTP 400 is sent again once, unchanged, after
+5 seconds, apart from those four retries, and fails if it is rejected with 400
+again: in three long session replays an ordinary request failed with 400 and
+the identical request returned HTTP 200 when sent again later. A resent 400
+means that the conversation went on after a rejection that a run without the
+resend would have failed on. Any other status, request timeouts, the 15-minute
+model phase, which also ends a wait, and 2xx responses, including `incomplete`
+ones, are never sent again. Each
 request receipt records `retries`, the HTTP status or connection error code
 (such as `ECONNRESET`) of each attempt that got no response and was followed
-by a wait for a retry, and a failed receipt's `error` names the last connection
+by a wait for a retry, or for a resent 400 `{ status: 400, errorType,
+errorCode }`, and a failed receipt's `error` names the last connection
 error code or `REQUEST_TIMEOUT` as `cause` when the connection failed or the
-request timed out; `summary.json` totals the retries per guide condition as
+request timed out, and, for an HTTP status that is not retried, the `type`
+and `code` of the `error` object of a JSON response body as `errorType` and
+`errorCode`, which a resent 400's entry also has, each only when it is 1 to 64
+lowercase letters, digits, `_` or `.` (earlier receipts have neither);
+`summary.json` totals the attempts sent again per guide condition as
 `modelRequestRetries`, the manifest records the policy as `retry`, and the
 Actions summary prints the run's total. Usage is counted once per request. The
-retries change no model-visible text, catalog or scoring, so the protocol is
-unchanged; runs before them sent every request once and recorded no
-`retries`, and runs before connection retries recorded only HTTP statuses.
+retries and the resend change no model-visible text, catalog or scoring, so
+the protocol is unchanged; runs before the resend have no `resendOnce` in
+their manifest's `retry` and failed a conversation on a single 400, runs before
+the retries sent every request once and recorded no `retries`, and runs before
+connection retries recorded only HTTP statuses.
 
 Each conversation, with all turns of a multi-turn one together, is bounded by 16
 model rounds, 40 tool calls, a conservative 36,096-token request reservation,
@@ -229,7 +242,9 @@ Open the run summary for per-guide counts and download the `tool-evaluation-*`
 artifact for the JSON report, retained for seven days. The report includes
 configuration and source hashes, check results, ordered tool names and outcomes,
 [retrieval tool-selection counts](#retrieval-tool-selection), offered tool names,
-model-response validation, HTTP error statuses, connection failure causes, retried statuses and codes, and token usage. The summary adds
+model-response validation, HTTP error statuses with the error type and code of the rejection that failed the request
+(`httpErrorType`, `httpErrorCode`), connection failure causes, the statuses and codes of attempts sent again, with a resent 400's
+error type and code, and token usage. The summary adds
 a retrieval table for the read-only scenarios in the run and a
 [placement table](#layout-placement) for its layout and profile scenarios. It records the length of any final answer. Detailed investigation of
 wording, arguments and SDK results requires a separate local run. The raw trace
@@ -800,8 +815,9 @@ unscoped count shows cost, not a mistake. The counts cannot show:
 source commit, runtime, model, budgets, guide index/topics/version, instruction profiles,
 scenario tasks and planned case denominator. Each case has:
 
-- pending/completed/failed-or-uncertain request receipts with their retried
-  HTTP statuses and connection error codes, without headers, error bodies,
+- pending/completed/failed-or-uncertain request receipts with the HTTP
+  statuses and connection error codes of attempts sent again and a
+  rejection's error type and code, without headers, other error body text,
   error messages or keys;
 - the model inputs/outputs, including opaque reasoning items and message phases;
 - offered tool definitions, tool call arguments/results and

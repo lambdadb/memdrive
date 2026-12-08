@@ -16,6 +16,9 @@ import { fingerprint, groupSessions, hash } from './replay-sessions.mjs';
 import { assertOwner, lambdadbConnection, ledgerFile, observeStore, readLedger, runStoreName } from './replay-store.mjs';
 import { modelRetry, requestFailure } from '../openai.mjs';
 
+// v22: an answer or judge request rejected with HTTP 400 is sent again once, unchanged, apart from the retries after HTTP
+// 429, 5xx and failed connections, and its retries record it with the error's type and code; a request that fails with
+// an HTTP status records the error's type and code too.
 // v21: with --answer-policy-file and a run that had the SDK instructions, the answers' developer message starts with the
 // current fileToolInstructions, which now ask to search before writing, no longer to read before every write; without a
 // policy file the stage sends the run's saved instructions, as before.
@@ -50,19 +53,21 @@ import { modelRetry, requestFailure } from '../openai.mjs';
 // each other and ask which is correct; v4 also judges amended rubric items (`--amendments`); v3
 // asked with the SDK's read-only main tools including `tree`; v2 had no `tree` and an unordered,
 // eventual `list`; v1 offered 9 tools with an `at` view selector.
-export const questionsProtocol = 'memdrive-beam-replay-questions-v21';
+export const questionsProtocol = 'memdrive-beam-replay-questions-v22';
 // Rejudging reads only stored answers and original judgments, whose format every version shares.
 const judgeableProtocols = ['memdrive-beam-replay-questions-v1', 'memdrive-beam-replay-questions-v2', 'memdrive-beam-replay-questions-v3',
     'memdrive-beam-replay-questions-v4', 'memdrive-beam-replay-questions-v5', 'memdrive-beam-replay-questions-v6', 'memdrive-beam-replay-questions-v7',
     'memdrive-beam-replay-questions-v8', 'memdrive-beam-replay-questions-v9', 'memdrive-beam-replay-questions-v10',
     'memdrive-beam-replay-questions-v11', 'memdrive-beam-replay-questions-v12', 'memdrive-beam-replay-questions-v13',
     'memdrive-beam-replay-questions-v14', 'memdrive-beam-replay-questions-v15', 'memdrive-beam-replay-questions-v16',
-    'memdrive-beam-replay-questions-v17', 'memdrive-beam-replay-questions-v18', 'memdrive-beam-replay-questions-v19', 'memdrive-beam-replay-questions-v20', questionsProtocol,
+    'memdrive-beam-replay-questions-v17', 'memdrive-beam-replay-questions-v18', 'memdrive-beam-replay-questions-v19', 'memdrive-beam-replay-questions-v20',
+    'memdrive-beam-replay-questions-v21', questionsProtocol,
     // The reference stage (replay-reference.mjs) stores answers and judgments in the same format.
-    'memdrive-beam-replay-reference-v1'];
-// v5 also retries judge requests whose connection failed and records the code; v4 applies the amendments of the prepared manifest's split, as stage v8 does; v3 retries judge requests
+    'memdrive-beam-replay-reference-v1', 'memdrive-beam-replay-reference-v2'];
+// v6 also sends a judge request rejected with HTTP 400 again once and records it among the retries with the error's type
+// and code; v5 also retries judge requests whose connection failed and records the code; v4 applies the amendments of the prepared manifest's split, as stage v8 does; v3 retries judge requests
 // the service rejected with HTTP 429 or 5xx and records the retries; v2 adds amended judgments.
-export const rejudgeProtocol = 'memdrive-beam-replay-rejudge-v5';
+export const rejudgeProtocol = 'memdrive-beam-replay-rejudge-v6';
 /** The read-only catalog; `--guide off` leaves out `guide`. */
 export const readToolNames = Object.freeze(['guide', 'read', 'tree', 'list', 'search', 'findText']);
 export const defaultJudgeModel = 'gpt-4.1-mini-2025-04-14';
@@ -179,17 +184,20 @@ export function parseJudgeOutput(text) {
 
 /**
  * One Chat Completions judge request for one rubric item. Only an attempt that got no response,
- * rejected with HTTP 429 or 5xx or failed at the connection, is sent again, and `retries` lists
- * their statuses and connection error codes; a judgment that returned a response is never
- * repeated. A failed request records its HTTP status or its cause, never a message or body.
+ * rejected with HTTP 429 or 5xx or failed at the connection, or the first one rejected with HTTP
+ * 400, is sent again, and `retries` lists their statuses and connection error codes, a resent 400
+ * with its error's type and code; a judgment that returned a response is never repeated. A failed
+ * request records its HTTP status, with the error's type and code when the service gave them, or
+ * its cause, never a message or body.
  */
 export async function judgeItem({ judge, model, item, answer, effort, clock = () => performance.now() }) {
     const started = clock(), retries = [];
     let response;
     try { response = await judge(judgeRequest(model, item, answer, effort), { onRetry: status => retries.push(status) }); } catch (error) {
-        const { status, cause } = requestFailure(error);
+        const { status, cause, errorType, errorCode } = requestFailure(error);
         return { status: 'failed', code: 'JUDGE_REQUEST_FAILED', elapsedMs: clock() - started, retries,
-            ...(status === undefined ? {} : { httpStatus: status }), ...(cause === undefined ? {} : { cause }) };
+            ...(status === undefined ? {} : { httpStatus: status }), ...(cause === undefined ? {} : { cause }),
+            ...(errorType === undefined ? {} : { errorType }), ...(errorCode === undefined ? {} : { errorCode }) };
     }
     const elapsedMs = clock() - started;
     const usage = response?.usage ?? null, content = response?.choices?.[0]?.message?.content;
@@ -337,7 +345,7 @@ export function summarizeQuestions(manifest, results, store = null) {
             ...(result.error ? { error: result.error.code } : {}), score: result.score, judge: result.judge?.status ?? null,
             ...(Object.hasOwn(result, 'amendedScore') ? { amendedScore: result.amendedScore, amendedJudge: result.amendedJudge?.status ?? null } : {}),
             retrievalCall: result.metrics.retrievalCall, toolCallsByName: result.metrics.toolCallsByName })),
-        limitations: ['Rubric judge only: one judgment per rubric item with upstream BEAM\'s unified judge prompt and one run; only a request that got no response (HTTP 429 or 5xx, or a failed connection) was sent again. Not a reproduction of the BEAM paper\'s scores.',
+        limitations: ['Rubric judge only: one judgment per rubric item with upstream BEAM\'s unified judge prompt and one run; only a request that got no response was sent again (after HTTP 429 or 5xx or a failed connection, or once after HTTP 400). Not a reproduction of the BEAM paper\'s scores.',
             ...(amended ? [`amendedScores judge amended rubric items with their replacement text and leave out excluded questions (benchmark/beam/amendments/${manifest.source.split}.json); scores are the original dataset's.`] : []),
             'event_ordering reports only the rubric judge score; upstream\'s headline event-ordering metric (Kendall tau-b times F1 after an LLM alignment) is not computed.',
             'The answering model has the run\'s instructions, read-only file tools and its own general knowledge; nothing restricts its answer to the drive.',
@@ -488,7 +496,7 @@ export async function runQuestions({ run, manifest: manifestFile, output, scope 
             result.answer = finalText(state.requests.at(-1).response);
         } catch (error) {
             result.error = { code: error instanceof ReplayFailure && failureCodes.includes(error.code) ? error.code : 'REPLAY_ERROR',
-                message: 'Inspect the request receipts and tool events; only model requests that got no response (HTTP 429 or 5xx, or a failed connection) were retried. Not judged.' };
+                message: 'Inspect the request receipts and tool events; only model requests that got no response were sent again (after HTTP 429 or 5xx or a failed connection, or once after HTTP 400). Not judged.' };
         }
         const answeredAt = clock();
         result.metrics = answerMetrics(state);

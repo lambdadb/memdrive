@@ -310,7 +310,12 @@ answers the memory arm and `full-user` on a stratified subset. Both commands
 skip recorded work and resume after an interruption; a recorded failure (an
 answer or judgment that failed, or a question whose store failed to build twice)
 stays recorded, so delete its directory or `memory.json` to ask it again.
-The run protocol is `memdrive-longmemeval-memory-arm-v11`, whose memory arm
+The run protocol is `memdrive-longmemeval-memory-arm-v12`, whose answer and
+judge requests follow the BEAM replay's [retry
+policy](../beam/README.md#session-replay-how-a-model-uses-the-file-tools),
+including its single resend of a request rejected with HTTP 400, recorded among
+a receipt's or judgment's `retries` with the error's `errorType` and
+`errorCode`, whose memory arm
 sends `fileToolInstructions` that ask to search before writing, no longer to
 read before every write, whose `read`,
 `list` and `findText` input schemas have no top-level `oneOf` (the SDK still
@@ -330,8 +335,10 @@ does not offer), whose keyword and
 hybrid search match each chunk's embedded text (a Markdown boundary chunk's
 heading path with its text), whose search tool searches in hybrid mode when the
 model gives no `mode` and keeps its results within the tools' result size limit;
-`memory` refuses a run directory of the earlier `-v10` (the earlier
-instructions sentence), `-v9` (also the top-level unions),
+`memory` refuses a run directory of the earlier `-v11` (a single 400 failed a
+judgment and sent an answer's conversation to its second attempt, so its
+failure and attempt counts are not comparable), `-v10` (also the
+earlier instructions sentence), `-v9` (also the top-level unions),
 `-v8` (also the `findText`
 cost sentence about the originals scanned and the `search` `query` sentence
 about semantic search alone), `-v7` (also `/preferences.md`
@@ -362,7 +369,7 @@ prompts. It used an unmerged earlier form of this runner (protocol
 `search` tool searched in semantic mode by default and
 returned every ranked hit. The memory arm answered in two rounds and its
 accuracy is their mean; each reference arm answered once. The run predates the
-instructions text of `memdrive-longmemeval-memory-arm-v5`, the substring indexes of `-v6`, the shared tool schemas of `-v7`, the `/profile.md` text of `-v8`, the `findText` and `search` `query` text of `-v9` and the schemas without top-level unions of `-v10` and the instructions sentence of `-v11`.
+instructions text of `memdrive-longmemeval-memory-arm-v5`, the substring indexes of `-v6`, the shared tool schemas of `-v7`, the `/profile.md` text of `-v8`, the `findText` and `search` `query` text of `-v9` and the schemas without top-level unions of `-v10`, the instructions sentence of `-v11` and the HTTP 400 resend of `-v12`.
 
 | Questions | Memory arm | `full-user` | `full-both` | `oracle-user` |
 | --- | --- | --- | --- | --- |

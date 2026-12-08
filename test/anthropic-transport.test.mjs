@@ -101,19 +101,43 @@ test('responses map their stop reason, blocks and usage, and an unsupported bloc
     await assert.rejects(session(message([text('ok')], 'end_turn', { model: 'claude-sonnet-5-5' })), error => error instanceof ReplayFailure && error.code === 'MODEL_IDENTITY_MISMATCH');
 });
 
-test('the retry policy is the OpenAI transport\'s: 429, 5xx and failed connections only, recorded without service text', async () => {
+test('the retry policy is the OpenAI transport\'s: 429, 5xx and failed connections, and one resend of a 400, recorded without service text', async () => {
     const run = async (replies, options = {}) => {
         const client = fakeClient(replies), retries = [], waits = [];
         const ask = transport(client, { wait: async ms => { waits.push(ms); }, ...options });
         let outcome;
         try { outcome = { response: await ask(request([{ role: 'user', content: 'Hi.' }]), { onRetry: entry => retries.push(entry) }) }; } catch (error) { outcome = { error }; }
-        return { ...outcome, retries, waits, calls: client.calls.length };
+        return { ...outcome, retries, waits, client, calls: client.calls.length };
     };
     const healed = await run([statusError(429), statusError(529), connectionError('ECONNRESET'), message([text('ok')])]);
     assert.deepEqual([healed.response.status, healed.retries, healed.waits, healed.calls], ['completed', [429, 529, 'ECONNRESET'], [5000, 15000, 45000], 4]);
-    const rejected = await run([statusError(400)]);
-    assert.deepEqual([requestFailure(rejected.error), rejected.retries, rejected.calls], [{ code: 'MODEL_HTTP_ERROR', status: 400 }, [], 1]);
-    assert(!String(rejected.error.message).includes('SERVICE-BODY-MARKER'));
+    // Other statuses than 429, 5xx and 400 fail at once, with the error's type.
+    for (const status of [401, 403, 422]) {
+        const rejected = await run([statusError(status), message([text('never')])]);
+        assert.deepEqual([requestFailure(rejected.error), rejected.retries, rejected.calls], [{ code: 'MODEL_HTTP_ERROR', status, errorType: 'api_error' }, [], 1]);
+        assert(!String(rejected.error.message).includes('SERVICE-BODY-MARKER'));
+    }
+    // A 400 is sent again once, unchanged, and recorded with its error's type and code; a second 400 fails with its own.
+    const coded = (type, code) => Anthropic.APIError.generate(400, { type: 'error', error: { type, code, message: 'SERVICE-BODY-MARKER' } }, undefined,
+        new Headers({ 'request-id': 'SERVICE-HEADER-MARKER' }));
+    const resent = await run([coded('invalid_request_error', 'first_code'), message([text('ok')])]);
+    assert.deepEqual([resent.response.status, resent.retries, resent.waits, resent.calls],
+        ['completed', [{ status: 400, errorType: 'invalid_request_error', errorCode: 'first_code' }], [5000], 2]);
+    assert.deepEqual(resent.client.calls[1].body, resent.client.calls[0].body);
+    const refused = await run([coded('invalid_request_error', 'first_code'), coded('overloaded_error', 'second_code'), message([text('never')])]);
+    assert.deepEqual([requestFailure(refused.error), refused.retries, refused.calls],
+        [{ code: 'MODEL_HTTP_ERROR', status: 400, errorType: 'overloaded_error', errorCode: 'second_code' }, [{ status: 400, errorType: 'invalid_request_error', errorCode: 'first_code' }], 2]);
+    assert(!JSON.stringify([refused.error.message, requestFailure(refused.error), refused.retries]).includes('MARKER'));
+    // The resend neither uses one of the four retries nor moves their waits.
+    const between = await run([statusError(429), statusError(400), statusError(529), statusError(429), statusError(429), statusError(503)]);
+    assert.deepEqual([requestFailure(between.error), between.retries, between.waits, between.calls],
+        [{ code: 'MODEL_HTTP_ERROR', status: 503 }, [429, { status: 400, errorType: 'api_error' }, 529, 429, 429], [5000, 5000, 15000, 45000, 135000], 6]);
+    // Only the error's type and code are kept, each when it is a short identifier; a body that was not JSON keeps neither.
+    const partial = await run([Anthropic.APIError.generate(422, { type: 'error', error: { type: 'invalid_request_error', code: 'Not An Identifier', message: 'SERVICE-BODY-MARKER' } },
+        undefined, new Headers())]);
+    assert.deepEqual(requestFailure(partial.error), { code: 'MODEL_HTTP_ERROR', status: 422, errorType: 'invalid_request_error' });
+    const plain = await run([Anthropic.APIError.generate(422, undefined, 'SERVICE-BODY-MARKER', new Headers())]);
+    assert.deepEqual(requestFailure(plain.error), { code: 'MODEL_HTTP_ERROR', status: 422 });
     const spent = await run(Array.from({ length: 5 }, () => statusError(503)));
     assert.deepEqual([requestFailure(spent.error), spent.retries, spent.calls], [{ code: 'MODEL_HTTP_ERROR', status: 503 }, [503, 503, 503, 503], 5]);
     const unnamed = await run([new Anthropic.APIConnectionError({ cause: new TypeError('fetch failed') }), message([text('ok')])]);
