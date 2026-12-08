@@ -282,7 +282,8 @@ All channels use the same exported guide version and the same tool
 descriptions, which carry what ordinary use needs, including when to save. The
 server instructions are the SDK's `fileToolInstructions`, which says when to use
 the drive without being asked and name no tool except `write`, plus the
-benchmark's authorization and reporting sentence. The current unreleased guide text has version 8 and is reference for
+benchmark's authorization and reporting sentence. The current unreleased guide text keeps version 7 (the guide version
+changes only in release pull requests) and is reference for
 unusual cases, not required reading, with procedures for tasks the user asks
 for. It has two topics, `retrieval` and `editing`, described by when to read
 them, and two procedures, `tidy-drive` and `import-client-memory`, which the
@@ -290,8 +291,7 @@ them, and two procedures, `tidy-drive` and `import-client-memory`, which the
 for them. The resource channel injects the index and the two topics, not the
 procedures: a host offers those as prompts that the user picks, which this
 harness does not model, so only the tool channel has them (see
-[Procedures asked for in words](#procedures-asked-for-in-words)). Version 7
-had no procedures. Earlier guide-7 texts asked the model to read the guide
+[Procedures asked for in words](#procedures-asked-for-in-words)). Earlier guide-7 texts asked the model to read the guide
 before retrieval or saving, described `at` views, forks, checkpoints and
 rollback, or merge publication, so run directories must be compared by the exact
 guide text, prompts and offered definitions recorded in their manifests and
@@ -426,8 +426,8 @@ saw the descriptions without those sentences. Protocol
 `memdrive-tool-use-v39` runs had neither those sentences nor the links
 scenarios nor the `--backend` option, with the same scoring for the other
 scenarios.
-Protocol `memdrive-tool-use-v41` runs used guide version 7, whose `guide`
-description, schema and index had no procedures, and had no skills scenarios,
+Protocol `memdrive-tool-use-v41` runs used a guide whose `guide` description,
+schema and index had no procedures, and had no skills scenarios,
 with the same tool definitions otherwise and the same scoring of the other
 scenarios.
 Protocol `memdrive-tool-use-v38` runs chunked and indexed a journal file's note

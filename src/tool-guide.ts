@@ -1,5 +1,5 @@
 /** Shared immutable documents for guide tools and host-provided resources and prompts. No drive reads are needed. */
-const version = '8';
+const version = '7';
 
 /**
  * Server instructions for a host to send with the tools, as an MCP server's

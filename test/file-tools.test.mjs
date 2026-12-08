@@ -550,7 +550,7 @@ test('guide index and both topics share immutable content without accessing the 
     const tools = createFileTools({ timeZone: 'UTC', agentName: 'Assistant', drive, tools: ['guide'] });
     const before = fixture.calls.length;
     const index = await tools.execute('guide', {});
-    assert.equal(index.version, '8');
+    assert.equal(index.version, '7');
     assert(index.content.length < 2500);
     assert(fileToolInstructions.length > 0 && fileToolInstructions.length <= 600);
     assert(!index.content.includes(fileToolInstructions), 'the index does not repeat the instructions');

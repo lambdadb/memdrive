@@ -4,7 +4,7 @@ import { fileToolInstructions } from '@functional-systems/memdrive';
 import { guideURI } from './host.mjs';
 import { openAI as openAITransport } from '../openai.mjs';
 
-// v42: the guide (version 8) also returns procedures for tasks the user asks for, tidy-drive and import-client-memory, by
+// v42: the guide also returns procedures for tasks the user asks for, tidy-drive and import-client-memory, by
 // name as the topic, and its description, schema enum and index list them; the resource channel injects the index and the
 // reference topics as before, not the procedures, which a host offers as prompts. The skills scenarios (tidy-drive and
 // import-client-memory) are added, and a scenario's `memory` reaches the model as a developer message before the user's
