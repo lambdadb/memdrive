@@ -39,6 +39,13 @@ export interface FileTools {
  * unique for the store's lifetime, including across host restarts, for example
  * `turn-${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}`; a reused
  * name fails tag creation and the write is rolled back.
+ *
+ * The tools call the hook before the write enters the store branch's write
+ * queue, and create the checkpoint right after that write in the queue. When
+ * `write` calls overlap and the hook answers a later call sooner, that call's
+ * write and checkpoint go first, so the order the hook hands out names need not
+ * be the order of the changes they capture. A host that needs the two orders to
+ * agree runs its `write` calls one at a time.
  */
 export type FileToolCheckpoint = () => { name: string } | Promise<{ name: string }>;
 
@@ -389,9 +396,10 @@ function requireAgentName(value: unknown) {
  * line after the first starts with exactly two spaces and a dash, the last line of a block is its note line exactly when
  * `isNoteLine` (journal.ts) accepts it: two spaces, `- `, a name without `→`, ` →`, and a space and the note; the name
  * runs to the first `→`. `said` is recovered by removing `- HH:MM ` from the first line, that note line and four spaces
- * after each line break. The boundary chunker leaves such note lines out of its window and of the indexed text.
+ * after each line break. The boundary chunker leaves such note lines out of its window and of the indexed text. The
+ * record is validated when this is called, and the block is returned as a function of the minute, read later.
  */
-function journalEntry(operation: unknown, minute: string, agentName: string) {
+function journalEntry(operation: unknown, agentName: string) {
     requireInput(isObject(operation) && keysOnly(operation, ['op', 'said', 'note']) && typeof operation.said === 'string' && /\S/u.test(operation.said)
         && (operation.note === undefined || typeof operation.note === 'string'),
     'record takes said, the user\'s message as a nonempty string, and an optional note string; it takes no path, date or time.');
@@ -399,30 +407,37 @@ function journalEntry(operation: unknown, minute: string, agentName: string) {
         `A record's note is at most ${noteLimit} characters; shorten it to one short sentence.`);
     const note = (operation.note as string | undefined)?.trim().replace(/\s+/gu, ' ');
     const said = operation.said as string;
-    const block = `- ${minute} ${said.slice(0, textEnd(said)).replace(lineBreak, line => `${line}    `)}`;
-    return note ? `${block}\n${noteLine(agentName, note)}` : block;
+    const text = said.slice(0, textEnd(said)).replace(lineBreak, line => `${line}    `);
+    return (minute: string) => {
+        const block = `- ${minute} ${text}`;
+        return note ? `${block}\n${noteLine(agentName, note)}` : block;
+    };
 }
 
 /**
- * The write input with its `record` items replaced by one append by path to the day's journal file at the first
- * record's position, holding their entries in order with a blank line between two; `appended`, that append's index in
- * the request and its path; and `results`, which gives each input operation the result of the operation it became:
- * every record the append's.
+ * Validate the `record` items of a write input and return a function that, given a clock it reads once when there are
+ * records, builds the request: the input with its records replaced by one append by path to the day's journal file at
+ * the first record's position, holding their entries in order with a blank line between two; `appended`, that append's
+ * index in the request and its path; and `results`, which gives each input operation the result of the operation it
+ * became: every record the append's.
  */
-function withRecords(input: Record<string, unknown>, operations: unknown[], clock: () => { day: string; minute: string }, agentName: string) {
+function withRecords(input: Record<string, unknown>, operations: unknown[], agentName: string) {
     const records = operations.flatMap((operation, index) => isObject(operation) && operation.op === 'record' ? [index] : []);
-    if (!records.length) return { request: input, appended: undefined, results: (result: unknown) => result };
-    const { day, minute } = clock();
-    const append = { op: 'append', path: `${journalFolder}${day}.md`, content: records.map(index => journalEntry(operations[index], minute, agentName)).join('\n\n') };
-    const kept: unknown[] = [], position: number[] = [];
-    operations.forEach((operation, index) => {
-        if (index !== records[0] && records.includes(index)) return void position.push(position[records[0]!]!);
-        position.push(kept.length);
-        kept.push(index === records[0] ? append : operation);
-    });
-    const batch = Array.isArray(input.operations);
-    return { request: batch ? { operations: kept } : kept[0] as Record<string, unknown>, appended: { index: position[records[0]!]!, path: append.path },
-        results: (result: unknown) => batch && Array.isArray(result) ? position.map(index => result[index]) : result };
+    const entries = records.map(index => journalEntry(operations[index], agentName));
+    return (clock: () => { day: string; minute: string }) => {
+        if (!records.length) return { request: input, appended: undefined, results: (result: unknown) => result };
+        const { day, minute } = clock();
+        const append = { op: 'append', path: `${journalFolder}${day}.md`, content: entries.map(entry => entry(minute)).join('\n\n') };
+        const kept: unknown[] = [], position: number[] = [];
+        operations.forEach((operation, index) => {
+            if (index !== records[0] && records.includes(index)) return void position.push(position[records[0]!]!);
+            position.push(kept.length);
+            kept.push(index === records[0] ? append : operation);
+        });
+        const batch = Array.isArray(input.operations);
+        return { request: batch ? { operations: kept } : kept[0] as Record<string, unknown>, appended: { index: position[records[0]!]!, path: append.path },
+            results: (result: unknown) => batch && Array.isArray(result) ? position.map(index => result[index]) : result };
+    };
 }
 
 /**
@@ -474,12 +489,15 @@ function recordConflict(cause: unknown, appended: { index: number; path: string 
  * agent's display name on note lines (separate from `actor`); a wrong zone files
  * entries under the wrong day and time. Records of one call share one append,
  * and without `now` a call with records reads the clock once for the entries and
- * the write's `time`. A note longer than 300 code points as given fails with
- * `INVALID_INPUT`, and so do a `create` and an `append` by path under
- * `/journal/`, and another operation of a call with records that changes the
- * day's journal file or moves a file to its path; an append by `fileId` to a
- * journal file in a call of its own is not refused, since telling would need a
- * read, and updates and deletes of journal files stay allowed.
+ * the write's `time`. With `checkpoint`, a call reads the clock after the hook
+ * returns, so calls that overlap through this copy of the SDK in this process
+ * are applied in the order of their times however long the hook takes for
+ * each. A note longer than 300 code points as given fails with `INVALID_INPUT`,
+ * and so do a `create` and an `append` by path under `/journal/`, and another
+ * operation of a call with records that changes the day's journal file or moves
+ * a file to its path; an append by `fileId` to a journal file in a call of its
+ * own is not refused, since telling would need a read, and updates and deletes
+ * of journal files stay allowed.
  */
 export function createFileTools(options: { drive: FileDrive; tools: readonly FileToolName[]; checkpoint?: FileToolCheckpoint | undefined;
     actor?: FileActor | undefined; now?: (() => Date) | undefined; timeZone?: string | undefined; agentName?: string | undefined; resultLimit?: number | false | undefined;
@@ -546,24 +564,38 @@ export function createFileTools(options: { drive: FileDrive; tools: readonly Fil
             // drive.write's message for an update that changes nothing offers metadata, which the tools do not take.
             requireInput(operations.every(operation => !isObject(operation) || operation.op !== 'update'
                 || ['newPath', 'content', 'edits'].some(key => Object.hasOwn(operation, key))), 'Update requires newPath, content or edits.');
+            const recording = operations.some(operation => isObject(operation) && operation.op === 'record');
+            const dated = withRecords(input, operations, agentName!);
             // One write call has one time: now(), or for a call with records the clock read once, dates its records and is
             // the SDK's time, so an entry's minute and its file's modifiedAt agree.
-            const recording = operations.some(operation => isObject(operation) && operation.op === 'record');
-            const time = now?.() ?? (recording ? new Date() : undefined);
-            const { request: sent, appended, results } = withRecords(input, operations, () => journalTime!(requireTime(time)), agentName!);
+            const stamp = () => {
+                const time = now?.() ?? (recording ? new Date() : undefined);
+                return { time, ...dated(() => journalTime!(requireTime(time))) };
+            };
+            // Without the hook the clock is read before the version check; with it, after the hook returns (see below).
+            const stamped = checkpoint === undefined ? stamp() : undefined;
             const unversioned = operations.filter(replaces).find(operation => operation.version === undefined);
             if (unversioned) {
                 // Invalid input reports INVALID_INPUT as the SDK would, without a storage request, for every item but a create,
-                // which the SDK checks while it builds the file; batch-wide rules are checked later too.
-                for (const operation of Array.isArray(sent.operations) ? sent.operations : [sent])
-                    if (!isObject(operation) || operation.op !== 'create') editRequest(operation, {});
+                // which the SDK checks while it builds the file, and a record, which is checked above and becomes a valid
+                // append; batch-wide rules are checked later too.
+                for (const operation of operations)
+                    if (!isObject(operation) || (operation.op !== 'create' && operation.op !== 'record')) editRequest(operation, {});
                 throw new MemDriveError('VERSION_REQUIRED', 'Replacing a file\'s whole content requires the version from a read that returned all of it. Read the whole file first, or change it with exact edits or append.',
                     typeof unversioned.fileId === 'string' ? { details: { fileId: unversioned.fileId } } : {});
             }
-            const request = { ...sent, ...(actor === undefined ? {} : { by: actor }), ...(time === undefined ? {} : { time }) };
+            let appended: { index: number; path: string } | undefined;
             try {
-                if (checkpoint === undefined) return results(writeResult(sent, await sdk.write(request, requestOptions)));
-                return results(writeResult(sent, (await sdk.write({ ...request, checkpoint: await checkpoint() }, requestOptions) as { result: unknown }).result));
+                const named = checkpoint === undefined ? undefined : await checkpoint();
+                // With the hook the clock is read after it returns, and nothing between that reading and drive.write waits
+                // (drive.write takes its place in the branch's queue before its first await), so overlapping calls enter the
+                // queue in the order of their times even when the hook answers them out of order.
+                const { time, request: sent, appended: journal, results } = stamped ?? stamp();
+                appended = journal;
+                const request = { ...sent, ...(actor === undefined ? {} : { by: actor }), ...(time === undefined ? {} : { time }),
+                    ...(checkpoint === undefined ? {} : { checkpoint: named }) };
+                const written = await sdk.write(request, requestOptions);
+                return results(writeResult(sent, checkpoint === undefined ? written : (written as { result: unknown }).result));
             } catch (cause) { throw agentFailure(recordConflict(cause, appended)); }
         }
         // A model has no basis to choose reranking per call and is not told which metadata fields a drive declares, so the

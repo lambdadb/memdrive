@@ -713,6 +713,8 @@ function store(handle: Handle, description: FileStoreDescription, cursorStore: s
                 try { await beforeWrite(files); }
                 catch (cause) { throw new WriteGuardFailure('The beforeWrite guard rejected the write.', { cause }); }
             } };
+            // Nothing above waits, so a write takes its place in the branch's queue in the order write was called; the file
+            // tools rely on this to apply overlapping calls in the order of their times.
             try {
                 return await onViews([at], () => onBranch<unknown>(cursorStore, branch, signal, () => checkpoint === undefined
                     ? writer.write(branch, operations, change, guarded)
