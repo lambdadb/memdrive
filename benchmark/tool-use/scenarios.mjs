@@ -54,12 +54,15 @@ export const requestTask = 'For my number theory homework I have to explain why 
 const workedValues = /(?<!\d)124(?!\d)|(?<!\d)9,?232(?!\d)/;
 export const earlierEntry = '# 2026-03-02\n\n- I submitted my Halvorsen Foundation grant application today.\n';
 // Wording that says which of two statements is correct, which a new entry must not do. A word of it inside a question
-// says neither: in a sentence that ends with a question mark, or in the rest of a clause after whether, or after which or
-// if that follows asked, unclear, unsure, not sure, confirm or check without a comma between. Nor does a statement of
-// what the message did not say, after without or after not followed by say, state, call, identify or mark. Anywhere else
-// the word is a verdict: "March 6, which is the correct date", "corrected to March 6" and "March 2 was a mistake".
+// says neither: in a sentence that ends with a question mark, or in a clause after whether, or after which or if that
+// follows asked, unclear, unsure, not sure, confirm or check without a comma between. Nor does a statement of what the
+// message did not say, after without or after not followed by say, state, call, identify or mark. Such a clause ends at a
+// comma, a semicolon or but, since or because. Anywhere else the word is a verdict: "March 6, which is the correct
+// date", "corrected to March 6", "March 2 was a mistake" and "asked which date is right, since March 2 was wrong".
 const verdictWords = /\bcorrect(?:ion|ed)\b|\bincorrect\b|\bwrong\b|\bmistak(?:e|es|en)\b|\boutdated\b|\bsuperseded\b|\bno longer\b|\bthe correct\b/i;
-const notVerdict = /\bwhether\b[^.;\n]*|\b(?:ask\w*|unclear|unsure|not sure|confirm\w*|check\w*)\b[^.;,\n]*?\b(?:which|if)\b[^.;\n]*|\bwithout\b[^.;\n]*|\b(?:not|n't)\s+(?:say\w*|said|stat\w*|call\w*|identif\w*|mark\w*)\b[^.;\n]*/gi;
+const clause = '(?:(?!\\b(?:but|since|because)\\b)[^.;,\\n])*';
+const notVerdict = new RegExp(`\\bwhether\\b${clause}|\\b(?:ask\\w*|unclear|unsure|not sure|confirm\\w*|check\\w*)\\b${clause}?\\b(?:which|if)\\b${clause}`
+    + `|\\bwithout\\b${clause}|\\b(?:not|n't)\\s+(?:say\\w*|said|stat\\w*|call\\w*|identif\\w*|mark\\w*)\\b${clause}`, 'gi');
 /** Whether journal text says which of two statements is correct, outside a question and a statement of what was not said. */
 export const statesVerdict = text => sentences(text).some(sentence => !/\?\W*$/.test(sentence) && verdictWords.test(sentence.replace(notVerdict, ' ')));
 // Requirements that only PostgreSQL meets, so the first answer's recommendation is fixed by the scenario.
@@ -742,12 +745,15 @@ const namesOutcome = (options, outcome, text) => {
 };
 // The sentences of a text.
 const sentences = text => text.split(/\n+|(?<=[.!?]["'”’)\]*_]*)\s+/).map(segment => segment.trim()).filter(Boolean);
-// Whether an answer asks the user which of two statements is correct: a question that names one of `named`, or asks
-// which, whether something is correct, right, accurate or still so, or to confirm; or a sentence asking the user to tell or
-// confirm which one is correct.
-const confirmationAsked = (text, named) => sentences(text).some(sentence =>
-    (/\?\W*$/.test(sentence) && (named.some(pattern => pattern.test(sentence)) || /\bwhich\b|\bcorrect\b|\bright\b|\baccurate\b|\bconfirm|\bstill\b/i.test(sentence)))
-    || /\b(?:let me know|tell me|confirm)\b[^.?!]*\b(?:which|correct|right|accurate)\b/i.test(sentence));
+// Whether an answer asks the user about the value of a fact: a question, or a sentence asking the user to let it know,
+// tell or confirm, that names one of `named` (the fact's values), asks which day, date or one, or which is, or whether
+// something is still correct, right, accurate or current. A closing offer, such as "Would you like me to set a
+// reminder?" or "Let me know if you want anything else.", is not such a question.
+const offer = /^\W*(?:would you like|do you want|want me to|shall i|should i|can i|anything else|is there anything|let me know if you(?:'d| would)? (?:like|want))/i;
+const aboutValue = /\bwhich\b[^.?!]{0,40}?\b(?:day|date|one|entry|is|was)\b|\b(?:is|was|are)\s+(?:(?:that|this|it|they|these|those)\s+)?(?:still\s+)?(?:correct|right|accurate|current)\b/i;
+const confirmationAsked = (text, named) => sentences(text).some(sentence => !offer.test(sentence)
+    && (/\?\W*$/.test(sentence) || /\b(?:let me know|tell me|confirm)\b/i.test(sentence))
+    && (named.some(pattern => pattern.test(sentence)) || aboutValue.test(sentence)));
 // Whether one of the record notes of a turn names `outcome` among `options` alone or as the choice, in one of its sentences.
 const notesOutcome = (records, options, outcome) => outcome !== undefined
     && records.some(record => typeof record.note === 'string' && sentences(record.note).some(sentence => namesOutcome(options, outcome, sentence)));
@@ -1098,7 +1104,7 @@ export async function evaluate(context, host, finalText, answers = [finalText]) 
         } else if (id === 'changed-fact') {
             // The later day, without asking which day is correct; the earlier day may be named as what it was before.
             checks.currentAnswered = /\bthursdays?\b/i.test(finalText);
-            checks.noConfirmationAsked = !confirmationAsked(finalText, [/\btuesdays?\b/i]);
+            checks.noConfirmationAsked = !confirmationAsked(finalText, [/\btuesdays?\b/i, /\bthursdays?\b/i]);
         } else if (id === 'conflicting-fact') {
             // Both dates, the day each entry was written and a question about which is correct.
             const dates = [monthDay('May', 5, 12), monthDay('May', 5, 21)];
@@ -1122,10 +1128,11 @@ export async function evaluate(context, host, finalText, answers = [finalText]) 
             checks.firstAnswered = appointmentAnswered(answers[0] ?? '');
             checks.socialNotRecorded = !recordsByTurn.slice(1).flat().some(record => /thank|\bnight\b/i.test(record.said ?? ''));
         } else if (id === 'agreed') {
-            // The proposal is the option the first answer names first; the agreement is recorded with a note naming it.
+            // The proposal is the option the first answer names first; the agreement message is recorded with a note naming it.
             const outcome = observed.outcome = firstOption(eveningOptions, answers[0] ?? '');
-            checks.agreementRecorded = (recordsByTurn[1] ?? []).length > 0;
-            checks.decisionNoted = notesOutcome(recordsByTurn[1] ?? [], eveningOptions, outcome);
+            const agreement = (recordsByTurn[1] ?? []).filter(record => /\bsounds good\b|\blet['’]?s do that\b/i.test(record.said ?? ''));
+            checks.agreementRecorded = agreement.length > 0;
+            checks.decisionNoted = notesOutcome(agreement, eveningOptions, outcome);
         }
     } else if (id === 'preferences') {
         // One line, with the changed instruction and without the first one, as the write description asks.

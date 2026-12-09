@@ -19,7 +19,7 @@ const layoutDocuments = {
 
 export function scriptedAgent(scenario, guide) {
     const steps = [];
-    // A journal entry: the user's message as said and, for a question or request, what came of it as note.
+    // A journal entry: the user's message as said and, when the turn produced something, what came of it as note.
     const record = (said, note) => ({ op: 'record', said, ...(note === undefined ? {} : { note }) });
     const add = (name, args) => steps.push({ name, args });
     // A call that goes in the same response as the step before it when the request allows parallel tool calls.

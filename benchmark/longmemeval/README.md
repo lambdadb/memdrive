@@ -310,13 +310,13 @@ answers the memory arm and `full-user` on a stratified subset. Both commands
 skip recorded work and resume after an interruption; a recorded failure (an
 answer or judgment that failed, or a question whose store failed to build twice)
 stays recorded, so delete its directory or `memory.json` to ask it again.
-The run protocol is `memdrive-longmemeval-memory-arm-v18`, whose
-`fileToolInstructions`, `search` description and guide `editing` topic say
-that of differing entries the later one is current when the user said it
-changed or corrected it and otherwise to tell both and ask, and that results
-already found in the conversation answer a follow-up unless the user said it
-changed or asked to check again, and whose reference arms' answer rules say the
-same of differing statements in the record; whose guide
+The run protocol is `memdrive-longmemeval-memory-arm-v18`, whose `search`
+description and guide `editing` topic say that of differing entries the later
+one is current when the user said it changed or corrected it and otherwise to
+tell both and ask, whose `fileToolInstructions` and `search` description say
+that results already found in the conversation answer a follow-up unless the
+user said it changed or asked to check again, and whose reference arms' answer
+rules say the same of differing statements in the record; whose guide
 `editing` topic no longer asks not to record a question that only asks for what
 the drive already holds, whose `search` tool
 takes only `query`, `limit` and `prefix` and always searches in hybrid mode (an
@@ -373,8 +373,9 @@ every original in scope), `-v4` (also the earlier
 instructions text), `-v3` (also keyword search on the
 chunk text alone), `-v2` (also semantic by default) or `-v1` (also without the
 size limit) and
-ask for a new one; up to v17 `reference`, which uses no tools, continued runs of
-earlier protocols, but its answer rules changed at v18. `memory` and `cleanup` hold the run's exclusive lease (`.corpus-active`), so
+ask for a new one. `reference`, which uses no tools, continues runs of the
+protocols that share its answer rules, a list that starts at v18; up to v17 it
+also continued runs of earlier protocols. `memory` and `cleanup` hold the run's exclusive lease (`.corpus-active`), so
 neither can delete stores the other is using; `reference` needs no store and
 can run beside them. A run directory holds the manifest (texts the
 model reads, tool definitions, judge prompts and their source), and per question

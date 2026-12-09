@@ -1421,8 +1421,8 @@ the message itself does not count. It says that the tool dates each
 entry and keeps it in `/journal/`, one file per day, which only `record` adds
 to. Earlier entries stay as they are: a differing statement is recorded with a
 note saying what the earlier entry said and when, without rewriting the earlier
-one unless the user asks to change the saved text, and the note does not judge
-which is correct when the user did not say it changed or correct it.
+one unless the user asks to change the saved text, and unless the user said it
+changed or corrected it the note does not judge which is correct.
 It also says to save the document itself outside the journal when the user asks
 the agent to write, keep or maintain one: under `/people/` when
 it is about a person, one file per person; under `/projects/<name>/` when it is
@@ -1636,8 +1636,8 @@ confirming it before adding to them, keeping both
 statements when new information conflicts with what is saved (the new
 one recorded with a note that says what
 the earlier one said and when, with its date when it has one, without
-judging in the note which is correct when the user did not say it changed or
-correct it; the later one is current when the user said it changed or
+judging in the note which is correct unless the user said it changed or
+corrected it; the later one is current when the user said it changed or
 corrected it, and otherwise the agent tells the user both and asks which is
 correct), which
 messages to record and what a record holds (every message that tells, asks,

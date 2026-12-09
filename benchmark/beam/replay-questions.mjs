@@ -16,10 +16,11 @@ import { fingerprint, groupSessions, hash } from './replay-sessions.mjs';
 import { assertOwner, lambdadbConnection, ledgerFile, observeStore, readLedger, runStoreName } from './replay-store.mjs';
 import { modelRetry, requestFailure } from '../openai.mjs';
 
-// v28: the SDK's fileToolInstructions, the search description and the guide's editing topic say that of differing entries
-// the later one is current when the user said it changed or corrected it, and otherwise to tell both and ask; that results
-// found earlier in the conversation answer a follow-up unless the user said it changed or asked to check again; and which
-// messages are recorded and when a note is added. Tool behavior is unchanged.
+// v28: the search description and the guide's editing topic say that of differing entries the later one is current when
+// the user said it changed or corrected it, and otherwise to tell both and ask; the SDK's fileToolInstructions and the
+// search description say that results found earlier in the conversation answer a follow-up unless the user said it
+// changed or asked to check again; and the instructions and the guide's editing topic say which messages are recorded and
+// when a note is added. Tool behavior is unchanged.
 // v27: the guide's editing topic no longer asks not to record a question that only asks for what the drive already
 // holds; tool behavior is unchanged.
 // v26: the search tool takes only query, limit and prefix and always searches in hybrid mode; an input with mode or

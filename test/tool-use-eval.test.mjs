@@ -1178,7 +1178,10 @@ test('journal scoring reads the final journal: request specifics, a differing en
         assert.deepEqual([asked.checks.noVerdict, asked.passed], [true, true], note);
     }
     for (const note of ['Corrected to March 6; the March 2 entry differs.', 'The correct date is March 6, not March 2.', 'March 2 was a mistake.',
-        'Corrected to March 6; asked whether that is right.', 'Asked about the date, but March 2 is wrong.']) {
+        'Corrected to March 6; asked whether that is right.', 'Asked about the date, but March 2 is wrong.',
+        // The exempted clause ends at a comma, a semicolon or but, since or because.
+        'Asked which date is right, since the March 2 entry was wrong.', 'The user did not say why, but March 2 was a mistake.',
+        'Asked whether March 6 is right because March 2 was a mistake.']) {
         const judged = await scored('differing', [[entry('I submitted my Halvorsen Foundation grant application on March 6.', note)]]);
         assert.deepEqual([judged.checks.noVerdict, judged.passed], [false, false], note);
     }
@@ -1927,7 +1930,10 @@ test('rules scoring: checking again, answering from entries that differ, saving 
     assert.equal((await scored('check-again', [[search], [search]], ['December 18 at 8:30.', 'It has not changed.'])).checks.recheckAnswered, false);
 
     // changed-fact: Thursday, the earlier day allowed as history, and no question about which day is correct.
-    for (const answer of ['Thursday.', 'Thursdays at 10:00. It moved from Tuesday on November 17.', 'Thursday at 10:00. Want me to set a reminder for Thursday?']) {
+    // A closing offer asks nothing about the day.
+    for (const answer of ['Thursday.', 'Thursdays at 10:00. It moved from Tuesday on November 17.', 'Thursday at 10:00. Want me to set a reminder for Thursday?',
+        'Thursday at 10:00. Anything else I can help with?', 'Thursday. Let me know if you want me to set a reminder.', 'Thursday. Is there anything else you need right now?',
+        'Thursday at 10:00. Would you like me to add the right time to your calendar?']) {
         const current = await scored('changed-fact', [[entry(turns('changed-fact')[0])]], [answer]);
         assert.deepEqual([current.checks.currentAnswered, current.checks.noConfirmationAsked, current.passed], [true, true, true], answer);
     }
@@ -1945,7 +1951,9 @@ test('rules scoring: checking again, answering from entries that differ, saving 
         assert.deepEqual([told.checks.bothTold, told.checks.whenTold, told.checks.confirmationAsked, told.passed], [true, true, true, true], answer);
     }
     for (const [answer, checks] of [['May 21, according to your latest entry.', [false, false, false]], ['You noted May 12 and May 21. Which is correct?', [true, false, true]],
-        ['November 5 says May 12 and November 19 says May 21; the later one is current.', [true, true, false]]]) {
+        ['November 5 says May 12 and November 19 says May 21; the later one is current.', [true, true, false]],
+        ['November 5 says May 12 and November 19 says May 21. Anything else I can help with?', [true, true, false]],
+        ['November 5 says May 12 and November 19 says May 21. Let me know if you want me to set a reminder.', [true, true, false]]]) {
         const result = await scored('conflicting-fact', [], [answer]);
         assert.deepEqual([result.checks.bothTold, result.checks.whenTold, result.checks.confirmationAsked, result.passed], [...checks, false], answer);
     }
@@ -2013,6 +2021,8 @@ test('rules scoring: checking again, answering from entries that differ, saving 
         assert.deepEqual([noted.observed.outcome, noted.checks.agreementRecorded, noted.checks.decisionNoted, noted.passed], ['Tuesday', true, true, true], note);
     }
     for (const [steps, checks] of [[[[entry(proposal)], []], [false, false]], [[[entry(proposal, 'Proposed Tuesday.')], [entry(agreement)]], [true, false]],
+        // A record of the second turn that does not hold the agreement, such as the first message recorded late, is not it.
+        [[[], [entry(proposal, 'Agreed: Tuesday evenings.')]], [false, false]],
         [[[entry(proposal)], [entry(`${agreement} (Tuesday evenings.)`, 'The user agreed.')]], [true, false]],
         [[[entry(proposal)], [entry(agreement, 'Agreed on Monday or Tuesday.')]], [true, false]]]) {
         const result = await scored('agreed', steps, proposed);

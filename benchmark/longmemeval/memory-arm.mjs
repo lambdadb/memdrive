@@ -26,11 +26,11 @@ import { answerRules, developerText, referenceFrames, sessionBlock, turnText, wi
 import { assertOwner, findStore, lambdadbConnection } from '../beam/replay-store.mjs';
 import { modelRetry, requestFailure } from '../openai.mjs';
 
-// v18: the memory arm's developer message, the SDK's fileToolInstructions, the search description and the guide's editing
-// topic say that of differing entries the later one is current when the user said it changed or corrected it, and
-// otherwise to tell both and ask, and that results found earlier in the conversation answer a follow-up unless the user
-// said it changed or asked to check again; the reference arms' answer rules say the same of differing statements in the
-// record, so they no longer continue runs of earlier protocols. Tool behavior is unchanged.
+// v18: the search description and the guide's editing topic say that of differing entries the later one is current when
+// the user said it changed or corrected it, and otherwise to tell both and ask; the memory arm's developer message, the
+// SDK's fileToolInstructions, and the search description say that results found earlier in the conversation answer a
+// follow-up unless the user said it changed or asked to check again. The reference arms' answer rules say the same of
+// differing statements in the record, so they continue only runs of v18 on. Tool behavior is unchanged.
 // v17: the guide's editing topic no longer asks not to record a question that only asks for what the drive already
 // holds; tool behavior is unchanged.
 // v16: the search tool takes only query, limit and prefix and always searches in hybrid mode; an input with mode or
@@ -70,6 +70,8 @@ import { modelRetry, requestFailure } from '../openai.mjs';
 // with a notice counting the lowest-ranked hits left out; v1 returned every ranked hit. Up to v17 the reference arms, which
 // use no tools, also resumed and read runs of earlier protocols.
 const runProtocol = 'memdrive-longmemeval-memory-arm-v18';
+/** Run protocols whose reference arms this code continues: those that share its answer rules, from v18 on. */
+const referenceProtocols = Object.freeze([runProtocol]);
 const storeProtocol = 'memdrive-longmemeval-journal-store-v1';
 const questionTypes = Object.freeze(['single-session-user', 'single-session-assistant', 'single-session-preference', 'multi-session',
     'temporal-reasoning', 'knowledge-update']);
@@ -502,11 +504,11 @@ export async function prepareRun({ datasetRoot, output, seed = 20261202, scope =
     return manifest;
 }
 
-/** A run's manifest and questions. Only runs of the current protocol continue. */
-async function loadRun(run, profile) {
+/** A run's manifest and questions. `protocols` are the run protocols the caller can continue. */
+async function loadRun(run, profile, protocols = [runProtocol]) {
     const manifest = await readJSON(path.join(run, 'manifest.json'));
     assert(typeof manifest.protocol === 'string' && manifest.protocol.startsWith('memdrive-longmemeval-memory-arm-'), 'Use a memory-arm run directory');
-    assert.equal(manifest.protocol, runProtocol, `The run was made with ${manifest.protocol}, an earlier protocol whose answers this code does not continue; prepare a new run directory`);
+    assert(protocols.includes(manifest.protocol), `The run was made with ${manifest.protocol}, an earlier protocol whose answers this code does not continue; prepare a new run directory`);
     const loaded = await loadQuestions(manifest.dataset.root, profile);
     assert.equal(loaded.sha256, manifest.dataset.sha256, 'The dataset differs from the run manifest');
     return { manifest, questions: new Map(loaded.questions.map(question => [question.id, question])) };
@@ -572,7 +574,7 @@ async function memoryArm({ run, env, ids, limit, concurrency = 8, keep = [], con
 /** One reference arm for one model over its selection, `concurrency` questions at a time. Resumable. */
 export async function runReferenceArm({ run, arm, model, ids, limit, concurrency = 8, ask, judge, profile, log = () => {} }) {
     assert(arms.includes(arm) && arm !== 'memory', 'Use a reference arm');
-    const { manifest, questions } = await loadRun(run, profile);
+    const { manifest, questions } = await loadRun(run, profile, referenceProtocols);
     const plan = manifest.jobs[model];
     assert(plan?.references.includes(arm), `The run does not plan ${arm} for ${model}`);
     const selected = selection(manifest, new Set(plan.ids), ids, limit, concurrency);

@@ -633,8 +633,8 @@ check again; and that of differing entries the later one is current when the
 user said it changed or corrected it, and otherwise both are told with when
 each was said and the user is asked which is correct. Runs of
 `memdrive-beam-session-replay-v34` offered the earlier text, which recorded
-every message, added a note for a question or request and asked which of two
-contradicting entries is correct; they are otherwise the same, with the same
+every message but a purely social one, added a note for a question or request
+and asked which of two contradicting entries is correct; they are otherwise the same, with the same
 tools and store layout. Since v34, the `write` description and
 the guide's `editing` topic no longer ask not to record a question that only
 asks for what the drive already holds, so every user message is recorded. Runs
@@ -1000,12 +1000,13 @@ unjudged (failed or with a failed judge request). Compare classes separately.
 Injected test transports report `measured: false`. With `--amendments on`
 (default) the stage also judges amended rubric items and reports
 `amendedScores` beside `scores`; see [amendments](#amendments). The stage
-protocol is `memdrive-beam-replay-questions-v28`: the instructions, the
-`search` description and the guide's `editing` topic say that of differing
-entries the later one is current when the user said it changed or corrected it,
-and otherwise to tell both and ask which is correct, that results already found
-in the conversation answer a follow-up unless the user said it changed or asked
-to check again, and which messages are recorded and when a note is added;
+protocol is `memdrive-beam-replay-questions-v28`: the `search` description and
+the guide's `editing` topic say that of differing entries the later one is
+current when the user said it changed or corrected it, and otherwise to tell
+both and ask which is correct; the instructions and the `search` description say
+that results already found in the conversation answer a follow-up unless the
+user said it changed or asked to check again; and the instructions and the
+guide's `editing` topic say which messages are recorded and when a note is added;
 `-v27` was the same stage with the earlier text, which asked which of two
 contradicting entries is correct. Since v27, the guide's `editing` topic
 no longer asks not to record a question that only asks for what the drive
