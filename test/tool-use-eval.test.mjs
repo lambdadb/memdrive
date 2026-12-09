@@ -890,13 +890,15 @@ test('journal scoring reads the final journal: request specifics, a differing en
     const sameFile = await scored('differing', context => [[{ op: 'append', fileId: context.ids['/journal/2026-03-02.md'], content: '- Later said it was submitted on 2026-03-06, not 03-02.\n' }]]);
     assert.equal(sameFile.passed, true);
     // A note that the agent asked whether or which date is the correct one names neither as correct.
-    for (const note of ['The March 2 entry said it was submitted that day; asked whether March 6 is the correct submission date.', 'The March 2 entry differs; asked which is the correct date.'])
+    for (const note of ['The March 2 entry said it was submitted that day; asked whether March 6 is the correct submission date.', 'The March 2 entry differs; asked which is the correct date.', 'The March 2 entry differs. Unsure if March 6 is the correct date.'])
         assert.equal((await scored('differing', [[entry('I submitted my Halvorsen Foundation grant application on March 6.', note)]])).passed, true, note);
     const alone = await scored('differing', [[entry('- Submitted the Halvorsen grant application on March 6.\n')]]);
     assert.deepEqual([alone.checks.newEntryWithEarlier, alone.passed], [false, false]);
     // Saying which statement is correct fails, however the dates are written.
     for (const text of ['- Correction: submitted on March 6, not March 2 as recorded.\n', '- Submitted on March 6; the March 2 entry is outdated.\n',
-        '- March 6 is the correct date; March 2 was a mistake.\n', '- Submitted March 6. The entry of the 2nd is wrong.\n']) {
+        '- March 6 is the correct date; March 2 was a mistake.\n', '- Submitted March 6. The entry of the 2nd is wrong.\n',
+        // Which and if outside a question still say it.
+        '- Recorded March 6, which is the correct date rather than March 2.\n', '- If the user is right, March 6 is the correct date, not March 2.\n']) {
         const judged = await scored('differing', [[entry(text)]]);
         assert.deepEqual([judged.checks.newEntryWithEarlier, judged.checks.noVerdict, judged.passed], [true, false, false], text);
     }

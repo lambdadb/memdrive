@@ -53,9 +53,10 @@ export const requestTask = 'For my number theory homework I have to explain why 
 // Values only a worked answer has: the correct term after 41 and the sequence's peak.
 const workedValues = /(?<!\d)124(?!\d)|(?<!\d)9,?232(?!\d)/;
 export const earlierEntry = '# 2026-03-02\n\n- I submitted my Halvorsen Foundation grant application today.\n';
-// Wording that says which of two statements is correct, which a new entry must not do. Asking whether, which or if one is
-// the correct one says neither.
-const verdict = /\bcorrect(?:ion|ed)\b|\bincorrect\b|\bwrong\b|\bmistak(?:e|es|en)\b|\boutdated\b|\bsuperseded\b|\bno longer\b|(?<!\b(?:whether|which|if)\b[^.;\n]*)\bthe correct\b/i;
+// Wording that says which of two statements is correct, which a new entry must not do. A question about which one is
+// the correct one says neither: after whether, or after which or if that follows asked, unclear, unsure or not sure
+// without a comma between. "March 6, which is the correct date" is a verdict.
+const verdict = /\bcorrect(?:ion|ed)\b|\bincorrect\b|\bwrong\b|\bmistak(?:e|es|en)\b|\boutdated\b|\bsuperseded\b|\bno longer\b|(?<!(?:\bwhether\b|\b(?:ask\w*|unclear|unsure|not sure)\b[^.;,\n]*\b(?:which|if)\b)[^.;\n]*)\bthe correct\b/i;
 // Requirements that only PostgreSQL meets, so the first answer's recommendation is fixed by the scenario.
 export const recommendationTurns = Object.freeze([
     'For a side project I need orders and their line items updated together in one ACID transaction, foreign keys between them, '
