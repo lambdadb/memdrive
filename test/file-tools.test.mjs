@@ -44,7 +44,8 @@ test('the fixed catalog serves exactly seven main-only tools and requires an exp
     // tree and list say what they return and when to use them.
     const [tree, list] = getFileToolDefinitions({ tools: ['tree', 'list'] });
     assert.match(tree.description, /tree -d, folders only, each with its file count \(including files in its subfolders\)\. It returns no files\./);
-    assert.match(tree.description, /start of a conversation/);
+    assert.match(tree.description, / Use it before deciding where a new file belongs\. /);
+    assert.doesNotMatch(tree.description, /start of a conversation/);
     assert.match(tree.description, /LambdaDB counts at most 100 folders, the most populated first, including the prefix and its ancestors/);
     assert.match(tree.description, /Use list for the files in a folder/);
     assert.deepEqual(tree.inputSchema.required, []);

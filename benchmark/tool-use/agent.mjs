@@ -11,6 +11,8 @@ import { openAI as openAITransport } from '../openai.mjs';
 // reports requestsByTurn: per user turn the requests, tool calls, calls per response and when assistant text first
 // appeared and the turn ended, in requests and milliseconds. Tool definitions, instructions, scenarios and scoring are
 // unchanged; the answer of a turn is still the text of its response without a tool call.
+// v47: the tree description asks for a call before deciding where a new file belongs, no longer at the start of a
+// conversation; tool behavior, the other descriptions, the instructions, the guide, scenarios and scoring are unchanged.
 // v46: the write description asks, before creating a file named for its subject, to search for one about the same
 // subject and add to the file found instead of creating a duplicate; tool behavior, the other descriptions, the
 // instructions, the guide, scenarios and scoring are unchanged.

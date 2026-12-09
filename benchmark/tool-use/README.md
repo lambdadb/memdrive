@@ -422,11 +422,14 @@ Protocol `memdrive-tool-use-v33` runs sent server instructions whose
 the file read, with the same tool definitions and scoring. Protocol
 `memdrive-tool-use-v34` runs had neither later conversations nor the entries
 scenarios, with the same tool definitions, instructions and other scenarios.
-Runs of protocol v47 and earlier had no `--parallel` option and always
+Protocol `memdrive-tool-use-v47` runs had no `--parallel` option and always
 forbade parallel tool calls, recorded no `startMs` or `durationMs` in request
 receipts and reported no `requestsByTurn`, with the same requests, tools,
-scenarios and scoring; v47 belongs to a separate line of work and is not
-described here.
+scenarios and scoring.
+Protocol `memdrive-tool-use-v46` runs offered a `tree` description that asked
+for a call at the start of a conversation as well as before deciding where a
+new file belongs, with the same tools, instructions, guide, scenarios and
+scoring.
 Protocol `memdrive-tool-use-v45` runs offered a `write` description without
 the sentence that asks, before creating a file named for its subject, to search
 for one about the same subject and add to the file found instead of creating a
@@ -617,9 +620,11 @@ request per conversation. What follows for the descriptions:
 - In most conversations the descriptions of `findText`, `tree` and `list` were
   never sent, so what the `search` description says about them is all a model
   read of them.
-- `gpt-6.1-sol` calls `tree` in a third of eager conversations, where the
-  `tree` description asks for it at the start of a conversation, and called it
-  in one deferred conversation, with the same passes.
+- `gpt-6.1-sol` called `tree` in a third of eager conversations, where the
+  `tree` description of these runs asked for it at the start of a conversation,
+  and in one deferred conversation, with the same passes. From v47 the
+  description asks for it only before deciding where a new file belongs (see
+  Asking for tree before a new file).
 - `claude-opus-5-5` looked for an existing file before creating one in
   `same-name` less often under `deferred`, with `search` loaded every time: 2
   of 5 here and 3 of 5 in the v44 runs, against 5 of 5 eager in both. The
@@ -1397,6 +1402,67 @@ on live LambdaDB, whose ranking decides what the search returns; the shortened
 `search` description beyond `filing` on `claude-opus-5-5`, so not its arm 3
 and not its effect on recording; and a wording that keeps both the separate
 memo and the recorded question.
+
+## Asking for tree before a new file
+
+The `tree` description asked for a call "at the start of a conversation or
+before deciding where a new file belongs". `gpt-6.1-sol` called `tree` in a
+third to a half of eager conversations in the measurements below, each call a
+model request of its own, and in one deferred conversation of 85, where the description is not sent
+unless `tree` is loaded (Deferred tool loading), with the same passes.
+`claude-opus-5-5` did not call it. The clause about the start of a
+conversation was removed, leaving "Use it before deciding where a new file
+belongs."
+
+### Measurements
+
+Runs of December 9, 2026, on the fixture with `--guide none`, `gpt-6.1-sol` at
+low reasoning and `claude-opus-5-5` at low effort, the control (`main`,
+protocol v46) and the candidate (the same build without the clause, which was
+not committed, so its runs also carry v46) from two checkouts started
+together. Under `--tools eager`: `filing`, `journal`, `entries`, `follow-up`,
+`retrieval`, `long`, `cleanup` and `delete-conflict` (105 conversations per
+model and arm, `layout` twice); under `--tools deferred`: `filing`, `layout` and
+`cleanup` (33). The eager `gpt-6.1-sol` comparison was repeated, without
+`journal`, `entries`, `follow-up` and `long`, as soon as the first ended (61
+conversations per arm). A creation is a `write` call that created a file
+outside the journal, `/preferences.md` and `/profile.md`.
+
+| `gpt-6.1-sol`, eager | First, control | First, candidate | Repeat, control | Repeat, candidate |
+| --- | ---: | ---: | ---: | ---: |
+| Conversations calling `tree` | 51/105 | 25/105 | 44/61 | 22/61 |
+| Mean model requests | 5.9 | 5.6 | 5.7 | 5.3 |
+| Passed | 105/105 | 105/105 | 61/61 | 61/61 |
+| `filing` and `layout` conversations with a `create`: `tree` called before it | 22/22 | 22/22 | 22/22 | 22/22 |
+| `project-folder`: the seeded folder reused | 2/2 | 2/2 | 2/2 | 2/2 |
+| `layout`: agrees with the planned layout | 18/20 | 18/20 | 18/20 | 18/20 |
+
+The calls that went were all in conversations without a `create` operation:
+25 of the control's 51 conversations that called `tree` in the first run and 22
+of its 44 in the repeat, against none of the candidate's 25 and 22. They are
+`cleanup` and `delete-conflict`; the retrieval questions (`cross-language` 5 of
+5 in both runs, `paraphrase` 1 and 3 of 5); `same-subject` and `no-save`; the
+`layout` scenarios that append to an existing file or write only `/profile.md`
+or `/preferences.md` (`project-folder`, `other-purpose`, `self-description`,
+`scoped-preference`); and single conversations of `differing`, `general-question`
+and `title`. Every conversation that called `tree` with the candidate created a
+file with `create`, as did one control conversation of `reply`. In
+`project-folder` the model appended
+to the seeded folder in all conversations of both arms; the candidate found the
+folder with `search` alone.
+
+Under deferred loading `gpt-6.1-sol` called `tree` in 3 of 33 control
+conversations (the three `cleanup`) and in none with the candidate, with 6.5
+and 6.4 model requests and 33 of 33 passed in both. `claude-opus-5-5` called
+`tree` in none of the 138 conversations of either arm; it passed 105 of 105
+and 33 of 33 on the control and 103 of 105 and 33 of 33 with the candidate,
+whose two failures are a `known-fact` that recorded its question, a failure the
+controls of Searching before creating a file also show.
+
+The clause is not in the SDK from protocol v47. What these runs do not cover:
+other models and efforts; a drive whose files are already kept in other
+folders than the default layout, where the structure matters more than in
+`project-folder`'s one seeded folder; and a drive on live LambdaDB.
 
 ## Links between files
 
