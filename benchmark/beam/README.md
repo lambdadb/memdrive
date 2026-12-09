@@ -356,7 +356,7 @@ writes: every append chunks and embeds its whole file again, as it did in the
 run.
 
 The run must be a finished LambdaDB replay (`summary.json` reports `cleanup:
-"retained"`) of protocol `memdrive-beam-session-replay-v3` to `-v9` or `-v11` to `-v31`, whose
+"retained"`) of protocol `memdrive-beam-session-replay-v3` to `-v9` or `-v11` to `-v32`, whose
 write events share one format, made with checkpointed writes, with a ledger of
 `memdrive-beam-session-replay-store-v3` (some v3 and v4 runs have `-store-v2`
 ledgers and are refused); other protocols, fixture runs and unfinished runs are
@@ -620,7 +620,11 @@ tool name, and `perTurn`, the model request time and tool-call time of each
 turn, in milliseconds. Wall time per turn is not recorded. Fixture timings
 show only local overhead.
 
-This is protocol `memdrive-beam-session-replay-v31`: the `write` description
+This is protocol `memdrive-beam-session-replay-v32`: the `tree` description asks
+for a call before deciding where a new file belongs, no longer at the start of a
+conversation. Runs of `memdrive-beam-session-replay-v31` offered the description
+that also asked for it at the start of a conversation; they are otherwise the
+same, with the same tools and store layout. Since v31, the `write` description
 asks, before creating a file named for its subject, to search for one about the
 same subject and add to the file found instead of creating a duplicate. Runs of
 `memdrive-beam-session-replay-v30` offered the description without that
@@ -856,7 +860,7 @@ node benchmark/beam/replay.mjs --questions --run artifacts/beam-replay/live-1 \
   --output artifacts/beam-replay/live-1-questions --env-file /path/to/evaluation.env
 ```
 
-The run must use replay protocol `memdrive-beam-session-replay-v31`, `-v30`, `-v29`, `-v28`, `-v27`, `-v26`, `-v25`, `-v24`, `-v23`, `-v22`, `-v21`, `-v20`, `-v19`, `-v18`, `-v17`, `-v16`, `-v15`, `-v14`, `-v13`, `-v12`, `-v11`, `-v9`, `-v8`, `-v7`, `-v6`, `-v5`, `-v4` or `-v3`
+The run must use replay protocol `memdrive-beam-session-replay-v32`, `-v31`, `-v30`, `-v29`, `-v28`, `-v27`, `-v26`, `-v25`, `-v24`, `-v23`, `-v22`, `-v21`, `-v20`, `-v19`, `-v18`, `-v17`, `-v16`, `-v15`, `-v14`, `-v13`, `-v12`, `-v11`, `-v9`, `-v8`, `-v7`, `-v6`, `-v5`, `-v4` or `-v3`
 (whose stores hold the same documents, but a store of a v16 run or earlier opens
 only after cleanup and a restore, see above; the stage offers its own current read
 tools whatever the run offered) and `--backend lambdadb`, have
@@ -970,7 +974,10 @@ unjudged (failed or with a failed judge request). Compare classes separately.
 Injected test transports report `measured: false`. With `--amendments on`
 (default) the stage also judges amended rubric items and reports
 `amendedScores` beside `scores`; see [amendments](#amendments). The stage
-protocol is `memdrive-beam-replay-questions-v24`: the `search` tool takes no
+protocol is `memdrive-beam-replay-questions-v25`: the `tree` description asks
+for a call before deciding where a new file belongs, no longer at the start of a
+conversation; `-v24` was the same stage with the description that also asked
+for it at the start of a conversation. Since v24, the `search` tool takes no
 `rerank` or `filter` and `findText` no `filter`, and an input with any of them
 fails with `INVALID_INPUT`; their schemas and descriptions, the `embeddingQuery`
 description and the guide's `retrieval` and `editing` topics no longer mention

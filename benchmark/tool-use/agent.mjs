@@ -4,6 +4,8 @@ import { fileToolInstructions } from '@functional-systems/memdrive';
 import { guideURI, loadToolsName } from './host.mjs';
 import { openAI as openAITransport } from '../openai.mjs';
 
+// v47: the tree description asks for a call before deciding where a new file belongs, no longer at the start of a
+// conversation; tool behavior, the other descriptions, the instructions, the guide, scenarios and scoring are unchanged.
 // v46: the write description asks, before creating a file named for its subject, to search for one about the same
 // subject and add to the file found instead of creating a duplicate; tool behavior, the other descriptions, the
 // instructions, the guide, scenarios and scoring are unchanged.
@@ -150,7 +152,7 @@ import { openAI as openAITransport } from '../openai.mjs';
 // adds tree and path-ordered, consistent list; v4: six main-only tools and
 // host-checkpointed writes; v3 wrote to main or a fork with at and restored views
 // with rollback; v2 published forks with merge; v1 used host view rebinding.
-export const protocol = 'memdrive-tool-use-v46';
+export const protocol = 'memdrive-tool-use-v47';
 /**
  * The fixed fields of every model request besides the model, output budget, tools and input. The
  * Anthropic transport translates the same request (see benchmark/anthropic.mjs).
