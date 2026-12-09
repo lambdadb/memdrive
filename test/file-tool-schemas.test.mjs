@@ -14,29 +14,24 @@ const cases = id => {
             ['guide', {}], ['guide', { topic: 'editing' }], ['guide', { topic: 'retrieval' }], ['tree', {}], ['tree', { prefix: '/projects/' }], ['list', {}],
             ['list', { prefix: '/notes/', nameContains: 'plan', delimiter: '/', limit: 1000 }], ['list', { cursor: 'opaque' }],
             ['read', { path: '/plan' }], ['read', { fileId: id }], ['read', { paths: ['/one', '/two'] }],
-            ['search', { query: content, limit: 10, filter: { and: [
-                { field: 'metadata.topic', op: 'in', value: ['plan', 'travel'] },
-                { or: [{ field: 'metadata.year', op: 'gte', value: 2026 }, { field: 'metadata.enabled', op: 'exists', value: true }] },
-            ] } }],
+            ['search', { query: content, limit: 10 }],
             ['search', { query: content, prefix: '/notes/' }], ['search', { query: content, prefix: '/notes/plan' }],
-            ['write', { op: 'create', path: '/plan', content, metadata: { topic: 'plan' } }],
+            ['write', { op: 'create', path: '/plan', content }],
             ['write', { op: 'update', fileId: id, content }],
-            ['write', { op: 'update', fileId: id, newPath: '/moved', metadata: {} }],
+            ['write', { op: 'update', fileId: id, newPath: '/moved' }],
             ['write', { op: 'delete', fileId: id }],
             ['write', { operations: [{ op: 'create', path: '/plan', content }, { op: 'delete', fileId: id }] }],
             ['read', { path: '/plan', startLine: 2, endLine: 4, maxChars: 200 }],
             ['read', { fileId: id, offset: 200, revision: 'a'.repeat(64), maxChars: 200 }],
-            ...['semantic', 'keyword', 'hybrid'].flatMap(mode => [
-                ['search', { query: 'handoff', mode }],
-                ['search', { query: 'handoff', mode, rerank: true, embeddingQuery: 'preserve work' }],
-            ]),
-            ['search', { query: 'plan', embeddingQuery: 'travel plan', rerank: { fields: ['content'], onFailure: 'returnOriginal' } }],
+            ...['semantic', 'keyword', 'hybrid'].map(mode => ['search', { query: 'handoff', mode }]),
+            ...['semantic', 'hybrid'].map(mode => ['search', { query: 'handoff', mode, embeddingQuery: 'preserve work' }]),
+            ['search', { query: 'plan', embeddingQuery: 'travel plan' }],
             ['write', { op: 'update', fileId: id, edits: [{ oldText: 'Original', newText: '' }] }],
             ['write', { op: 'append', path: '/log', content: 'Entry.' }], ['write', { op: 'append', fileId: id, content: 'Entry.' }],
             ['write', { operations: [{ op: 'append', path: '/log', content: 'Entry.' }, { op: 'create', path: '/plan', content }] }],
             ['write', { op: 'record', said: 'I moved the review to Friday.' }], ['write', { op: 'record', said: 'Which tent?', note: 'Recommended the Alder 2.' }],
             ['write', { operations: [{ op: 'record', said: 'Keep the plan.' }, { op: 'create', path: '/plan', content }] }],
-            ['findText', { query: 'a.b', prefix: '/notes/', filter: { field: 'metadata.topic', op: 'eq', value: 'plan' } }],
+            ['findText', { query: 'a.b', prefix: '/notes/' }],
             ['findText', { cursor: 'opaque' }],
         ];
     const invalid = [
@@ -48,8 +43,14 @@ const cases = id => {
             ['read', { paths: [] }], ['read', { paths: ['/one', '/one'] }],
             ['list', { cursor: 'opaque', prefix: '/' }], ['list', { cursor: 'opaque', limit: 1 }], ['list', { delimiter: '-' }],
             ['search', { query: content, at: fork }],
-            ['search', { query: content, filter: { and: [] } }],
-            ['search', { query: content, filter: { field: 'metadata.topic', op: 'exists', value: 'yes' } }],
+            // The tools take no reranking and no declared metadata, although the SDK methods do.
+            ['search', { query: content, rerank: false }], ['search', { query: content, rerank: true }],
+            ['search', { query: content, rerank: { fields: ['content'], onFailure: 'returnOriginal' } }],
+            ['search', { query: content, filter: { field: 'metadata.topic', op: 'eq', value: 'plan' } }],
+            ['findText', { query: 'a.b', filter: { field: 'metadata.topic', op: 'eq', value: 'plan' } }],
+            ['write', { op: 'create', path: '/plan', content, metadata: { topic: 'plan' } }],
+            ['write', { op: 'update', fileId: id, newPath: '/moved', metadata: {} }],
+            ['write', { operations: [{ op: 'update', fileId: id, metadata: { topic: 'plan' } }] }],
             ['search', { query: content, prefix: 1 }],
             ['write', { at: fork, op: 'delete', fileId: id }], ['write', { at: { kind: 'main' }, operations: [{ op: 'delete', fileId: id }] }],
             ['write', { op: 'delete', fileId: id, checkpoint: { name: 'turn-1' } }],
@@ -61,7 +62,7 @@ const cases = id => {
             ['write', { op: 'create', path: '/one', content: [1] }],
             ['search', { query: 'plan', mode: 'auto' }],
             ['search', { query: 'plan', mode: 'keyword', embeddingQuery: 'unused' }],
-            ['search', { query: 'plan', mode: 'keyword', rerank: false, embeddingQuery: 'unused' }],
+            ['search', { query: 'plan', mode: 'keyword', rerank: true, embeddingQuery: 'unused' }],
             ['findText', { query: '' }], ['findText', { cursor: 'opaque', query: 'a' }], ['findText', { query: 'a', at: fork }],
             ['write', { op: 'update', fileId: id, content: '', edits: [{ oldText: 'a', newText: 'b' }] }],
             ['write', { op: 'append', content: 'Entry.' }], ['write', { op: 'append', path: '/log', fileId: id, content: 'Entry.' }],
@@ -122,8 +123,8 @@ test('advertised tool schemas accept main-only SDK inputs and reject view select
 });
 
 test('the tools accept every named valid input and reject every named invalid one with INVALID_INPUT', async () => {
-    const drive = await MemDrive.create({ client: fileClient().client, name: 'schema-cases',
-        metadataSchema: { topic: { type: 'string' }, year: { type: 'number' }, enabled: { type: 'boolean' } } });
+    // The drive declares the metadata field of the named metadata and filter inputs, which the SDK methods accept.
+    const drive = await MemDrive.create({ client: fileClient().client, name: 'schema-cases', metadataSchema: { topic: { type: 'string' } } });
     const [{ fileId }] = await drive.write({ operations: [{ op: 'create', path: '/seed.md', content: 'Original' },
         { op: 'create', path: '/plan', content: 'one\ntwo\nthree\nfour\n' }] });
     const tools = createFileTools({ timeZone: 'UTC', agentName: 'Assistant', drive, tools: names });
@@ -143,8 +144,8 @@ function generated({ id, other, version }) {
         .flatMap(subset => subset.reduce((inputs, key) => inputs.flatMap(input => values[key].map(value => ({ ...input, [key]: value }))), [{}]));
     const read = product({ fileId: [id], path: ['/seed.md'], paths: [['/seed.md']], startLine: [1], endLine: [1], maxChars: [20], offset: [0], revision: ['a'.repeat(64)] });
     const list = product({ prefix: ['/'], nameContains: ['seed'], delimiter: ['/'], limit: [5], cursor: ['opaque'] });
-    const findText = product({ query: ['Orig'], prefix: ['/'], filter: [{ field: 'metadata.topic', op: 'eq', value: 'x' }], limit: [5], cursor: ['opaque'] });
-    const fields = product({ path: ['/new.md'], content: ['New', ''], metadata: [{ topic: 'plan' }], fileId: [id], version: [version], newPath: ['/moved.md'],
+    const findText = product({ query: ['Orig'], prefix: ['/'], limit: [5], cursor: ['opaque'] });
+    const fields = product({ path: ['/new.md'], content: ['New', ''], fileId: [id], version: [version], newPath: ['/moved.md'],
         edits: [[{ oldText: 'Original', newText: 'Changed' }]],
         operations: [[{ op: 'delete', fileId: other }], [{ op: 'update', fileId: other, content: 'x' }], [{ op: 'append', path: '/log.md', content: 'e' }]] });
     const write = [undefined, 'create', 'update', 'append', 'delete', 'record'].flatMap(op => fields.map(input => op === undefined ? input : { op, ...input }));
@@ -163,7 +164,7 @@ test('generated inputs: the schemas reject nothing the reference shape accepts, 
     const shape = shapeValidators(definitions);
     const setup = async checkpointed => {
         const fixture = fileClient();
-        const drive = await MemDrive.create({ client: fixture.client, name: 'generated-inputs', metadataSchema: { topic: { type: 'string' } } });
+        const drive = await MemDrive.create({ client: fixture.client, name: 'generated-inputs' });
         const [seed, other] = await drive.write({ operations: [{ op: 'create', path: '/seed.md', content: 'Original' }, { op: 'create', path: '/other.md', content: 'Other' }] });
         if (checkpointed) await drive.checkpoint({ name: 'setup' });
         let turn = 0;
@@ -200,7 +201,7 @@ test('generated inputs: the schemas reject nothing the reference shape accepts, 
             } else assert.notEqual(await outcome(shared.tools, name, input), 'INVALID_INPUT', label);
         }
     }
-    assert.deepEqual(counts, { read: 512, list: 64, findText: 64, write: 9236 });
+    assert.deepEqual(counts, { read: 512, list: 64, findText: 32, write: 4628 });
 });
 
 test('every catalog schema compiles under strict Ajv', () => {
@@ -213,9 +214,8 @@ test('no input schema has a top-level oneOf, anyOf or allOf for any allowlist, w
     for (let mask = 0; mask < 2 ** names.length; mask++)
         for (const { name, inputSchema } of getFileToolDefinitions({ tools: names.filter((_, index) => mask & (1 << index)) }))
             for (const key of ['oneOf', 'anyOf', 'allOf']) assert(!Object.hasOwn(inputSchema, key), `${name} has a top-level ${key}`);
-    const [write, search, findText] = getFileToolDefinitions({ tools: ['write', 'search', 'findText'] }).map(tool => tool.inputSchema);
+    const [write, search] = getFileToolDefinitions({ tools: ['write', 'search'] }).map(tool => tool.inputSchema);
     assert.deepEqual(write.properties.operations.items.oneOf, Object.keys(write.$defs).map(name => ({ $ref: `#/$defs/${name}` })));
-    for (const schema of [search, findText]) assert(Array.isArray(schema.$defs.filter.oneOf));
     assert(search.if && search.then, 'search keeps its conditional');
 });
 
@@ -238,7 +238,7 @@ test('static and drive-bound definitions are identical for every selection', asy
         assert.deepEqual(createFileTools({ timeZone: 'UTC', agentName: 'Assistant', drive, tools: selection }).definitions, getFileToolDefinitions({ tools: selection }));
 });
 
-test('advertised input properties carry types and descriptions through nested operation and filter schemas', () => {
+test('advertised input properties carry types and descriptions through nested operation schemas', () => {
     function inspect(schema) {
         for (const [name, property] of Object.entries(schema.properties ?? {})) {
             assert(property.type, `Missing type for ${name}`);

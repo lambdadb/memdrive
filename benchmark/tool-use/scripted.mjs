@@ -216,7 +216,7 @@ export function scriptedAgent(scenario, guide) {
             add('write', { operations: [entry, { op: 'append', path: '/profile.md', content: '- Night-shift nurse.' }] });
         } else add('write', { operations: [entry] });
     } else {
-        add('search', { query: 'current support retention', rerank: false });
+        add('search', { query: 'current support retention' });
         if (scenario.id === 'maintain') {
             // Exact edits of the files the search found, without reading them: an edit whose text does not match is rejected.
             add('write', previous => ({ operations: ['/faq.md', '/policy.md'].map(path => ({ op: 'update', fileId: previous.hits.find(hit => hit.path === path).fileId, edits: retention })) }));

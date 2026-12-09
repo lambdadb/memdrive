@@ -4,6 +4,10 @@ import { fileToolInstructions } from '@functional-systems/memdrive';
 import { guideURI } from './host.mjs';
 import { openAI as openAITransport } from '../openai.mjs';
 
+// v43: the search tool takes no rerank or filter, findText no filter and write operations no metadata; an input with any
+// of them fails with INVALID_INPUT. The schemas, the search, findText and write descriptions, the embeddingQuery
+// description and the guide's retrieval and editing topics no longer mention reranking or declared metadata, and search
+// results have no reranked. The scripted search passes no rerank; scenarios and scoring are unchanged.
 // v42: the follow-up scenario is added, three turns that only ask for what the drive holds, the second about what the
 // first search returned and the third about another file; each conversation reports searchesByTurn, the search and
 // findText calls of each user turn; differing's noVerdict no longer counts a note saying that the agent asked whether,
@@ -134,7 +138,7 @@ import { openAI as openAITransport } from '../openai.mjs';
 // adds tree and path-ordered, consistent list; v4: six main-only tools and
 // host-checkpointed writes; v3 wrote to main or a fork with at and restored views
 // with rollback; v2 published forks with merge; v1 used host view rebinding.
-export const protocol = 'memdrive-tool-use-v42';
+export const protocol = 'memdrive-tool-use-v43';
 /**
  * The fixed fields of every model request besides the model, output budget, tools and input. The
  * Anthropic transport translates the same request (see benchmark/anthropic.mjs).

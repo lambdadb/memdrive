@@ -26,6 +26,9 @@ import { answerRules, developerText, referenceFrames, sessionBlock, turnText, wi
 import { assertOwner, findStore, lambdadbConnection } from '../beam/replay-store.mjs';
 import { modelRetry, requestFailure } from '../openai.mjs';
 
+// v14: the search tool takes no rerank or filter and findText no filter; an input with any of them fails with
+// INVALID_INPUT. Their schemas and descriptions, the embeddingQuery description and the guide's retrieval and editing
+// topics no longer mention reranking or declared metadata, and search results have no reranked.
 // v13: the findText description says to search for a file's path to find the files that refer to it; tool behavior is
 // unchanged.
 // v12: an answer or judge request rejected with HTTP 400 is sent again once, unchanged, apart from the retries after HTTP
@@ -52,13 +55,13 @@ import { modelRetry, requestFailure } from '../openai.mjs';
 // instead of the chunk text alone; v3: in text mode the search tool searches in hybrid mode when the model gives no
 // mode, and its description and schema say so; v2: each search tool result keeps its ranked hits within the tools' result size limit (40,000 bytes of JSON),
 // with a notice counting the lowest-ranked hits left out; v1 returned every ranked hit. The reference arms use no
-// tools, so they also resume and read v1 to v12 runs.
-const runProtocol = 'memdrive-longmemeval-memory-arm-v13';
+// tools, so they also resume and read v1 to v13 runs.
+const runProtocol = 'memdrive-longmemeval-memory-arm-v14';
 const referenceProtocols = Object.freeze(['memdrive-longmemeval-memory-arm-v1', 'memdrive-longmemeval-memory-arm-v2',
     'memdrive-longmemeval-memory-arm-v3', 'memdrive-longmemeval-memory-arm-v4', 'memdrive-longmemeval-memory-arm-v5',
     'memdrive-longmemeval-memory-arm-v6', 'memdrive-longmemeval-memory-arm-v7', 'memdrive-longmemeval-memory-arm-v8',
     'memdrive-longmemeval-memory-arm-v9', 'memdrive-longmemeval-memory-arm-v10', 'memdrive-longmemeval-memory-arm-v11',
-    'memdrive-longmemeval-memory-arm-v12', runProtocol]);
+    'memdrive-longmemeval-memory-arm-v12', 'memdrive-longmemeval-memory-arm-v13', runProtocol]);
 const storeProtocol = 'memdrive-longmemeval-journal-store-v1';
 const questionTypes = Object.freeze(['single-session-user', 'single-session-assistant', 'single-session-preference', 'multi-session',
     'temporal-reasoning', 'knowledge-update']);
