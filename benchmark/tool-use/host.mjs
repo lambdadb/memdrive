@@ -28,6 +28,8 @@ const loadToolsDefinition = names => ({ name: loadToolsName,
 // conversation, in catalog order, instead of every definition: a `load_tools` call is recorded as a `load` event, and a
 // call of a drive tool not loaded yet fails with TOOL_NOT_LOADED without reaching the SDK or `beforeCall`. Loading is
 // read from the events since the last `conversation` marker, so a later conversation starts with nothing loaded.
+// A call's `stamp` holds fields the caller records on the call's event; the agent passes the round of the response that
+// held the call, its position there and when it started.
 export function createHost({ drive, writable, guide, beforeCall, afterCall, resultLimit, tools: loading = 'eager' }) {
     const events = [];
     let turn = 0;
@@ -54,7 +56,7 @@ export function createHost({ drive, writable, guide, beforeCall, afterCall, resu
             events.push({ kind: 'resource_read', actor: 'host', uri, version: document.version });
             return { contents: [{ uri, mimeType: 'text/markdown', text: document.content }], version: document.version };
         },
-        async toolsCall(name, args, { signal } = {}) {
+        async toolsCall(name, args, { signal, stamp } = {}) {
             let result;
             if (deferred && name === loadToolsName) {
                 // Names the model may load: a non-empty list of distinct offered names and nothing else. An invalid call loads nothing.
@@ -64,18 +66,18 @@ export function createHost({ drive, writable, guide, beforeCall, afterCall, resu
                 const now = loaded();
                 result = valid ? { loaded: deferred.filter(item => now.includes(item) || names.includes(item)) }
                     : { ok: false, error: { code: 'INVALID_INPUT', message: `Pass names, a non-empty list of distinct tool names, each one of: ${deferred.join(', ')}.` } };
-                events.push({ kind: 'load', name, args: structuredClone(args), result: structuredClone(result) });
+                events.push({ kind: 'load', name, args: structuredClone(args), result: structuredClone(result), ...stamp });
                 return result;
             }
             if (deferred?.includes(name) && !loaded().includes(name)) {
                 result = { ok: false, error: { code: 'TOOL_NOT_LOADED', message: `Load this tool with ${loadToolsName} before calling it.` } };
-                events.push({ kind: 'tool', name, args: structuredClone(args), result: structuredClone(result) });
+                events.push({ kind: 'tool', name, args: structuredClone(args), result: structuredClone(result), ...stamp });
                 return result;
             }
             await beforeCall?.(name, args);
             try { result = await tools.execute(name, args, { signal }); }
             catch (error) { result = fileToolError(error); }
-            const event = { kind: 'tool', name, args: structuredClone(args), result: structuredClone(result) };
+            const event = { kind: 'tool', name, args: structuredClone(args), result: structuredClone(result), ...stamp };
             events.push(event);
             await afterCall?.(event);
             return result;

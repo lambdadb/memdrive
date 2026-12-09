@@ -91,6 +91,12 @@ npm run benchmark:tools -- --mode model --scenario filing --guide none \
 # the control.
 npm run benchmark:tools -- --mode model --scenario journal --guide none \
   --parallel --repeats 3 --output artifacts/tool-use/model-journal-parallel
+
+# The same tasks with the calls of one response run at the same time, as a
+# client that sends parallel tool calls together does (see Concurrent tool
+# calls); the command above is the control.
+npm run benchmark:tools -- --mode model --scenario journal --guide none \
+  --parallel --concurrent --repeats 3 --output artifacts/tool-use/model-journal-concurrent
 ```
 
 `--scenario` takes `all` (default, every scenario; in model mode every scenario but the `links` group), `retrieval` (`paraphrase`,
@@ -108,8 +114,9 @@ npm run benchmark:tools -- --mode model --scenario journal --guide none \
 channels a repetition plans 3 conversations for `recall` or `preferences`, 9 each for `retrieval`,
 `long` and `replace`, 12 each for `filing` and `profile`, 15 each for `journal`, `entries` and `links`, 30 for `layout` and 150 for `all` (135 in model mode, which leaves `links` out). Scripted mode passes all 450
 combinations of fifty scenarios, three guide channels and three instruction
-profiles under each `--tools` value, with and without `--parallel`; run it
-once per `--instruction`, `--tools` and `--parallel` value to cover them.
+profiles under each `--tools` value, with and without `--parallel` and with
+`--parallel --concurrent`; run it once per `--instruction`, `--tools` and
+`--parallel` or `--concurrent` value to cover them.
 
 Model mode uses OpenAI Responses by default (a Claude model with
 [`--provider anthropic`](#model-provider)) with the explicit model ID, low reasoning,
@@ -422,6 +429,9 @@ Protocol `memdrive-tool-use-v33` runs sent server instructions whose
 the file read, with the same tool definitions and scoring. Protocol
 `memdrive-tool-use-v34` runs had neither later conversations nor the entries
 scenarios, with the same tool definitions, instructions and other scenarios.
+Protocol `memdrive-tool-use-v49` runs had no `--concurrent` option and recorded
+no `round`, `position`, `startMs` or `endMs` on tool events, with the same
+requests, tools, scenarios and scoring.
 Protocol `memdrive-tool-use-v48` runs offered `mode` and `embeddingQuery` on
 `search`, with a `query` description, a `search` description and a guide
 `retrieval` topic that described choosing among semantic, keyword and hybrid
@@ -476,7 +486,7 @@ journal entries by path to a file it dated, and their `request` and
 journal text (`noWorkedResult`, `answerNotRecorded`) and asked for one line
 (`oneLine`). None
 of them validates the current wording, catalog, scoring and budget (protocol
-`memdrive-tool-use-v49`). `--instruction` independently
+`memdrive-tool-use-v50`). `--instruction` independently
 selects `server` (default), `workflow` (additional developer workflow text), or
 `user` (an explicit reminder appended to the task). Workflow injection approximates
 a loaded bundled skill; skill discovery/loading itself is not tested. Compare
@@ -672,7 +682,8 @@ calls a model can send the record together with another call and save that
 round trip.
 
 The host runs the calls of one response one after another, in the order the
-model returned them, not concurrently, and returns their results together in
+model returned them, unless `--concurrent` is given (see
+[Concurrent tool calls](#concurrent-tool-calls)), and returns their results together in
 the next request in the same order: OpenAI requests carry the response's items
 unchanged, then one `function_call_output` per call; the Claude transport
 replays the response's blocks as one assistant message and sends the results as
@@ -793,6 +804,90 @@ that runs the calls of a response concurrently (the host here runs them one
 after another, on a fixture whose calls take milliseconds), and how the time of
 one response with several calls compares with the time of several responses
 apart from these totals.
+
+### Concurrent tool calls
+
+`--concurrent`, valid only with `--parallel`, runs the calls of one response the
+way a client that sends parallel tool calls to the server at once does: once
+every call of the response has passed the checks above, all of them start
+together on the conversation's one tools instance, and the SDK's per-branch
+queue orders the writes among them. The requests are those of `--parallel`, and
+the model receives the results in the order of its calls, as before. Without
+the option requests and execution are as before. The manifest, `summary.json`, the exported report
+and the formatted summary record the condition as `concurrentToolCalls`
+(`false` for earlier runs).
+
+- **Events.** Each `tool` and `load` event records `round`, the request whose
+  response held the call (as in `request-<round>.json`), `position`, the call's
+  index in that response, and `startMs` and `endMs`, when the host was called
+  and when the result came back, in milliseconds from the start of the
+  conversation to the microsecond; serial runs record them too. The host
+  records an event when its call finishes, and once every call of the response
+  has finished the runner puts the response's events back in call order, so
+  events are in call order whatever order the calls finished in. Their times
+  show the actual overlap. They are in each case's `result.json`; the exported
+  report keeps its projection of events without them.
+- **Order-based diagnostics.** As under `--parallel` alone, evaluation reads
+  events in call order: `readBeforeChange`, `cutReads`, `noPartialOverwrites`,
+  `writeAfterFileChanged`, the retrieval counts and `searchesByTurn` treat a
+  call as made after the calls before it in its response, although under
+  `--concurrent` it may have run alongside them. `turn` and `conversation`
+  markers and `requestsByTurn` are unaffected, because every call of a response
+  finishes before the next request.
+- **Deferred loading.** A `load_tools` call loads its tools when it starts, and
+  the host checks a drive tool call against the loaded tools when that call
+  starts, both in call order, so a call after a `load_tools` call of the same
+  response is loaded and one before it is not, as when the calls run one after
+  another.
+- **The other writer.** The scenarios' other writer acts at the same points: in
+  `conflict` and `delete-conflict` right before the first `write` call runs,
+  and in `replace-conflict` right after the first read that delivers the FAQ's
+  text. Its write enters the branch's queue before any `write` call that starts
+  after it, so a second `write` of the same response meets the change as it
+  would one call at a time. The call that triggers the writer waits for its
+  write, which its `endMs` includes, so a later `write` of the same response
+  can be applied before the triggering one. A read sent in the same response
+  runs alongside the injected write and may or may not see the change.
+- **Failures.** When a call throws (an aborted model phase, a failed injected
+  write), the conversation fails with the first such error in call order, but
+  only after the response's other calls have finished, so the case's cleanup
+  never removes a store under a running call.
+
+**Measurements.** Runs of December 9, 2026 (UTC), on the fixture with
+`--guide none --tools eager`, `gpt-6.1-sol` at low reasoning and
+`claude-opus-5-5` at low effort, from one build (protocol v50): `follow-up`,
+`same-subject`, `routing`, `recall`, `recommended`, `long-batch`, `cleanup` and
+`delete-conflict` five times each, 40 cases and 45 conversations per model and
+arm. The four runs of a scenario started together, between 15:00 and 15:09.
+Seconds are from the start of a conversation to the end of its last response,
+tool execution included.
+
+| | `gpt-6.1-sol` serial | concurrent | `claude-opus-5-5` serial | concurrent |
+| --- | ---: | ---: | ---: | ---: |
+| Passed | 40/40 | 40/40 | 40/40 | 40/40 |
+| Errors | 0 | 0 | 0 | 0 |
+| Model responses | 211 | 201 | 175 | 174 |
+| Responses with several calls | 35 | 38 | 49 | 55 |
+| Of those, calls overlapping in time | 0 | 38 | 0 | 55 |
+| Mean seconds per conversation | 13.2 | 12.1 | 6.8 | 6.9 |
+
+Under `--concurrent` every response with several calls ran them overlapping;
+serially none did. The calls of such a response took 0.8 to 0.9 ms one after
+another on the fixture and spanned 0.8 to 0.9 ms concurrently, so the
+difference in seconds per conversation is model time, not tool time. Almost
+every response with several calls was reads, searches, `list`, `tree` or
+`findText` together. One combined a `write` with another call: in a
+`claude-opus-5-5` `delete-conflict` conversation a response deleted the
+obsolete drafts and listed `/drafts/` together; the list finished before the
+write and returned the five drafts as they were before it, and the model
+listed again in its next response and passed. One call at a time, that list
+would have shown the drafts after the deletes. No failure appeared only with
+concurrent execution.
+
+What these runs do not show: latency of tool calls that take longer than the
+fixture's, such as live LambdaDB requests, where running calls together can
+shorten a response's tool time; concurrent calls through an MCP transport or
+from separate processes; and other scenarios, models and efforts.
 
 ## Answering before recording
 
@@ -2046,7 +2141,7 @@ The test suite exercises all fifty scenarios under eager and deferred tool loadi
 filing, journal, entries, layout, profile and links checks, the placement summary, the links seed's two renderings,
 the SDK's definitions offered unchanged in the links scenarios, the live store ledger and cleanup on an injected fixture connection, guide channels and instruction profiles, the retrieval fixtures, scoring, metrics and scenario groups, actual allowlist
 enforcement, rejected `at` and checkpoint inputs, host-checkpointed writes, the injected conflict, unchanged resource text, stateless Responses continuation,
-malformed JSON, duplicate calls, budgets, failed requests, delivery limits,
+malformed JSON, duplicate calls, concurrent calls of one response, budgets, failed requests, delivery limits,
 scoring independence and failure accounting. These tests establish the harness,
 not model performance. A real model run needs `LLM_API_KEY`, or Anthropic credentials with `--provider anthropic`; live LambdaDB and
 MCP wire validation remain separate follow-ups.

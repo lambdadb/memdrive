@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { getFileToolDefinitions } from '@functional-systems/memdrive';
-import { serverInstructions } from '../benchmark/tool-use/agent.mjs';
+import { runAgent, serverInstructions } from '../benchmark/tool-use/agent.mjs';
 import { formatEvaluationSummary, readEvaluationReport } from '../benchmark/tool-use/report.mjs';
 import { runEvaluation, summarize } from '../benchmark/tool-use/run.mjs';
 import { scriptedAgent } from '../benchmark/tool-use/scripted.mjs';
@@ -171,6 +174,37 @@ test('with --parallel both providers allow parallel tool calls, two calls of one
     assert.match(formatEvaluationSummary(offReport), /Parallel tool calls: off\./);
     assert.equal(summarize({ mode: 'scripted', transport: 'scripted', plan: [], instruction: 'server' }, []).parallelToolCalls, false);
     await assert.rejects(runEvaluation({ output: path.join(directory, 'refused'), mode: 'scripted', scenario: 'recall', guide: 'none', parallelToolCalls: 'yes' }), /boolean/);
+}));
+
+test('--concurrent needs --parallel, and a concurrent run records and reports the condition and each call\'s times', () => withDirectory('tool-concurrent-', async directory => {
+    const message = '--concurrent runs the tool calls of one response together and needs --parallel, which lets a response hold several.';
+    // The command line names the missing option and creates nothing; the runner and the agent refuse it too.
+    const cli = spawnSync(process.execPath, [fileURLToPath(new URL('../benchmark/tool-use/run.mjs', import.meta.url)), '--concurrent', '--mode', 'scripted', '--output',
+        path.join(directory, 'cli')], { encoding: 'utf8' });
+    assert.deepEqual([cli.status, cli.stderr.trim(), existsSync(path.join(directory, 'cli'))], [1, message, false]);
+    await assert.rejects(runEvaluation({ output: path.join(directory, 'refused'), mode: 'scripted', scenario: 'profile-read', guide: 'none', concurrentToolCalls: true }),
+        { message });
+    await assert.rejects(runAgent({ host: null, scenario: null, guide: 'none', ask: null, concurrentToolCalls: true }), /parallel tool calls/);
+    await assert.rejects(runEvaluation({ output: path.join(directory, 'refused'), mode: 'scripted', scenario: 'profile-read', guide: 'none', parallelToolCalls: true,
+        concurrentToolCalls: 'yes' }), /boolean/);
+    assert.equal(existsSync(path.join(directory, 'refused')), false);
+    // profile-read sends its read and its record in one response; with --concurrent they start together and the case passes.
+    const run = await runEvaluation({ output: path.join(directory, 'on'), mode: 'scripted', guide: 'none', scenario: 'profile-read', parallelToolCalls: true,
+        concurrentToolCalls: true });
+    const [result] = run.results;
+    assert.deepEqual([result.status, run.manifest.concurrentToolCalls, run.summary.concurrentToolCalls], ['passed', true, true]);
+    assert.deepEqual(result.events.map(event => [event.name, event.round, event.position]), [['read', 0, 0], ['write', 0, 1]]);
+    assert(result.events.every(event => Number.isFinite(event.startMs) && event.startMs <= event.endMs));
+    assert.match(run.summary.limitations.join(' '), /start together and run concurrently/);
+    const report = await readEvaluationReport(path.join(directory, 'on'));
+    assert.deepEqual([report.manifest.concurrentToolCalls, report.summary.concurrentToolCalls], [true, true]);
+    assert.match(formatEvaluationSummary(report), /Parallel tool calls: on\. A response may hold several tool calls, which the host starts together and runs concurrently\./);
+    // Without it, and in runs before it, calls run one after another.
+    const off = await runEvaluation({ output: path.join(directory, 'off'), mode: 'scripted', guide: 'none', scenario: 'profile-read', parallelToolCalls: true });
+    const offReport = await readEvaluationReport(path.join(directory, 'off'));
+    assert.deepEqual([off.manifest.concurrentToolCalls, off.summary.concurrentToolCalls, offReport.manifest.concurrentToolCalls], [false, false, false]);
+    assert.match(formatEvaluationSummary(offReport), /which the host runs one after another/);
+    assert.equal(summarize({ mode: 'scripted', transport: 'scripted', plan: [], instruction: 'server', parallelToolCalls: true }, []).concurrentToolCalls, false);
 }));
 
 test('the Anthropic transport is a model measurement, and the provider options are refused before anything is contacted', () => withDirectory('tool-provider-', async directory => {
