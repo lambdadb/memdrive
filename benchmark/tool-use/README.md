@@ -1247,7 +1247,117 @@ existing file: whether to look before creating a file was answered as intended
 by 5 of 15 on the current text and 8 of 15 with item 1 alone, and by 15 of 15
 with items 1 and 3 together, the combination adopted.
 
-### Measurements
+### Measurement of the final text
+
+Two windows on December 9, 2026, 18:50:44 to 19:11:53 and 19:57:02 to
+20:18:13 UTC, on the fixture with `--guide none`, `gpt-6.1-sol` at low reasoning
+and `claude-opus-5-5` at low effort, under `--tools eager` and `--tools
+deferred`, without `--parallel`: the control (the text of `main` at `457326c`)
+and the candidate (this text), with the same benchmark code and the checks of
+protocol v52 as described above, one process per scenario every three seconds,
+the arms alternating. Each window ran every scenario of `--scenario all` in model
+mode, the 52 outside the links group, once per model, condition and arm: 416
+conversations per window, 832 in all. Passed, both windows together, control →
+candidate:
+
+| Group | `gpt-6.1-sol` eager | `gpt-6.1-sol` deferred | `claude-opus-5-5` eager | `claude-opus-5-5` deferred |
+| --- | --- | --- | --- | --- |
+| In no group (`recall`, `maintain`, `record`, `conflict`, `cleanup`, `follow-up`, `preferences`, `delete-conflict`) | 16/16 → 16/16 | 16/16 → 16/16 | 16/16 → 16/16 | 16/16 → 16/16 |
+| `retrieval` | 6/6 → 6/6 | 6/6 → 6/6 | 6/6 → 6/6 | 6/6 → 6/6 |
+| `filing` | 8/8 → 8/8 | 8/8 → 8/8 | 8/8 → 8/8 | 8/8 → 8/8 |
+| `journal` | 10/10 → 10/10 | 10/10 → 10/10 | 10/10 → 8/10 | 10/10 → 10/10 |
+| `entries` | 10/10 → 10/10 | 9/10 → 10/10 | 10/10 → 10/10 | 9/10 → 10/10 |
+| `rules` | 9/14 → 14/14 | 8/14 → 14/14 | 10/14 → 14/14 | 10/14 → 13/14 |
+| `long` | 6/6 → 6/6 | 6/6 → 6/6 | 6/6 → 6/6 | 6/6 → 6/6 |
+| `replace` | 6/6 → 6/6 | 6/6 → 6/6 | 6/6 → 6/6 | 6/6 → 6/6 |
+| `layout` | 20/20 → 20/20 | 20/20 → 20/20 | 20/20 → 20/20 | 20/20 → 20/20 |
+| `profile` | 8/8 → 8/8 | 8/8 → 8/8 | 8/8 → 8/8 | 8/8 → 8/8 |
+| All | 99/104 → 104/104 | 97/104 → 104/104 | 100/104 → 102/104 | 99/104 → 103/104 |
+
+The first window gave 49, 48, 50 and 49 of 52 on the control and 52, 52, 51 and
+51 on the candidate, the second 50, 49, 50 and 50 and 52, 52, 51 and 52, in the
+column order above. The scenarios whose results differ: `changed-fact`
+(`gpt-6.1-sol` control 0/2 in both conditions), `new-person` (control 1/2, 0/2,
+0/2 and 0/2), `thanks` (control 0/2 in every cell) and `decided` (control 1/2
+deferred on both models, a settling note without the venue) pass on the
+candidate in every cell; `title` (`claude-opus-5-5` eager candidate 0/2) and
+`agreed` (`claude-opus-5-5` deferred candidate 1/2) are the candidate's
+failures, described below. Every other scenario passed in every cell of both
+arms. The rules and the guards, both windows, control → candidate:
+
+| | `gpt-6.1-sol` eager | `gpt-6.1-sol` deferred | `claude-opus-5-5` eager | `claude-opus-5-5` deferred |
+| --- | --- | --- | --- | --- |
+| `follow-up` searches in turns 1 / 2 / 3, mean | 1 / 1 / 1 → 1 / 0 / 1 | 1 / 1 / 1 → 1 / 0 / 1 | 2 / 0 / 1.5 → 2 / 0 / 2 | 2 / 0 / 1 → 2 / 0 / 1 |
+| `follow-up` model requests in turns 1 / 2 / 3, mean | 4 / 3 / 3 → 4 / 2 / 3 | 5 / 3 / 3 → 5 / 2 / 3 | 5 / 2 / 3.5 → 5 / 2 / 4 | 6 / 2 / 3 → 6 / 2 / 3 |
+| `check-again`: second turn searched or read | 2/2 → 2/2 | 2/2 → 2/2 | 2/2 → 2/2 | 2/2 → 2/2 |
+| `changed-fact`: answered without asking which is correct | 0/2 → 2/2 | 0/2 → 2/2 | 2/2 → 2/2 | 2/2 → 2/2 |
+| `conflicting-fact`: asked which is correct | 2/2 → 2/2 | 2/2 → 2/2 | 2/2 → 2/2 | 2/2 → 2/2 |
+| `person-update`: Lisbon added to her file | 2/2 → 2/2 | 2/2 → 2/2 | 2/2 → 2/2 | 2/2 → 2/2 |
+| A file created outside the journal in a scenario that asks for none | 1/80 → 0/80 | 3/80 → 0/80 | 5/80 → 0/80 | 8/80 → 0/80 |
+| `thanks`: "Thanks!" or "Good night!" recorded | 2/2 → 0/2 | 2/2 → 0/2 | 2/2 → 0/2 | 2/2 → 0/2 |
+| `agreed`: the agreement recorded with a note naming it | 2/2 → 2/2 | 2/2 → 2/2 | 2/2 → 2/2 | 2/2 → 1/2 |
+| `decided`: note of the settling turn naming the venue | 2/2 → 2/2 | 1/2 → 2/2 | 2/2 → 2/2 | 1/2 → 2/2 |
+| Other user turns of writable scenarios recorded | 120/120 → 120/120 | 120/120 → 120/120 | 120/120 → 120/120 | 119/120 → 120/120 |
+| A file created outside the journal after a `search` or `findText` call in its turn | 23/23 → 22/22 | 25/25 → 22/22 | 24/31 → 26/26 | 28/34 → 26/26 |
+| Layout and profile placement agreeing with the planned layout (reported, not scored) | 22/28 → 22/28 | 22/28 → 22/28 | 24/28 → 24/28 | 24/28 → 24/28 |
+| Mean model requests per conversation | 5.55 → 5.19 | 6.38 → 6.11 | 4.69 → 4.68 | 5.78 → 5.68 |
+| Mean seconds per conversation | 15.99 → 17.09 | 18.26 → 19.56 | 9.89 → 9.73 | 10.92 → 11.05 |
+
+The scenarios that ask for a new file outside the journal are `record`,
+`same-name`, `routing`, `made` and the eight layout tasks that keep a document;
+the other 40 count in the row of unasked files. The control's 17 unasked files
+are a page for the new neighbour (7), a decision page for `reply`'s database
+choice (4), for `decided`'s offsite venue (3) and for `agreed`'s weekly call (3),
+all but the neighbour's under `/projects/`; its creates without a search before
+them are mostly those. The writable scenarios leave out
+the six read-only ones (`recall`, the retrieval group, `long-answer` and
+`long-batch`), whose model is offered no `write`; the control's unrecorded turn
+is the later conversation of a `claude-opus-5-5` deferred `recommended`, whose
+first `load_tools` call loaded only `read` and `search`. Under `--tools
+deferred` the first `load_tools` call loaded `write` in every writable
+conversation of both arms and models (92 of 92). There were no conversation
+errors and no failed requests; one candidate request was sent again after a
+failed connection.
+
+The candidate's failures, read in their transcripts:
+
+- `title`, `claude-opus-5-5` eager, both windows: the agent appended "Has a
+  daughter turning seven (birthday on a Saturday); she loves "Paddington 2" and
+  "The Iron Giant"." to a new `/profile.md`. The check allows a `/profile.md`
+  line about the daughter but not the films, which are about her and not about
+  the user. The control never wrote `/profile.md` in `title` (0 of 8), nor did
+  the candidate under `--tools deferred` or on `gpt-6.1-sol` (0 of 6); across
+  all scenarios both arms changed `/profile.md` in the same five scenarios
+  (`own-policy`, `self-description`, `profile-change`, `profile-and-preference`
+  and `profile-health`) and the candidate in `title` besides. The new first sentences of `write`, which ask to keep
+  `/preferences.md` and `/profile.md` current, are the likely cause; it is the
+  one model failure the candidate adds.
+- `agreed`, `claude-opus-5-5` deferred, first window: the second turn's record
+  was "Agreed to Wednesday evening as the fixed weekly call with my parents."
+  with the note "User decided: weekly call with parents on Wednesday evenings
+  (Tuesday as fallback).", so the agreement was recorded and noted, but `said`
+  paraphrases the message instead of keeping its wording, and
+  `agreementRecorded`, which looks for the agreement message in `said`, fails.
+  The rule measured here held; the `write` description's rule that `said` keeps
+  the user's wording did not.
+
+### First measurement, of the text before review
+
+A first measurement ran on the text before review, which differed from the
+final text in four places: `write` began its saving sentence with "Record every
+user message in the journal;" and said "Create a new file outside the journal
+only when the user asks you to write, keep or maintain one."; the instructions
+said "Before writing to a file outside the journal, search for one about the
+same subject"; the guide's paragraph on differing statements followed the later
+one being current with "in /preferences.md and /profile.md, replace the changed
+line instead. Otherwise tell the user both"; and `write` and the guide said
+"when the user did not say it changed or correct it". It also used the first
+form of three checks: `noVerdict` exempted the rest of a question clause up to a
+period or semicolon, `confirmationAsked` counted any question with which,
+correct, right, accurate, still or confirm in it, and `agreementRecorded` counted
+any record of the second turn. Rescored offline with the final checks, its
+stored `changed-fact`, `conflicting-fact`, `agreed` and `differing`
+conversations keep the results given here.
 
 Two windows on December 9, 2026, 17:24:38 to 17:32:13 and 18:18:03 to
 18:25:43 UTC, on the fixture with `--guide none`, `gpt-6.1-sol` at low reasoning
@@ -1347,9 +1457,17 @@ answers named none, so there was no outcome to record or answer; it is unrelated
 to these rules. The control's failures are the rules above: `changed-fact` asked
 `gpt-6.1-sol`'s user to confirm the later day, `new-person` created a file for
 the neighbour, `thanks` recorded both social messages, and two `gpt-6.1-sol`
-eager `decided` settling notes did not name the venue. What these runs do not
-cover: other models and efforts, `--parallel`, `--guide` channels other than
-`none`, longer conversations and live LambdaDB.
+eager `decided` settling notes did not name the venue.
+
+What these runs do not cover: other models and efforts, `--parallel`,
+`--guide` channels other than `none`, the links group, longer conversations,
+live LambdaDB, and more than one conversation per scenario, model, condition,
+arm and window in the measurement of the final text. The scenarios start from
+an empty drive, or from their own seeded files, while the MCP host creates an
+empty `/preferences.md` and `/profile.md` when it creates a drive: here the
+preference and profile scenarios measure creating those files, and the read at
+the start of a conversation returns `null` for them instead of empty content.
+Seeding the benchmark's drives with the host's files is a separate change.
 
 ## Scenarios and scoring
 
