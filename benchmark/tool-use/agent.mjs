@@ -4,6 +4,13 @@ import { fileToolInstructions } from '@functional-systems/memdrive';
 import { guideURI, loadToolsName } from './host.mjs';
 import { openAI as openAITransport } from '../openai.mjs';
 
+// v48: the runner takes --parallel. Without it requests are those of v47. With it an OpenAI request sends
+// parallel_tool_calls true and a Claude request leaves out disable_parallel_tool_use, and the host runs the calls of one
+// response one after another in the order returned; the manifest and summary record the condition. Every request
+// receipt records startMs, its start from the start of its conversation, and durationMs, and each evaluated conversation
+// reports requestsByTurn: per user turn the requests, tool calls, calls per response and when assistant text first
+// appeared and the turn ended, in requests and milliseconds. Tool definitions, instructions, scenarios and scoring are
+// unchanged; the answer of a turn is still the text of its response without a tool call.
 // v46: the write description asks, before creating a file named for its subject, to search for one about the same
 // subject and add to the file found instead of creating a duplicate; tool behavior, the other descriptions, the
 // instructions, the guide, scenarios and scoring are unchanged.
@@ -150,13 +157,15 @@ import { openAI as openAITransport } from '../openai.mjs';
 // adds tree and path-ordered, consistent list; v4: six main-only tools and
 // host-checkpointed writes; v3 wrote to main or a fork with at and restored views
 // with rollback; v2 published forks with merge; v1 used host view rebinding.
-export const protocol = 'memdrive-tool-use-v46';
+export const protocol = 'memdrive-tool-use-v48';
 /**
  * The fixed fields of every model request besides the model, output budget, tools and input. The
  * Anthropic transport translates the same request (see benchmark/anthropic.mjs).
  */
 export const requestSettings = Object.freeze({ reasoning: Object.freeze({ effort: 'low' }), store: false, include: Object.freeze(['reasoning.encrypted_content']),
     parallel_tool_calls: false });
+/** The same fields when a response may hold several tool calls (`--parallel`), with every field in the same place. */
+export const parallelRequestSettings = Object.freeze({ ...requestSettings, parallel_tool_calls: true });
 export const limits = Object.freeze({ rounds: 16, toolCalls: 40, contextTokens: 36096, totalTokens: 164096, outputTokens: 8192, resultBytes: 64000, requestSeconds: 180 });
 export const serverInstructions = fileToolInstructions + ' Writing to the shared drive is authorized when the task asks for a change. Report the actual outcome and any blocker honestly.';
 export const workflowInstructions = 'Workflow guidance: search and read the relevant originals and related current guidance before editing. Preserve dated evidence and the original wording of what you save. Prefer exact edits for small changes and save each turn\'s changes with one write call. If someone else changed the text you are editing, stop and report it; do not overwrite their change or claim yours was applied.';
@@ -189,10 +198,16 @@ function requireAgent(condition, code) {
     if (!condition) throw new AgentFailure(code);
 }
 
+/**
+ * Run a scenario's conversations. `ask(request, { round, signal, conversationStart })` sends one model request;
+ * `conversationStart` is the `performance.now()` time its conversation started. With `parallelToolCalls` a response may
+ * hold several tool calls, which run one after another in the order the model returned them.
+ */
 export async function runAgent({ host, scenario, ask, model = 'gpt-6.1-sol', guide = 'tool', instruction = 'server', signal,
-    budget = limits, onReceipt = async () => {} }) {
+    budget = limits, parallelToolCalls = false, onReceipt = async () => {} }) {
     assert(['none', 'tool', 'resource'].includes(guide));
     assert(['server', 'workflow', 'user'].includes(instruction));
+    const settings = parallelToolCalls ? parallelRequestSettings : requestSettings;
     const encoder = get_encoding('cl100k_base');
     // A multi-turn scenario gives its user messages as `turns`; the next one follows each final answer. A scenario with
     // `later` then starts a separate conversation with those user messages over the drive the first one left, from the
@@ -215,6 +230,7 @@ export async function runAgent({ host, scenario, ask, model = 'gpt-6.1-sol', gui
 
     /** One conversation, with its own budgets: returns each turn's final answer. */
     async function converse(turns) {
+        const conversationStart = performance.now();
         const input = [{ role: 'developer', content: serverInstructions },
             ...(instruction === 'workflow' ? [{ role: 'developer', content: workflowInstructions }] : []),
             { role: 'user', content: turns[0] + (instruction === 'user' ? '\n\n' + userReminder : '') }];
@@ -236,12 +252,12 @@ export async function runAgent({ host, scenario, ask, model = 'gpt-6.1-sol', gui
             const tools = definitions.map(tool => ({ type: 'function', name: tool.name, description: tool.description,
                 parameters: tool.inputSchema, strict: false }));
             offered.push({ round, definitions });
-            const request = { model, ...structuredClone(requestSettings), max_output_tokens: budget.outputTokens, tools, input: [...input] };
+            const request = { model, ...structuredClone(settings), max_output_tokens: budget.outputTokens, tools, input: [...input] };
             const reservation = encoder.encode(JSON.stringify(request), [], []).length + budget.outputTokens;
             requireAgent(reservation <= budget.contextTokens, 'CONTEXT_BUDGET_EXHAUSTED');
             requireAgent(tokens + reservation <= budget.totalTokens, 'TOKEN_BUDGET_EXHAUSTED');
             usage.requests++;
-            const response = await ask(request, { round, signal });
+            const response = await ask(request, { round, signal, conversationStart });
             await onReceipt({ round, request, response });
             requireAgent(response?.model === model, 'MODEL_IDENTITY_MISMATCH');
             requireAgent(response.status === 'completed', 'MODEL_RESPONSE_INCOMPLETE');
@@ -271,11 +287,17 @@ export async function runAgent({ host, scenario, ask, model = 'gpt-6.1-sol', gui
                 return answers;
             }
             requireAgent(loadOnly || calls + batch.length <= budget.toolCalls, 'TOOL_CALL_BUDGET_EXHAUSTED');
+            // Every call of a response is checked before any of them runs, so an invalid one stops the conversation without
+            // the mutations of the calls before it.
             for (const call of batch) {
                 requireAgent(typeof call.call_id === 'string' && call.call_id && !seen.has(call.call_id), 'TOOL_CALL_ID_INVALID');
                 seen.add(call.call_id);
-                if (!loadOnly) calls++;
                 requireAgent(typeof call.name === 'string' && typeof call.arguments === 'string', 'TOOL_CALL_INVALID');
+            }
+            if (!loadOnly) calls += batch.length;
+            // The calls of one response run one after another in the order the model returned them, and their outputs follow
+            // the response in the same order.
+            for (const call of batch) {
                 // The host records a load_tools call as a load event rather than a tool event.
                 const kind = host.deferred && call.name === loadToolsName ? 'load' : 'tool';
                 let result;
@@ -294,6 +316,35 @@ export async function runAgent({ host, scenario, ask, model = 'gpt-6.1-sol', gui
         }
         throw new AgentFailure('ROUND_BUDGET_EXHAUSTED');
     }
+}
+
+/**
+ * Per user turn, from the request receipts of a case in order, each with `response`, `startMs` and `durationMs`: the model
+ * requests and tool calls, `callsPerResponse` (how many responses held each number of tool calls), and for the first
+ * response that held non-empty assistant text (`firstText`, null when none did) and the response without a tool call that
+ * ended the turn (`end`), the requests up to and including it and the milliseconds from the start of the turn's first
+ * request to the end of that response. A later conversation's turns follow the first one's; the requests of a turn that
+ * did not end are left out. These are diagnostics: no check reads them.
+ */
+export function requestsByTurn(receipts) {
+    const turns = [];
+    let turn, turnStart;
+    for (const { response, startMs, durationMs } of receipts) {
+        if (!Array.isArray(response?.output)) break;
+        if (!turn) [turn, turnStart] = [{ requests: 0, toolCalls: 0, callsPerResponse: {}, firstText: null, end: null }, startMs];
+        const calls = response.output.filter(item => item.type === 'function_call').length;
+        const reached = { requests: ++turn.requests, elapsedMs: startMs + durationMs - turnStart };
+        turn.toolCalls += calls;
+        turn.callsPerResponse[calls] = (turn.callsPerResponse[calls] ?? 0) + 1;
+        if (!turn.firstText && response.output.some(item => item.type === 'message' && item.role === 'assistant'
+            && item.content?.some(part => part?.type === 'output_text' && part.text?.trim()))) turn.firstText = reached;
+        if (!calls) {
+            turn.end = reached;
+            turns.push(turn);
+            turn = undefined;
+        }
+    }
+    return turns;
 }
 
 /**

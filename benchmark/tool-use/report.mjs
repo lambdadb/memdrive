@@ -47,7 +47,7 @@ async function readJSON(file) {
     }
 }
 
-function requestDiagnostic({ round, status, response, error, retries }, model) {
+function requestDiagnostic({ round, status, response, error, retries, startMs, durationMs }, model) {
     return {
         round: count(round), status: known(status, ['pending', 'completed', 'failed_or_uncertain']),
         // Each attempt that was sent again: an HTTP status, a connection error's code or a resent 400; receipts of earlier runs have none.
@@ -55,6 +55,8 @@ function requestDiagnostic({ round, status, response, error, retries }, model) {
         responseStatus: known(response?.status, ['completed', 'incomplete', 'failed', 'in_progress', 'queued', 'cancelled']),
         expectedModelMatched: typeof response?.model === 'string' ? response.model === model : undefined,
         inputTokens: count(response?.usage?.input_tokens), outputTokens: count(response?.usage?.output_tokens),
+        // Protocol v48 and later: when the request started, in milliseconds from the start of its conversation, and how long it took.
+        startMs: count(startMs), durationMs: count(durationMs),
         errorCode: known(error?.code, ['MODEL_HTTP_ERROR', 'REQUEST_FAILED']),
         httpStatus: error?.code === 'MODEL_HTTP_ERROR' && httpStatus(error.status) ? error.status : undefined,
         // Why the service refused the attempt that failed the request: the error type and code of its response body.
@@ -100,6 +102,13 @@ const toolLoadingDiagnostic = value => value && typeof value === 'object' ? { lo
     loadedByTurn: Array.isArray(value.loadedByTurn) && value.loadedByTurn.every(toolList) ? value.loadedByTurn : undefined,
     neverLoaded: Array.isArray(value.neverLoaded) && value.neverLoaded.every(toolList) ? value.neverLoaded : undefined } : undefined;
 
+// Counts only: how many responses held each number of tool calls, and the requests and milliseconds to a turn's first text and end.
+const reached = value => value && typeof value === 'object' ? { requests: count(value.requests), elapsedMs: count(value.elapsedMs) } : null;
+const requestsByTurnDiagnostic = value => Array.isArray(value) && value.every(turn => turn && typeof turn === 'object') ? value.map(turn => ({
+    requests: count(turn.requests), toolCalls: count(turn.toolCalls),
+    callsPerResponse: Object.fromEntries(Object.entries(turn.callsPerResponse ?? {}).filter(([calls, responses]) => /^\d{1,3}$/.test(calls) && count(responses) !== undefined)),
+    firstText: reached(turn.firstText), end: reached(turn.end) })) : undefined;
+
 const readBeforeChangeDiagnostic = value => value && typeof value === 'object' ? Object.fromEntries(['edits', 'moves', 'deletes']
     .map(kind => [kind, { afterRead: count(value[kind]?.afterRead), withoutRead: count(value[kind]?.withoutRead) }])) : undefined;
 
@@ -134,6 +143,9 @@ function caseDiagnostic(entry, result, receipts, model) {
                 searchesByTurn: Array.isArray(behavior.searchesByTurn) && behavior.searchesByTurn.every(calls => count(calls) !== undefined) ? behavior.searchesByTurn : undefined,
                 // Protocol v44 and later report, under deferred tool loading, the load calls and the tools loaded per turn and never loaded.
                 toolLoading: toolLoadingDiagnostic(behavior.toolLoading),
+                // Protocol v48 and later report per user turn the requests, tool calls and calls per response, and when text first
+                // appeared and the turn ended; they are not scored.
+                requestsByTurn: requestsByTurnDiagnostic(behavior.requestsByTurn),
                 // Protocol v36 and later count journal entries in the record shape and how the journal was kept.
                 journalShape: behavior.journalShape && { entries: count(behavior.journalShape.entries), shaped: count(behavior.journalShape.shaped) },
                 journalKeeping: behavior.journalKeeping && { entries: count(behavior.journalKeeping.entries), verbatim: count(behavior.journalKeeping.verbatim),
@@ -159,8 +171,9 @@ export async function readEvaluationReport(directory) {
     const { protocol, mode, transport, model, instruction, backend, node, startedAt, sourceCommit } = manifest;
     // Manifests before the provider option record none; their model runs used OpenAI.
     const provider = known(manifest.provider, ['openai', 'anthropic']) ?? null;
-    // Manifests before the tools option offered every definition in every request.
-    const tools = known(manifest.tools, ['eager', 'deferred']) ?? 'eager';
+    // Manifests before the tools option offered every definition in every request, and those before the parallel option
+    // forbade parallel tool calls.
+    const tools = known(manifest.tools, ['eager', 'deferred']) ?? 'eager', parallelToolCalls = manifest.parallelToolCalls === true;
     // The runner generates this metadata directly from local inputs and source files.
     const plan = manifest.plan.map(({ id, scenario, guide, repetition }) => ({ id, scenario, guide, repetition }));
     const { rounds, toolCalls, contextTokens, totalTokens, outputTokens, resultBytes, requestSeconds } = manifest.limits;
@@ -181,7 +194,7 @@ export async function readEvaluationReport(directory) {
     const interrupted = cases.filter(result => result.status === 'interrupted').length;
     const summary = { ...summarize(manifest, attempted), interrupted };
     summary.complete = summary.complete && interrupted === 0;
-    return { version: 1, manifest: { protocol, mode, provider, transport, model, instruction, tools, backend, node, startedAt, sourceCommit,
+    return { version: 1, manifest: { protocol, mode, provider, transport, model, instruction, tools, parallelToolCalls, backend, node, startedAt, sourceCommit,
         packageVersion: manifest.package.version, lambdaDBVersion: manifest.package.dependencies['@functional-systems/lambdadb'],
         guideVersion: manifest.guide.version, plan,
         readOnlyScenarios: (manifest.scenarios ?? []).filter(item => item.writable === false && plan.some(entry => entry.scenario === item.id)).map(item => item.id),
@@ -235,7 +248,10 @@ export function formatEvaluationSummary(report) {
     const loading = summary.tools === 'deferred'
         ? 'Tool definitions: `deferred`. Each conversation starts with only `load_tools`, and a drive tool\'s definition is offered once the model loads it by name.'
         : 'Tool definitions: `eager`. Every request offers every tool definition of the case.';
-    return [heading, '', description, loading, '',
+    const calls = summary.parallelToolCalls
+        ? 'Parallel tool calls: on. A response may hold several tool calls, which the host runs one after another in the order returned.'
+        : 'Parallel tool calls: off. Every request asks for at most one tool call per response.';
+    return [heading, '', description, loading, calls, '',
         `Attempted ${summary.attempted} of ${summary.planned} planned cases. Passed ${summary.passed}, failed ${summary.failed}, errors ${summary.errors} (including ${summary.interrupted} interrupted).`,
         `Model requests sent again (after HTTP 429 or 5xx or a failed connection, or once after HTTP 400): ${Object.values(summary.groups).reduce((sum, group) => sum + group.modelRequestRetries, 0)}.`, '',
         '| Guide | Planned | Attempted | Passed | Failed | Errors |', '| --- | ---: | ---: | ---: | ---: | ---: |', ...rows, '',

@@ -14,8 +14,8 @@ const usage = { input_tokens: 10, output_tokens: 5, cache_creation_input_tokens:
 
 /**
  * A stand-in Anthropic SDK client that plays the scripted agent of one scenario and guide: it hands the
- * script the tool results of the Messages request and answers with a thinking block and the script's
- * call or answer as Messages API blocks. It keeps every request body, and for a request to the beta
+ * script the tool results of the Messages request, and whether its tool choice allows parallel tool calls,
+ * and answers with a thinking block and the script's calls or answer as Messages API blocks. It keeps every request body, and for a request to the beta
  * endpoint the betas it named.
  */
 function scriptedClaude(scenario, guide) {
@@ -24,7 +24,7 @@ function scriptedClaude(scenario, guide) {
         bodies.push(structuredClone(body));
         const input = body.messages.flatMap(message => message.role === 'user' ? message.content.filter(block => block.type === 'tool_result')
             .map(block => ({ type: 'function_call_output', call_id: block.tool_use_id, output: block.content })) : []);
-        const { output } = await script({ model: body.model, tools: body.tools ?? [], input });
+        const { output } = await script({ model: body.model, tools: body.tools ?? [], input, parallel_tool_calls: body.tool_choice?.disable_parallel_tool_use !== true });
         const content = [{ type: 'thinking', thinking: '', signature: `SIG-${bodies.length}` }, ...output.map(item => item.type === 'function_call'
             ? { type: 'tool_use', id: item.call_id, name: item.name, input: JSON.parse(item.arguments) } : { type: 'text', text: item.content[0].text })];
         return { id: 'msg_test', type: 'message', role: 'assistant', model: body.model, content, stop_reason: content.at(-1).type === 'tool_use' ? 'tool_use' : 'end_turn',
@@ -133,6 +133,44 @@ test('deferred tool loading runs through the Messages API translation and the sc
     assert.equal(summarize({ mode: 'scripted', transport: 'scripted', plan: [], instruction: 'server' }, []).tools, 'eager');
     await assert.rejects(runEvaluation({ output: path.join(directory, 'refused'), mode: 'scripted', scenario: 'recall', guide: 'none', tools: 'lazy' }), /--tools eager or deferred/);
     await assert.rejects(readFile(path.join(directory, 'refused', 'manifest.json')), { code: 'ENOENT' });
+}));
+
+test('with --parallel both providers allow parallel tool calls, two calls of one response return together, and runs record and report the condition', () => withDirectory('tool-parallel-', async directory => {
+    // OpenAI: the same fields in the same order, with parallel_tool_calls true.
+    const requests = [];
+    const openai = await runEvaluation({ output: path.join(directory, 'openai'), mode: 'model', guide: 'none', scenario: 'profile-read', parallelToolCalls: true,
+        askFactory: (scenario, guide) => {
+            const script = scriptedAgent(scenario, guide);
+            return async request => { requests.push(structuredClone(request)); return script(request); };
+        } });
+    assert.equal(openai.summary.passed, 1);
+    for (const request of requests) {
+        assert(JSON.stringify(request).startsWith('{"model":"gpt-6.1-sol","reasoning":{"effort":"low"},"store":false,"include":["reasoning.encrypted_content"],'
+            + '"parallel_tool_calls":true,"max_output_tokens":8192,"tools":[{"type":"function","name":"read",'));
+    }
+    assert.deepEqual([openai.manifest.request, openai.manifest.parallelToolCalls, openai.summary.parallelToolCalls],
+        [{ reasoning: { effort: 'low' }, store: false, include: ['reasoning.encrypted_content'], parallel_tool_calls: true }, true, true]);
+    // Claude: auto tool choice without disable_parallel_tool_use; the two tool_use blocks of one response and their two
+    // tool_result blocks, in the same order, each in one message.
+    const client = scriptedClaude('profile-read', 'none');
+    const claude = await runEvaluation({ output: path.join(directory, 'claude'), mode: 'model', provider: 'anthropic', guide: 'none', scenario: 'profile-read',
+        parallelToolCalls: true, anthropicClient: client });
+    assert.equal(claude.summary.passed, 1);
+    assert(client.bodies.every(body => JSON.stringify(body.tool_choice) === '{"type":"auto"}'));
+    assert.deepEqual(claude.manifest.request.tool_choice, { type: 'auto' });
+    const [, second] = client.bodies;
+    assert.deepEqual(second.messages.map(message => [message.role, message.content.map(block => block.type === 'tool_use' ? block.name : block.tool_use_id ?? block.type)]),
+        [['user', ['text']], ['assistant', ['thinking', 'read', 'write']], ['user', ['script-1', 'script-2']]]);
+    // The report and the formatted summary name the condition; without the option it is off, as in runs before it.
+    const report = await readEvaluationReport(path.join(directory, 'claude'));
+    assert.deepEqual([report.manifest.parallelToolCalls, report.summary.parallelToolCalls], [true, true]);
+    assert.match(formatEvaluationSummary(report), /Parallel tool calls: on\./);
+    const off = await runEvaluation({ output: path.join(directory, 'off'), mode: 'scripted', guide: 'none', scenario: 'profile-read' });
+    const offReport = await readEvaluationReport(path.join(directory, 'off'));
+    assert.deepEqual([off.manifest.parallelToolCalls, off.summary.parallelToolCalls, offReport.manifest.parallelToolCalls], [false, false, false]);
+    assert.match(formatEvaluationSummary(offReport), /Parallel tool calls: off\./);
+    assert.equal(summarize({ mode: 'scripted', transport: 'scripted', plan: [], instruction: 'server' }, []).parallelToolCalls, false);
+    await assert.rejects(runEvaluation({ output: path.join(directory, 'refused'), mode: 'scripted', scenario: 'recall', guide: 'none', parallelToolCalls: 'yes' }), /boolean/);
 }));
 
 test('the Anthropic transport is a model measurement, and the provider options are refused before anything is contacted', () => withDirectory('tool-provider-', async directory => {

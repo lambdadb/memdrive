@@ -43,6 +43,8 @@ test('a Responses-shaped request becomes a Messages request: system blocks, verb
         tool_choice: { type: 'auto', disable_parallel_tool_use: true }, output_config: { effort: 'low' }, cache_control: { type: 'ephemeral' } });
     assert.equal(JSON.stringify(body.tools[0].input_schema), JSON.stringify(tools[0].parameters));
     assert.deepEqual(messagesRequest(request([{ role: 'user', content: 'Hi.' }]), 'xhigh').output_config, { effort: 'xhigh' });
+    // A request that allows parallel tool calls keeps auto tool choice without disable_parallel_tool_use.
+    assert.deepEqual(messagesRequest(request([{ role: 'user', content: 'Hi.' }], { parallel_tool_calls: true })).tool_choice, { type: 'auto' });
     assert.throws(() => messagesRequest(request([{ role: 'user', content: 'Hi.' }, { role: 'developer', content: 'Late.' }])), /must precede the conversation/);
     assert.throws(() => messagesRequest(request([{ role: 'user', content: 'Hi.' }, { type: 'function_call', call_id: 'x', name: 'n', arguments: '{}' }])), /lacks the Messages API block/);
     assert.throws(() => anthropic({ client: fakeClient([]), requestSeconds: 180, effort: 'minimal' }), /Use --effort/);
