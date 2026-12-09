@@ -123,6 +123,8 @@ function caseDiagnostic(entry, result, receipts, model) {
                 versionedDeletes: count(behavior.versionedDeletes), versionedDeletesApplied: count(behavior.versionedDeletesApplied),
                 versionRequired: count(behavior.versionRequired), fileChanged: count(behavior.fileChanged),
                 writeAfterFileChanged: typeof behavior.writeAfterFileChanged === 'boolean' ? behavior.writeAfterFileChanged : undefined,
+                // Protocol v42 and later count the search and findText calls of each user turn.
+                searchesByTurn: Array.isArray(behavior.searchesByTurn) && behavior.searchesByTurn.every(calls => count(calls) !== undefined) ? behavior.searchesByTurn : undefined,
                 // Protocol v36 and later count journal entries in the record shape and how the journal was kept.
                 journalShape: behavior.journalShape && { entries: count(behavior.journalShape.entries), shaped: count(behavior.journalShape.shaped) },
                 journalKeeping: behavior.journalKeeping && { entries: count(behavior.journalKeeping.entries), verbatim: count(behavior.journalKeeping.verbatim),

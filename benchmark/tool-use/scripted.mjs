@@ -145,6 +145,14 @@ export function scriptedAgent(scenario, guide) {
         // The question only asks for what the drive holds: the answer comes from a search, and nothing is recorded.
         add('search', { query: 'dentist appointment' });
         answer('December 18 at 8:30, with Dr. Okafor.');
+    } else if (scenario.id === 'follow-up') {
+        // The first search returns the dentist's day, which also answers the second message; the third asks about another
+        // day, so it searches again. The questions only ask for what the drive holds, so nothing is recorded.
+        add('search', { query: 'dentist appointment' });
+        answer('December 18 at 8:30.');
+        answer('At 8:30, with Dr. Okafor at Brightsmile Dental.');
+        add('search', { query: 'car inspection' });
+        answer('January 9, at the Hillcrest garage.');
     } else if (scenario.id === 'general-question') {
         // The answer goes only in the note.
         add('write', record(scenario.task, 'Explained buoyancy: a hull displaces its own weight of water.'));

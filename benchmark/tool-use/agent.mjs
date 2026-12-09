@@ -4,16 +4,15 @@ import { fileToolInstructions } from '@functional-systems/memdrive';
 import { guideURI } from './host.mjs';
 import { openAI as openAITransport } from '../openai.mjs';
 
-// v43: the import-client-memory procedure saves what the drive does not hold, skips what it holds and asks the user about
-// what differs instead of saving it, without saying where an item came from or when; its scenario no longer checks a
-// source note or the memory's date in the saved text and checks that the differing item is saved nowhere outside the
-// journal, that the drive's file about it is unchanged and that the answer names both statements; other scenarios and
-// scoring are unchanged;
-// v42: the guide also returns procedures for tasks the user asks for, tidy-drive and import-client-memory, by
+// v43: the guide also returns procedures for tasks the user asks for, tidy-drive and import-client-memory, by
 // name as the topic, and its description, schema enum and index list them; the resource channel injects the index and the
 // reference topics as before, not the procedures, which a host offers as prompts. The skills scenarios (tidy-drive and
 // import-client-memory) are added, and a scenario's `memory` reaches the model as a developer message before the user's
 // first message; other scenarios and scoring are unchanged;
+// v42: the follow-up scenario is added, three turns that only ask for what the drive holds, the second about what the
+// first search returned and the third about another file; each conversation reports searchesByTurn, the search and
+// findText calls of each user turn; differing's noVerdict no longer counts a note saying that the agent asked whether,
+// which or if a date is the correct one; tool definitions, instructions and the other scenarios and scoring are unchanged.
 // v41: the write description asks a file outside the journal to refer to a person, project or subject that has its own
 // file as a Markdown link with its drive path, and the findText description says to search for a file's path to find the
 // files that refer to it. The links scenarios (link-hop, backlinks, backlinks-unlinked, link-write and link-many) are

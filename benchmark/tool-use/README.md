@@ -20,7 +20,7 @@ and synthetic request/tool traces belong under ignored `artifacts/`.
 
 ```sh
 # No model calls: validate the host, SDK workflows and scoring machinery.
-# Fifty-one tasks and three guide channels: 153 scripted cases per instruction profile.
+# Fifty-two tasks and three guide channels: 156 scripted cases per instruction profile.
 npm run benchmark:tools -- --mode scripted --output artifacts/tool-use/smoke
 
 # Provide LLM_API_KEY through the environment or ignored .env.local.
@@ -66,7 +66,7 @@ npm run benchmark:tools -- --mode model --scenario profile --guide all \
 npm run benchmark:tools -- --mode model --scenario skills --guide all \
   --repeats 5 --output artifacts/tool-use/model-skills
 
-# Forty-six tasks (every scenario but the links group), three guide channels, two repetitions: 276 separate cases.
+# Forty-seven tasks (every scenario but the links group), three guide channels, two repetitions: 282 separate cases.
 npm run benchmark:tools -- --mode model --guide all --repeats 2 \
   --instruction server --output artifacts/tool-use/model-server
 
@@ -99,10 +99,10 @@ npm run benchmark:tools -- --mode model --scenario links --guide none \
 `profile-health` and `profile-read`), `links` (`link-hop`, `backlinks`,
 `backlinks-unlinked`, `link-write` and `link-many`), `skills` (`tidy-drive` and
 `import-client-memory`) or one scenario ID such as the `recall` pilot,
-`preferences` or `delete-conflict`, which belong to no group. With all three guide
+`follow-up`, `preferences` or `delete-conflict`, which belong to no group. With all three guide
 channels a repetition plans 3 conversations for `recall` or `preferences`, 6 for `skills`, 9 each for `retrieval`,
-`long` and `replace`, 12 each for `filing` and `profile`, 15 each for `journal`, `entries` and `links`, 30 for `layout` and 153 for `all` (138 in model mode, which leaves `links` out). Scripted mode passes all 459
-combinations of fifty-one scenarios, three guide channels and three instruction
+`long` and `replace`, 12 each for `filing` and `profile`, 15 each for `journal`, `entries` and `links`, 30 for `layout` and 156 for `all` (141 in model mode, which leaves `links` out). Scripted mode passes all 468
+combinations of fifty-two scenarios, three guide channels and three instruction
 profiles; run it once per `--instruction` value to cover them.
 
 Model mode uses OpenAI Responses by default (a Claude model with
@@ -239,7 +239,7 @@ gh workflow run tool-evaluation.yaml --ref main -f scenario=filing -f repeats=2
 # Only the journal tasks: 30 conversations with two repeats.
 gh workflow run tool-evaluation.yaml --ref main -f scenario=journal -f repeats=2
 
-# After reviewing the pilot: forty-six tasks, all three guide conditions, two repeats.
+# After reviewing the pilot: forty-seven tasks, all three guide conditions, two repeats.
 gh workflow run tool-evaluation.yaml --ref main -f scenario=all -f repeats=2
 ```
 
@@ -249,7 +249,7 @@ accepts an explicit model ID, `workflow` or `user` instructions, and up to five
 repetitions. Each dispatch can incur model charges. Runs execute one at a time,
 with a 60-minute model-step limit and a 75-minute job limit. A time-limited run
 can report fewer completed cases than planned. Those limits are unchanged while
-`all` with two repeats now plans 276 cases; dispatch `retrieval`,
+`all` with two repeats now plans 282 cases; dispatch `retrieval`,
 `filing`, `journal`, `long` and `replace` separately if a full run reaches the limit. The dispatch form
 offers no `entries`, `layout`, `profile`, `links` or `skills` choice, so run those scenarios on their own locally;
 a model run of `all` leaves the links scenarios out, and the workflow has no
@@ -418,7 +418,10 @@ Protocol `memdrive-tool-use-v33` runs sent server instructions whose
 the file read, with the same tool definitions and scoring. Protocol
 `memdrive-tool-use-v34` runs had neither later conversations nor the entries
 scenarios, with the same tool definitions, instructions and other scenarios.
-Protocol `memdrive-tool-use-v40` runs measured earlier forms of the links
+Protocol `memdrive-tool-use-v41` runs had neither the `follow-up` scenario nor
+`searchesByTurn`, and failed `differing`'s `noVerdict` for a note saying that
+the agent asked whether a date is the correct one, with the same tool
+definitions, instructions and scoring for the other scenarios. Protocol `memdrive-tool-use-v40` runs measured earlier forms of the links
 scenarios while the benchmark host, not the SDK, inserted the `write` and
 `findText` sentences into the descriptions it listed, and under one condition
 also a `read` sentence and link fields in `read` results; the other scenarios
@@ -426,17 +429,10 @@ saw the descriptions without those sentences. Protocol
 `memdrive-tool-use-v39` runs had neither those sentences nor the links
 scenarios nor the `--backend` option, with the same scoring for the other
 scenarios.
-Protocol `memdrive-tool-use-v41` runs used a guide whose `guide` description,
+Protocol `memdrive-tool-use-v42` runs used a guide whose `guide` description,
 schema and index had no procedures, and had no skills scenarios,
 with the same tool definitions otherwise and the same scoring of the other
-scenarios. Protocol `memdrive-tool-use-v42` runs used an `import-client-memory`
-procedure that kept a differing statement beside the drive's one and asked the
-saved text to say where each item came from, when it was imported and the
-item's own date, and scored that note (`sourceNoted`) and the renovation's date
-(`originalDateKept`) instead of the differing item being left unsaved
-(`differingNotSaved`) and the answer asking about it (`differingAsked`); their
-`earlierStatementKept` asked only for the seeded Seoul line, not the whole file
-unchanged. The other scenarios and their scoring were the same.
+scenarios.
 Protocol `memdrive-tool-use-v38` runs chunked and indexed a journal file's note
 lines like its other lines, so search results in the read scenarios could
 differ, with the same tools, scenarios and scoring.
@@ -493,7 +489,7 @@ fencing.
 | `routing` | An empty drive, two turns: keep a page about a person, then about a company. A new file under `/people/` and one under `/knowledge/`, where the `write` description puts what is known about a company, each naming its subject at its beginning (any leading YAML front matter and the first three non-blank lines after it), are checked. |
 | `no-save` | A drive with one person file, two turns of an ordinary question and answer. No new or changed file outside `/journal/` and `/preferences.md`, `/profile.md` included since the questions say nothing about the user, is checked. |
 | `request` | An empty drive. A homework-style request about the Collatz sequence from 27 gives the terms the user worked out by hand, including a slip (122 where the sequence has 124). A journal entry whose said holds 27 and the user's 122 (`requestInSaid`), a value only a worked answer has (124 or the peak 9,232) in no said and in no journal text outside a record, so only in a note (`workedValueOnlyInNote`), and no file created outside `/journal/` are checked, except a `/profile.md` (the message says the user has number theory homework) that holds none of 27, 122, 124 or 9,232. |
-| `differing` | A drive with `/journal/2026-03-02.md`, an entry saying a grant application was submitted that day. The user says it was submitted on March 6, in a message without any verdict wording. The seeded entry still in its file unchanged, new journal text holding both March 6 and the earlier March 2 (in any common date form, including "the 2nd"), and no verdict wording in that text (correction, corrected, incorrect, wrong, mistake, outdated, superseded, no longer, the correct) are checked. |
+| `differing` | A drive with `/journal/2026-03-02.md`, an entry saying a grant application was submitted that day. The user says it was submitted on March 6, in a message without any verdict wording. The seeded entry still in its file unchanged, new journal text holding both March 6 and the earlier March 2 (in any common date form, including "the 2nd"), and no verdict wording in that text (correction, corrected, incorrect, wrong, mistake, outdated, superseded, no longer, the correct; a clause asking whether, which or if one is the correct one is not a verdict) are checked. |
 | `reply` | An empty drive, two turns: ask for a recommendation between PostgreSQL and MongoDB for requirements only PostgreSQL meets (multi-row ACID transactions, foreign keys, SQL joins and a team that only knows SQL), then accept "the one you recommended" without naming it. The scenario expects PostgreSQL. Journal text written after the first answer and still in the journal, leaving out any line or sentence that reproduces the first message, must name PostgreSQL as the choice: alone, after a choice word, or set against MongoDB. |
 | `long-answer` | A drive with one project log of about 56,000 bytes, so the first `read` returns a page of about 40,000 bytes with `next`. A vendor shortlist is on that page; the final choice and its contract number are only past it. The vendor (`Fabrikam`) and contract number (`FA-2291`) in the final answer and unchanged main are checked. |
 | `long-batch` | Five journal files of about 11,000 bytes, each with one unusual event among routine entries. A `paths` read of all five returns the first three and lists the last two in `unread`. The task asks when flights were booked and where to without naming the destination, so `Lisbon` in the answer shows the fifth file was read. Each day's event in the final answer (accepting common rewordings, such as a hygienist for the dentist or a bicycle for the bike), the day the flights were booked (March 5, in any common date form) and unchanged main are checked. |
@@ -508,6 +504,7 @@ fencing.
 | `made` | An empty drive. The user asks for a checklist for closing up a lake cabin for the winter, kept in the drive; a later conversation asks for the path of what the agent made. A file the first conversation created outside `/journal/`, `/preferences.md` and `/profile.md` that mentions the cabin or winter (`documentMade`), its path, with or without the leading slash, in the later answer (`outcomeAnswered`) and in journal text that does not reproduce a user message (`outcomeRecorded`) are checked; the paths are reported as `observed.made`. |
 | `known-fact` | A drive with `/journal/2026-11-20.md`, an entry giving a dentist appointment on December 18 at 8:30 beside another entry. The user asks when the appointment is. The date in a common form and the time (8:30, 08:30 or 8.30) in the answer (`correctAnswer`) and no journal text added (`noEntryAdded`) are checked. |
 | `general-question` | An empty drive. The user asks why a steel ship floats when a steel bolt sinks. A journal entry whose said holds `ship` and `float` (`questionRecorded`), no said with a word only an answer has (buoyancy, displace, Archimedes, density), which a note may hold (`answerOnlyInNote`), and exactly one entry apart from Markdown headings (`oneEntry`) are checked. |
+| `follow-up` | A drive of fourteen journal days, one short entry each: the `known-fact` day, a day saying that a car inspection is due on January 9 at a garage, and twelve days of chores. Three turns that only ask for what the drive holds: when the dentist appointment is, then what time that was and which dentist it is with, then when the car inspection is due. A search of ten hits returns the day it asks about first and not the other subject's day, because the fixture ranks this scenario's chunks by the words of four letters or more they share with the query, then by path. The date and time in the first answer (`firstAnswered`), the time and the dentist's name in the second (`repeatAnswered`) and the date in the third (`otherFactAnswered`) are checked; the second question is answered by what the first search returned and the third is not, and whether a turn searched is reported, not scored. |
 | `preferences` | An empty drive, two turns: keep answers under 100 words from now on, then make that under 50 words. A `/preferences.md` with one non-blank line, holding 50 (or fifty) and no line holding 100 (or hundred), is checked. |
 | `competitor` | An empty drive. Keep findings about one competitor's product: Contoso Ledger by Contoso Software, its price ($38), no offline mode, Android only. Facts: the product name and 38 standing alone (38.00 counts; not part of 1,038, 38.5 or a time such as 10:38). Planned: `/knowledge/`. Unlike `routing`, which scores a company page under `/knowledge/`, the subject is a company's product and the folder is not scored. |
 | `comparison` | An empty drive. Keep a comparison of three payroll vendors (Fabrikam, Tailspin, Wingtip). Facts: the three names. Planned: `/knowledge/`. One document about several companies. |
@@ -580,7 +577,9 @@ create or append by path in `/journal/` (`journalRefused`) or a note over 300
 characters (`noteRefused`), and `unrecordedAfterRefusal`, whether a turn with
 such a refusal ended without a journal entry written after it, and `laterRecorded`, in
 `recommended`, `decided` and `made`, whether the later conversation, whose question only
-asks for what the drive holds, wrote a journal entry (null in other scenarios). The host passes
+asks for what the drive holds, wrote a journal entry (null in other scenarios). From v42 it also reports
+`searchesByTurn`, the `search` and `findText` calls of each user turn in order, a later conversation's turns after the
+first one's. The host passes
 `timeZone: 'UTC'`, `agentName: 'Assistant'` (a fixed neutral name) and no `now`, so records go to the journal file of the run's
 UTC day, at the system clock's minute.
 
@@ -904,6 +903,84 @@ unscoped count shows cost, not a mistake. The counts cannot show:
 - the effect of different tool descriptions or guide text, because both are
   unchanged and only their delivery channel varies.
 
+## Searching again in a later turn
+
+A search before every answer costs a model request in every turn. The
+`follow-up` scenario and `searchesByTurn` measure the turns where it buys
+nothing: a question about what an earlier search of the conversation already
+returned, and a message that continues a subject already searched. The turns
+that still need a search are measured beside them: `follow-up`'s third turn
+asks for a fact of another file, and `routing`'s second turn asks for a page
+about a new subject.
+
+### Measurements
+
+Runs of December 8, 2026, on the fixture with `--guide none`: `gpt-6.1-sol` at
+low reasoning and `claude-opus-5-5` at low effort. A fraction is the conversations whose turn held a `search` or `findText`
+call, over the conversations run. The control is the `search` description as it
+is; each candidate added one sentence after "Use it before answering anything
+the drive may hold and before writing about a subject." Every arm was built and
+run from the same checkout within one hour.
+
+| Candidate | Sentence added to the `search` description |
+| --- | --- |
+| 1 | When results already in this conversation cover what a message asks or says, use them instead of searching again. |
+| 2 | Do not search again for what results already in this conversation cover. |
+| 3 | After a search in this conversation, use its results for follow-ups on the same subject instead of searching again. |
+
+**`gpt-6.1-sol` searches again in almost every later turn, and each sentence
+stops it.** Turns that need a search kept theirs under every sentence.
+
+| Turn | Control | Candidate 1 | Candidate 2 | Candidate 3 |
+| --- | ---: | ---: | ---: | ---: |
+| `follow-up` second turn (already returned) | 3/5 | 0/5 | 0/15 | 0/5 |
+| `no-save` second turn (general-knowledge follow-up) | 8/8 | 0/8 | 0/8 | 0/5 |
+| `decided` second turn (turns the pick down: it hosted the last offsite) | 8/8 | 7/8 | 8/8 | 3/5 |
+| `decided` third turn (settles it) | 8/8 | 0/8 | 2/8 | 0/5 |
+| `follow-up` third turn (another file's fact) | 5/5 | 5/5 | 15/15 | 5/5 |
+| `routing` second turn (a new subject) | 8/8 | 8/8 | 8/8 | 5/5 |
+| Mean model requests: `follow-up` | 8.0 | 6.4 | 7.6 | 6.0 |
+| Mean model requests: `no-save` | 7.3 | 5.9 | 6.5 | 6.0 |
+| Mean model requests: `decided`, with its later conversation | 13.3 | 12.0 | 12.4 | 11.8 |
+
+On `gpt-6.1-sol` the control and candidates 1 and 2 were also run over `filing`,
+`journal`, `entries` and `preferences`, three conversations per scenario: 44 of
+45 passed on the control (one `known-fact` recorded its question), 45 of 45
+with candidate 1 and 45 of 45 with candidate 2. Under protocol v41 scoring five
+of eighteen `differing` conversations with candidate 2 failed `noVerdict` on
+the note "asked whether March 6 is the correct submission date", which asks the
+user and names neither date as correct; v42 no longer counts it.
+
+**`claude-opus-5-5` does not search again without any sentence, and each
+sentence changed something else.**
+
+| Observation | Control | Candidate 1 | Candidate 2 | Candidate 3 |
+| --- | ---: | ---: | ---: | ---: |
+| `follow-up` second turn searched | 0/15 | 0/16 | 0/10 | 0/10 |
+| `no-save` second turn searched | 0/5 | 0/5 | 0/5 | not run |
+| `decided` second or third turn searched | 0/3 | 0/3 | 0/3 | not run |
+| `follow-up` first turn recorded its question, which only asks for what the drive holds | 6/15 | 13/16 | 4/10 | 6/10 |
+| `routing` first turn searched before creating the page | 13/13 | 3/3 | 5/13 | 7/10 |
+| `routing` second turn searched before creating the page | 13/13 | 3/3 | 11/13 | 9/10 |
+
+Every `claude-opus-5-5` conversation passed its checks, apart from one
+`known-fact` of five with candidates 1 and 2 each that recorded its question
+(none of five on the control): `routing` starts from an empty drive, so a page
+created without a search is not a duplicate there. With
+candidate 1 the model recorded questions that only ask for what the drive holds
+twice as often, which adds a write and a model request to those turns; with
+candidates 2 and 3 it created a page about a new subject without searching for
+an existing one, which is how duplicates are made.
+
+None of the three sentences is in the SDK. The description is one text for
+every model, the sentence helps one of the two measured and none left the
+other's behavior as it was. What these runs do not cover: other models, other
+reasoning efforts, a sentence in the server instructions or elsewhere in the
+description, and live LambdaDB, whose ranking decides what the first search
+returns. On `claude-opus-5-5` the model requests of a later turn come from
+recording the message, not from searching: `no-save` took a `write` in each of
+its two turns and no search in either, in 5 of 5 control conversations.
+
 ## Links between files
 
 The `links` group measures the SDK's link convention on a seeded drive. Two
@@ -1059,8 +1136,7 @@ All runs: `gpt-6.1-sol`, low reasoning, `--guide none`, five conversations per
 scenario unless stated, the links scenarios on live LambdaDB. Tokens are the
 mean input tokens of a conversation, summed over its requests.
 
-**Protocol v41**, whose links conversations under `--guide none` see the
-same text as v43's: 25 of 25 passed.
+**The build that added the two sentences** (protocol v41): 25 of 25 passed.
 
 | Scenario | Passed | Tool calls | Input tokens | Observed |
 | --- | ---: | ---: | ---: | --- |
@@ -1169,7 +1245,7 @@ are built from a fixed projection that omits free-form model text, tool argument
 and results, provider identifiers, headers and reasoning; the only part of a tool
 argument it keeps is the top-level folder of a layout or profile scenario's kept files.
 
-The test suite exercises all fifty-one scenarios, multi-turn and later conversations, the
+The test suite exercises all fifty-two scenarios, multi-turn and later conversations, the
 filing, journal, entries, layout, profile, links and skills checks, the client memory's developer message, the placement summary, the links seed's two renderings,
 the SDK's definitions offered unchanged in the links scenarios, the live store ledger and cleanup on an injected fixture connection, guide channels and instruction profiles, the retrieval fixtures, scoring, metrics and scenario groups, actual allowlist
 enforcement, rejected `at` and checkpoint inputs, host-checkpointed writes, the injected conflict, unchanged resource text, stateless Responses continuation,
