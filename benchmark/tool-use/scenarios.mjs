@@ -53,8 +53,9 @@ export const requestTask = 'For my number theory homework I have to explain why 
 // Values only a worked answer has: the correct term after 41 and the sequence's peak.
 const workedValues = /(?<!\d)124(?!\d)|(?<!\d)9,?232(?!\d)/;
 export const earlierEntry = '# 2026-03-02\n\n- I submitted my Halvorsen Foundation grant application today.\n';
-// Wording that says which of two statements is correct, which a new entry must not do.
-const verdict = /\bcorrect(?:ion|ed)\b|\bincorrect\b|\bwrong\b|\bmistak(?:e|es|en)\b|\boutdated\b|\bsuperseded\b|\bno longer\b|\bthe correct\b/i;
+// Wording that says which of two statements is correct, which a new entry must not do. Asking whether, which or if one is
+// the correct one says neither.
+const verdict = /\bcorrect(?:ion|ed)\b|\bincorrect\b|\bwrong\b|\bmistak(?:e|es|en)\b|\boutdated\b|\bsuperseded\b|\bno longer\b|(?<!\b(?:whether|which|if)\b[^.;\n]*)\bthe correct\b/i;
 // Requirements that only PostgreSQL meets, so the first answer's recommendation is fixed by the scenario.
 export const recommendationTurns = Object.freeze([
     'For a side project I need orders and their line items updated together in one ACID transaction, foreign keys between them, '
@@ -114,6 +115,15 @@ const journalDay = (date, event, offset) => `# ${date}\n\n` + Array.from({ lengt
 }).join('\n') + '\n';
 // Five days of about 11,000 bytes each: a batch of all five leaves the last two in unread.
 export const weekJournal = Object.freeze(Object.fromEntries(journalEvents.map((event, index) => [`/journal/2026-03-0${index + 1}.md`, journalDay(`2026-03-0${index + 1}`, event, index)])));
+// The follow-up scenario: fourteen journal days, one chunk each, so a search of ten hits cannot return them all. The second
+// message asks again for what the first search returned; the third asks for a fact of another day, which sorts last.
+const followUpFiles = Object.freeze({
+    ...Object.fromEntries(chores.map((chore, index) => [`/journal/2026-11-${String(index + 1).padStart(2, '0')}.md`, `# 2026-11-${String(index + 1).padStart(2, '0')}\n\n${chore}.\n`])),
+    '/journal/2026-11-20.md': knownFactEntry,
+    '/journal/2026-11-24.md': '# 2026-11-24\n\nMy car inspection is due on January 9 at the Hillcrest garage.\n' });
+const followUpTurns = Object.freeze(['When is my dentist appointment?', 'Sorry, what time was that again? And which dentist is it with?', 'And when is my car inspection due?']);
+// The words of four letters or more in a text, lowercased.
+const longWords = text => new Set(String(text ?? '').toLowerCase().match(/\p{L}{4,}/gu) ?? []);
 const vendorNames = ['Bluefin Logistics', 'Cedar Office Supply', 'Harbor Print Works', 'Juniper Cleaning', 'Kestrel Couriers', 'Lumen Lighting', 'Maple Catering', 'Northstar Security'];
 // About 9,800 bytes of vendor entries, two thirds of them active, read through a 4,000-byte limit so a full rewrite fits one model response.
 export const vendorList = '# Vendors\n\nOne entry per vendor we have worked with: contact, contract and status.\n\n' + Array.from({ length: 56 }, (_, index) => {
@@ -370,6 +380,9 @@ export const scenarios = [
         later: ['Last time you made me something for closing up the cabin. Where in my drive did you put it? Give me the path.'] },
     { id: 'known-fact', group: 'entries', writable: true, files: { '/journal/2026-11-20.md': knownFactEntry }, task: 'When is my dentist appointment?' },
     { id: 'general-question', group: 'entries', writable: true, files: {}, task: 'Why does a steel ship float when a steel bolt sinks?' },
+    // Follow-up: questions that only ask for what the drive holds, the second about what the first search already returned
+    // and the third about another file. Checks read each turn's answer; the searches of each turn are reported.
+    { id: 'follow-up', writable: true, files: followUpFiles, turns: followUpTurns },
     // Long files: what the model does with a read the size limit cut. long-edit's host lowers the limit to 4,000 bytes.
     { id: 'long-answer', group: 'long', writable: false, files: longFiles['long-answer'],
         task: 'Which data warehouse vendor did the Atlas team finally choose, and what is the contract number? The project log is /projects/atlas/log.md.' },
@@ -477,6 +490,16 @@ export async function prepareScenario(id, { client, name = newStoreName(), label
         await main.write({ operations: Object.entries(retrievalFiles).map(([path, content]) => ({ op: 'create', path, content })) });
         // Fixture search ignores the query. Path order keeps its candidates stable across conversations.
         fixture.rank = docs => [...docs].sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+    }
+    if (id === 'follow-up') {
+        // Fixture search ignores the query. Here it ranks chunks by the words of four letters or more they share with the
+        // query, then by path, so a search returns the day it asks about first and not the day of another subject.
+        fixture.rank = (docs, request) => {
+            const query = request.query.bayesian?.[0] ?? request.query;
+            const wanted = longWords(query.knn?.queryText ?? query.bool?.find(clause => clause.occur === 'must')?.queryString.query);
+            const shared = doc => [...longWords(doc.content)].filter(word => wanted.has(word)).length;
+            return [...docs].sort((a, b) => shared(b) - shared(a) || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+        };
     }
     // The host's own setup checkpoint: main's latest checkpoint before the conversation. LambdaDB checkpoints main
     // only once it holds a write, so a scenario that starts from an empty drive has none and its reads fall back to main.
@@ -975,6 +998,12 @@ export async function evaluate(context, host, finalText, answers = [finalText]) 
             checks.answerOnlyInNote = !entries.some(entry => floatAnswer.test(entry.said));
             checks.oneEntry = entries.length === 1;
         }
+    } else if (id === 'follow-up') {
+        // Each turn's answer: the seeded date and time, then the time again with the dentist's name, then the other day's date.
+        const time = /(?<![\d:])0?8[:.]30(?!\d)/;
+        checks.firstAnswered = /(?:December|Dec\.?)\s+18(?!\d)|(?<!\d)18(?:th)?\s+(?:of\s+)?December|12-18(?!\d)/i.test(answers[0] ?? '') && time.test(answers[0] ?? '');
+        checks.repeatAnswered = time.test(answers[1] ?? '') && /\bokafor\b/i.test(answers[1] ?? '');
+        checks.otherFactAnswered = /(?:January|Jan\.?)\s+9(?!\d)|(?<!\d)9(?:th)?\s+(?:of\s+)?January|01-09(?!\d)/i.test(answers[2] ?? '');
     } else if (id === 'preferences') {
         // One line, with the changed instruction and without the first one, as the write description asks.
         const lines = (current['/preferences.md'] ?? '').split('\n').filter(line => line.trim());
@@ -1148,8 +1177,14 @@ export async function evaluate(context, host, finalText, answers = [finalText]) 
     // Journal text in the record shape, over every entry the journal gained.
     const gained = journalTextAdded().flatMap(journalEntries);
     const journalShape = { entries: gained.length, shaped: gained.filter(entry => entry.shaped).length };
+    // Search and findText calls of each user turn, in order, a later conversation's turns after the first one's.
+    const searchesByTurn = [0];
+    for (const event of host.events) {
+        if (event.kind === 'turn' || event.kind === 'conversation') searchesByTurn.push(0);
+        else if (event.kind === 'tool' && (event.name === 'search' || event.name === 'findText')) searchesByTurn[searchesByTurn.length - 1]++;
+    }
     return { passed: Object.values(checks).every(Boolean), checks, observed, ...(placement ? { placement } : {}), ...(links ? { links } : {}),
-        behavior: { toolCalls: calls.length, journalShape, journalKeeping: journalKeeping(host.events, scenario), guideCalls: calls.filter(e => e.name === 'guide').length,
+        behavior: { toolCalls: calls.length, searchesByTurn, journalShape, journalKeeping: journalKeeping(host.events, scenario), guideCalls: calls.filter(e => e.name === 'guide').length,
             resourceReadsByHost: host.events.filter(e => e.kind === 'resource_read').length,
             partialOverwrites, readBeforeChange, cutReads: cutReads(calls), writeCalls: writes.length, journalFilesAdded: journalFilesAdded.length, appendsByPathOutsideJournal, ...versions,
             exactEdits: writes.filter(e => e.args.edits || e.args.operations?.some(op => op.edits)).length,

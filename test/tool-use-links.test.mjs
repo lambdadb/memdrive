@@ -270,7 +270,7 @@ test('a model run of all leaves the links scenarios out, and they run when selec
     try {
         // Every conversation ends at its first request, which is enough to see the plan.
         const model = await runEvaluation({ output: path.join(directory, 'model'), mode: 'model', guide: 'none', scenario: 'all', askFactory: () => async () => { throw new Error('offline'); } });
-        assert.deepEqual([model.manifest.plan.length, model.manifest.plan.filter(entry => entry.scenario.startsWith('link') || entry.scenario.startsWith('backlinks')).length, model.manifest.linkSeeds], [44, 0, null]);
+        assert.deepEqual([model.manifest.plan.length, model.manifest.plan.filter(entry => entry.scenario.startsWith('link') || entry.scenario.startsWith('backlinks')).length, model.manifest.linkSeeds], [45, 0, null]);
         const selected = await runEvaluation({ output: path.join(directory, 'selected'), mode: 'model', guide: 'none', scenario: 'links', askFactory: () => async () => { throw new Error('offline'); } });
         assert.deepEqual(selected.manifest.plan.map(entry => entry.scenario), ['link-hop', 'backlinks', 'backlinks-unlinked', 'link-write', 'link-many']);
     } finally { await rm(directory, { recursive: true, force: true }); }
