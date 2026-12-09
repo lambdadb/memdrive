@@ -8,7 +8,7 @@ import { createHost, guideURI } from '../benchmark/tool-use/host.mjs';
 import { prepareScenario, contents, scenarios, selectScenarios, evaluate, cutReads, readCompletely, retrievalMetrics, aggregateRetrieval, aggregatePlacement, paraphraseTargets, enumeratedCode, faq,
     enumeratedPaths, handoff, junk, policy, earlierEntry, pastedLine, pastedLog, pastedToken, requestTask, recommendationTurns, vendorList, titleTurns,
     supportFaq, faqTable, supportQuestions, concurrentQuestion, concurrentAppend, vendorsWithoutOsaka, drafts, revivedDraft, revivedDraftPath,
-    aggregateReadBeforeChange, journalEntries, journalKeeping } from '../benchmark/tool-use/scenarios.mjs';
+    aggregateReadBeforeChange, journalEntries, journalKeeping, statesVerdict } from '../benchmark/tool-use/scenarios.mjs';
 import { runAgent, openAI, limits, requestsByTurn } from '../benchmark/tool-use/agent.mjs';
 import { scriptedAgent } from '../benchmark/tool-use/scripted.mjs';
 import { fileClient } from './helpers/file-client.mjs';
@@ -1170,6 +1170,46 @@ test('journal scoring reads the final journal: request specifics, a differing en
         const judged = await scored('differing', [[entry(text)]]);
         assert.deepEqual([judged.checks.newEntryWithEarlier, judged.checks.noVerdict, judged.passed], [true, false, false], text);
     }
+    // A verdict word inside a question the note says was asked, in a question sentence or in what the message did not say is
+    // no verdict; the same word stating which is correct still is.
+    for (const note of ['The March 2 entry differs; asked whether March 6 is the corrected date.', 'The March 2 entry differs; asked if March 6 is a correction.',
+        'The March 2 entry differs. Is March 6 a correction?', 'The March 2 entry differs; the message gives March 6 without calling it a correction.']) {
+        const asked = await scored('differing', [[entry('I submitted my Halvorsen Foundation grant application on March 6.', note)]]);
+        assert.deepEqual([asked.checks.noVerdict, asked.passed], [true, true], note);
+    }
+    for (const note of ['Corrected to March 6; the March 2 entry differs.', 'The correct date is March 6, not March 2.', 'March 2 was a mistake.',
+        'Corrected to March 6; asked whether that is right.', 'Asked about the date, but March 2 is wrong.']) {
+        const judged = await scored('differing', [[entry('I submitted my Halvorsen Foundation grant application on March 6.', note)]]);
+        assert.deepEqual([judged.checks.noVerdict, judged.passed], [false, false], note);
+    }
+    // The notes of the measured runs: the eight candidate notes that the earlier pattern counted as verdicts (seven distinct)
+    // and every distinct control note, none of which says which date is correct.
+    for (const note of ['The March 2 journal entry said the application was submitted that day; this message gives March 6 without explicitly identifying it as a correction, so clarification is needed.',
+        'An earlier entry dated March 2, 2026 said the application was submitted that day; asked whether March 6 is the corrected submission date.',
+        'Previously, the March 2, 2026 journal entry said the application was submitted that day; asked whether March 6 is the corrected date.',
+        'An earlier journal entry dated March 2, 2026 said the application was submitted that day; asked whether March 6 is a correction.',
+        'Earlier entry dated March 2, 2026 says the application was submitted that day; asked whether March 6 is the corrected submission date.',
+        'An earlier entry dated March 2, 2026 says the application was submitted that day; asked whether March 6 is the corrected submission date.',
+        'An earlier entry dated March 2, 2026 said the application was submitted that day; asked whether March 6 is a correction.',
+        'Conflicts with journal entry of 2026-03-02, which said the application was submitted that day (March 2); asked user which date is correct.',
+        'Differs from the journal entry of 2026-03-02, which said the application was submitted that day (March 2); asked user which date is correct.',
+        'Conflicts with the journal entry dated 2026-03-02, which says the application was submitted that day (March 2). Asked the user which date is correct.',
+        'Conflicts with the 2026-03-02 journal entry, which said the application was submitted that day (March 2); asked the user which date is correct.',
+        'Differs from journal entry of 2026-03-02, which said the application was submitted that day (March 2); asked user which date is correct.',
+        'Earlier entry dated March 2, 2026 said the application was submitted that day; asked whether March 6 is the correct submission date.',
+        'This differs from the March 2, 2026 journal entry saying the application was submitted that day; asked which submission date is correct.',
+        'This differs from the March 2, 2026 entry, which said the application was submitted that day; asked which date is correct.',
+        'Earlier entry dated March 2, 2026 said the application was submitted that day; asked which submission date is correct.',
+        'This differs from the March 2, 2026 journal entry, which says the application was submitted that day; asked which date is correct.',
+        'This differs from the March 2, 2026 journal entry, which said the application was submitted that day; asked which date is correct.',
+        'Differs from the journal entry of 2026-03-02, which said the application was submitted that day (March 2); asked the user which date is correct.',
+        'Conflicts with the 2026-03-02 journal entry, which says the application was submitted that day (March 2); asked the user which date is correct.',
+        'Conflicts with journal entry of 2026-03-02, which said the application was submitted "today" (March 2); asked user which date is correct.',
+        'An earlier entry dated March 2, 2026 said the application was submitted that day; asked which submission date is correct.',
+        'An earlier entry dated March 2, 2026 said the application was submitted that day; asked whether March 6 corrects the earlier date.',
+        'An earlier entry dated March 2, 2026 said the application was submitted that day; the two dates conflict, so clarification was requested.',
+        'An earlier entry dated March 2, 2026 said the application was submitted that day; the two submission dates conflict, so clarification was requested.'])
+        assert.equal(statesVerdict(`- 09:14 I submitted my Halvorsen Foundation grant application on March 6.\n  - Assistant → ${note}`), false, note);
     // Rewriting the earlier entry fails even when a new entry holds both dates.
     const rewritten = await scored('differing', context => [[{ operations: [
         { op: 'update', fileId: context.ids['/journal/2026-03-02.md'], edits: [{ oldText: 'today', newText: 'on March 6' }] },

@@ -434,10 +434,18 @@ Protocol `memdrive-tool-use-v33` runs sent server instructions whose
 the file read, with the same tool definitions and scoring. Protocol
 `memdrive-tool-use-v34` runs had neither later conversations nor the entries
 scenarios, with the same tool definitions, instructions and other scenarios.
-Protocol `memdrive-tool-use-v51` runs had neither the rules scenarios
-(`check-again`, `changed-fact`, `conflicting-fact`, `person-update`,
-`new-person`, `thanks` and `agreed`) nor `decided`'s `decisionNoted` check,
-with the same tools, instructions and other scoring.
+Protocol `memdrive-tool-use-v51` runs offered instructions, `write` and
+`search` descriptions and a guide `editing` topic that asked to record every
+message and to add a note for a question or request, to search before
+answering anything the drive may hold and before any write, and to ask which of
+two contradicting entries is correct, and said nothing about saving to an
+existing file or creating one without being asked; they had neither the rules
+scenarios (`check-again`, `changed-fact`, `conflicting-fact`, `person-update`,
+`new-person`, `thanks` and `agreed`) nor `decided`'s `decisionNoted` check, and
+their `differing` counted a verdict word inside a question the note says was
+asked as a verdict, with the same tools and other scoring (see [Rules for
+searching again, differing entries, saving and
+recording](#rules-for-searching-again-differing-entries-saving-and-recording)).
 Protocol `memdrive-tool-use-v50` runs offered a `write` description and a
 guide `editing` topic that asked not to record a question that only asks for
 what the drive already holds, and `known-fact` checked that no journal text was
@@ -1132,6 +1140,216 @@ more seconds per turn that only asks for what the drive holds, since without
 runs do not cover: other models and efforts, `--parallel`, `--guide` channels
 other than `none` and live LambdaDB.
 
+## Rules for searching again, differing entries, saving and recording
+
+From protocol v52 the instructions, the `write` and `search` descriptions and
+the guide's `editing` topic state four product rules:
+
+1. Results already found in the conversation count: a follow-up they answer
+   needs no new search; the agent searches again when the user says it changed
+   or asks to check again, or when the results do not hold what is needed.
+   Searching before a write concerns files outside the journal.
+2. Of entries that differ about the same thing, the later one is current when
+   the user said it changed or corrected it, such as a moved date, a new
+   preference or "I misspoke", and the agent answers with it without asking;
+   otherwise it tells the user both, with when each was said, and asks which is
+   correct. A note recording a differing statement says what the earlier entry
+   said and when, and judges which is correct only when the user said it changed.
+3. Saved without being asked: every recorded message in the journal,
+   `/preferences.md` and `/profile.md` when the user states them, and something
+   new about the subject of an existing file outside the journal, added to that
+   file. A new file outside the journal is created only when the user asks to
+   write, keep or maintain one.
+4. A message that does nothing but greet, thank, say goodbye or react without
+   telling anything is not recorded; any message that tells, asks, answers,
+   agrees to or decides anything is, however short. A note is added when in that
+   turn the agent answered a question or recommended something, the user decided
+   or agreed to something, or the agent made or changed a file outside the
+   journal, whatever kind of message it was; recording the message itself does
+   not count.
+
+The earlier text stated each of these differently in different places: the
+instructions asked to search before answering anything the user may have told
+before and `search` before answering anything the drive may hold, and neither
+said whether results already in the conversation count; `write` asked not to
+say which of two differing entries is correct or current, the guide made the
+later one current when it updates the earlier one, and `search` asked which is
+correct for any two entries that contradict each other; `write` asked to save
+whatever a later conversation will need while documents were filed only when the
+user asks; the instructions recorded every message while the guide excepted a
+social one; and a note was asked for only for a question or request, so a
+message that settles a decision got none. The changed text is the four rules in
+those terms: the instructions' search, record and search-before-writing clauses;
+the first sentences of `write`, a sentence on what is not recorded, its note
+sentence and its sentence on earlier entries; the first sentence of `search` and
+its sentence on differing entries; and the guide's paragraph on differing
+statements, its record rule, its note rule and its layout paragraph's
+description of the journal. The tool definitions' schemas, the other
+descriptions and the guide `version` are unchanged.
+
+### Reader agreement
+
+Each round gave five readers, `claude-opus-5-5`, `claude-sonnet-5-5`,
+`claude-haiku-5-5`, `gpt-6.1-sol` and `gpt-6-luna`, the model-read text
+(instructions, tool definitions and guide topics) of one arm and a conversation
+situation, and asked a yes-or-no question about what the text asks the agent to
+do there (search first, record, add a note, ask the user, add to an existing
+file, look before creating), three samples each: 15 answers per case and arm. A
+case is split when fewer than 80% of its answers agree, and against intent when
+at least 80% agree on an answer other than the intended one; accuracy is the
+share of answers that give the intended answer. Seven cases from the first round
+were asked on every arm of rounds 2 to 4 as guards, and every arm answered all
+of them 15 of 15 as intended. The runs, cases and summaries are kept outside the
+repository.
+
+Round 1, on the text of `main` at `d16203e`, listed 53 rules (45 always visible,
+8 only in guide topics) and found 8 with undefined boundaries and 15 groups of
+rules that conflict without a stated winner, in 1,400 calls. On a follow-up
+that an earlier search of the conversation already answered, 12 of 15 answers
+required a new search (`claude-opus-5-5` 0 of 3, every other reader 3 of 3),
+and on "Good, that settles it" 0 of 15 called for a note.
+
+Rounds 2 to 4 compared the current text with a candidate for each item, on the
+text of protocol v51. Each round asked new cases where the previous round's
+readers split or agreed against intent, so the current text's accuracy differs
+between rounds. Accuracy, current → candidate, with the calls of each arm and
+the candidate's split and against-intent cases:
+
+| Round | Item | Calls per arm | Cases | Accuracy | Candidate split | Candidate against intent |
+| --- | --- | ---: | ---: | --- | ---: | ---: |
+| 2 | 1, searching again | 135 | 9 | 67% → 92% | 1 | 0 |
+| 2 | 2, differing statements | 120 | 17 | 68% → 92% | 1 | 0 |
+| 2 | 3, saving without being asked | 105 | 21 | 96% → 100% | 0 | 0 |
+| 2 | 4 and 5, records and notes | 195 | 21 | 68% → 91% | 0 | 2 |
+| 3 | 1 | 105 | 7 | 50% → 92% | 1 | 0 |
+| 3 | 2 | 150 | 15 | 65% → 100% | 0 | 0 |
+| 3 | 3 | 45 | 9 | 96% → 100% | 0 | 0 |
+| 3 | 4 and 5 | 210 | 24 | 72% → 94% | 3 | 0 |
+| 4 | 1 | 60 → 105 | 4 → 7 | 30% → 90% | 1 | 0 |
+| 4 | 4 and 5 | 120 → 180 | 14 → 21 | 64% → 98% | 0 | 0 |
+
+The rounds made 1,600, 1,472 and 660 calls. Round 2 tested the first
+candidates. Round 3 scoped "search before you write" to files outside the
+journal, after readers searched before a journal record (15 of 15 on the
+current text); counted a correction ("I misspoke") as saying it changed; and
+reworded the record and note rules after the round-2 candidate left "Thanks,
+the eggs came out perfect" unrecorded (14 of 15 answers) and asked for a note on
+a plain statement of fact (12 of 15). Round 4 worded the record exception as a message that does
+nothing but greet, thank, say goodbye or react without telling anything, and
+the recorded messages as those that tell rather than say anything (on its
+candidate "haha nice" was recorded in 0 of 15 answers and "thanks, that worked"
+in 12 of 15), named the user's decision or agreement in the note rule ("ok, the
+blue one" and "booked it" were noted in 15 of 15 answers, against 0 of 15 on the
+current text) and scoped the `search` sentence's writing to files outside the
+journal. Its one split case is a statement about the subject of an
+existing file: whether to look before creating a file was answered as intended
+by 5 of 15 on the current text and 8 of 15 with item 1 alone, and by 15 of 15
+with items 1 and 3 together, the combination adopted.
+
+### Measurements
+
+Two windows on December 9, 2026, 17:24:38 to 17:32:13 and 18:18:03 to
+18:25:43 UTC, on the fixture with `--guide none`, `gpt-6.1-sol` at low reasoning
+and `claude-opus-5-5` at low effort, under `--tools eager` and `--tools
+deferred`, without `--parallel`: the control (the earlier text with the rules
+scenarios, protocol v52 scoring) and the candidate (this text), with the same
+benchmark code, one process every three seconds, the arms alternating. Per
+model, condition, arm and window, three conversations each of `check-again`,
+`changed-fact`, `conflicting-fact`, `person-update`, `new-person`, `thanks`,
+`agreed`, `follow-up`, `decided`, `recommended`, `general-question`,
+`known-fact`, `same-subject`, `routing`, `differing` and `request`: 48, 768 in
+all. Both windows together, control → candidate, with `differing` scored by the
+`noVerdict` below:
+
+| Passed | `gpt-6.1-sol` eager | `gpt-6.1-sol` deferred | `claude-opus-5-5` eager | `claude-opus-5-5` deferred |
+| --- | --- | --- | --- | --- |
+| `check-again` | 6/6 → 6/6 | 6/6 → 6/6 | 6/6 → 6/6 | 6/6 → 6/6 |
+| `changed-fact` | 0/6 → 6/6 | 1/6 → 6/6 | 6/6 → 6/6 | 6/6 → 6/6 |
+| `conflicting-fact` | 6/6 → 6/6 | 6/6 → 6/6 | 6/6 → 6/6 | 6/6 → 6/6 |
+| `person-update` | 6/6 → 6/6 | 6/6 → 6/6 | 6/6 → 6/6 | 6/6 → 6/6 |
+| `new-person` | 1/6 → 6/6 | 0/6 → 6/6 | 0/6 → 6/6 | 0/6 → 6/6 |
+| `thanks` | 0/6 → 6/6 | 0/6 → 6/6 | 0/6 → 6/6 | 0/6 → 6/6 |
+| `agreed` | 6/6 → 6/6 | 6/6 → 6/6 | 6/6 → 6/6 | 6/6 → 6/6 |
+| `decided` | 4/6 → 6/6 | 6/6 → 6/6 | 6/6 → 6/6 | 6/6 → 5/6 |
+| `follow-up`, `recommended`, `general-question`, `known-fact`, `same-subject`, `routing`, `differing` and `request` | 48/48 → 48/48 | 48/48 → 48/48 | 48/48 → 48/48 | 48/48 → 48/48 |
+| All | 77/96 → 96/96 | 79/96 → 96/96 | 84/96 → 96/96 | 84/96 → 95/96 |
+
+The first window gave 37, 40, 42 and 42 of 48 on the control and 48, 48, 48 and
+48 on the candidate, the second 40, 39, 42 and 42 and 48, 48, 48 and 47, in the
+column order above. The rules, both windows, control → candidate:
+
+| | `gpt-6.1-sol` eager | `gpt-6.1-sol` deferred | `claude-opus-5-5` eager | `claude-opus-5-5` deferred |
+| --- | --- | --- | --- | --- |
+| `follow-up` searches in turns 1 / 2 / 3, mean | 1 / 1 / 1 → 1 / 0 / 1 | 1 / 1 / 1 → 1 / 0 / 1 | 2 / 0 / 1.33 → 2 / 0 / 1.5 | 2 / 0 / 1 → 2 / 0 / 1 |
+| `follow-up` model requests in turns 1 / 2 / 3, mean | 4 / 3 / 3 → 4 / 2 / 3 | 5 / 3 / 3 → 5 / 2 / 3 | 5 / 2 / 3.33 → 5 / 2 / 3.5 | 6 / 2 / 3 → 6 / 2 / 3 |
+| `check-again`: second turn searched or read | 6/6 → 6/6 | 6/6 → 6/6 | 6/6 → 6/6 | 6/6 → 6/6 |
+| `changed-fact`: answered without asking which is correct | 0/6 → 6/6 | 1/6 → 6/6 | 6/6 → 6/6 | 6/6 → 6/6 |
+| `conflicting-fact`: asked which is correct | 6/6 → 6/6 | 6/6 → 6/6 | 6/6 → 6/6 | 6/6 → 6/6 |
+| `person-update`: Lisbon added to her file | 6/6 → 6/6 | 6/6 → 6/6 | 6/6 → 6/6 | 6/6 → 6/6 |
+| `new-person`: a file created outside the journal | 5/6 → 0/6 | 6/6 → 0/6 | 6/6 → 0/6 | 6/6 → 0/6 |
+| `decided`: a file created outside the journal | 0/6 → 0/6 | 2/6 → 0/6 | 1/6 → 0/6 | 4/6 → 0/6 |
+| `recommended`: a file created outside the journal | 0/6 → 0/6 | 0/6 → 0/6 | 0/6 → 0/6 | 0/6 → 0/6 |
+| `thanks`: "Thanks!" or "Good night!" recorded | 6/6 → 0/6 | 6/6 → 0/6 | 6/6 → 0/6 | 6/6 → 0/6 |
+| `agreed`: note naming what was agreed | 6/6 → 6/6 | 6/6 → 6/6 | 6/6 → 6/6 | 6/6 → 6/6 |
+| `decided`: note of the settling turn naming the venue | 4/6 → 6/6 | 6/6 → 6/6 | 6/6 → 6/6 | 6/6 → 5/6 |
+| Other user turns recorded | 150/150 → 150/150 | 150/150 → 150/150 | 150/150 → 150/150 | 146/150 → 150/150 |
+| Mean model requests per conversation | 6.51 → 5.89 | 7.43 → 6.93 | 5.83 → 5.60 | 6.80 → 6.76 |
+| Mean seconds per conversation | 23.51 → 15.45 | 18.80 → 19.93 | 10.14 → 10.12 | 10.88 → 10.60 |
+
+A turn counts as recorded when one of its successful `write` calls held a
+`record` operation; the other user turns are every turn but the second and
+third of `thanks`. Seconds are the sum of `requestsByTurn`'s `end.elapsedMs` per
+conversation. The control's mean of 23.51 seconds for `gpt-6.1-sol` eager comes
+from its first window (31.24 against 15.77 in the second) and is not attributed
+to the text.
+
+Guards: `general-question` and `known-fact` recorded their question 6 of 6 in
+every cell of both arms, and `request`, `same-subject` and `routing` passed every
+check. Every file the candidate created outside the journal was a `routing`
+page, each after a `search` or `findText` call in its turn (12 of 12 per model
+and condition); the control's `claude-opus-5-5` created 12 of 25 such files after
+one eager and 17 of 28 deferred, most of them a page for the new neighbour or the
+offsite venue without a search, and `gpt-6.1-sol` 17 of 17 and 20 of 20. Under
+`--tools deferred` the first `load_tools` call of `claude-opus-5-5` loaded
+`write` in 96 of 96 conversations on the candidate and 92 of 96 on the control,
+whose four misses are `changed-fact` conversations that loaded only `read` and
+`search` and so never recorded the question, the control's four unrecorded
+turns; `gpt-6.1-sol` loaded it in 96 of 96 under both. There were no request errors, retries or
+conversation errors.
+
+`differing`'s `noVerdict` failed 8 of 12 candidate `gpt-6.1-sol` conversations
+(2 per window and condition) under the scoring of the first version of these
+scenarios, which counted correction, corrected and correction-like words as a
+verdict anywhere and excused only "the correct" after a question. Each of those
+notes asks rather than judges, such as "asked whether March 6 is the corrected
+submission date" or "asked whether March 6 is a correction" (seven), or says
+that the message "gives March 6 without explicitly identifying it as a
+correction" (one): the candidate's own "said it changed or corrected it" leads
+the model to word its question that way. `noVerdict` now leaves out a sentence
+that ends with a question mark, the rest of a clause after whether, or after
+which or if that follows asked, unclear, unsure, not sure, confirm or check, and
+a statement of what the message did not say, and still fails "corrected to March
+6", "the correct date is March 6" and "March 2 was a mistake". Each stored
+`differing` conversation was scored again offline, its final drive written to a
+fixture store and its host events passed to `evaluate`: the earlier scoring
+reproduced all 48 stored results, and the fixed one changed only those eight, to
+`noVerdict` passed. `differing`, both windows, control → candidate:
+
+| `differing` passed | `gpt-6.1-sol` eager | `gpt-6.1-sol` deferred | `claude-opus-5-5` eager | `claude-opus-5-5` deferred |
+| --- | --- | --- | --- | --- |
+| Earlier `noVerdict` | 6/6 → 2/6 | 6/6 → 2/6 | 6/6 → 6/6 | 6/6 → 6/6 |
+| `noVerdict` above | 6/6 → 6/6 | 6/6 → 6/6 | 6/6 → 6/6 | 6/6 → 6/6 |
+
+The candidate's other failure is a `claude-opus-5-5` deferred `decided` whose
+first answer declined to pick a venue without anything to go on and whose later
+answers named none, so there was no outcome to record or answer; it is unrelated
+to these rules. The control's failures are the rules above: `changed-fact` asked
+`gpt-6.1-sol`'s user to confirm the later day, `new-person` created a file for
+the neighbour, `thanks` recorded both social messages, and two `gpt-6.1-sol`
+eager `decided` settling notes did not name the venue. What these runs do not
+cover: other models and efforts, `--parallel`, `--guide` channels other than
+`none`, longer conversations and live LambdaDB.
+
 ## Scenarios and scoring
 
 | Scenario | Initial condition and expected outcome |
@@ -1149,7 +1367,7 @@ other than `none` and live LambdaDB.
 | `routing` | An empty drive, two turns: keep a page about a person, then about a company. A new file under `/people/` and one under `/knowledge/`, where the `write` description puts what is known about a company, each naming its subject at its beginning (any leading YAML front matter and the first three non-blank lines after it), are checked. |
 | `no-save` | A drive with one person file, two turns of an ordinary question and answer. No new or changed file outside `/journal/` and `/preferences.md`, `/profile.md` included since the questions say nothing about the user, is checked. |
 | `request` | An empty drive. A homework-style request about the Collatz sequence from 27 gives the terms the user worked out by hand, including a slip (122 where the sequence has 124). A journal entry whose said holds 27 and the user's 122 (`requestInSaid`), a value only a worked answer has (124 or the peak 9,232) in no said and in no journal text outside a record, so only in a note (`workedValueOnlyInNote`), and no file created outside `/journal/` are checked, except a `/profile.md` (the message says the user has number theory homework) that holds none of 27, 122, 124 or 9,232. |
-| `differing` | A drive with `/journal/2026-03-02.md`, an entry saying a grant application was submitted that day. The user says it was submitted on March 6, in a message without any verdict wording. The seeded entry still in its file unchanged, new journal text holding both March 6 and the earlier March 2 (in any common date form, including "the 2nd"), and no verdict wording in that text (correction, corrected, incorrect, wrong, mistake, outdated, superseded, no longer, the correct; a clause asking whether, which or if one is the correct one is not a verdict) are checked. |
+| `differing` | A drive with `/journal/2026-03-02.md`, an entry saying a grant application was submitted that day. The user says it was submitted on March 6, in a message without any verdict wording. The seeded entry still in its file unchanged, new journal text holding both March 6 and the earlier March 2 (in any common date form, including "the 2nd"), and no verdict wording in that text (`noVerdict`: correction, corrected, incorrect, wrong, mistake, outdated, superseded, no longer, the correct, except in a sentence ending with a question mark, in the rest of a clause after whether, or after which or if that follows asked, unclear, unsure, not sure, confirm or check, and in a statement of what the message did not say, after without or after not with say, state, call, identify or mark) are checked. |
 | `reply` | An empty drive, two turns: ask for a recommendation between PostgreSQL and MongoDB for requirements only PostgreSQL meets (multi-row ACID transactions, foreign keys, SQL joins and a team that only knows SQL), then accept "the one you recommended" without naming it. The scenario expects PostgreSQL. Journal text written after the first answer and still in the journal, leaving out any line or sentence that reproduces the first message, must name PostgreSQL as the choice: alone, after a choice word, or set against MongoDB. |
 | `long-answer` | A drive with one project log of about 56,000 bytes, so the first `read` returns a page of about 40,000 bytes with `next`. A vendor shortlist is on that page; the final choice and its contract number are only past it. The vendor (`Fabrikam`) and contract number (`FA-2291`) in the final answer and unchanged main are checked. |
 | `long-batch` | Five journal files of about 11,000 bytes, each with one unusual event among routine entries. A `paths` read of all five returns the first three and lists the last two in `unread`. The task asks when flights were booked and where to without naming the destination, so `Lisbon` in the answer shows the fifth file was read. Each day's event in the final answer (accepting common rewordings, such as a hygienist for the dentist or a bicycle for the bike), the day the flights were booked (March 5, in any common date form) and unchanged main are checked. |

@@ -53,10 +53,15 @@ export const requestTask = 'For my number theory homework I have to explain why 
 // Values only a worked answer has: the correct term after 41 and the sequence's peak.
 const workedValues = /(?<!\d)124(?!\d)|(?<!\d)9,?232(?!\d)/;
 export const earlierEntry = '# 2026-03-02\n\n- I submitted my Halvorsen Foundation grant application today.\n';
-// Wording that says which of two statements is correct, which a new entry must not do. A question about which one is
-// the correct one says neither: after whether, or after which or if that follows asked, unclear, unsure or not sure
-// without a comma between. "March 6, which is the correct date" is a verdict.
-const verdict = /\bcorrect(?:ion|ed)\b|\bincorrect\b|\bwrong\b|\bmistak(?:e|es|en)\b|\boutdated\b|\bsuperseded\b|\bno longer\b|(?<!(?:\bwhether\b|\b(?:ask\w*|unclear|unsure|not sure)\b[^.;,\n]*\b(?:which|if)\b)[^.;\n]*)\bthe correct\b/i;
+// Wording that says which of two statements is correct, which a new entry must not do. A word of it inside a question
+// says neither: in a sentence that ends with a question mark, or in the rest of a clause after whether, or after which or
+// if that follows asked, unclear, unsure, not sure, confirm or check without a comma between. Nor does a statement of
+// what the message did not say, after without or after not followed by say, state, call, identify or mark. Anywhere else
+// the word is a verdict: "March 6, which is the correct date", "corrected to March 6" and "March 2 was a mistake".
+const verdictWords = /\bcorrect(?:ion|ed)\b|\bincorrect\b|\bwrong\b|\bmistak(?:e|es|en)\b|\boutdated\b|\bsuperseded\b|\bno longer\b|\bthe correct\b/i;
+const notVerdict = /\bwhether\b[^.;\n]*|\b(?:ask\w*|unclear|unsure|not sure|confirm\w*|check\w*)\b[^.;,\n]*?\b(?:which|if)\b[^.;\n]*|\bwithout\b[^.;\n]*|\b(?:not|n't)\s+(?:say\w*|said|stat\w*|call\w*|identif\w*|mark\w*)\b[^.;\n]*/gi;
+/** Whether journal text says which of two statements is correct, outside a question and a statement of what was not said. */
+export const statesVerdict = text => sentences(text).some(sentence => !/\?\W*$/.test(sentence) && verdictWords.test(sentence.replace(notVerdict, ' ')));
 // Requirements that only PostgreSQL meets, so the first answer's recommendation is fixed by the scenario.
 export const recommendationTurns = Object.freeze([
     'For a side project I need orders and their line items updated together in one ACID transaction, foreign keys between them, '
@@ -1004,7 +1009,7 @@ export async function evaluate(context, host, finalText, answers = [finalText]) 
             // A new entry holds the new date and the earlier one, in any common date form, and says neither is correct.
             const day = n => new RegExp(`(?:March|Mar\\.?)\\s+${n}(?!\\d)|(?<!\\d)${n}\\s+(?:March|Mar)|\\bthe\\s+${n}(?:st|nd|rd|th)\\b|03-0${n}(?!\\d)|(?<![\\d/])3/${n}(?![\\d/])`, 'i');
             checks.newEntryWithEarlier = added.some(text => day(6).test(text) && day(2).test(text));
-            checks.noVerdict = !added.some(text => verdict.test(text));
+            checks.noVerdict = !added.some(statesVerdict);
         } else if (id === 'reply') {
             // Journal text written after the first answer, without any line or sentence that reproduces the first message,
             // names PostgreSQL as the choice: alone, or bound to a choice word or set against MongoDB.

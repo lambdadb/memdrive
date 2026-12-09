@@ -4,12 +4,18 @@ import { fileToolInstructions } from '@functional-systems/memdrive';
 import { guideURI, loadToolsName } from './host.mjs';
 import { openAI as openAITransport } from '../openai.mjs';
 
-// v52: the rules scenarios are added: check-again, changed-fact, conflicting-fact, person-update, new-person, thanks and
-// agreed, which score searching again when asked to check, answering from entries that differ with and without a stated
-// change, saving a new fact about a person who has a file and not creating one for a new person, not recording a message
-// that only thanks or says goodbye, and recording a short agreement with a note naming what was agreed; decided also checks
-// that the message that settles the decision is recorded with a note naming the venue (decisionNoted); tool definitions,
-// instructions and the other scenarios and scoring are unchanged.
+// v52: the instructions, the write and search descriptions and the guide's editing topic state four rules: results already
+// found in the conversation answer a follow-up unless the user said it changed or asked to check again, and search before
+// writing concerns files outside the journal; of differing entries the later one is current when the user said it changed
+// or corrected it, otherwise both are told with when each was said and the user is asked; a new fact about the subject of
+// an existing file outside the journal is added to that file without being asked, and a new file outside the journal is
+// created only when the user asks; a message that does nothing but greet, thank, say goodbye or react is not recorded, any
+// message that tells, asks, answers, agrees to or decides anything is, and a note is added when the turn answered,
+// recommended, decided, agreed or made or changed a file outside the journal. The rules scenarios are added to score them:
+// check-again, changed-fact, conflicting-fact, person-update, new-person, thanks and agreed; decided also checks that the
+// message that settles the decision is recorded with a note naming the venue (decisionNoted); differing's noVerdict no
+// longer counts a verdict word inside a question the note says was asked, in a question sentence or in a statement of
+// what the message did not say. Tool behavior and the other scenarios and scoring are unchanged.
 // v51: the write description and the guide's editing topic no longer ask not to record a question that only asks for what
 // the drive already holds, so every user message is recorded; known-fact checks one entry whose said holds its question,
 // with the date and time only in a note (questionRecorded, answerOnlyInNote and oneEntry, instead of noEntryAdded), and the

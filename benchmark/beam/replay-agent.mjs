@@ -9,6 +9,13 @@ import { get_encoding } from 'tiktoken';
 import { createFileTools, fileToolError, getFileToolDefinitions } from '@functional-systems/memdrive';
 import { openAI as openAITransport, requestFailure } from '../openai.mjs';
 
+// v35: the instructions, the write and search descriptions and the guide's editing topic change what is recorded and
+// searched: a message that does nothing but greet, thank, say goodbye or react is not recorded; a note is added when the
+// turn answered, recommended, decided, agreed or changed a file outside the journal; a new fact about the subject of an
+// existing file outside the journal is added to it, and a new file outside the journal is created only when asked; results
+// found earlier in the conversation answer a follow-up unless the user said it changed or asked to check again; and of
+// differing entries the later one is current when the user said it changed or corrected it, otherwise both are told and
+// the user is asked. Tool behavior and the store layout are unchanged.
 // v34: the write description and the guide's editing topic no longer ask not to record a question that only asks for what
 // the drive already holds, so every user message is recorded; tool behavior and the store layout are unchanged.
 // v33: the search tool takes only query, limit and prefix and always searches in hybrid mode; an input with mode or
@@ -87,7 +94,7 @@ import { openAI as openAITransport, requestFailure } from '../openai.mjs';
 // `list`, and returned each written file's content; v2 offered six tools without
 // `tree` and an unordered, eventual `list`; v1 used 16 tools with an `at` view
 // selector and published forks with merge. Their runs are not comparable.
-export const protocol = 'memdrive-beam-session-replay-v34';
+export const protocol = 'memdrive-beam-session-replay-v35';
 /**
  * Replay protocols whose retained stores the question stage reads: from v3 on, stores share one document layout. Stores
  * created under v16 and earlier have an earlier index layout and open only after cleanup and a restore.
@@ -99,7 +106,7 @@ export const readableProtocols = Object.freeze(['memdrive-beam-session-replay-v3
     'memdrive-beam-session-replay-v20', 'memdrive-beam-session-replay-v21', 'memdrive-beam-session-replay-v22', 'memdrive-beam-session-replay-v23', 'memdrive-beam-session-replay-v24',
     'memdrive-beam-session-replay-v25', 'memdrive-beam-session-replay-v26', 'memdrive-beam-session-replay-v27', 'memdrive-beam-session-replay-v28',
     'memdrive-beam-session-replay-v29', 'memdrive-beam-session-replay-v30', 'memdrive-beam-session-replay-v31', 'memdrive-beam-session-replay-v32',
-    'memdrive-beam-session-replay-v33', protocol]);
+    'memdrive-beam-session-replay-v33', 'memdrive-beam-session-replay-v34', protocol]);
 /** The SDK's whole agent catalog, in its documented order. `--guide off` leaves out `guide`. */
 export const toolNames = Object.freeze(['guide', 'read', 'tree', 'list', 'search', 'findText', 'write']);
 export const guideSettings = Object.freeze(['on', 'off']);

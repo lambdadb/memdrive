@@ -1400,21 +1400,29 @@ stay allowed, since the user may ask to change saved text, and a move into
 Tool names, descriptions and schemas are the text every client delivers to a
 model once it has loaded the tools, so the descriptions carry everything
 ordinary use needs, including when to use each tool: `write`, for example, says what to save and not to wait to be
-asked. `write` offers `append`, says it adds content as a new
+asked: every user message in the journal, `/preferences.md` and `/profile.md`
+kept current, and something new about the subject of an existing file outside
+the journal added to that file, while a new file outside the journal is created
+only when the user asks to write, keep or maintain one. `write` offers `append`, says it adds content as a new
 paragraph at the end of a file without reading it, says that replacing a file's whole content needs
 the version from a read that returned all of it and to reread on
 `FILE_CHANGED`, says its results identify files without their
 content, and says to record each user message with `record`: `said` is the
 message in the user's wording, with only what it takes to understand it alone,
 such as what a reply refers to, and long pasted material such as code, a log or
-a document is described in it instead of copied; and, for a question or
-request, to add `note`, one short sentence of the agent's own saying what came of it, such as
-what it recommended or decided, or the file it made. It says that the tool dates each
+a document is described in it instead of copied. A message that does nothing
+but greet, thank, say goodbye or react without telling anything is not
+recorded; any message that tells, asks, answers, agrees to or decides anything
+is, however short. When in that turn the agent answered a question or
+recommended something, the user decided or agreed to something, or the agent
+made or changed a file outside the journal, it adds `note`, one short sentence
+of its own saying what came of it, whatever kind of message it was; recording
+the message itself does not count. It says that the tool dates each
 entry and keeps it in `/journal/`, one file per day, which only `record` adds
 to. Earlier entries stay as they are: a differing statement is recorded with a
 note saying what the earlier entry said and when, without rewriting the earlier
-one or saying which is correct or current, unless the user asks to change the
-saved text.
+one unless the user asks to change the saved text, and the note does not judge
+which is correct when the user did not say it changed or correct it.
 It also says to save the document itself outside the journal when the user asks
 the agent to write, keep or maintain one: under `/people/` when
 it is about a person, one file per person; under `/projects/<name>/` when it is
@@ -1475,9 +1483,14 @@ not a whole conversation.
 paths starting with it, that the default is the whole drive, to use it only
 when the agent is certain where the information is, and to search again
 without it before saying something is not recorded.
-`search` says that when two entries contradict each other
-about the same fact, the agent tells the user both, with when each was
-said, and asks which is correct.
+`search` says to use it before answering anything the user may have said
+before, unless results already found in the conversation answer it and the
+user has not said it changed or asked to check again, and before writing about
+a subject to a file outside the journal. It says that when entries differ about
+the same thing, the later one is current if the user said it changed or
+corrected it, such as a moved date, a new preference or "I misspoke";
+otherwise the agent tells the user both, with when each was said, and asks
+which is correct.
 `findText` says that its cost grows with the originals that contain the
 literal but can grow with all originals in scope, as for a one- or
 two-character literal: LambdaDB can refuse its substring filter, and then every
@@ -1517,9 +1530,12 @@ server's instructions (MCP `instructions`) or as a system or developer message.
 It says what the drive is and when to use it without being asked: read
 `/preferences.md` and `/profile.md` before the first answer and follow
 `/preferences.md`, search before answering anything the
-user may have said before, record what the user says in each message with
-`write`, and search before writing, updating the file it finds instead of
-creating a duplicate. It does not ask for a read before every write: the `write`
+user may have said before, unless results already found in the conversation
+answer it and the user has not said it changed or asked to check again, record
+each user message with `write`, except one that does nothing but greet, thank,
+say goodbye or react without telling anything, and before writing to a file
+outside the journal search for one about the same subject, updating the file it
+finds instead of creating a duplicate. It does not ask for a read before every write: the `write`
 description asks for one where a change depends on a file's text, such as a
 whole-content replacement. A host that embeds `fileToolInstructions` in its own
 instructions sends the new text with this version.
@@ -1620,14 +1636,18 @@ confirming it before adding to them, keeping both
 statements when new information conflicts with what is saved (the new
 one recorded with a note that says what
 the earlier one said and when, with its date when it has one, without
-saying which is correct or current; the later one is current when it
-updates the earlier one, and when the two contradict each other about the
-same fact, the agent tells the user both and asks which is correct), which
-messages to record and what a record holds (a `said` in the user's wording with
+judging in the note which is correct when the user did not say it changed or
+correct it; the later one is current when the user said it changed or
+corrected it, and otherwise the agent tells the user both and asks which is
+correct), which
+messages to record and what a record holds (every message that tells, asks,
+answers, agrees to or decides anything, and none that does nothing but greet,
+thank, say goodbye or react; a `said` in the user's wording with
 its examples, qualifications and corrections, only what it takes to understand
 it alone, and a description instead of a copy of long pasted material, and a
-`note` of the agent's own saying what came of a question or request or what a
-differing earlier entry said and when),
+`note` of the agent's own saying what came of a turn that answered, recommended,
+decided, agreed or made or changed a file, or what a differing earlier entry
+said and when),
 how other saved content, such as documents the user asks for, keeps detailed
 passages and why they matter instead of generic summaries and distinguishes an
 added summary from quoted wording, what each write error means, moves and
