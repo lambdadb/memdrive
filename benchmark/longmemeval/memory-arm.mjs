@@ -92,7 +92,8 @@ for (const template of Object.values(judgeSource.templates)) assert.equal(templa
  * One dataset row as the runner uses it. Sessions are sorted by their timestamp, because many
  * haystacks list them out of date order; sessions with the same timestamp keep dataset order.
  * Each session has its one-based chronological `number`, ISO timestamp (the dataset clock read as
- * UTC), calendar date, whether it is an answer session, and its nonblank turns.
+ * UTC), calendar date, whether it is an answer session, and its nonblank turns, each with the
+ * dataset's `has_answer` mark as `hasAnswer`, which only evidence scoring reads.
  */
 export function normalizeQuestion(row) {
     assert(row && typeof row.question_id === 'string' && row.question_id, 'Missing question_id');
@@ -109,7 +110,7 @@ export function normalizeQuestion(row) {
         return { id: ids[index], timestamp: timestamp(dates[index]), position: index, answer: answers.includes(ids[index]),
             turns: turns.map(turn => {
                 assert(['user', 'assistant'].includes(turn?.role) && typeof turn.content === 'string', 'Invalid turn');
-                return { role: turn.role, content: turn.content };
+                return { role: turn.role, content: turn.content, hasAnswer: turn.has_answer === true };
             }).filter(turn => turn.content.trim()) };
     });
     const ordered = [...listed].sort((a, b) => a.timestamp.localeCompare(b.timestamp) || a.position - b.position);
@@ -124,13 +125,13 @@ export function normalizeQuestion(row) {
  * The questions of `root/dataset.json`, checked against `profile` (by default the pinned dataset
  * of config.json, which `run.mjs setup` downloads), and the profile's SHA-256.
  */
-async function loadQuestions(root, profile = config.dataset) {
+export async function loadQuestions(root, profile = config.dataset) {
     const rows = await dataset(root, profile);
     return { sha256: profile.sha256, questions: [...rows.values()].map(normalizeQuestion) };
 }
 
 /** A seeded generator (mulberry32), so selections are reproducible. */
-function seeded(seed) {
+export function seeded(seed) {
     let state = seed >>> 0;
     return () => {
         state = (state + 0x6D2B79F5) >>> 0;
@@ -140,7 +141,7 @@ function seeded(seed) {
         return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
     };
 }
-function shuffled(items, seed) {
+export function shuffled(items, seed) {
     const random = seeded(seed), result = [...items];
     for (let index = result.length - 1; index > 0; index--) {
         const other = Math.floor(random() * (index + 1));
@@ -237,7 +238,7 @@ async function readStoreLedger(file, { endpoint, project }) {
 }
 
 /** Delete the store one ledger names, after checking its owner labels, and confirm its absence. Idempotent. */
-async function deleteLedgerStore({ file, client, endpoint, project, wait = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
+export async function deleteLedgerStore({ file, client, endpoint, project, wait = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
     const ledger = await readStoreLedger(file, { endpoint, project });
     if (ledger.status === 'cleaned') return ledger;
     const collection = await findStore(client, ledger.name);
@@ -252,6 +253,42 @@ async function deleteLedgerStore({ file, client, endpoint, project, wait = ms =>
     const cleaned = { ...ledger, status: 'cleaned', confirmedAbsentAt: new Date().toISOString(), existedAtCleanup: Boolean(collection) };
     await atomic(file, cleaned);
     return cleaned;
+}
+
+/**
+ * Build a question's store under its directory `dir`, recording ownership in `store-N.json` before
+ * creating it. Stores that an interrupted earlier attempt left there are deleted first; a build that
+ * fails is deleted and built once more under a new name. Each build, with the LambdaDB requests
+ * `counts` saw during it, is appended to `ingest.json`. Returns the built store (null after two
+ * failures), the ledger file that names it and this invocation's builds.
+ */
+export async function buildQuestionStore({ dir, question, client, endpoint, project, counts }) {
+    const ledgers = (await readdir(dir)).filter(name => /^store-\d+\.json$/.test(name)).sort();
+    for (const name of ledgers) await deleteLedgerStore({ file: path.join(dir, name), client, endpoint, project });
+    let built = null, attempt = ledgers.length, file;
+    const builds = [];
+    for (let tries = 0; tries < 2 && !built; tries++) {
+        attempt++;
+        file = path.join(dir, `store-${attempt}.json`);
+        const name = newStoreName();
+        const ledger = { protocol: storeProtocol, questionId: question.id, name, endpoint, project, labels: storeLabels(randomUUID()), status: 'pending', createdAt: new Date().toISOString() };
+        await writeFile(file, json(ledger), { flag: 'wx', ...privateFile });
+        const before = { ...counts };
+        try {
+            built = await buildStore({ client, name, labels: ledger.labels, question });
+            await atomic(file, { ...ledger, status: 'ready' });
+            builds.push({ attempt, name, status: 'ready', ...built.metrics, databaseRequests: counts.requests - before.requests, rateLimited: counts.rateLimited - before.rateLimited });
+        } catch (error) {
+            // The SDK's own code, HTTP status and message; never a service body.
+            builds.push({ attempt, name, status: 'failed', code: error?.code ?? error?.name ?? 'ERROR', ...(Number.isInteger(error?.status) ? { httpStatus: error.status } : {}),
+                ...(error?.code ? { message: String(error.message) } : {}), databaseRequests: counts.requests - before.requests, rateLimited: counts.rateLimited - before.rateLimited });
+            await deleteLedgerStore({ file, client, endpoint, project });
+        }
+    }
+    // Builds of earlier, interrupted invocations stay in the record before this one's.
+    const ingest = path.join(dir, 'ingest.json');
+    await atomic(ingest, [...(await exists(ingest) ? await readJSON(ingest) : []), ...builds]);
+    return { built, ledger: file, builds };
 }
 
 /**
@@ -412,7 +449,7 @@ const jobName = job => `${job.arm}.${job.model}.r${job.round}`;
 const questionDirectory = (run, id) => path.join(run, 'questions', id);
 
 /** Run `worker` over `items` with at most `concurrency` at a time. Every item is attempted; errors are collected. */
-async function pool(items, concurrency, worker) {
+export async function pool(items, concurrency, worker) {
     const errors = [];
     let next = 0;
     await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, async () => {
@@ -495,31 +532,7 @@ async function memoryArm({ run, env, ids, limit, concurrency = 8, keep = [], con
         await mkdir(dir, { recursive: true });
         const question = questions.get(id), counts = { requests: 0, rateLimited: 0 };
         const { client, endpoint, project } = connect({ fetcher: countingFetcher(counts) });
-        // Stores of an interrupted earlier attempt are deleted first.
-        const ledgers = (await readdir(dir)).filter(name => /^store-\d+\.json$/.test(name)).sort();
-        for (const name of ledgers) await deleteLedgerStore({ file: path.join(dir, name), client, endpoint, project });
-        let built = null, attempt = ledgers.length;
-        const builds = [];
-        for (let tries = 0; tries < 2 && !built; tries++) {
-            attempt++;
-            const file = path.join(dir, `store-${attempt}.json`), name = newStoreName();
-            const ledger = { protocol: storeProtocol, questionId: id, name, endpoint, project, labels: storeLabels(randomUUID()), status: 'pending', createdAt: new Date().toISOString() };
-            await writeFile(file, json(ledger), { flag: 'wx', ...privateFile });
-            const before = { ...counts };
-            try {
-                built = await buildStore({ client, name, labels: ledger.labels, question });
-                await atomic(file, { ...ledger, status: 'ready' });
-                builds.push({ attempt, name, status: 'ready', ...built.metrics, databaseRequests: counts.requests - before.requests, rateLimited: counts.rateLimited - before.rateLimited });
-            } catch (error) {
-                // The SDK's own code, HTTP status and message; never a service body.
-                builds.push({ attempt, name, status: 'failed', code: error?.code ?? error?.name ?? 'ERROR', ...(Number.isInteger(error?.status) ? { httpStatus: error.status } : {}),
-                    ...(error?.code ? { message: String(error.message) } : {}), databaseRequests: counts.requests - before.requests, rateLimited: counts.rateLimited - before.rateLimited });
-                await deleteLedgerStore({ file, client, endpoint, project });
-            }
-        }
-        // Builds of earlier, interrupted invocations stay in the record before this one's.
-        const ingest = path.join(dir, 'ingest.json');
-        await atomic(ingest, [...(await exists(ingest) ? await readJSON(ingest) : []), ...builds]);
+        const { built, ledger, builds } = await buildQuestionStore({ dir, question, client, endpoint, project, counts });
         if (!built) {
             await writeFile(done, json({ status: 'store_failed', builds }), privateFile);
             log(`${id}: store build failed twice`);
@@ -540,7 +553,7 @@ async function memoryArm({ run, env, ids, limit, concurrency = 8, keep = [], con
                 results.push(result);
             }
         } finally {
-            if (!keep.includes(id)) await deleteLedgerStore({ file: path.join(dir, `store-${attempt}.json`), client, endpoint, project });
+            if (!keep.includes(id)) await deleteLedgerStore({ file: ledger, client, endpoint, project });
         }
         await writeFile(done, json({ status: 'done', kept: keep.includes(id), builds,
             jobs: results.map(result => ({ job: jobName(result), status: result.status, correct: result.correct })) }), privateFile);
@@ -574,7 +587,7 @@ export async function runReferenceArm({ run, arm, model, ids, limit, concurrency
  * Under the run's lease, delete every store a ledger of the run names that is not yet cleaned, and
  * report each ledger's outcome; a failure is reported and the next ledger is tried.
  */
-const cleanupRun = ({ run, connection }) => lease(run, async () => {
+export const cleanupRun = ({ run, connection }) => lease(run, async () => {
     const root = path.join(run, 'questions'), report = [];
     for (const id of await readdir(root).catch(() => [])) for (const name of (await readdir(path.join(root, id))).filter(file => /^store-\d+\.json$/.test(file))) {
         try {
