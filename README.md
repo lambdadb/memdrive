@@ -1407,9 +1407,8 @@ the version from a read that returned all of it and to reread on
 content, and says to record each user message with `record`: `said` is the
 message in the user's wording, with only what it takes to understand it alone,
 such as what a reply refers to, and long pasted material such as code, a log or
-a document is described in it instead of copied; not to record a question that
-only asks for what the drive already holds; and, for a question or request, to
-add `note`, one short sentence of the agent's own saying what came of it, such as
+a document is described in it instead of copied; and, for a question or
+request, to add `note`, one short sentence of the agent's own saying what came of it, such as
 what it recommended or decided, or the file it made. It says that the tool dates each
 entry and keeps it in `/journal/`, one file per day, which only `record` adds
 to. Earlier entries stay as they are: a differing statement is recorded with a

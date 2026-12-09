@@ -211,7 +211,8 @@ test('a run builds, answers, judges and deletes each question\'s store, and refe
     const oracle = await json(path.join(run, 'questions', 'q1', 'oracle-user.sol-x.r1', 'result.json'));
     assert.deepEqual([oracle.status, oracle.correct, oracle.recordSha256.length], ['answered', true, 64]);
     await assert.rejects(runReferenceArm({ run, arm: 'full-both', model: 'luna-x', ask, judge, profile }), /does not plan full-both/);
-    // A run of an earlier protocol, whose search tool took mode and embeddingQuery (v15), whose tree description also asked
+    // A run of an earlier protocol, whose guide editing topic asked not to record a question that only asks for what the
+    // drive already holds (v16), whose search tool also took mode and embeddingQuery (v15), whose tree description also asked
     // for a call at the start of a conversation (v14), whose
     // search and findText tools also took rerank and declared-metadata filters (v13), whose
     // findText description also did not say to search for a file's path to find the files that refer to it (v12), whose transport also failed a request on a single HTTP 400 (v11), whose instructions asked to
@@ -230,7 +231,7 @@ test('a run builds, answers, judges and deletes each question\'s store, and refe
         ['memdrive-longmemeval-memory-arm-v9', 'oracle-user'], ['memdrive-longmemeval-memory-arm-v10', 'full-user'],
         ['memdrive-longmemeval-memory-arm-v11', 'full-both'], ['memdrive-longmemeval-memory-arm-v12', 'oracle-user'],
         ['memdrive-longmemeval-memory-arm-v13', 'full-user'], ['memdrive-longmemeval-memory-arm-v14', 'full-both'],
-        ['memdrive-longmemeval-memory-arm-v15', 'oracle-user']]) {
+        ['memdrive-longmemeval-memory-arm-v15', 'oracle-user'], ['memdrive-longmemeval-memory-arm-v16', 'full-user']]) {
         await writeFile(manifestFile, JSON.stringify({ ...current, protocol }));
         await assert.rejects(runMemoryArm({ run, connect, ask, judge, profile, ids: ['q1'] }), new RegExp(`made with ${protocol}, an earlier protocol .* prepare a new run directory`));
         await runReferenceArm({ run, arm, model: 'sol-x', ask, judge, profile });

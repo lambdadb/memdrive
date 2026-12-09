@@ -99,7 +99,6 @@ const writeDescription = [
     'Save what the user says they want in your answers always or from now on, and what they say they prefer, in /preferences.md, one per line, replacing the line when the user changes one, and nothing else in that file.',
     'Save what the user says about who they are, such as their work, what they know well and what they are working toward, in /profile.md, one per line, replacing the line when one changes, and nothing else in that file.',
     'Record each user message with op record: said is the message in the user\'s wording, with only what it takes to understand it alone, such as what a reply refers to; for long pasted material such as code, a log or a document, say in said what it is instead of copying it.',
-    'Do not record a question that only asks for what the drive already holds.',
     'For a question or request, add note: one short sentence of your own saying what came of it, such as what you recommended or decided, or the file you made.',
     'The tool dates each entry and keeps it in /journal/, one file per day, which only record adds to.',
     'Leave earlier entries as they are: when a new statement differs from one, record it with a note saying what the earlier entry said and when, and do not rewrite the earlier entry or say which is correct or current, unless asked to change the saved text.',

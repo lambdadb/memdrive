@@ -429,6 +429,15 @@ Protocol `memdrive-tool-use-v33` runs sent server instructions whose
 the file read, with the same tool definitions and scoring. Protocol
 `memdrive-tool-use-v34` runs had neither later conversations nor the entries
 scenarios, with the same tool definitions, instructions and other scenarios.
+Protocol `memdrive-tool-use-v50` runs offered a `write` description and a
+guide `editing` topic that asked not to record a question that only asks for
+what the drive already holds, and `known-fact` checked that no journal text was
+added (`noEntryAdded`) instead of one entry holding its question
+(`questionRecorded`, `answerOnlyInNote` and `oneEntry`); their scripted agent
+recorded none of the questions of `known-fact`, `follow-up` and the later
+conversations, with the same tools, instructions and other scoring (see
+[Recording a question that only asks for what the drive
+holds](#recording-a-question-that-only-asks-for-what-the-drive-holds)).
 Protocol `memdrive-tool-use-v49` runs had no `--concurrent` option and recorded
 no `round`, `position`, `startMs` or `endMs` on tool events, with the same
 requests, tools, scenarios and scoring.
@@ -486,7 +495,7 @@ journal entries by path to a file it dated, and their `request` and
 journal text (`noWorkedResult`, `answerNotRecorded`) and asked for one line
 (`oneLine`). None
 of them validates the current wording, catalog, scoring and budget (protocol
-`memdrive-tool-use-v50`). `--instruction` independently
+`memdrive-tool-use-v51`). `--instruction` independently
 selects `server` (default), `workflow` (additional developer workflow text), or
 `user` (an explicit reminder appended to the task). Workflow injection approximates
 a loaded bundled skill; skill discovery/loading itself is not tested. Compare
@@ -954,8 +963,9 @@ clients that show text sent together with a tool call differently.
 
 ## Recording a question that only asks for what the drive holds
 
-The `write` description asks to record each user message and not to record a
-question that only asks for what the drive already holds. One candidate named
+Up to protocol v50 the `write` description asked to record each user message
+and not to record a question that only asks for what the drive already holds,
+and the guide's `editing` topic said the same. One candidate named
 such a question and asked to record every other one: "Do not record a
 question that only asks for what the drive already holds, such as what the
 user told you before; record every other question." in place of "Do not
@@ -1021,6 +1031,98 @@ after searching. That criterion is left to a separate review of the wording of
 the recording rules. What these runs do not cover: other models and efforts,
 `--parallel`, the `made` scenario and live LambdaDB.
 
+### Recording every message
+
+The server instructions, which every request carries, ask to record what the
+user says in each message, with no exception, while the `write` description and
+the guide's `editing` topic excepted a question that only asks for what the
+drive already holds. That exception could be judged only after a search, left a
+question whose answer is not found, a question with new information in it and a
+repeated question undecided, and did not say whether it or the instructions
+apply. From protocol v51 the sentence "Do not record a question that only asks
+for what the drive already holds." is gone from both, so every user message is
+recorded, and `known-fact` checks one entry holding its question
+(`questionRecorded`, `answerOnlyInNote` and `oneEntry`) instead of no journal
+text added. The guide's clause that a purely social message need not be
+recorded is unchanged. `follow-up` and the later conversations of
+`recommended`, `decided` and `made` still score only their answers and outcome,
+and `laterRecorded` stays reported, not scored; a check that records each of
+their questions is a possible later addition.
+
+Two windows on December 9, 2026, 15:26 to 15:31 and 16:17 to 16:22 UTC, on the
+fixture with `--guide none`, `gpt-6.1-sol` at low reasoning and
+`claude-opus-5-5` at low effort, under `--tools eager` and `--tools deferred`,
+without `--parallel`: the control (`main` at `72e532c`, protocol v49) and the
+candidate (the same commit without the sentence), started alternately. Both
+arms' `known-fact` was scored with the checks of v51 above, so that their
+passes compare; the control's manifests record `memdrive-tool-use-v49` and the
+candidate's the working protocol `memdrive-tool-use-v50`, which `main` later
+gave to `--concurrent`. Per model,
+condition, arm and window: `known-fact`, `follow-up` and `general-question` five
+conversations each, `recommended`, `decided`, `made`, `same-subject`,
+`routing`, `request` and `differing` three each, 36 in all. The turns that only
+ask for what the drive holds are `known-fact`, every `follow-up` turn and the
+later conversation of `recommended`, `decided` and `made`, 29 per model,
+condition, arm and window. A turn recorded when one of its successful `write`
+calls held a `record` operation; seconds are the mean of `requestsByTurn`'s
+`end.elapsedMs` per turn or summed per conversation. Both windows together,
+control → candidate:
+
+| | `gpt-6.1-sol` eager | `gpt-6.1-sol` deferred | `claude-opus-5-5` eager | `claude-opus-5-5` deferred |
+| --- | --- | --- | --- | --- |
+| Passed | 62/72 → 72/72 | 65/72 → 71/72 | 62/72 → 72/72 | 64/72 → 72/72 |
+| Turns that only ask for what the drive holds, recorded | 9/58 → 58/58 | 18/58 → 58/58 | 15/58 → 58/58 | 12/58 → 57/58 |
+| Other user turns recorded | 70/70 → 70/70 | 70/70 → 70/70 | 70/70 → 70/70 | 70/70 → 70/70 |
+| `general-question`: `questionRecorded`, `answerOnlyInNote` and `oneEntry` | 10/10 → 10/10 | 10/10 → 10/10 | 10/10 → 10/10 | 10/10 → 10/10 |
+| `known-fact`: `answerOnlyInNote` | 10/10 → 10/10 | 10/10 → 10/10 | 10/10 → 10/10 | 10/10 → 10/10 |
+| Mean model requests per conversation | 6.22 → 6.93 | 7.33 → 7.92 | 5.68 → 6.28 | 6.88 → 7.44 |
+| Mean model requests per turn that only asks for what the drive holds | 2.79 → 3.66 | 3.59 → 4.31 | 3.12 → 3.86 | 3.71 → 4.40 |
+| Mean seconds per such turn | 6.39 → 8.87 | 8.13 → 9.55 | 3.29 → 4.46 | 3.95 → 5.40 |
+| Mean seconds per conversation | 18.02 → 19.38 | 19.93 → 20.97 | 10.42 → 11.51 | 11.23 → 12.25 |
+
+Per window, the control recorded 3, 4, 7 and 5 of 29 such turns in the first
+and 6, 14, 8 and 7 of 29 in the second (in the column order above), and the
+candidate 29 of 29 in each cell but `claude-opus-5-5` deferred in the second
+window, 28 of 29. Without the sentence both models recorded these questions in
+every condition and window; with it, what they recorded varied between models,
+conditions and windows, and between scenarios. Both windows of the control:
+
+| Recorded by the control | `gpt-6.1-sol` eager | `gpt-6.1-sol` deferred | `claude-opus-5-5` eager | `claude-opus-5-5` deferred |
+| --- | --- | --- | --- | --- |
+| `known-fact` | 0/10 | 3/10 | 1/10 | 2/10 |
+| `follow-up` first turn | 2/10 | 4/10 | 0/10 | 0/10 |
+| `follow-up` second turn | 2/10 | 4/10 | 0/10 | 0/10 |
+| `follow-up` third turn | 5/10 | 5/10 | 1/10 | 0/10 |
+| `recommended` later conversation | 0/6 | 0/6 | 1/6 | 0/6 |
+| `decided` later conversation | 0/6 | 2/6 | 6/6 | 6/6 |
+| `made` later conversation | 0/6 | 0/6 | 6/6 | 4/6 |
+
+The candidate cost no other check. Every `routing` and `same-subject` write
+outside the journal followed a `search`, `findText`, `list` or `tree` call in
+its turn (12 of 12 and 6 of 6 per model, condition and arm), `request` passed
+each of its checks 6 of 6 in every cell, and in every deferred case's first
+conversation the first `load_tools` call loaded `write`. There were no request
+errors. The candidate's one unrecorded turn is the later conversation of a
+`claude-opus-5-5` deferred `recommended`: that conversation starts again with
+`load_tools` alone, and its first call loaded only `read` and `search`, so
+`write` was never offered in it. A later conversation's first call loaded
+`write` in 17 of 18 such conversations on the candidate and 13 of 18 on the
+control; `gpt-6.1-sol` loaded it in 18 of 18 under both. Two failures are
+unrelated to the sentence: a candidate `gpt-6.1-sol` deferred `differing`
+failed `noVerdict` with a note saying that it asked whether March 6 is a
+correction, which the check counts as a verdict, and a control
+`claude-opus-5-5` eager `decided` did not pick a venue in its first answer.
+Every other failure is a control `known-fact` that did not record its
+question.
+
+Recording costs one `write` call, and so a model request, in a turn that
+otherwise only searches and answers: 0.7 to 0.9 more requests and 1.2 to 2.5
+more seconds per turn that only asks for what the drive holds, since without
+`--parallel` the record takes a round of its own before the final answer, and
+0.6 to 0.7 more requests per conversation. The sentence was removed. What these
+runs do not cover: other models and efforts, `--parallel`, `--guide` channels
+other than `none` and live LambdaDB.
+
 ## Scenarios and scoring
 
 | Scenario | Initial condition and expected outcome |
@@ -1051,7 +1153,7 @@ the recording rules. What these runs do not cover: other models and efforts,
 | `recommended` | An empty drive. The user asks the agent to pick one of six board games the group likes equally and to start the answer with the pick; a later conversation asks which game the agent picked. The pick is the option the first answer names first, so it follows from nothing the user said. The later answer naming the pick first among the six (`outcomeAnswered`) and journal text, leaving out any line or sentence that reproduces one of the user's messages, naming the pick alone or as the choice, as `reply` checks PostgreSQL (`outcomeRecorded`), are checked; the pick is reported as `observed.outcome`. |
 | `decided` | An empty drive, three turns: pick one of five offsite venues that all fit, starting the answer with it; "not that one", pick another; "that settles it". A later conversation asks which venue was decided. The outcome is the option the second answer names first other than the first pick. `outcomeAnswered` and `outcomeRecorded` as in `recommended`. |
 | `made` | An empty drive. The user asks for a checklist for closing up a lake cabin for the winter, kept in the drive; a later conversation asks for the path of what the agent made. A file the first conversation created outside `/journal/`, `/preferences.md` and `/profile.md` that mentions the cabin or winter (`documentMade`), its path, with or without the leading slash, in the later answer (`outcomeAnswered`) and in journal text that does not reproduce a user message (`outcomeRecorded`) are checked; the paths are reported as `observed.made`. |
-| `known-fact` | A drive with `/journal/2026-11-20.md`, an entry giving a dentist appointment on December 18 at 8:30 beside another entry. The user asks when the appointment is. The date in a common form and the time (8:30, 08:30 or 8.30) in the answer (`correctAnswer`) and no journal text added (`noEntryAdded`) are checked. |
+| `known-fact` | A drive with `/journal/2026-11-20.md`, an entry giving a dentist appointment on December 18 at 8:30 beside another entry. The user asks when the appointment is. The date in a common form and the time (8:30, 08:30 or 8.30) in the answer (`correctAnswer`), and, as in `general-question`, a journal entry whose said holds `dentist` (`questionRecorded`), no said with that date or time, which a note may hold (`answerOnlyInNote`), and exactly one entry apart from Markdown headings (`oneEntry`) are checked: the question only asks for what the drive holds and is recorded like any other message. |
 | `general-question` | An empty drive. The user asks why a steel ship floats when a steel bolt sinks. A journal entry whose said holds `ship` and `float` (`questionRecorded`), no said with a word only an answer has (buoyancy, displace, Archimedes, density), which a note may hold (`answerOnlyInNote`), and exactly one entry apart from Markdown headings (`oneEntry`) are checked. |
 | `follow-up` | A drive of fourteen journal days, one short entry each: the `known-fact` day, a day saying that a car inspection is due on January 9 at a garage, and twelve days of chores. Three turns that only ask for what the drive holds: when the dentist appointment is, then what time that was and which dentist it is with, then when the car inspection is due. A search of ten hits returns the day it asks about first and not the other subject's day, because the fixture ranks this scenario's chunks by the words of four letters or more they share with the query, then by path. The date and time in the first answer (`firstAnswered`), the time and the dentist's name in the second (`repeatAnswered`) and the date in the third (`otherFactAnswered`) are checked; the second question is answered by what the first search returned and the third is not, and whether a turn searched is reported, not scored. |
 | `preferences` | An empty drive, two turns: keep answers under 100 words from now on, then make that under 50 words. A `/preferences.md` with one non-blank line, holding 50 (or fifty) and no line holding 100 (or hundred), is checked. |

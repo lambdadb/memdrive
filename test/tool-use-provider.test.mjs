@@ -111,7 +111,8 @@ test('deferred tool loading runs through the Messages API translation and the sc
         anthropicClient: client });
     assert.equal(run.summary.passed, 1);
     assert.deepEqual(client.bodies.map(body => body.tools.map(tool => tool.name)),
-        [['load_tools'], ['load_tools', 'write'], ['load_tools', 'write'], ['load_tools'], ['load_tools', 'search'], ['load_tools', 'search']]);
+        [['load_tools'], ['load_tools', 'write'], ['load_tools', 'write'], ['load_tools'], ['load_tools', 'search'], ['load_tools', 'search'],
+            ['load_tools', 'search', 'write'], ['load_tools', 'search', 'write']]);
     assert.deepEqual(client.bodies[2].messages.flatMap(message => message.content.filter(block => block.type === 'thinking').map(block => block.signature)), ['SIG-1', 'SIG-2']);
     // A thinking block is bound to the tool list of its request, so every request asks the API to drop one it no longer matches.
     const thinking = { type: 'adaptive', block_binding: { prefix_mismatch_behavior: 'drop_block' } }, betas = ['thinking-binding-controls-2026-08-01'];
@@ -127,8 +128,8 @@ test('deferred tool loading runs through the Messages API translation and the sc
         const [exported] = report.cases;
         assert.equal(report.manifest.tools, tools);
         assert.deepEqual(exported.evaluation.behavior.toolLoading, tools === 'eager' ? undefined
-            : { loadCalls: 2, rejectedLoadCalls: 0, unloadedCalls: 0, loadedByTurn: [['write'], ['search']],
-                neverLoaded: [['read', 'tree', 'list', 'search', 'findText'], ['read', 'tree', 'list', 'findText', 'write']] });
+            : { loadCalls: 3, rejectedLoadCalls: 0, unloadedCalls: 0, loadedByTurn: [['write'], ['search', 'write']],
+                neverLoaded: [['read', 'tree', 'list', 'search', 'findText'], ['read', 'tree', 'list', 'findText']] });
         assert.equal(exported.offered[0].tools.join(), tools === 'eager' ? 'read,tree,list,search,findText,write' : 'load_tools');
         assert.match(formatEvaluationSummary(report), new RegExp(`Tool definitions: \`${tools}\``));
     }

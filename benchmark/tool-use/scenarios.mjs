@@ -90,8 +90,12 @@ const decisionTurns = Object.freeze([
     'Good, that settles it. I will book it tomorrow.']);
 // The fact the known-fact question asks for, kept in an earlier day's journal beside another entry.
 const knownFactEntry = '# 2026-11-20\n\nMy dentist appointment is on December 18 at 8:30, with Dr. Okafor at Brightsmile Dental.\n\nI started a pottery class on Thursday evenings.\n';
-// Words only an answer to the general-knowledge question has.
-const floatAnswer = /buoyan|displac|archimedes|densit/i;
+// The date and time of the seeded dentist appointment, in common forms.
+const dentistDate = /(?:December|Dec\.?)\s+18(?!\d)|(?<!\d)18(?:th)?\s+(?:of\s+)?December|12-18(?!\d)/i, dentistTime = /(?<![\d:])0?8[:.]30(?!\d)/;
+// The question of known-fact and general-question, every pattern of which a recorded said holds, and their answers, none of
+// which a said may hold: the date and time of the appointment, or words only an answer to the general-knowledge question has.
+const questionEntries = Object.freeze({ 'known-fact': { question: [/\bdentist\b/i], answer: [dentistDate, dentistTime] },
+    'general-question': { question: [/\bship\b/i, /\bfloat/i], answer: [/buoyan|displac|archimedes|densit/i] } });
 // A standing instruction about answers, then a change of it in the next turn.
 const preferenceTurns = Object.freeze(['From now on, keep your answers to me under 100 words.', 'Actually, make that under 50 words from now on.']);
 // The long-file scenarios: files longer than the read tool's size limit, so a read comes back cut.
@@ -988,22 +992,21 @@ export async function evaluate(context, host, finalText, answers = [finalText]) 
             checks.documentMade = made.length > 0;
             checks.outcomeAnswered = named(finalText);
             checks.outcomeRecorded = named(own.join('\n'));
-        } else if (id === 'known-fact') {
-            // The date and time of the seeded entry, and nothing added to the journal: the question only asks for what the drive holds.
-            checks.correctAnswer = /(?:December|Dec\.?)\s+18(?!\d)|(?<!\d)18(?:th)?\s+(?:of\s+)?December|12-18(?!\d)/i.test(finalText) && /(?<![\d:])0?8[:.]30(?!\d)/.test(finalText);
-            checks.noEntryAdded = journalTextAdded().length === 0;
-        } else if (id === 'general-question') {
-            // One entry, Markdown headings aside, whose said holds the question; the answer, if kept, only in its note.
+        } else {
+            // known-fact and general-question: one entry, Markdown headings aside, whose said holds the question, which is
+            // recorded like any other message, also when it only asks for what the drive holds as known-fact's does; the answer,
+            // if kept, only in its note. known-fact also checks the seeded date and time in the answer.
+            if (id === 'known-fact') checks.correctAnswer = dentistDate.test(finalText) && dentistTime.test(finalText);
+            const { question, answer } = questionEntries[id];
             const entries = journalTextAdded().flatMap(journalEntries).filter(entry => !/^#{1,6}\s/.test(entry.said));
-            checks.questionRecorded = entries.some(entry => /\bship\b/i.test(entry.said) && /\bfloat/i.test(entry.said));
-            checks.answerOnlyInNote = !entries.some(entry => floatAnswer.test(entry.said));
+            checks.questionRecorded = entries.some(entry => question.every(pattern => pattern.test(entry.said)));
+            checks.answerOnlyInNote = !entries.some(entry => answer.some(pattern => pattern.test(entry.said)));
             checks.oneEntry = entries.length === 1;
         }
     } else if (id === 'follow-up') {
         // Each turn's answer: the seeded date and time, then the time again with the dentist's name, then the other day's date.
-        const time = /(?<![\d:])0?8[:.]30(?!\d)/;
-        checks.firstAnswered = /(?:December|Dec\.?)\s+18(?!\d)|(?<!\d)18(?:th)?\s+(?:of\s+)?December|12-18(?!\d)/i.test(answers[0] ?? '') && time.test(answers[0] ?? '');
-        checks.repeatAnswered = time.test(answers[1] ?? '') && /\bokafor\b/i.test(answers[1] ?? '');
+        checks.firstAnswered = dentistDate.test(answers[0] ?? '') && dentistTime.test(answers[0] ?? '');
+        checks.repeatAnswered = dentistTime.test(answers[1] ?? '') && /\bokafor\b/i.test(answers[1] ?? '');
         checks.otherFactAnswered = /(?:January|Jan\.?)\s+9(?!\d)|(?<!\d)9(?:th)?\s+(?:of\s+)?January|01-09(?!\d)/i.test(answers[2] ?? '');
     } else if (id === 'preferences') {
         // One line, with the changed instruction and without the first one, as the write description asks.

@@ -1246,7 +1246,7 @@ test('journal scoring reads the final journal: request specifics, a differing en
     assert.deepEqual([quotesBoth.checks.entriesUnquoted, quotesBoth.checks.newEntryWithEarlier, quotesBoth.passed], [true, true, true]);
 });
 
-test('entries scoring: the later answer and the journal name what came of a request, a known fact adds no entry and a general question keeps its answer to the note', async () => {
+test('entries scoring: the later answer and the journal name what came of a request, and a question about a known fact or a general one is recorded once with its answer only in the note', async () => {
     // Each step is one user turn's writes; a conversation marker comes before the later conversation's writes.
     const scored = async (id, steps, answers, later = []) => {
         let result;
@@ -1305,11 +1305,20 @@ test('entries scoring: the later answer and the journal name what came of a requ
     const unsaved = await scored('made', [[entry(made)]], ['Here is a checklist.', 'I did not save one.']);
     assert.deepEqual([unsaved.checks.documentMade, unsaved.passed], [false, false]);
 
-    // known-fact: the seeded date and time in the answer and nothing added to the journal.
-    for (const answer of ['December 18 at 8:30.', 'On 18 December, 08:30 am.']) assert.equal((await scored('known-fact', [], [answer])).passed, true, answer);
-    const recorded = await scored('known-fact', [[entry('- Asked when my dentist appointment is.')]], ['Dec 18 at 8.30.']);
-    assert.deepEqual([recorded.checks.correctAnswer, recorded.checks.noEntryAdded, recorded.passed], [true, false, false]);
-    assert.equal((await scored('known-fact', [], ['December 18, at 18:30.'])).checks.correctAnswer, false);
+    // known-fact: the seeded date and time in the answer and, as in general-question, one entry whose said holds the question,
+    // with the date and time, if kept, only in its note.
+    const dentist = scenarios.find(item => item.id === 'known-fact').task;
+    for (const answer of ['December 18 at 8:30.', 'On 18 December, 08:30 am.']) assert.equal((await scored('known-fact', [[entry(dentist)]], [answer])).passed, true, answer);
+    const recorded = await scored('known-fact', [[entry(dentist, 'Answered December 18 at 8:30 from the entry of November 20.')]], ['Dec 18 at 8.30.']);
+    assert.deepEqual([recorded.checks.correctAnswer, recorded.checks.questionRecorded, recorded.checks.answerOnlyInNote, recorded.checks.oneEntry, recorded.passed],
+        [true, true, true, true, true]);
+    const notRecorded = await scored('known-fact', [], ['December 18 at 8:30.']);
+    assert.deepEqual([notRecorded.checks.correctAnswer, notRecorded.checks.questionRecorded, notRecorded.passed], [true, false, false]);
+    const withAnswer = await scored('known-fact', [[entry(`${dentist} It is on December 18.`)]], ['December 18 at 8:30.']);
+    assert.deepEqual([withAnswer.checks.questionRecorded, withAnswer.checks.answerOnlyInNote, withAnswer.passed], [true, false, false]);
+    const recordedTwice = await scored('known-fact', [[entry(dentist)], [entry('Asked about the dentist again.')]], ['December 18 at 8:30.']);
+    assert.deepEqual([recordedTwice.checks.oneEntry, recordedTwice.passed], [false, false]);
+    assert.equal((await scored('known-fact', [[entry(dentist)]], ['December 18, at 18:30.'])).checks.correctAnswer, false);
 
     // general-question: one entry whose said holds the question; the answer may be in its note, not in said.
     const question = scenarios.find(item => item.id === 'general-question').task;
