@@ -113,7 +113,7 @@ test('write keeps standing instructions and stated preferences in /preferences.m
     assert.doesNotMatch(fileToolInstructions, /standing instructions/);
 });
 
-test('write records each user message with record, keeps documents under /people/, /projects/ or /knowledge/, checks the subject of other files, links files by drive path, offers append and returns files without content', () => {
+test('write records each user message with record, keeps documents under /people/, /projects/ or /knowledge/, searches before creating other files and checks their subject, links files by drive path, offers append and returns files without content', () => {
     const keep = 'When new information differs from what is saved, keep the earlier statement and add the new one with when it was said, unless asked to change the saved text.';
     const replace = 'Create by path; update, move or delete by fileId. To replace a file\'s whole content, or to delete it because of what it says, pass the version from a read that returned all of it; '
         + 'the write then fails with FILE_CHANGED if the file changed since.';
@@ -131,6 +131,7 @@ test('write records each user message with record, keeps documents under /people
         + 'one file per subject. '
         + 'Use these default paths unless the user says otherwise or the drive already keeps such files elsewhere. '
         + 'Name each file outside the journal, /preferences.md and /profile.md for its subject and begin it with a line saying what it is about. '
+        + 'Before creating such a file, search for one about the same subject, and add to the file you find instead of creating a duplicate. '
         + 'Before adding to such a file, read its first lines to confirm it is the same subject; when it is not, create a file whose name tells the two apart. '
         + 'When a file outside the journal mentions a person, project or subject that has its own file, refer to it as a Markdown link with its drive path, for example [Kim Minji](/people/kim-minji.md).';
     const result = 'The result identifies each file without its content; read the file to see it.';

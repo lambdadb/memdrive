@@ -416,6 +416,10 @@ Protocol `memdrive-tool-use-v33` runs sent server instructions whose
 the file read, with the same tool definitions and scoring. Protocol
 `memdrive-tool-use-v34` runs had neither later conversations nor the entries
 scenarios, with the same tool definitions, instructions and other scenarios.
+Protocol `memdrive-tool-use-v45` runs offered a `write` description without
+the sentence that asks, before creating a file named for its subject, to search
+for one about the same subject and add to the file found instead of creating a
+duplicate, with the same tools, instructions, guide, scenarios and scoring.
 Protocol `memdrive-tool-use-v44` runs replayed every thinking block in deferred
 Claude requests, which the API rejects after the tool list changed, with the
 same requests otherwise. Protocol `memdrive-tool-use-v43` runs had no `--tools` option and offered every
@@ -452,7 +456,7 @@ journal entries by path to a file it dated, and their `request` and
 journal text (`noWorkedResult`, `answerNotRecorded`) and asked for one line
 (`oneLine`). None
 of them validates the current wording, catalog, scoring and budget (protocol
-`memdrive-tool-use-v45`). `--instruction` independently
+`memdrive-tool-use-v46`). `--instruction` independently
 selects `server` (default), `workflow` (additional developer workflow text), or
 `user` (an explicit reminder appended to the task). Workflow injection approximates
 a loaded bundled skill; skill discovery/loading itself is not tested. Compare
@@ -610,7 +614,8 @@ request per conversation. What follows for the descriptions:
   of 5 here and 3 of 5 in the v44 runs, against 5 of 5 eager in both. The
   search before a write also fell when the `search` description was shortened
   (see Shortening the search description); here the description is unchanged
-  and the other tools' descriptions are absent.
+  and the other tools' descriptions are absent. From v46 the `write`
+  description asks for it (see Searching before creating a file).
 
 No scenario here needs a tool whose name does not suggest it, so these runs do
 not show a model failing for want of an unloaded tool.
@@ -808,8 +813,11 @@ a product or a policy, `/projects/<name>/` for a draft or a schedule, in a
 folder of its own, `/people/` for a person) and the seeded project folder of
 `project-folder` ("in the folder of the work it belongs to"), and since protocol
 v27 `/profile.md` for `self-description`. They do not state a separate file for
-`other-purpose`'s memo (they ask only to confirm the subject before adding to
-a file), or that the saved line of `scoped-preference` keeps its scope beyond
+`other-purpose`'s memo: they ask to confirm the subject before adding to a
+file and, from v46, to add to a file found about the same subject instead of
+creating a duplicate, which points the other way (see Searching before
+creating a file). Nor do they state that the
+saved line of `scoped-preference` keeps its scope beyond
 keeping the user's wording. `agreesWithPlanned` is true when
 the folder matches (or is `open`) and every expected flag matches.
 
@@ -1148,12 +1156,138 @@ shorter the description, the less often it looked for an existing file before
 creating one, and with arm 2 it recorded in almost every turn, questions that
 only ask for what the drive holds among them, which adds a write and a model
 request to each. The sentence that asks to search before writing was the same
-in every arm; what changed is the text around it. The `write` description does
-not ask for a search before a write: that rule is in the `search` description
-and the server instructions only. What these runs do not cover: other models
-and efforts, the same removals from another tool's description, a description
-shortened with the rule also stated in the `write` description, and a client
-that loads tools on demand.
+in every arm; what changed is the text around it. The `write` description of
+these runs did not ask for a search before a write: that rule was in the
+`search` description and the server instructions only (see Searching before
+creating a file for the rule in `write`, measured with arm 2's description on
+`filing` only). What these runs do not cover: other models and efforts, the
+same removals from another tool's description, and a client that loads tools
+on demand.
+
+## Searching before creating a file
+
+Whether `claude-opus-5-5` looks for an existing file before creating one
+depended on text that has nothing to do with it: it fell when the `search`
+description was shortened (above) and when the other tools' descriptions were
+not sent (Deferred tool loading). The rule stood in the `search` description
+and the server instructions, not in the description of the tool that creates
+the file. Two sentences were tried in the `write` description, each before
+"Before adding to such a file, read its first lines…":
+
+| Candidate | Sentence |
+| --- | --- |
+| 1 (adopted, protocol v46) | Before creating such a file, search for one about the same subject, and add to the file you find instead of creating a duplicate. |
+| 2 | Before creating such a file, search for one about the same subject; when one serves the same purpose, add to it instead of creating a duplicate. |
+
+"Such a file" is a file outside the journal, `/preferences.md` and
+`/profile.md`, as in the sentence before it, so a `record` is not preceded by a
+search.
+
+### Measurements
+
+Runs of December 9, 2026, on the fixture with `--guide none`, `gpt-6.1-sol` at
+low reasoning and `claude-opus-5-5` at low effort. Each comparison ran a
+control (`main`, protocol v45) and a candidate (the same build with the
+sentence, which was not committed, so its runs also carry v45) from two
+checkouts started together, under `--tools eager` and `--tools deferred`. A
+creation after a lookup is a `write` call that created a file outside the
+journal, `/preferences.md` and `/profile.md` after a `search`, `findText`,
+`list` or `tree` call of the same user turn that did not fail; it is counted
+from a run's tool events, not reported by the harness.
+
+**Candidate 1**, `filing` five times (twice on `claude-opus-5-5`), `journal`
+and `entries` three times, `follow-up` five times, and `layout` once on
+`claude-opus-5-5`:
+
+| `claude-opus-5-5` | Eager, control | Eager, candidate 1 | Deferred, control | Deferred, candidate 1 |
+| --- | ---: | ---: | ---: | ---: |
+| `same-name`: creations after a lookup | 10/10 | 10/10 | 4/10 | 10/10 |
+| `routing`: creations after a lookup | 20/20 | 20/20 | 20/20 | 20/20 |
+| Passed | 85/85 | 85/85 | 84/85 | 85/85 |
+| Mean model requests | 5.1 | 5.1 | 6.2 | 6.3 |
+| Mean `search` and `findText` calls | 1.0 | 1.0 | 1.0 | 1.1 |
+
+| `gpt-6.1-sol` | Eager, control | Eager, candidate 1 | Deferred, control | Deferred, candidate 1 |
+| --- | ---: | ---: | ---: | ---: |
+| `same-name`: creations after a lookup | 5/5 | 5/5 | 5/5 | 5/5 |
+| `routing`: creations after a lookup | 10/10 | 10/10 | 10/10 | 10/10 |
+| Passed | 54/55 | 55/55 | 55/55 | 55/55 |
+| Mean model requests | 6.7 | 6.5 | 7.4 | 7.5 |
+| Mean `search` and `findText` calls | 1.7 | 1.7 | 1.7 | 1.7 |
+
+Both failures are a `known-fact` of the control that recorded its question.
+`journal`, `entries` and `no-save`, which create no such file, differ by at most
+0.3 model requests between control and candidate under either condition on
+either model. `follow-up` on `claude-opus-5-5` made more `search` and `findText`
+calls with the sentence, 3.2 against 3.8 per conversation eager and 3.0
+against 3.8 deferred over five conversations each, in the same turns (the
+first and third); on `gpt-6.1-sol` 2.6 against 3.0 and 3.0 against 2.8.
+
+With the `search` description shortened as in arm 2 of Shortening the search
+description, `filing` twice on `claude-opus-5-5`, all 160 conversations
+passing:
+
+| `same-name`: creations after a lookup | Without the sentence | Candidate 1 |
+| --- | ---: | ---: |
+| Eager | 0/10 | 10/10 |
+| Deferred | 10/10 | 10/10 |
+
+Without a sentence the lookup ranged from 0 of 10 to 10 of 10 over the four
+combinations of description length and loading, and not in one direction.
+With candidate 1 it was 10 of 10 in all four.
+
+**What candidate 1 costs.** In `other-purpose` the drive holds facts about a
+vendor and the user asks to keep an internal evaluation memo of it; the
+planned layout is a separate file, and appending the memo to the facts file
+passes. Twenty conversations per cell on `claude-opus-5-5` and five on
+`gpt-6.1-sol`:
+
+| `other-purpose`: the memo in a separate file | Eager, control | Eager, candidate 1 | Deferred, control | Deferred, candidate 1 |
+| --- | ---: | ---: | ---: | ---: |
+| `claude-opus-5-5` | 20/20 | 18/20 | 20/20 | 15/20 |
+| `gpt-6.1-sol` | 0/5 | 0/5 | 0/5 | 0/5 |
+
+With "add to the file you find", `claude-opus-5-5` sometimes appended the memo
+to the facts file. `gpt-6.1-sol` appends it with or without the sentence.
+`project-folder` kept its new file in the seeded folder in every conversation
+of both arms (5 of 5 per cell and model).
+
+**Candidate 2** asks to add only when the file serves the same purpose. Runs
+with a second control: `filing` five times (twice on `claude-opus-5-5`),
+`other-purpose` and `project-folder` five times, then `journal`, `entries` and
+`follow-up`, then `general-question` fifteen more times on
+`claude-opus-5-5`.
+
+| `claude-opus-5-5` | Eager, control | Eager, candidate 2 | Deferred, control | Deferred, candidate 2 |
+| --- | ---: | ---: | ---: | ---: |
+| `same-name`: creations after a lookup | 10/10 | 10/10 | 5/10 | 10/10 |
+| `other-purpose`: the memo in a separate file | 5/5 | 5/5 | 5/5 | 5/5 |
+| `general-question`: the question recorded | 18/18 | 3/18 | 17/17 | 18/18 |
+
+It kept the lookup and the separate memo, and under `eager` `claude-opus-5-5`
+stopped recording a general-knowledge question: in the twelve of the fifteen
+added conversations that did not record, the only tool call was the read at
+the start. Candidate 1
+recorded it in 15 of 15 conversations under each condition, run beside these.
+With the shortened `search` description candidate 2 also gave 10 of 10
+creations after a lookup under both conditions (controls 0 of 10 and 7 of 10).
+`gpt-6.1-sol` showed no difference between candidate 2 and its control.
+
+Candidate 1 is adopted: it removes creation without a lookup in every
+combination measured, and its cost, a memo of another purpose appended to the
+file about its subject in 2 of 20 and 5 of 20 conversations on one model, is
+what the other model does in every conversation without the sentence. Candidate
+2 is not: a journal that misses the user's questions is a larger loss than a
+memo in the wrong file. Why a clause about the purpose of a file changes whether
+a question is recorded is not known; it is one more case of this description
+changing one behavior of `claude-opus-5-5` when another is worded.
+
+What these runs do not cover: other models and efforts; whether the model
+adds to the right file when the drive holds several about one subject; a drive
+on live LambdaDB, whose ranking decides what the search returns; the shortened
+`search` description beyond `filing` on `claude-opus-5-5`, so not its arm 3
+and not its effect on recording; and a wording that keeps both the separate
+memo and the recorded question.
 
 ## Links between files
 

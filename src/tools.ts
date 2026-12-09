@@ -99,6 +99,7 @@ const writeDescription = [
     'When the user asks you to write, keep or maintain a document, save the document itself outside the journal: under /people/ when it is about a person, one file per person; under /projects/<name>/ when it is something the user is making or doing, such as a plan, a draft or a schedule, in the folder of the work it belongs to, even when it is that folder\'s only file; and otherwise under /knowledge/, which holds what is known about a subject such as a company, a product or a policy, one file per subject.',
     'Use these default paths unless the user says otherwise or the drive already keeps such files elsewhere.',
     'Name each file outside the journal, /preferences.md and /profile.md for its subject and begin it with a line saying what it is about.',
+    'Before creating such a file, search for one about the same subject, and add to the file you find instead of creating a duplicate.',
     'Before adding to such a file, read its first lines to confirm it is the same subject; when it is not, create a file whose name tells the two apart.',
     'When a file outside the journal mentions a person, project or subject that has its own file, refer to it as a Markdown link with its drive path, for example [Kim Minji](/people/kim-minji.md).',
     'On CHECKPOINT_WRITE_FAILED nothing from the call was kept; on WRITE_UNCONFIRMED read the affected files before retrying.',

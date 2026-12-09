@@ -1419,15 +1419,17 @@ elsewhere, so a drive that already keeps company files under `/companies/` goes
 on using it.
 It asks the agent to name each file it writes outside the journal,
 `/preferences.md` and `/profile.md` for its subject and begin it with a line saying what it is
-about; files written otherwise, such as imports, need not follow this. Because
+about; files written otherwise, such as imports, need not follow this. Before
+creating such a file, it asks the agent to search for one about the same subject
+and add to the file it finds instead of creating a duplicate. Because
 the agent chooses such a path, it also asks the agent to read a file's first
 lines to confirm the subject before adding to it, and to create a file whose
 name tells the two apart when it is another subject. When such a file mentions
 a person, project or subject that has its own file, it asks the agent to refer
 to that file as a Markdown link with its drive path, such as
 `[Kim Minji](/people/kim-minji.md)`. The SDK reserves and
-validates none of these paths and does not resolve or check links; they are
-ordinary files and ordinary text.
+validates none of these paths, does not look for a file about the same subject
+and does not resolve or check links; they are ordinary files and ordinary text.
 
 The default layout has consequences for hosts:
 
