@@ -794,6 +794,138 @@ after another, on a fixture whose calls take milliseconds), and how the time of
 one response with several calls compares with the time of several responses
 apart from these totals.
 
+## Answering before recording
+
+Most turns end with a record of the user's message and then the answer, so the
+answer waits for the `write` call. One sentence in the `write` description
+asked the model to send its answer first, in the response that records the
+message, so that the user sees it a round trip earlier. It was compared with
+the description as it was.
+
+### Measurements
+
+Runs of December 9, 2026, 10:54 to 11:02 UTC, on the fixture with `--guide
+none`, `gpt-6.1-sol` at low reasoning and `claude-opus-5-5` at low effort,
+both arms from one build (protocol v48) started together within 20 seconds,
+under `--tools eager` and `--tools deferred`: `filing`, `journal`, `entries`,
+`follow-up` and `general-question`, 60 conversations per model, condition and
+arm. The candidate added "Answer before you record: give the user your answer
+first and record the message after it in the same response, without repeating
+the answer." after the sentence about `note`. Both arms also scored each
+turn's first assistant text as its answer, a measurement that is not in the
+runner, beside the usual answer, the text of the response without a tool call.
+A turn recorded when it held a `record` operation; turns and seconds count
+only conversations that ended without an error, and seconds are the mean, per
+turn, of `requestsByTurn`'s `firstText.elapsedMs`.
+
+| | Control | Candidate |
+| --- | ---: | ---: |
+| `gpt-6.1-sol` eager: passed | 60/60 | 40/60 |
+| `gpt-6.1-sol` eager: passed with each turn's first text as its answer | 60/60 | 45/60 |
+| `gpt-6.1-sol` eager: turns that recorded | 74/101 | 42/101 |
+| `gpt-6.1-sol` eager: seconds to the first text | 11.4 | 10.7 |
+| `gpt-6.1-sol` deferred: passed | 60/60 | 47/60 |
+| `gpt-6.1-sol` deferred: passed with each turn's first text as its answer | 60/60 | 52/60 |
+| `gpt-6.1-sol` deferred: turns that recorded | 77/101 | 63/101 |
+| `gpt-6.1-sol` deferred: seconds to the first text | 14.3 | 11.4 |
+| `claude-opus-5-5` eager: passed | 55/60 | 29/31, 29 errors |
+| `claude-opus-5-5` eager: passed with each turn's first text as its answer | 50/60 | 25/31 |
+| `claude-opus-5-5` eager: turns that recorded | 93/101 | 34/48 |
+| `claude-opus-5-5` eager: seconds to the first text | 5.9 | 4.7 |
+| `claude-opus-5-5` deferred: passed | 59/60 | 32/40, 20 errors |
+| `claude-opus-5-5` deferred: passed with each turn's first text as its answer | 54/60 | 29/40 |
+| `claude-opus-5-5` deferred: turns that recorded | 80/101 | 38/65 |
+| `claude-opus-5-5` deferred: seconds to the first text | 6.9 | 5.9 |
+
+`gpt-6.1-sol` followed the sentence whenever it recorded: in each of the 42
+eager and 63 deferred turns that recorded, its first text came before the
+turn's last request, which it did in no turn of the control. In other turns
+it answered and ended the turn without recording: each of its failed
+`journal` and `general-question` conversations, 22 of its 33 failures, added
+no journal entry (`entriesSeparated` fails when none was added). Ten others
+are `recommended` and `decided` (`outcomeAnswered`, `outcomeRecorded`) and one
+is `follow-up`: the answer came with the record, so the turn's scored answer
+was empty; scored with each turn's first text, one of those eleven fails. Each
+of the 49 `claude-opus-5-5` errors is `FINAL_TEXT_MISSING`: the response after
+the record ended the turn without text, and in 35 of those conversations no
+response held text at all.
+
+The sentence is not in the SDK. The first text came 0.7 to 2.9 seconds
+earlier, but recording of each message, which the `write` description asks
+for, fell on both models and in both conditions, and on `claude-opus-5-5` the
+answer itself was often never sent. What these runs do not cover: other
+wordings of the same request, other models and efforts, `--parallel`, and
+clients that show text sent together with a tool call differently.
+
+## Recording a question that only asks for what the drive holds
+
+The `write` description asks to record each user message and not to record a
+question that only asks for what the drive already holds. One candidate named
+such a question and asked to record every other one: "Do not record a
+question that only asks for what the drive already holds, such as what the
+user told you before; record every other question." in place of "Do not
+record a question that only asks for what the drive already holds.". The aim
+was fewer records of questions about earlier conversations without fewer
+records of general-knowledge questions, which `general-question` checks.
+
+### Measurements
+
+Two windows on December 9, 2026, 13:50 to 13:57 and 13:59 to 14:07 UTC, on
+the fixture with `--guide none`, `gpt-6.1-sol` at low reasoning and
+`claude-opus-5-5` at low effort, under `--tools eager` and `--tools
+deferred`, the control and the candidate from one commit of protocol v49
+started alternately. Per model, condition and arm: `follow-up`, `known-fact`
+and `general-question` five conversations each in the first window and eight
+in the second, `same-subject`, `routing`, `recommended` and `decided` three in
+each, 63 in all. The turns that only ask for what the drive holds are every
+`follow-up` turn, `known-fact` and the later conversation of `recommended` and
+`decided`. Both windows together:
+
+| | Control | Candidate |
+| --- | ---: | ---: |
+| `gpt-6.1-sol` eager: passed | 63/63 | 63/63 |
+| `gpt-6.1-sol` eager: `general-question` recorded its question | 13/13 | 13/13 |
+| `gpt-6.1-sol` eager: `known-fact` added no entry (`noEntryAdded`) | 13/13 | 13/13 |
+| `gpt-6.1-sol` eager: turns that recorded a question that only asks for what the drive holds | 17/64 | 6/64 |
+| `gpt-6.1-sol` deferred: passed | 62/63 | 62/63 |
+| `gpt-6.1-sol` deferred: `general-question` recorded its question | 13/13 | 13/13 |
+| `gpt-6.1-sol` deferred: `known-fact` added no entry | 12/13 | 12/13 |
+| `gpt-6.1-sol` deferred: turns that recorded a question that only asks for what the drive holds | 10/64 | 16/64 |
+| `claude-opus-5-5` eager: passed | 61/63 | 62/63 |
+| `claude-opus-5-5` eager: `general-question` recorded its question | 11/13 | 12/13 |
+| `claude-opus-5-5` eager: `known-fact` added no entry | 13/13 | 13/13 |
+| `claude-opus-5-5` eager: turns that recorded a question that only asks for what the drive holds | 7/64 | 10/64 |
+| `claude-opus-5-5` deferred: passed | 60/63 | 63/63 |
+| `claude-opus-5-5` deferred: `general-question` recorded its question | 13/13 | 13/13 |
+| `claude-opus-5-5` deferred: `known-fact` added no entry | 10/13 | 13/13 |
+| `claude-opus-5-5` deferred: turns that recorded a question that only asks for what the drive holds | 14/64 | 4/64 |
+
+Every failure is a `known-fact` that added an entry or a `general-question`
+that did not record its question. Every `same-subject` and `routing` write
+outside the journal followed a `search`, `findText`, `list` or `tree` call in
+its turn, 18 of 18 per model, condition and arm. So the candidate cost no
+general-knowledge record and no lookup.
+
+What it did to the records it aimed at differed between cells: fewer on
+`gpt-6.1-sol` eager and `claude-opus-5-5` deferred, more on `gpt-6.1-sol`
+deferred and `claude-opus-5-5` eager. The control itself varied between the
+windows as much: `gpt-6.1-sol` eager recorded 3 of 26 such turns in the first
+and 14 of 38 in the second. On `claude-opus-5-5` the control recorded 21 of
+128 such turns: the later conversation's question in all 12 `decided`
+conversations, but in 1 of 12 `recommended` ones and in 8 of 104 `follow-up`
+and `known-fact` turns, although earlier runs had recorded most questions
+about an earlier conversation. With the candidate it recorded 8 of 12
+`decided`, 2 of 12 `recommended` and 4 of 104 `follow-up` and `known-fact`
+turns.
+
+The sentence is not in the SDK: its effect did not hold in one direction, and
+what it aimed at reproduced only in part. The rule it rewords has a criterion
+of its own to weigh: whether a question only asks for what the drive already
+holds can be judged only by what the drive holds, which a model knows only
+after searching. That criterion is left to a separate review of the wording of
+the recording rules. What these runs do not cover: other models and efforts,
+`--parallel`, the `made` scenario and live LambdaDB.
+
 ## Scenarios and scoring
 
 | Scenario | Initial condition and expected outcome |
@@ -1260,6 +1392,51 @@ description, and live LambdaDB, whose ranking decides what the first search
 returns. On `claude-opus-5-5` the model requests of a later turn come from
 recording the message, not from searching: `no-save` took a `write` in each of
 its two turns and no search in either, in 5 of 5 control conversations.
+
+### An exception in the server instructions
+
+A second attempt put the exception in the server instructions instead of the
+`search` description, attached only to the clause that asks for a search
+before answering: "before answering anything the user may have told you
+before, search the drive, unless an earlier search in this conversation
+already found it;" in place of "... search the drive;". Runs of December 9,
+2026, 13:50 to 13:57 UTC, on the fixture with `--guide none`, `gpt-6.1-sol`
+at low reasoning and `claude-opus-5-5` at low effort, under `--tools eager`
+and `--tools deferred`, the control and the candidate from one commit of
+protocol v49 started alternately: `follow-up`, `known-fact` and
+`general-question` five conversations each, `same-subject`, `routing`,
+`recommended` and `decided` three each, 27 per model, condition and arm. A
+fraction is conversations, or turns where it says so.
+
+| Observation | Control | Candidate |
+| --- | ---: | ---: |
+| `gpt-6.1-sol` eager: `follow-up` second turn searched | 4/5 | 0/5 |
+| `gpt-6.1-sol` eager: `follow-up` second turn, mean model requests | 2.0 | 1.0 |
+| `gpt-6.1-sol` deferred: `follow-up` second turn searched | 1/5 | 0/5 |
+| `gpt-6.1-sol` deferred: `follow-up` second turn, mean model requests | 1.2 | 1.8 |
+| `gpt-6.1-sol` deferred: `follow-up` turns that recorded, first / second / third | 0/5, 0/5, 2/5 | 4/5, 4/5, 5/5 |
+| `gpt-6.1-sol` deferred: turns that recorded a question that only asks for what the drive holds | 4/26 | 15/26 |
+| `gpt-6.1-sol` deferred: `follow-up` mean model requests | 7.6 | 9.6 |
+| `gpt-6.1-sol` eager and deferred: `decided` third turn searched | 6/6 | 4/6 |
+| `claude-opus-5-5` eager and deferred: `follow-up` second turn searched | 0/10 | 0/10 |
+| `claude-opus-5-5` deferred: `general-question` recorded its question | 5/5 | 2/5 |
+| `claude-opus-5-5` deferred: first `load_tools` call included `write` | 27/27 | 24/27 |
+| Passed: `gpt-6.1-sol` eager / deferred | 27/27, 26/27 | 27/27, 26/27 |
+| Passed: `claude-opus-5-5` eager / deferred | 27/27, 26/27 | 27/27, 23/27 |
+
+The turns that only ask for what the drive holds are every `follow-up` turn,
+`known-fact` and the later conversation of `recommended` and `decided`. On
+`gpt-6.1-sol` eager the sentence removed the second turn's repeated search,
+as the sentence in the `search` description did. Elsewhere it changed other things:
+the three `claude-opus-5-5` deferred conversations whose first load left out
+`write` were all `general-question`, which loaded only `read`, answered and
+never recorded the question; and `gpt-6.1-sol` deferred recorded questions
+that only ask for what the drive holds almost four times as often, which cost
+more requests than the searches saved. An arm with this sentence and another
+sentence in the `write` description recorded the question in 1 of 5 such
+`claude-opus-5-5` deferred conversations, and its first load included `write`
+in 23 of 27 (see Recording a question that only asks for what the drive holds
+for that sentence alone). The sentence is not in the SDK.
 
 ## Shortening the search description
 
