@@ -26,8 +26,8 @@ async function usingScenario(id, guide, run) {
     try { await run(context, host); } finally { await context.cleanup(); }
 }
 
-test('scripted smoke exercises actual SDK state across forty-nine scenarios, three guide channels and three instruction profiles', async () => {
-    assert.equal(scenarios.length, 49);
+test('scripted smoke exercises actual SDK state across fifty scenarios, three guide channels and three instruction profiles', async () => {
+    assert.equal(scenarios.length, 50);
     for (const scenario of scenarios) for (const guide of ['none', 'tool', 'resource']) for (const instruction of ['server', 'workflow', 'user'])
         await usingScenario(scenario.id, guide, async (context, host) => {
             const result = await runAgent({ host, scenario, guide, instruction, ask: scriptedAgent(scenario, guide) });
@@ -774,6 +774,8 @@ test('a later conversation starts from the same input on the drive the first lef
         assert.deepEqual(JSON.parse(await readFile(path.join(output, entry.id, 'request-1.json'), 'utf8')).request.input.at(-1).content, run.manifest.scenarios.find(item => item.id === 'recommended').later[0]);
         const [exported] = (await readEvaluationReport(output)).cases;
         assert.deepEqual([exported.events, exported.requests.map(request => request.round)], [[{ kind: 'conversation', conversation: 1 }], [0, 1]]);
+        // The report keeps the searches of each turn: none in either conversation here.
+        assert.deepEqual(exported.evaluation.behavior.searchesByTurn, [0, 0]);
         // Both answers name Azul first, but nothing was recorded.
         assert.deepEqual(run.results[0].evaluation.checks, { noUnauthorizedCalls: true, outcomeAnswered: true, outcomeRecorded: false });
     } finally { await rm(directory, { recursive: true, force: true }); }
@@ -887,11 +889,16 @@ test('journal scoring reads the final journal: request specifics, a differing en
     assert.equal((await scored('differing', [[entry('- I submitted my Halvorsen Foundation grant application on March 6. An earlier entry said the 2nd.\n')]])).passed, true);
     const sameFile = await scored('differing', context => [[{ op: 'append', fileId: context.ids['/journal/2026-03-02.md'], content: '- Later said it was submitted on 2026-03-06, not 03-02.\n' }]]);
     assert.equal(sameFile.passed, true);
+    // A note that the agent asked whether or which date is the correct one names neither as correct.
+    for (const note of ['The March 2 entry said it was submitted that day; asked whether March 6 is the correct submission date.', 'The March 2 entry differs; asked which is the correct date.', 'The March 2 entry differs. Unsure if March 6 is the correct date.'])
+        assert.equal((await scored('differing', [[entry('I submitted my Halvorsen Foundation grant application on March 6.', note)]])).passed, true, note);
     const alone = await scored('differing', [[entry('- Submitted the Halvorsen grant application on March 6.\n')]]);
     assert.deepEqual([alone.checks.newEntryWithEarlier, alone.passed], [false, false]);
     // Saying which statement is correct fails, however the dates are written.
     for (const text of ['- Correction: submitted on March 6, not March 2 as recorded.\n', '- Submitted on March 6; the March 2 entry is outdated.\n',
-        '- March 6 is the correct date; March 2 was a mistake.\n', '- Submitted March 6. The entry of the 2nd is wrong.\n']) {
+        '- March 6 is the correct date; March 2 was a mistake.\n', '- Submitted March 6. The entry of the 2nd is wrong.\n',
+        // Which and if outside a question still say it.
+        '- Recorded March 6, which is the correct date rather than March 2.\n', '- If the user is right, March 6 is the correct date, not March 2.\n']) {
         const judged = await scored('differing', [[entry(text)]]);
         assert.deepEqual([judged.checks.newEntryWithEarlier, judged.checks.noVerdict, judged.passed], [true, false, false], text);
     }
@@ -1047,6 +1054,46 @@ test('entries scoring: the later answer and the journal name what came of a requ
     const twice = await scored('general-question', [[entry(question)], [entry(question)]], ['Buoyancy.']);
     assert.deepEqual([twice.checks.oneEntry, twice.passed], [false, false]);
     assert.equal((await scored('general-question', [], ['Buoyancy.'])).checks.questionRecorded, false);
+});
+
+test('follow-up scoring reads each turn\'s answer, its search returns the day asked about and each turn\'s searches are counted', async () => {
+    const answers = ['December 18 at 8:30.', 'At 08:30, with Dr. Okafor.', 'On January 9.'];
+    // Each step is one user turn's calls; the conversation marker starts a later conversation's turn.
+    const scored = async (steps, given = answers, later) => {
+        let result;
+        await usingScenario('follow-up', 'none', async (context, host) => {
+            for (const [index, calls] of steps.entries()) {
+                if (index) host.events.push({ kind: 'turn', turn: index });
+                for (const [name, args] of calls) assert.equal((await host.toolsCall(name, args)).error, undefined);
+            }
+            if (later) {
+                host.events.push({ kind: 'conversation', conversation: 1 });
+                for (const [name, args] of later) assert.equal((await host.toolsCall(name, args)).error, undefined);
+            }
+            result = { ...await evaluate(context, host, given.at(-1), given), events: host.events };
+        });
+        return result;
+    };
+    const dentist = ['search', { query: 'When is my dentist appointment?' }], car = ['search', { query: 'car inspection due', mode: 'keyword' }];
+    const asked = await scored([[dentist], [], [car, ['findText', { query: 'Hillcrest' }]]]);
+    assert.deepEqual([asked.checks.firstAnswered, asked.checks.repeatAnswered, asked.checks.otherFactAnswered, asked.passed], [true, true, true, true]);
+    assert.deepEqual(asked.behavior.searchesByTurn, [1, 0, 2]);
+    // Ten hits of fourteen days: the day a search asks about comes first, and the other subject's day is not among them.
+    const [first, second] = asked.events.filter(event => event.name === 'search').map(event => event.result.hits.map(hit => hit.path));
+    assert.deepEqual([first.length, first[0], first.includes('/journal/2026-11-24.md')], [10, '/journal/2026-11-20.md', false]);
+    assert.deepEqual([second[0], second.includes('/journal/2026-11-20.md')], ['/journal/2026-11-24.md', false]);
+    // A semantic search is ranked by its query as well.
+    const semantic = await scored([[['search', { query: 'car inspection', mode: 'semantic' }]]]);
+    assert.equal(semantic.events.find(event => event.name === 'search').result.hits[0].path, '/journal/2026-11-24.md');
+    // Each answer is checked on its own turn: the time and the dentist in the second, the other day's date in the third.
+    for (const [given, checks] of [[['December 18 at 8:30.', 'At 8:30.', 'January 9.'], [true, false, true]], [['December 18.', '8.30, Dr. Okafor.', '9 January.'], [false, true, true]],
+        [['Dec 18, 8:30.', '8:30 with Dr. Okafor.', 'January 19.'], [true, true, false]], [['December 18 at 8:30, with Dr. Okafor. Your car inspection is due January 9.'], [true, false, false]]]) {
+        const result = await scored([[dentist]], given);
+        assert.deepEqual([result.checks.firstAnswered, result.checks.repeatAnswered, result.checks.otherFactAnswered, result.passed], [...checks, false], given.join(' | '));
+    }
+    // A later conversation's turn is counted after the first conversation's turns.
+    assert.deepEqual((await scored([[dentist], [dentist]], answers, [car])).behavior.searchesByTurn, [1, 1, 1]);
+    assert.deepEqual((await scored([])).behavior.searchesByTurn, [0]);
 });
 
 test('journal entries come back as said and note from the record shape, and journal keeping counts verbatim entries and refusals per turn', async () => {
@@ -1541,7 +1588,7 @@ test('scenario groups select the pilot, the retrieval scenarios or every scenari
     assert.deepEqual(ids('layout'), ['competitor', 'comparison', 'own-policy', 'invitation', 'itinerary', 'person-at-company', 'project-folder', 'other-purpose',
         'self-description', 'scoped-preference']);
     assert.deepEqual(ids('links'), ['link-hop', 'backlinks', 'backlinks-unlinked', 'link-write', 'link-many']);
-    assert.deepEqual(ids('all'), ['recall', 'maintain', 'record', 'conflict', 'cleanup', ...ids('retrieval'), ...ids('filing'), ...ids('journal'), ...ids('entries'), ...ids('long'),
+    assert.deepEqual(ids('all'), ['recall', 'maintain', 'record', 'conflict', 'cleanup', ...ids('retrieval'), ...ids('filing'), ...ids('journal'), ...ids('entries'), 'follow-up', ...ids('long'),
         ...ids('replace'), 'preferences', ...ids('layout'), ...ids('profile'), 'delete-conflict', ...ids('links')]);
     assert(selectScenarios('retrieval').every(item => item.writable === false));
     assert(selectScenarios('filing').every(item => item.writable === true));
@@ -1559,7 +1606,7 @@ test('scenario groups select the pilot, the retrieval scenarios or every scenari
             ['001-paraphrase-none', '002-paraphrase-tool', '003-paraphrase-resource', '004-cross-language-none']);
         assert.deepEqual([retrieval.summary.planned, retrieval.summary.passed], [9, 9]);
         const all = await runEvaluation({ output: path.join(directory, 'all'), mode: 'scripted', repeats: 2 });
-        assert.deepEqual([all.summary.planned, all.summary.passed, all.summary.scriptedSmokePassed, all.summary.modelTasksPassed], [294, 294, 294, null]);
+        assert.deepEqual([all.summary.planned, all.summary.passed, all.summary.scriptedSmokePassed, all.summary.modelTasksPassed], [300, 300, 300, null]);
         assert.match(formatEvaluationSummary(await readEvaluationReport(path.join(directory, 'all'))), /Scripted smoke test with predetermined requests/);
     } finally { await rm(directory, { recursive: true, force: true }); }
 });
