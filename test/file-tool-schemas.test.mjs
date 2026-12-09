@@ -23,9 +23,7 @@ const cases = id => {
             ['write', { operations: [{ op: 'create', path: '/plan', content }, { op: 'delete', fileId: id }] }],
             ['read', { path: '/plan', startLine: 2, endLine: 4, maxChars: 200 }],
             ['read', { fileId: id, offset: 200, revision: 'a'.repeat(64), maxChars: 200 }],
-            ...['semantic', 'keyword', 'hybrid'].map(mode => ['search', { query: 'handoff', mode }]),
-            ...['semantic', 'hybrid'].map(mode => ['search', { query: 'handoff', mode, embeddingQuery: 'preserve work' }]),
-            ['search', { query: 'plan', embeddingQuery: 'travel plan' }],
+            ['search', { query: 'How do we hand over on-call duty?' }],
             ['write', { op: 'update', fileId: id, edits: [{ oldText: 'Original', newText: '' }] }],
             ['write', { op: 'append', path: '/log', content: 'Entry.' }], ['write', { op: 'append', fileId: id, content: 'Entry.' }],
             ['write', { operations: [{ op: 'append', path: '/log', content: 'Entry.' }, { op: 'create', path: '/plan', content }] }],
@@ -60,9 +58,9 @@ const cases = id => {
             ['write', { operations: [], op: 'delete', fileId: id }],
             ['write', { operations: [{ at: fork, op: 'delete', fileId: id }] }],
             ['write', { op: 'create', path: '/one', content: [1] }],
-            ['search', { query: 'plan', mode: 'auto' }],
-            ['search', { query: 'plan', mode: 'keyword', embeddingQuery: 'unused' }],
-            ['search', { query: 'plan', mode: 'keyword', rerank: true, embeddingQuery: 'unused' }],
+            // The search tool always searches in hybrid mode with its one query, although drive.search takes both.
+            ...['semantic', 'keyword', 'hybrid', 'auto'].map(mode => ['search', { query: 'plan', mode }]),
+            ['search', { query: 'plan', embeddingQuery: 'travel plan' }], ['search', { query: 'plan', mode: 'hybrid', embeddingQuery: 'travel plan' }],
             ['findText', { query: '' }], ['findText', { cursor: 'opaque', query: 'a' }], ['findText', { query: 'a', at: fork }],
             ['write', { op: 'update', fileId: id, content: '', edits: [{ oldText: 'a', newText: 'b' }] }],
             ['write', { op: 'append', content: 'Entry.' }], ['write', { op: 'append', path: '/log', fileId: id, content: 'Entry.' }],
@@ -214,9 +212,8 @@ test('no input schema has a top-level oneOf, anyOf or allOf for any allowlist, w
     for (let mask = 0; mask < 2 ** names.length; mask++)
         for (const { name, inputSchema } of getFileToolDefinitions({ tools: names.filter((_, index) => mask & (1 << index)) }))
             for (const key of ['oneOf', 'anyOf', 'allOf']) assert(!Object.hasOwn(inputSchema, key), `${name} has a top-level ${key}`);
-    const [write, search] = getFileToolDefinitions({ tools: ['write', 'search'] }).map(tool => tool.inputSchema);
+    const [write] = getFileToolDefinitions({ tools: ['write'] }).map(tool => tool.inputSchema);
     assert.deepEqual(write.properties.operations.items.oneOf, Object.keys(write.$defs).map(name => ({ $ref: `#/$defs/${name}` })));
-    assert(search.if && search.then, 'search keeps its conditional');
 });
 
 test('write defines each operation schema once, referenced by the batch items', () => {

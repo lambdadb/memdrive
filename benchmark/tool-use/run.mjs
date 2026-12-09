@@ -95,7 +95,7 @@ export function summarize(manifest, cases) {
         limitations: ['Synthetic scenario task checks with literal final-answer checks, not general model quality or a semantic judge.',
             ...(live ? ['Real public SDK on live LambdaDB, one new store per conversation; only the links scenarios run on it.']
                 : ['Real public SDK on an immediate-visibility native-client fixture; not live LambdaDB retrieval or consistency.',
-                    'Fixture search returns the same candidates for every query and mode; retrieval counts describe tool selection, not retrieval relevance.',
+                    'Fixture search returns the same candidates for every query; retrieval counts describe tool selection, not retrieval relevance.',
                     ...(linksPlanned ? ['In the links scenarios fixture search ignores the query, so a fixture run checks their machinery only, not how a model finds or follows references between files.'] : [])]),
             'Resource content is fetched and injected by the host, not autonomously fetched by the model.',
             ...(tools === 'deferred' ? ['Deferred tools are loaded by name through the benchmark host\'s load_tools, not through a provider\'s or client\'s own tool search or loading.'] : []),

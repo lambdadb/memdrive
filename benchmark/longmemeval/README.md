@@ -310,7 +310,12 @@ answers the memory arm and `full-user` on a stratified subset. Both commands
 skip recorded work and resume after an interruption; a recorded failure (an
 answer or judgment that failed, or a question whose store failed to build twice)
 stays recorded, so delete its directory or `memory.json` to ask it again.
-The run protocol is `memdrive-longmemeval-memory-arm-v15`, whose `tree`
+The run protocol is `memdrive-longmemeval-memory-arm-v16`, whose `search` tool
+takes only `query`, `limit` and `prefix` and always searches in hybrid mode (an
+input with `mode` or `embeddingQuery` fails with `INVALID_INPUT`), whose `query`
+description asks for a sentence or question that includes the names,
+identifiers or terms known and whose `search` description and guide topic no
+longer mention modes or `embeddingQuery`, whose `tree`
 description asks for a call before deciding where a new file belongs, no longer
 at the start of a conversation, whose `search` tool
 takes no `rerank` or `filter` and whose `findText` takes no `filter` (an input
@@ -340,9 +345,9 @@ sends the SDK's current `fileToolInstructions`, which says when to use the drive
 without being asked (including recording with `write`, which this read-only arm
 does not offer), whose keyword and
 hybrid search match each chunk's embedded text (a Markdown boundary chunk's
-heading path with its text), whose search tool searches in hybrid mode when the
-model gives no `mode` and keeps its results within the tools' result size limit;
-`memory` refuses a run directory of the earlier `-v14` (with the `tree`
+heading path with its text), whose search tool keeps its results within the
+tools' result size limit; `memory` refuses a run directory of the earlier `-v15`
+(with `mode`, `embeddingQuery` and their text), `-v14` (also the `tree`
 description that also asked for a call at the start of a conversation), `-v13`
 (also those arguments and that text), `-v12` (also the `findText`
 description without that sentence), `-v11` (also a single 400 failed a
@@ -379,7 +384,7 @@ prompts. It used an unmerged earlier form of this runner (protocol
 `search` tool searched in semantic mode by default and
 returned every ranked hit. The memory arm answered in two rounds and its
 accuracy is their mean; each reference arm answered once. The run predates the
-instructions text of `memdrive-longmemeval-memory-arm-v5`, the substring indexes of `-v6`, the shared tool schemas of `-v7`, the `/profile.md` text of `-v8`, the `findText` and `search` `query` text of `-v9` and the schemas without top-level unions of `-v10`, the instructions sentence of `-v11`, the HTTP 400 resend of `-v12`, the `findText` sentence of `-v13`, the tools without reranking or declared metadata of `-v14` and the `tree` description of `-v15`, which no longer asks for a call at the start of a conversation.
+instructions text of `memdrive-longmemeval-memory-arm-v5`, the substring indexes of `-v6`, the shared tool schemas of `-v7`, the `/profile.md` text of `-v8`, the `findText` and `search` `query` text of `-v9` and the schemas without top-level unions of `-v10`, the instructions sentence of `-v11`, the HTTP 400 resend of `-v12`, the `findText` sentence of `-v13`, the tools without reranking or declared metadata of `-v14`, the `tree` description of `-v15`, which no longer asks for a call at the start of a conversation, and the `search` tool of `-v16`, which takes no `mode` or `embeddingQuery`.
 
 | Questions | Memory arm | `full-user` | `full-both` | `oracle-user` |
 | --- | --- | --- | --- | --- |

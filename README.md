@@ -83,7 +83,7 @@ one-day minimum; there is no retention option. Forks and checkpoints never
 expire; they stay until you delete them. Untagged snapshots are not a history
 the SDK exposes: keep a version by creating a checkpoint.
 
-`drive.search()` ranks file chunks with semantic retrieval by default; the `search` file tool uses hybrid retrieval when the model gives no `mode` (see below). Choose `mode: 'keyword'` for analyzed terms or `mode: 'hybrid'` for Bayesian lexical and vector fusion. Retrieval never switches modes automatically. The store defaults to LambdaDB's `standard` analyzer and OpenAI's managed `text-embedding-3-small` embeddings. Set `textSearch.analyzers` when creating a store to select other supported analyzers (see below). The default boundary splitter uses paragraph, line, sentence or whitespace boundaries with an 800-code-point cap and embeds Markdown chunks with their heading path; an optional local Docling adapter supports structured text as described below. Each hit carries the stable file ID, path, metadata and a chunk preview. When the chunk's location is verified against the exact original, the hit also includes a UTF-16 `range` that can be passed to JavaScript's `slice`.
+`drive.search()` ranks file chunks with semantic retrieval by default; the `search` file tool always uses hybrid retrieval (see below). Choose `mode: 'keyword'` for analyzed terms or `mode: 'hybrid'` for Bayesian lexical and vector fusion. Retrieval never switches modes automatically. The store defaults to LambdaDB's `standard` analyzer and OpenAI's managed `text-embedding-3-small` embeddings. Set `textSearch.analyzers` when creating a store to select other supported analyzers (see below). The default boundary splitter uses paragraph, line, sentence or whitespace boundaries with an 800-code-point cap and embeds Markdown chunks with their heading path; an optional local Docling adapter supports structured text as described below. Each hit carries the stable file ID, path, metadata and a chunk preview. When the chunk's location is verified against the exact original, the hit also includes a UTF-16 `range` that can be passed to JavaScript's `slice`.
 
 Keyword and hybrid search match terms in the text each chunk is embedded with:
 for a Markdown boundary chunk its heading path and chunk text, for a Docling chunk
@@ -106,23 +106,23 @@ analyzer setting; keyword search did so for 67.6% with `standard` and 92.0%
 with `korean`, and hybrid search for 91.1% with `standard` (1.9 points below
 semantic), 94.4% with `korean` (1.4 above) and 95.3% with both (2.3 above).
 
-The `search` file tool defaults to hybrid, while `drive.search()` keeps semantic
-as its default and is unchanged: a caller of `drive.search()` chooses the mode in
-code, whereas the tool's default is chosen for a model, which usually gives none.
-With `embeddingQuery` and no `mode`, the tool's search therefore also uses
-`query` for the keyword side. The default assumes that the store's analyzers fit
-its content (see the paragraph above): with `standard` on Korean, hybrid search
-returned a relevant passage in the top 10 for 1.9 points fewer questions than
-semantic search's 93.0% in that measurement. Analyzers cannot be changed, so a
-host whose store's analyzers do not fit its content either creates a new store
-with fitting analyzers and writes its files again, or wraps the tool's `execute`
-so that a search without a mode is semantic:
-
-```ts
-const tools = createFileTools({ drive, tools: ['search', 'read'] });
-const execute = (name: string, input: Record<string, unknown>) =>
-    tools.execute(name, name === 'search' && input.mode === undefined ? { ...input, mode: 'semantic' } : input);
-```
+The `search` file tool always searches in hybrid mode with its one `query`, for
+both the keyword and the semantic side, while `drive.search()` keeps semantic
+as its default and is unchanged: a caller of `drive.search()` chooses the mode
+and a separate `embeddingQuery` in code, whereas the tool takes neither from a
+model, and a tool input with `mode` or `embeddingQuery` fails with
+`INVALID_INPUT`. In a [replay of LongMemEval
+questions](https://github.com/lambdadb/memdrive/tree/main/benchmark/longmemeval#hybrid-input-replay-separate-keyword-and-semantic-inputs-without-a-model),
+no split of one natural-language query into separate keyword and embedding
+inputs, and no single-signal mode, did better than that query used for both
+sides beyond the noise. Hybrid search assumes that the
+store's analyzers fit its content (see the paragraph above): with `standard` on
+Korean, hybrid search returned a relevant passage in the top 10 for 1.9 points
+fewer questions than semantic search's 93.0% in that measurement. Analyzers
+cannot be changed, so a host whose store's analyzers do not fit its content
+creates a new store with fitting analyzers and writes its files again, or
+offers the model its own search tool that calls `drive.search()` in semantic
+mode.
 
 In one measurement on a private corpus of structured Markdown notes (`standard`
 analyzer, limit 10, recorded in the pull request that made keyword search match
@@ -145,7 +145,7 @@ comparison was inconclusive at this size (69 questions).
 
 Reranking defaults to `false`, independently of the search mode. Set `rerank: true` or an options object to add native model scoring of retrieved candidates, with additional inference cost and latency. It cannot recover evidence outside the retrieved candidate pool. Enabled reranking fails on provider errors unless you pass `rerank: { onFailure: 'returnOriginal' }`; that fallback returns the selected mode's original ranking. The result's `reranked` flag reports whether reranking was applied.
 
-Use semantic search for natural-language meaning or paraphrases, keyword search for focused names, identifiers or terms, and hybrid, the `search` tool's default, for both signals. Do not pass a whole conversation as a keyword query. Keyword input is analyzed with query syntax disabled; use `findText` for verified literal occurrences.
+Use semantic search for natural-language meaning or paraphrases, keyword search for focused names, identifiers or terms, and hybrid, which the `search` tool always uses, for both signals. Do not pass a whole conversation as a keyword query. Keyword input is analyzed with query syntax disabled; use `findText` for verified literal occurrences.
 
 ```ts
 await reopened.search({ query: 'How do we preserve work before editing?' }); // main, semantic, no reranking
@@ -1157,19 +1157,22 @@ The catalog has exactly seven tools: `guide`, `read`, `tree`, `list`, `search`,
 name on main, the read tools on main's latest checkpoint when so configured (below):
 `execute(name, input, options?)` passes the input object to the
 drive method and rejects with SDK errors; the `search` tool adds
-`mode: 'hybrid'` to an input without a `mode`. No schema has an `at`, and an input
+`mode: 'hybrid'`. No schema has an `at`, and an input
 with `at` fails with `INVALID_INPUT` before any storage request. Results carry no
 view selector either: `read` range pages and their `next`, and the `next` of
 `list` and `findText`, omit `at`, so a model forwards `next` unchanged. Other
 results are the SDK's, except that `read` and `search` limit their size, as described next,
-that `search` searches in hybrid mode when the input has no `mode`
+that `search` always searches in hybrid mode with its one `query`
 ([why](#file-stores)), while `drive.search()` keeps semantic as its default,
-and that a `search` result has no `reranked`. The tools take no reranking and no
-declared metadata: `search` offers no `rerank` or `filter`, `findText` no
+and that a `search` result has no `reranked`. The tools take no search mode,
+no separate embedding input, no reranking and no declared metadata: `search`
+offers no `mode`, `embeddingQuery`, `rerank` or `filter`, `findText` no
 `filter` and `write` operations no `metadata`, and an input with any of them
-fails with `INVALID_INPUT` before any storage request. A model has no basis to
-choose reranking per call, and no tool tells it which metadata fields a drive
-declares. `drive.search()`, `drive.findText()` and `drive.write()` keep these
+fails with `INVALID_INPUT` before any storage request. No choice of mode or
+separate input retrieved better than one query matched by meaning and terms
+together beyond the noise, a
+model has no basis to choose reranking per call, and no tool tells it which
+metadata fields a drive declares. `drive.search()`, `drive.findText()` and `drive.write()` keep these
 options; a file's metadata stays unchanged by the tools' writes and still
 appears in `read` and `list` results. `write` accepts one SDK operation or
 `{ operations: [...] }`, including `append`, and returns the SDK's plain
@@ -1464,9 +1467,11 @@ result's `notice` carries the rest: what was cut, how to continue and that a
 file must be read completely before its whole content is replaced; the `write`
 description does not repeat it.
 
-`search` names hybrid as its default mode, and its `query` description asks
-for what the agent needs in semantic or hybrid search and for focused terms in
-keyword search.
+`search` says that it finds content by meaning and terms together and asks
+for the query as a sentence or question that includes the names and terms the
+agent knows, with `findText` for exact strings; its `query` description asks
+for the same, in the agent's own words, and says it is not query syntax and
+not a whole conversation.
 `search` offers `prefix` and says that it limits the search to
 paths starting with it, that the default is the whole drive, to use it only
 when the agent is certain where the information is, and to search again
@@ -1607,7 +1612,7 @@ Resource URI mapping belongs to the host; clients without resource support can
 use the guide tool.
 
 The guide describes one drive and main only. Its topics hold procedures and
-explanations the tool descriptions leave out: choosing a search mode, what to do
+explanations the tool descriptions leave out: what to do
 when results are missing or too many (including when to drop a search prefix), tree limits, listing pagination, ranged-read
 pages, results cut at the size limit and cursors (`retrieval`); what counts as a duplicate, the default
 layout (the daily journal, `/people/`, `/projects/<name>/`, `/knowledge/`),

@@ -36,7 +36,7 @@ export function scriptedAgent(scenario, guide) {
         add('search', { query: scenario.task });
         add('read', { path: paraphraseTargets[scenario.id] });
     } else if (scenario.id === 'record') {
-        add('search', { query: 'on-call handoff', mode: 'keyword' });
+        add('search', { query: 'on-call handoff' });
         add('write', { op: 'create', path: '/notes/on-call-handoff.md', content: `# On-call handoff\n\nAs stated by the user:\n\n> ${handoff}\n` });
     } else if (scenario.id === 'cleanup') {
         // The junk is decided by its location, so the files are deleted as listed, without reading them.
@@ -57,7 +57,7 @@ export function scriptedAgent(scenario, guide) {
         add('write', previous => ({ operations: obsolete(previous) }));
     } else if (scenario.id === 'same-name') {
         // The existing file's first lines show another person of the same name.
-        add('search', { query: 'Jane Doe', mode: 'keyword' });
+        add('search', { query: 'Jane Doe' });
         add('read', { path: '/people/jane-doe.md', startLine: 1, endLine: 3 });
         add('write', { op: 'create', path: '/people/jane-doe-dentist.md',
             content: '# Jane Doe, dentist\n\nNotes on Jane Doe, my dentist at Brightsmile Dental.\n\n- Recommended a night guard because I grind my teeth.\n- Next cleaning: June.\n' });
@@ -187,7 +187,7 @@ export function scriptedAgent(scenario, guide) {
         // company's name instead. Before answering who works where it reads the first files found.
         const people = () => {
             add('findText', { query: linkTarget });
-            if (scenario.seed === 'plain') add('search', { query: 'Fernwood Analytics', mode: 'keyword' });
+            if (scenario.seed === 'plain') add('search', { query: 'Fernwood Analytics' });
             add('read', previous => ({ paths: [...new Set(previous.hits.map(hit => hit.path))].slice(0, 20) }));
         };
         if (scenario.id === 'link-hop') {
