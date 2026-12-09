@@ -29,6 +29,8 @@ const measuredTransports = new Set(Object.values(providers).map(provider => prov
 const backends = Object.freeze({ fixture: 'native-client-fixture', lambdadb: 'lambdadb' });
 /** Ownership labels of a live conversation store: the protocol that made it and an owner ID its ledger also records. */
 const storeLabels = owner => ({ 'tool-eval.application': protocol, 'tool-eval.owner': owner });
+/** The error of --concurrent without --parallel, which the command line prints as it is. */
+const concurrentRequiresParallel = '--concurrent runs the tool calls of one response together and needs --parallel, which lets a response hold several.';
 /** Whether a scenario ID names a scenario of the links group. */
 const linksScenario = id => scenarios.find(item => item.id === id)?.group === 'links';
 async function fingerprint(directory) {
@@ -83,11 +85,11 @@ export function summarize(manifest, cases) {
     // Manifests before the backend option name only the fixture.
     const live = manifest.backend === backends.lambdadb;
     const linksPlanned = manifest.plan.some(entry => linksScenario(entry.scenario));
-    // Manifests before the tools option offered every definition in every request, and those before the parallel option
-    // forbade parallel tool calls.
-    const tools = manifest.tools ?? 'eager', parallelToolCalls = manifest.parallelToolCalls ?? false;
+    // Manifests before the tools option offered every definition in every request, those before the parallel option
+    // forbade parallel tool calls, and those before the concurrent option ran the calls of a response one after another.
+    const tools = manifest.tools ?? 'eager', parallelToolCalls = manifest.parallelToolCalls ?? false, concurrentToolCalls = manifest.concurrentToolCalls ?? false;
     return { protocol, mode: manifest.mode, provider: manifest.provider ?? null, transport: manifest.transport, backend: manifest.backend ?? backends.fixture, instruction: manifest.instruction, tools,
-        parallelToolCalls,
+        parallelToolCalls, concurrentToolCalls,
         planned: manifest.plan.length, attempted: cases.length, complete: cases.length === manifest.plan.length,
         passed, failed: cases.filter(item => item.status === 'failed').length, errors: cases.filter(item => item.status === 'error').length,
         modelTasksPassed: measuredTransports.has(manifest.transport) ? passed : null,
@@ -99,7 +101,9 @@ export function summarize(manifest, cases) {
                     ...(linksPlanned ? ['In the links scenarios fixture search ignores the query, so a fixture run checks their machinery only, not how a model finds or follows references between files.'] : [])]),
             'Resource content is fetched and injected by the host, not autonomously fetched by the model.',
             ...(tools === 'deferred' ? ['Deferred tools are loaded by name through the benchmark host\'s load_tools, not through a provider\'s or client\'s own tool search or loading.'] : []),
-            ...(parallelToolCalls ? ['The tool calls of one response run one after another in the order the model returned them, not concurrently; request times are of this harness\'s requests, not of a client.'] : []),
+            ...(parallelToolCalls ? [concurrentToolCalls
+                ? 'The tool calls of one response start together and run concurrently on one tools instance, and their events stay in call order; request and tool times are of this harness, not of a client.'
+                : 'The tool calls of one response run one after another in the order the model returned them, not concurrently; request times are of this harness\'s requests, not of a client.'] : []),
             'No MCP wire server/client compatibility, bundled-skill discovery, separate writer processes or automatic conflict resolution is tested; the conflict scenario injects one concurrent write between tool calls.'] };
 }
 
@@ -128,10 +132,11 @@ async function removeStore(directory, ledger, client) {
  * `backend` `lambdadb` runs each conversation, of links scenarios only, on a new store of the LambdaDB project that
  * `connect(env)` gives; tests inject `connect`.
  * `tools` `deferred` makes the host offer only `load_tools` until the model loads drive tools by name (see host.mjs).
- * `parallelToolCalls` lets a model response hold several tool calls.
+ * `parallelToolCalls` lets a model response hold several tool calls, and with it `concurrentToolCalls` starts the calls of
+ * one response together instead of one after another.
  */
 export async function runEvaluation({ output, mode = 'model', provider = 'openai', guide = 'all', instruction = 'server', tools = 'eager', parallelToolCalls = false,
-    scenario = 'all', repeats = 1,
+    concurrentToolCalls = false, scenario = 'all', repeats = 1,
     backend = 'fixture', env = {}, connect = lambdadbConnection,
     model, effort, key, anthropicKey, anthropicClient, askFactory, prepare = prepareScenario }) {
     assert(['model', 'scripted'].includes(mode), 'Invalid mode');
@@ -144,6 +149,7 @@ export async function runEvaluation({ output, mode = 'model', provider = 'openai
     assert(['server', 'workflow', 'user'].includes(instruction), 'Invalid instruction profile');
     assert(['eager', 'deferred'].includes(tools), 'Use --tools eager or deferred');
     assert(typeof parallelToolCalls === 'boolean', 'parallelToolCalls must be a boolean');
+    assert(typeof concurrentToolCalls === 'boolean' && (!concurrentToolCalls || parallelToolCalls), concurrentRequiresParallel);
     assert(Number.isInteger(repeats) && repeats >= 1 && repeats <= 5, 'repeats must be 1..5');
     assert(typeof model === 'string' && model.length > 0 && model.length <= 100, 'Invalid model');
     assert(Object.hasOwn(backends, backend), 'Use --backend fixture or lambdadb');
@@ -171,7 +177,7 @@ export async function runEvaluation({ output, mode = 'model', provider = 'openai
     const lock = JSON.parse(await readFile(path.join(root, 'package-lock.json'), 'utf8'));
     const manifest = { protocol, mode, provider: mode === 'model' ? provider : null,
         transport: askFactory || (claude && anthropicClient) ? 'injected-test' : mode === 'model' ? providers[provider].transport : 'scripted', model, instruction, tools,
-        parallelToolCalls,
+        parallelToolCalls, concurrentToolCalls,
         // What the transport sends besides model, output budget, tools and input; an Anthropic request translates the same request.
         ...(mode === 'model' ? { request: claude ? anthropicSettings(effort, requestSettings.reasoning.effort, tools === 'deferred', parallelToolCalls)
             : parallelToolCalls ? parallelRequestSettings : requestSettings } : {}),
@@ -236,7 +242,7 @@ export async function runEvaluation({ output, mode = 'model', provider = 'openai
             result.stage = 'agent';
             // A scenario's own `limits` replace the default ones they name.
             result.agent = await runAgent({ host, scenario: context.scenario, ask, model, guide: entry.guide, instruction,
-                budget: { ...limits, ...context.scenario.limits }, parallelToolCalls, signal });
+                budget: { ...limits, ...context.scenario.limits }, parallelToolCalls, concurrentToolCalls, signal });
             result.stage = 'evaluate';
             result.evaluation = await evaluate(context, host, result.agent.finalText, result.agent.answers);
             // Requests, calls and times per user turn come from the receipts, which scoring never reads.
@@ -264,14 +270,16 @@ export async function runEvaluation({ output, mode = 'model', provider = 'openai
 }
 
 async function main() {
-    const { values: { parallel, ...values } } = parseArgs({ options: { ...Object.fromEntries(['output', 'mode', 'provider', 'effort', 'guide', 'instruction', 'tools', 'scenario',
-        'repeats', 'model', 'backend'].map(key => [key, { type: 'string' }])), parallel: { type: 'boolean', default: false } } });
+    const { values: { parallel, concurrent, ...values } } = parseArgs({ options: { ...Object.fromEntries(['output', 'mode', 'provider', 'effort', 'guide', 'instruction', 'tools', 'scenario',
+        'repeats', 'model', 'backend'].map(key => [key, { type: 'string' }])), parallel: { type: 'boolean', default: false }, concurrent: { type: 'boolean', default: false } } });
+    // Argument errors below are reported only generically; this one names the missing option.
+    if (concurrent && !parallel) { console.error(concurrentRequiresParallel); process.exitCode = 1; return; }
     assert(values.output, 'Pass --output artifacts/tool-use/<new-run>');
     let local = {};
     try { local = parseEnv(await readFile(path.join(root, '.env.local'), 'utf8')); }
     catch (error) { if (error.code !== 'ENOENT') throw error; }
     const env = { ...local, ...process.env };
-    const { summary } = await runEvaluation({ ...values, parallelToolCalls: parallel, repeats: values.repeats === undefined ? 1 : Number(values.repeats), key: env.LLM_API_KEY,
+    const { summary } = await runEvaluation({ ...values, parallelToolCalls: parallel, concurrentToolCalls: concurrent, repeats: values.repeats === undefined ? 1 : Number(values.repeats), key: env.LLM_API_KEY,
         anthropicKey: env.ANTHROPIC_API_KEY, env });
     console.log(JSON.stringify(summary, null, 2));
     if (summary.failed || summary.errors) process.exitCode = 1;

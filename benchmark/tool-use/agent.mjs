@@ -4,6 +4,10 @@ import { fileToolInstructions } from '@functional-systems/memdrive';
 import { guideURI, loadToolsName } from './host.mjs';
 import { openAI as openAITransport } from '../openai.mjs';
 
+// v50: the runner takes --concurrent, only with --parallel: the calls of one response start together instead of one after
+// another, and their outputs and events stay in call order. Every tool event records the round of the response that held
+// it, its position there and its startMs and endMs. Requests, tool definitions, instructions, scenarios and scoring are
+// unchanged.
 // v49: the search tool takes only query, limit and prefix and always searches in hybrid mode; an input with mode or
 // embeddingQuery fails with INVALID_INPUT. The query description asks for a sentence or question that includes the names,
 // identifiers or terms known, the search description and the guide's retrieval topic no longer mention modes or
@@ -163,7 +167,7 @@ import { openAI as openAITransport } from '../openai.mjs';
 // adds tree and path-ordered, consistent list; v4: six main-only tools and
 // host-checkpointed writes; v3 wrote to main or a fork with at and restored views
 // with rollback; v2 published forks with merge; v1 used host view rebinding.
-export const protocol = 'memdrive-tool-use-v49';
+export const protocol = 'memdrive-tool-use-v50';
 /**
  * The fixed fields of every model request besides the model, output budget, tools and input. The
  * Anthropic transport translates the same request (see benchmark/anthropic.mjs).
@@ -203,16 +207,20 @@ export class AgentFailure extends Error {
 function requireAgent(condition, code) {
     if (!condition) throw new AgentFailure(code);
 }
+/** Milliseconds since the `performance.now()` time `start`, to the microsecond, so that calls of a few milliseconds can be told apart. */
+const elapsed = start => Math.round((performance.now() - start) * 1000) / 1000;
 
 /**
  * Run a scenario's conversations. `ask(request, { round, signal, conversationStart })` sends one model request;
  * `conversationStart` is the `performance.now()` time its conversation started. With `parallelToolCalls` a response may
- * hold several tool calls, which run one after another in the order the model returned them.
+ * hold several tool calls, which run one after another in the order the model returned them, or with
+ * `concurrentToolCalls` all at once.
  */
 export async function runAgent({ host, scenario, ask, model = 'gpt-6.1-sol', guide = 'tool', instruction = 'server', signal,
-    budget = limits, parallelToolCalls = false, onReceipt = async () => {} }) {
+    budget = limits, parallelToolCalls = false, concurrentToolCalls = false, onReceipt = async () => {} }) {
     assert(['none', 'tool', 'resource'].includes(guide));
     assert(['server', 'workflow', 'user'].includes(instruction));
+    assert(!concurrentToolCalls || parallelToolCalls, 'Concurrent tool calls need parallel tool calls');
     const settings = parallelToolCalls ? parallelRequestSettings : requestSettings;
     const encoder = get_encoding('cl100k_base');
     // A multi-turn scenario gives its user messages as `turns`; the next one follows each final answer. A scenario with
@@ -301,24 +309,38 @@ export async function runAgent({ host, scenario, ask, model = 'gpt-6.1-sol', gui
                 requireAgent(typeof call.name === 'string' && typeof call.arguments === 'string', 'TOOL_CALL_INVALID');
             }
             if (!loadOnly) calls += batch.length;
-            // The calls of one response run one after another in the order the model returned them, and their outputs follow
-            // the response in the same order.
-            for (const call of batch) {
+            // Run one call of the response and return its output. Its event records `round`, its `position` in the response,
+            // and `startMs` and `endMs`, when it started and when its result returned, in milliseconds from the conversation's
+            // start.
+            const run = async (call, position) => {
                 // The host records a load_tools call as a load event rather than a tool event.
                 const kind = host.deferred && call.name === loadToolsName ? 'load' : 'tool';
+                const stamp = { round, position, startMs: elapsed(conversationStart) };
                 let result;
-                try { result = await host.toolsCall(call.name, JSON.parse(call.arguments), { signal }); }
+                try { result = await host.toolsCall(call.name, JSON.parse(call.arguments), { signal, stamp }); }
                 catch (error) {
                     if (!(error instanceof SyntaxError)) throw error;
                     result = { ok: false, error: { code: 'INVALID_JSON', message: 'Tool arguments must be valid JSON.' } };
-                    host.events.push({ kind, name: call.name, rawArguments: call.arguments, result });
+                    host.events.push({ kind, name: call.name, rawArguments: call.arguments, result, ...stamp });
                 }
                 let output = JSON.stringify(result);
                 if (Buffer.byteLength(output) > budget.resultBytes) output = JSON.stringify({ ok: false,
                     error: { code: 'TOOL_RESULT_TOO_LARGE', message: 'The operation completed but its result exceeded the host delivery limit. Inspect state; do not blindly retry a mutation. Use a bounded read or smaller query.' } });
-                host.events.findLast(event => event.kind === kind).delivery = { truncated: Buffer.byteLength(JSON.stringify(result)) > budget.resultBytes };
-                input.push({ type: 'function_call_output', call_id: call.call_id, output });
-            }
+                Object.assign(host.events.findLast(event => event.round === round && event.position === position),
+                    { endMs: elapsed(conversationStart), delivery: { truncated: Buffer.byteLength(JSON.stringify(result)) > budget.resultBytes } });
+                return { type: 'function_call_output', call_id: call.call_id, output };
+            };
+            // The outputs follow the response in the order of its calls. Concurrent calls start together in that order and
+            // their events, recorded as each call finishes, are put back in it; every call finishes before the conversation
+            // goes on or fails with the first failure in call order.
+            if (concurrentToolCalls) {
+                const start = host.events.length;
+                const settled = await Promise.allSettled(batch.map(run));
+                host.events.push(...host.events.splice(start).sort((a, b) => a.position - b.position));
+                const failed = settled.find(item => item.status === 'rejected');
+                if (failed) throw failed.reason;
+                input.push(...settled.map(item => item.value));
+            } else for (const [position, call] of batch.entries()) input.push(await run(call, position));
         }
         throw new AgentFailure('ROUND_BUDGET_EXHAUSTED');
     }

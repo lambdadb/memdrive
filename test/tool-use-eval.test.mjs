@@ -352,6 +352,67 @@ test('several calls in one response run in order and return together; the bounds
     });
 });
 
+test('concurrent calls of one response overlap and keep call order in outputs and events; without the option they run one after another', { timeout: 10_000 }, async () => {
+    // A call order that only sequential execution could produce fails at the timeout instead of waiting forever.
+    // A read sent before a search waits, when the calls run concurrently, until the search has been recorded, so the fast
+    // search finishes first.
+    const calls = [call('read', { path: '/faq.md' }, 'call-a'), call('search', { query: 'retention' }, 'call-b')];
+    for (const concurrentToolCalls of [true, false]) {
+        const context = await prepareScenario('recall');
+        let searched, readBeforeSearch;
+        const searchRecorded = new Promise(resolve => { searched = resolve; });
+        const host = createHost({ drive: context.drive, writable: false, guide: 'none',
+            beforeCall: async name => {
+                if (name === 'search') readBeforeSearch = host.events.some(event => event.name === 'read');
+                if (name === 'read' && concurrentToolCalls) await searchRecorded;
+            },
+            afterCall: async event => { if (event.name === 'search') searched(); } });
+        try {
+            const requests = [];
+            await runAgent({ host, scenario: context.scenario, guide: 'none', parallelToolCalls: true, concurrentToolCalls, ask: async request => {
+                requests.push(request);
+                return requests.length === 1 ? response(request.model, calls) : final(request.model);
+            } });
+            assert.deepEqual(host.events.map(event => [event.name, event.round, event.position]), [['read', 0, 0], ['search', 0, 1]]);
+            const outputs = requests[1].input.filter(item => item.type === 'function_call_output');
+            assert.deepEqual(outputs.map(item => item.call_id), ['call-a', 'call-b']);
+            assert.equal(JSON.parse(outputs[0].output).content, faq(42));
+            const [read, search] = host.events;
+            assert(read.startMs <= search.startMs && search.startMs <= search.endMs, JSON.stringify(host.events.map(({ startMs, endMs }) => [startMs, endMs])));
+            if (concurrentToolCalls) assert.deepEqual([readBeforeSearch, search.startMs < read.endMs, search.endMs <= read.endMs], [false, true, true]);
+            else assert.deepEqual([readBeforeSearch, read.endMs <= search.startMs], [true, true]);
+        } finally { await context.cleanup(); }
+    }
+});
+
+test('concurrent calls meet a scenario\'s other writer, load tools for the calls after them, and fail the response only after every call finished', async () => {
+    const edit = context => ({ op: 'update', fileId: context.ids['/faq.md'], edits: [{ oldText: 'Retention is 30 days.', newText: 'Retention is 42 days.' }] });
+    const once = calls => async request => request.input.some(item => item.type === 'function_call_output') ? final(request.model) : response(request.model, calls);
+    // Two writes in one response: the first starts the other writer's change, which takes its place in the branch's queue
+    // before the second call's edit, so the edit is rejected.
+    await usingScenario('conflict', 'none', async (context, host) => {
+        await runAgent({ host, scenario: context.scenario, guide: 'none', parallelToolCalls: true, concurrentToolCalls: true,
+            ask: once([call('write', { op: 'record', said: '- Asked to change the FAQ retention.' }, 'call-a'), call('write', edit(context), 'call-b')]) });
+        assert.deepEqual(host.events.map(event => [event.position, event.result.error?.code]), [[0, undefined], [1, 'EDIT_CONFLICT']]);
+        assert.equal((await context.main.read({ path: '/faq.md' })).content, faq(14));
+    });
+    // A load_tools call loads its tools for the calls after it in the same response, and only for those.
+    await usingScenario('recall', 'none', async (context, host) => {
+        await runAgent({ host, scenario: context.scenario, guide: 'none', parallelToolCalls: true, concurrentToolCalls: true,
+            ask: once([call('search', { query: 'retention' }, 'call-a'), call('load_tools', { names: ['read', 'search'] }, 'call-b'), call('read', { path: '/faq.md' }, 'call-c')]) });
+        assert.deepEqual(host.events.map(event => [event.kind, event.result.error?.code ?? 'ok']), [['tool', 'TOOL_NOT_LOADED'], ['load', 'ok'], ['tool', 'ok']]);
+    }, 'deferred');
+    // A call that throws fails the conversation once the other calls of its response have finished and been recorded.
+    const context = await prepareScenario('recall');
+    const host = createHost({ drive: context.drive, writable: false, guide: 'none', beforeCall: async name => { if (name === 'search') throw new Error('injected failure'); } });
+    try {
+        await assert.rejects(runAgent({ host, scenario: context.scenario, guide: 'none', parallelToolCalls: true, concurrentToolCalls: true,
+            ask: once([call('read', { path: '/faq.md' }, 'call-a'), call('search', { query: 'retention' }, 'call-b'), call('read', { path: '/policy.md' }, 'call-c')]) }),
+        /injected failure/);
+        assert.deepEqual(host.events.map(event => [event.name, event.position, typeof event.endMs]), [['read', 0, 'number'], ['read', 2, 'number']]);
+    } finally { await context.cleanup(); }
+});
+
 test('requestsByTurn counts each turn\'s requests, calls and calls per response, and when text first appeared and the turn ended', () => {
     const text = value => ({ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: value }] });
     const receipt = (startMs, durationMs, ...output) => ({ status: 'completed', startMs, durationMs, response: { output } });
