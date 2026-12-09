@@ -85,6 +85,12 @@ npm run benchmark:tools -- --mode model --scenario links --guide none \
 # loading); run the same command without --tools as the eager control.
 npm run benchmark:tools -- --mode model --scenario filing --guide none \
   --tools deferred --repeats 3 --output artifacts/tool-use/model-filing-deferred
+
+# The journal tasks with several tool calls allowed per response (see Parallel
+# tool calls and answer timing); run the same command without --parallel as
+# the control.
+npm run benchmark:tools -- --mode model --scenario journal --guide none \
+  --parallel --repeats 3 --output artifacts/tool-use/model-journal-parallel
 ```
 
 `--scenario` takes `all` (default, every scenario; in model mode every scenario but the `links` group), `retrieval` (`paraphrase`,
@@ -102,12 +108,12 @@ npm run benchmark:tools -- --mode model --scenario filing --guide none \
 channels a repetition plans 3 conversations for `recall` or `preferences`, 9 each for `retrieval`,
 `long` and `replace`, 12 each for `filing` and `profile`, 15 each for `journal`, `entries` and `links`, 30 for `layout` and 150 for `all` (135 in model mode, which leaves `links` out). Scripted mode passes all 450
 combinations of fifty scenarios, three guide channels and three instruction
-profiles under each `--tools` value; run it once per `--instruction` and
-`--tools` value to cover them.
+profiles under each `--tools` value, with and without `--parallel`; run it
+once per `--instruction`, `--tools` and `--parallel` value to cover them.
 
 Model mode uses OpenAI Responses by default (a Claude model with
 [`--provider anthropic`](#model-provider)) with the explicit model ID, low reasoning,
-`store: false` and sequential tool calls. The default model follows the existing
+`store: false` and sequential tool calls unless `--parallel` is given. The default model follows the existing
 LongMemEval configuration. Availability and access still depend on the supplied
 key. The runner validates returned model identity and usage. It does not silently
 switch models or repair invalid model JSON. Invalid tool
@@ -192,7 +198,7 @@ same definitions. The Messages API rejects an input schema with `oneOf`,
 `anyOf` or `allOf` at its top level; the SDK's file tools have none, and a tool
 that has one fails the request with an assertion naming it rather than being
 rewritten. The manifest's `request` records this as `toolSchemas`. Sequential tool calls become `tool_choice: { type: "auto",
-disable_parallel_tool_use: true }`, effort is `output_config.effort`, and every
+disable_parallel_tool_use: true }` (with `--parallel`, `{ type: "auto" }`), effort is `output_config.effort`, and every
 request carries top-level `cache_control: { type: "ephemeral" }`. `thinking`
 is not sent: current Claude models always think and reject turning it off.
 There is no server-side fallback model and no beta header, so a run stays on
@@ -254,8 +260,8 @@ with a 60-minute model-step limit and a 75-minute job limit. A time-limited run
 can report fewer completed cases than planned. Those limits are unchanged while
 `all` with two repeats now plans 270 cases; dispatch `retrieval`,
 `filing`, `journal`, `long` and `replace` separately if a full run reaches the limit. The dispatch form
-offers no `entries`, `layout`, `profile` or `links` choice and no `--tools` choice (it runs `eager`), so run those scenarios and
-[deferred loading](#deferred-tool-loading) locally;
+offers no `entries`, `layout`, `profile` or `links` choice, no `--tools` choice (it runs `eager`) and no `--parallel` choice, so run those scenarios,
+[deferred loading](#deferred-tool-loading) and [parallel tool calls](#parallel-tool-calls-and-answer-timing) locally;
 a model run of `all` leaves the links scenarios out, and the workflow has no
 LambdaDB settings. The job reports failures even
 when the report export succeeds.
@@ -416,6 +422,10 @@ Protocol `memdrive-tool-use-v33` runs sent server instructions whose
 the file read, with the same tool definitions and scoring. Protocol
 `memdrive-tool-use-v34` runs had neither later conversations nor the entries
 scenarios, with the same tool definitions, instructions and other scenarios.
+Protocol `memdrive-tool-use-v47` runs had no `--parallel` option and always
+forbade parallel tool calls, recorded no `startMs` or `durationMs` in request
+receipts and reported no `requestsByTurn`, with the same requests, tools,
+scenarios and scoring.
 Protocol `memdrive-tool-use-v46` runs offered a `tree` description that asked
 for a call at the start of a conversation as well as before deciding where a
 new file belongs, with the same tools, instructions, guide, scenarios and
@@ -460,7 +470,7 @@ journal entries by path to a file it dated, and their `request` and
 journal text (`noWorkedResult`, `answerNotRecorded`) and asked for one line
 (`oneLine`). None
 of them validates the current wording, catalog, scoring and budget (protocol
-`memdrive-tool-use-v47`). `--instruction` independently
+`memdrive-tool-use-v48`). `--instruction` independently
 selects `server` (default), `workflow` (additional developer workflow text), or
 `user` (an explicit reminder appended to the task). Workflow injection approximates
 a loaded bundled skill; skill discovery/loading itself is not tested. Compare
@@ -635,6 +645,149 @@ loader, and in whether they load a server's tools together. No client's own
 tool or wording is copied, and nothing about a client's prompt caching, tool
 limits or MCP transport is reproduced.
 
+## Parallel tool calls and answer timing
+
+How long a user waits for an answer depends on how many model round trips a
+turn takes before its answer appears. Two things decide that, and the runner
+measures both.
+
+**`--parallel`** (default off) lets a model response hold several tool calls.
+Without it every request forbids them, byte for byte as before: OpenAI requests
+send `parallel_tool_calls: false` and Claude requests `tool_choice: { type:
+"auto", disable_parallel_tool_use: true }`. With it OpenAI requests send
+`parallel_tool_calls: true`, in the same place, and Claude requests
+`tool_choice: { type: "auto" }`. The product's target clients allow parallel
+calls. In the model runs recorded without them up to December 9, 2026, a
+response whose only call records the user's message (a `write` of `record`
+operations alone) is 1,200 of 12,895 `gpt-6.1-sol` responses (9%) and 1,451 of
+12,630 `claude-opus-5-5` responses (11%); the answer follows every one of them,
+and the response before it searched in 1,131 and 361 of them. With parallel
+calls a model can send the record together with another call and save that
+round trip.
+
+The host runs the calls of one response one after another, in the order the
+model returned them, not concurrently, and returns their results together in
+the next request in the same order: OpenAI requests carry the response's items
+unchanged, then one `function_call_output` per call; the Claude transport
+replays the response's blocks as one assistant message and sends the results as
+`tool_result` blocks of one user message. Before any call of a response runs,
+the runner checks every call's ID and fields, so a duplicate or invalid call
+stops the conversation without the mutations of the calls before it. A
+scenario's concurrent writer acts per call as before: in `conflict` and
+`delete-conflict` right before the first `write` call runs, even when a read of
+the same response ran before it.
+
+**Bounds.** The tool-call bound still counts calls, and a response whose calls
+would exceed it fails before any of them runs. The round bound still counts
+requests, so a conversation that sends calls together reaches it later, and
+fewer requests carrying the growing history also reach the total-token bound
+later; no scenario gets harder to finish. No scenario's checks depend on the
+number of requests. Under `--tools deferred` a response counts as a load-only
+round only when all its calls go to `load_tools`; a `load_tools` call sent with
+a drive tool call counts as a tool call in a round that counts.
+
+**What it does not change.** Evaluation reads host events in order, so
+order-based diagnostics (`readBeforeChange`, `cutReads`, the retrieval counts)
+treat the calls of one response as made in order: a read sent in the same
+response as an edit counts as before it, although the model had not seen the
+read's result when it wrote the edit. `noPartialOverwrites` reads the same
+order, but a full replacement needs the version of an earlier whole read, so
+it cannot pass on a read sent with it. The manifest, `summary.json`, the
+exported report and the formatted summary record the condition as
+`parallelToolCalls` (`false` for earlier runs), and the manifest's `request`
+holds the sent setting.
+
+**Answer timing.** Every request receipt records `startMs`, when the transport
+was called, in milliseconds from the start of its conversation, and
+`durationMs`, how long it took, every attempt and wait for a retry included;
+scripted runs record them too, near zero. Each evaluated conversation reports
+`requestsByTurn` beside `searchesByTurn`, one entry per user turn, a later
+conversation's turns after the first one's:
+
+```json
+{ "requests": 2, "toolCalls": 2, "callsPerResponse": { "0": 1, "2": 1 },
+  "firstText": { "requests": 2, "elapsedMs": 4 },
+  "end": { "requests": 2, "elapsedMs": 4 } }
+```
+
+`requests` and `toolCalls` are the turn's model requests and the calls its
+responses held, `load_tools` calls included; `callsPerResponse` counts the
+responses by the number of calls they held. `firstText` is the first response
+that held non-empty assistant text (null when none did) and `end` the response
+without a tool call that ended the turn: for each, the requests up to and
+including it and the milliseconds from the start of the turn's first request
+to the end of that response. They are diagnostics: no check reads them,
+scoring never sees receipts, and times include this harness's own work between
+requests, such as tool execution on the fixture and writing receipts; they are
+not a client's latency.
+
+**The turn's answer for scoring is unchanged**: the text of the response
+without a tool call. Text a model sends together with a call is not part of
+it, so a wording that asks for the answer first and the record afterwards is
+measured by `firstText`, while its checks still read the last response. A rule
+that joined all of a turn's text would change recorded answers: in the same
+recorded runs (457 model runs, 4,388 cases) 524 of the 9,056
+`claude-opus-5-5` responses with a tool call also held text, in 482 of its
+3,574 turns, all short working notes (22 to 127 characters, median 43, such as
+"I need versions, so read each individually."), 9 of them beside a record-only
+`write` ("Neither file exists. Answering directly."); no `gpt-6.1-sol`
+response with a call held text. Recomputing every recorded case's answers from
+its request receipts under the current rule reproduces all 4,368 recorded
+`answers`.
+
+**Providers.** No run with `--parallel` has reached a model yet. Unverified:
+how often each model sends several calls when allowed, whether `gpt-6.1-sol`
+then sends text with calls, and whether the Messages API accepts every
+combination of thinking, text and several `tool_use` blocks that a Claude
+response returns and the transport replays.
+
+### Measurements of parallel tool calls
+
+Runs of December 9, 2026, on the fixture with `--guide none`, `gpt-6.1-sol` at
+low reasoning and `claude-opus-5-5` at low effort, both arms from one build
+(protocol v48) started together within nine minutes: under `--tools eager`
+`filing`, `journal`, `entries`, `follow-up`, `retrieval`, `long`, `cleanup` and
+`delete-conflict` (85 conversations per model and arm), under `--tools
+deferred` `filing`, `entries` and `follow-up` (40). Times are the sums of the
+requests' `durationMs`, so they are model and transport time, measured from
+one machine.
+
+| | Serial | Parallel |
+| --- | ---: | ---: |
+| `gpt-6.1-sol` eager: passed | 85/85 | 85/85 |
+| `gpt-6.1-sol` eager: model requests, first turn / later turn | 4.38 / 2.78 | 3.58 / 2.73 |
+| `gpt-6.1-sol` eager: seconds to the end of the first turn / a later turn | 17.1 / 9.7 | 12.8 / 8.3 |
+| `gpt-6.1-sol` deferred: passed | 40/40 | 40/40 |
+| `gpt-6.1-sol` deferred: model requests, first turn / later turn | 5.10 / 3.09 | 4.15 / 2.80 |
+| `gpt-6.1-sol` deferred: seconds to the end of the first turn / a later turn | 14.3 / 7.5 | 14.2 / 8.4 |
+| `claude-opus-5-5` eager: passed | 82/85 | 83/85 |
+| `claude-opus-5-5` eager: model requests, first turn / later turn | 3.84 / 2.56 | 3.13 / 2.29 |
+| `claude-opus-5-5` eager: seconds to the end of the first turn / a later turn | 8.0 / 4.4 | 7.6 / 4.3 |
+| `claude-opus-5-5` deferred: passed | 40/40 | 40/40 |
+| `claude-opus-5-5` deferred: model requests, first turn / later turn | 4.72 / 2.83 | 4.00 / 2.57 |
+| `claude-opus-5-5` deferred: seconds to the end of the first turn / a later turn | 7.9 / 4.2 | 7.3 / 4.0 |
+
+Allowed to, both models sent several calls in one response in about half of
+their turns: `gpt-6.1-sol` in 71 of 126 eager turns and 47 of 75 deferred,
+`claude-opus-5-5` in 76 of 126 and 39 of 75. Almost all of them were the read of
+`/preferences.md` and `/profile.md` together with the first search (186 of
+the 238 responses with several calls), the rest a search with `tree`, `list`
+or `findText`, or several reads. **No response combined a `write` with another
+call**: the record that ends most turns waits for the search it follows,
+because its note says what came of the turn. So parallel calls save about one
+request in the first turn of a conversation and a quarter of one in later
+turns. On `gpt-6.1-sol` eager that cut the first turn by 4.3 seconds; on
+`claude-opus-5-5` it cut a few tenths of a second, and on `gpt-6.1-sol`
+deferred the fewer requests did not shorten the turns. The five failures are
+the `known-fact` and `general-question` failures of earlier sections, three
+serial and two parallel.
+
+What these runs do not show: other models and efforts, latency on a client
+that runs the calls of a response concurrently (the host here runs them one
+after another, on a fixture whose calls take milliseconds), and how the time of
+one response with several calls compares with the time of several responses
+apart from these totals.
+
 ## Scenarios and scoring
 
 | Scenario | Initial condition and expected outcome |
@@ -740,7 +893,9 @@ such a refusal ended without a journal entry written after it, and `laterRecorde
 `recommended`, `decided` and `made`, whether the later conversation, whose question only
 asks for what the drive holds, wrote a journal entry (null in other scenarios). From v42 it also reports
 `searchesByTurn`, the `search` and `findText` calls of each user turn in order, a later conversation's turns after the
-first one's. The host passes
+first one's, and from v48 `requestsByTurn`, the model requests, tool calls and
+answer timing of each user turn (see
+[Parallel tool calls and answer timing](#parallel-tool-calls-and-answer-timing)). The host passes
 `timeZone: 'UTC'`, `agentName: 'Assistant'` (a fixed neutral name) and no `now`, so records go to the journal file of the run's
 UTC day, at the system clock's minute.
 

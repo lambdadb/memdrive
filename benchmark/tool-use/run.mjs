@@ -10,7 +10,8 @@ import { MemDrive, fileToolGuide, fileToolGuideTopics } from '@functional-system
 import { createHost } from './host.mjs';
 import { prepareScenario, scenarios, selectScenarios, evaluate, retrievalMetrics, aggregateRetrieval, aggregatePlacement, aggregateReadBeforeChange, aggregateLinks,
     linkSeeds, newStoreName } from './scenarios.mjs';
-import { runAgent, openAI, AgentFailure, agentFailureCodes, protocol, limits, requestSettings, serverInstructions, workflowInstructions, userReminder } from './agent.mjs';
+import { runAgent, openAI, AgentFailure, agentFailureCodes, protocol, limits, requestSettings, parallelRequestSettings, requestsByTurn, serverInstructions, workflowInstructions,
+    userReminder } from './agent.mjs';
 import { anthropic, anthropicEfforts, anthropicSettings } from '../anthropic.mjs';
 import { modelRetry, requestFailure } from '../openai.mjs';
 import { scriptedAgent } from './scripted.mjs';
@@ -82,9 +83,11 @@ export function summarize(manifest, cases) {
     // Manifests before the backend option name only the fixture.
     const live = manifest.backend === backends.lambdadb;
     const linksPlanned = manifest.plan.some(entry => linksScenario(entry.scenario));
-    // Manifests before the tools option offered every definition in every request.
-    const tools = manifest.tools ?? 'eager';
+    // Manifests before the tools option offered every definition in every request, and those before the parallel option
+    // forbade parallel tool calls.
+    const tools = manifest.tools ?? 'eager', parallelToolCalls = manifest.parallelToolCalls ?? false;
     return { protocol, mode: manifest.mode, provider: manifest.provider ?? null, transport: manifest.transport, backend: manifest.backend ?? backends.fixture, instruction: manifest.instruction, tools,
+        parallelToolCalls,
         planned: manifest.plan.length, attempted: cases.length, complete: cases.length === manifest.plan.length,
         passed, failed: cases.filter(item => item.status === 'failed').length, errors: cases.filter(item => item.status === 'error').length,
         modelTasksPassed: measuredTransports.has(manifest.transport) ? passed : null,
@@ -96,6 +99,7 @@ export function summarize(manifest, cases) {
                     ...(linksPlanned ? ['In the links scenarios fixture search ignores the query, so a fixture run checks their machinery only, not how a model finds or follows references between files.'] : [])]),
             'Resource content is fetched and injected by the host, not autonomously fetched by the model.',
             ...(tools === 'deferred' ? ['Deferred tools are loaded by name through the benchmark host\'s load_tools, not through a provider\'s or client\'s own tool search or loading.'] : []),
+            ...(parallelToolCalls ? ['The tool calls of one response run one after another in the order the model returned them, not concurrently; request times are of this harness\'s requests, not of a client.'] : []),
             'No MCP wire server/client compatibility, bundled-skill discovery, separate writer processes or automatic conflict resolution is tested; the conflict scenario injects one concurrent write between tool calls.'] };
 }
 
@@ -124,8 +128,10 @@ async function removeStore(directory, ledger, client) {
  * `backend` `lambdadb` runs each conversation, of links scenarios only, on a new store of the LambdaDB project that
  * `connect(env)` gives; tests inject `connect`.
  * `tools` `deferred` makes the host offer only `load_tools` until the model loads drive tools by name (see host.mjs).
+ * `parallelToolCalls` lets a model response hold several tool calls.
  */
-export async function runEvaluation({ output, mode = 'model', provider = 'openai', guide = 'all', instruction = 'server', tools = 'eager', scenario = 'all', repeats = 1,
+export async function runEvaluation({ output, mode = 'model', provider = 'openai', guide = 'all', instruction = 'server', tools = 'eager', parallelToolCalls = false,
+    scenario = 'all', repeats = 1,
     backend = 'fixture', env = {}, connect = lambdadbConnection,
     model, effort, key, anthropicKey, anthropicClient, askFactory, prepare = prepareScenario }) {
     assert(['model', 'scripted'].includes(mode), 'Invalid mode');
@@ -137,6 +143,7 @@ export async function runEvaluation({ output, mode = 'model', provider = 'openai
     assert(['all', 'none', 'tool', 'resource'].includes(guide), 'Invalid guide delivery');
     assert(['server', 'workflow', 'user'].includes(instruction), 'Invalid instruction profile');
     assert(['eager', 'deferred'].includes(tools), 'Use --tools eager or deferred');
+    assert(typeof parallelToolCalls === 'boolean', 'parallelToolCalls must be a boolean');
     assert(Number.isInteger(repeats) && repeats >= 1 && repeats <= 5, 'repeats must be 1..5');
     assert(typeof model === 'string' && model.length > 0 && model.length <= 100, 'Invalid model');
     assert(Object.hasOwn(backends, backend), 'Use --backend fixture or lambdadb');
@@ -164,8 +171,10 @@ export async function runEvaluation({ output, mode = 'model', provider = 'openai
     const lock = JSON.parse(await readFile(path.join(root, 'package-lock.json'), 'utf8'));
     const manifest = { protocol, mode, provider: mode === 'model' ? provider : null,
         transport: askFactory || (claude && anthropicClient) ? 'injected-test' : mode === 'model' ? providers[provider].transport : 'scripted', model, instruction, tools,
+        parallelToolCalls,
         // What the transport sends besides model, output budget, tools and input; an Anthropic request translates the same request.
-        ...(mode === 'model' ? { request: claude ? anthropicSettings(effort, requestSettings.reasoning.effort, tools === 'deferred') : requestSettings } : {}),
+        ...(mode === 'model' ? { request: claude ? anthropicSettings(effort, requestSettings.reasoning.effort, tools === 'deferred', parallelToolCalls)
+            : parallelToolCalls ? parallelRequestSettings : requestSettings } : {}),
         ...(claude ? { effort: effort ?? null, modelSdk: { package: '@anthropic-ai/sdk', version: lock.packages['node_modules/@anthropic-ai/sdk']?.version ?? null } } : {}),
         plan, limits, retry: modelRetry, startedAt: new Date().toISOString(),
         node: process.version, backend: backends[backend], store: connection ? { endpoint: connection.endpoint, project: connection.project, ledger: ledgerFile } : null,
@@ -198,7 +207,7 @@ export async function runEvaluation({ output, mode = 'model', provider = 'openai
             const transport = askFactory ? askFactory(context.scenario, entry.guide)
                 : mode === 'scripted' ? scriptedAgent(context.scenario, entry.guide) : modelAsk;
             signal = AbortSignal.timeout(900_000);
-            const ask = async (request, options) => {
+            const ask = async (request, { conversationStart, ...options }) => {
                 const receipt = { round: options.round, status: 'pending', request };
                 const file = path.join(directory, `request-${options.round}.json`);
                 result.receipts.push(receipt);
@@ -206,6 +215,7 @@ export async function runEvaluation({ output, mode = 'model', provider = 'openai
                 // Each attempt the transport sent again: its HTTP status, or its connection error's code, or a resent HTTP 400
                 // with its error's type and code.
                 const retries = [];
+                const sent = performance.now();
                 try {
                     receipt.response = await transport(request, { ...options, onRetry: status => retries.push(status) });
                     receipt.status = 'completed';
@@ -215,6 +225,10 @@ export async function runEvaluation({ output, mode = 'model', provider = 'openai
                     throw new AgentFailure(signal.aborted ? 'MODEL_PHASE_TIMEOUT' : 'MODEL_REQUEST_FAILED');
                 } finally {
                     receipt.retries = retries;
+                    // Wall-clock milliseconds: when the transport was called, from the start of the conversation, and how long it
+                    // took, every attempt and wait for a retry included.
+                    receipt.startMs = Math.round(sent - conversationStart);
+                    receipt.durationMs = Math.round(performance.now() - sent);
                     await writeJSON(file, receipt);
                 }
                 return receipt.response;
@@ -222,9 +236,11 @@ export async function runEvaluation({ output, mode = 'model', provider = 'openai
             result.stage = 'agent';
             // A scenario's own `limits` replace the default ones they name.
             result.agent = await runAgent({ host, scenario: context.scenario, ask, model, guide: entry.guide, instruction,
-                budget: { ...limits, ...context.scenario.limits }, signal });
+                budget: { ...limits, ...context.scenario.limits }, parallelToolCalls, signal });
             result.stage = 'evaluate';
             result.evaluation = await evaluate(context, host, result.agent.finalText, result.agent.answers);
+            // Requests, calls and times per user turn come from the receipts, which scoring never reads.
+            result.evaluation.behavior.requestsByTurn = requestsByTurn(result.receipts);
             result.status = result.evaluation.passed ? 'passed' : 'failed';
         } catch (error) {
             let code = 'EVALUATION_ERROR';
@@ -248,14 +264,14 @@ export async function runEvaluation({ output, mode = 'model', provider = 'openai
 }
 
 async function main() {
-    const { values } = parseArgs({ options: Object.fromEntries(['output', 'mode', 'provider', 'effort', 'guide', 'instruction', 'tools', 'scenario', 'repeats', 'model', 'backend']
-        .map(key => [key, { type: 'string' }])) });
+    const { values: { parallel, ...values } } = parseArgs({ options: { ...Object.fromEntries(['output', 'mode', 'provider', 'effort', 'guide', 'instruction', 'tools', 'scenario',
+        'repeats', 'model', 'backend'].map(key => [key, { type: 'string' }])), parallel: { type: 'boolean', default: false } } });
     assert(values.output, 'Pass --output artifacts/tool-use/<new-run>');
     let local = {};
     try { local = parseEnv(await readFile(path.join(root, '.env.local'), 'utf8')); }
     catch (error) { if (error.code !== 'ENOENT') throw error; }
     const env = { ...local, ...process.env };
-    const { summary } = await runEvaluation({ ...values, repeats: values.repeats === undefined ? 1 : Number(values.repeats), key: env.LLM_API_KEY,
+    const { summary } = await runEvaluation({ ...values, parallelToolCalls: parallel, repeats: values.repeats === undefined ? 1 : Number(values.repeats), key: env.LLM_API_KEY,
         anthropicKey: env.ANTHROPIC_API_KEY, env });
     console.log(JSON.stringify(summary, null, 2));
     if (summary.failed || summary.errors) process.exitCode = 1;

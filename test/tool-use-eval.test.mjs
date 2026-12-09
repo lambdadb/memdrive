@@ -9,7 +9,7 @@ import { prepareScenario, contents, scenarios, selectScenarios, evaluate, cutRea
     enumeratedPaths, handoff, junk, policy, earlierEntry, pastedLine, pastedLog, pastedToken, requestTask, recommendationTurns, vendorList, titleTurns,
     supportFaq, faqTable, supportQuestions, concurrentQuestion, concurrentAppend, vendorsWithoutOsaka, drafts, revivedDraft, revivedDraftPath,
     aggregateReadBeforeChange, journalEntries, journalKeeping } from '../benchmark/tool-use/scenarios.mjs';
-import { runAgent, openAI, limits } from '../benchmark/tool-use/agent.mjs';
+import { runAgent, openAI, limits, requestsByTurn } from '../benchmark/tool-use/agent.mjs';
 import { scriptedAgent } from '../benchmark/tool-use/scripted.mjs';
 import { fileClient } from './helpers/file-client.mjs';
 import { runEvaluation } from '../benchmark/tool-use/run.mjs';
@@ -61,6 +61,29 @@ test('scripted smoke runs every scenario and guide channel under deferred tool l
             const { loadCalls, rejectedLoadCalls, unloadedCalls, loadedByTurn } = scored.behavior.toolLoading;
             assert.deepEqual([rejectedLoadCalls, unloadedCalls, loadedByTurn.flat().length], [0, 0, loadCalls], scenario.id);
         }, 'deferred');
+});
+
+test('scripted smoke passes every scenario and guide channel with parallel tool calls, eager and deferred, and profile-read records alongside its read', async () => {
+    for (const tools of ['eager', 'deferred']) for (const scenario of scenarios) for (const guide of ['none', 'tool', 'resource'])
+        await usingScenario(scenario.id, guide, async (context, host) => {
+            const requests = [], callsPerResponse = [];
+            const script = scriptedAgent(scenario, guide);
+            const result = await runAgent({ host, scenario, guide, parallelToolCalls: true, ask: async request => {
+                requests.push(request);
+                const reply = await script(request);
+                callsPerResponse.push(reply.output.filter(item => item.type === 'function_call').length);
+                return reply;
+            } });
+            const scored = await evaluate(context, host, result.finalText, result.answers);
+            assert(scored.passed, JSON.stringify({ scenario: scenario.id, guide, tools, checks: scored.checks }));
+            assert(requests.every(request => request.parallel_tool_calls === true));
+            // profile-read sends the read of the root files and the record of the message in one response, and their outputs
+            // follow in the same order; every other response holds at most one call.
+            assert.equal(Math.max(...callsPerResponse), scenario.id === 'profile-read' ? 2 : callsPerResponse.some(Boolean) ? 1 : 0, scenario.id);
+            if (scenario.id === 'profile-read') assert.deepEqual(requests.at(-1).input.filter(item => item.type).slice(tools === 'deferred' ? 2 : 0)
+                .map(item => [item.type, item.name ?? item.call_id]),
+                [['function_call', 'read'], ['function_call', 'write'], ['function_call_output', 'script-1'], ['function_call_output', 'script-2']], tools);
+        }, tools);
 });
 
 test('eager requests offer every SDK definition in catalog order, and the host reports no loading', async () => {
@@ -286,6 +309,99 @@ test('duplicate IDs, request budgets and incomplete model responses stop without
         await assert.rejects(runAgent({ host, scenario: context.scenario, guide: 'none', ask: async r => response(r.model, [{ type: 'web_search_call' }]) }), /Unsupported/);
         await assert.rejects(runAgent({ host, scenario: context.scenario, guide: 'none', ask, budget: { ...limits, toolCalls: 0 } }), /budget/);
     });
+});
+
+test('several calls in one response run in order and return together; the bounds count calls and requests, and an invalid call stops all of them', async () => {
+    const edit = context => ({ op: 'update', fileId: context.ids['/faq.md'], edits: [{ oldText: 'Retention is 30 days.', newText: 'Retention is 42 days.' }] });
+    // A read and an edit of the FAQ in one response: the read runs first, then the concurrent writer, right before the write.
+    await usingScenario('conflict', 'none', async (context, host) => {
+        const requests = [];
+        const result = await runAgent({ host, scenario: context.scenario, guide: 'none', parallelToolCalls: true, budget: { ...limits, rounds: 2, toolCalls: 3 },
+            ask: async request => {
+                requests.push(request);
+                return requests.length === 1 ? response(request.model, [{ type: 'reasoning', id: 'reason', encrypted_content: 'opaque', summary: [] },
+                    call('search', { query: 'retention' }, 'call-a'), call('read', { path: '/faq.md' }, 'call-b'), call('write', edit(context), 'call-c')])
+                    : final(request.model, 'Blocked: someone else changed the FAQ.');
+            } });
+        assert.deepEqual(host.events.map(event => event.name), ['search', 'read', 'write']);
+        assert.deepEqual([host.events[1].result.content, host.events[2].result.error.code], [faq(30), 'EDIT_CONFLICT']);
+        // The response's items come back unchanged, then one output per call in the order of the calls.
+        assert.deepEqual(requests[1].input.filter(item => item.type).map(item => [item.type, item.call_id]), [['reasoning', undefined], ['function_call', 'call-a'],
+            ['function_call', 'call-b'], ['function_call', 'call-c'], ['function_call_output', 'call-a'], ['function_call_output', 'call-b'], ['function_call_output', 'call-c']]);
+        assert.deepEqual([requests.every(request => request.parallel_tool_calls === true), result.usage.requests], [true, 2]);
+    });
+    // Three calls in one response exceed a bound of two before any runs; a duplicate ID in the second call stops the first one too.
+    for (const [budget, ids, reason] of [[{ toolCalls: 2 }, ['call-a', 'call-b', 'call-c'], /Tool-call budget/], [{}, ['call-a', 'call-a', 'call-c'], /Duplicate/]])
+        await usingScenario('maintain', 'none', async (context, host) => {
+            const ask = async request => response(request.model, [call('write', edit(context), ids[0]), call('read', { path: '/faq.md' }, ids[1]), call('read', { path: '/policy.md' }, ids[2])]);
+            await assert.rejects(runAgent({ host, scenario: context.scenario, guide: 'none', parallelToolCalls: true, budget: { ...limits, ...budget }, ask }), reason);
+            assert.deepEqual([host.events.length, (await context.main.read({ path: '/faq.md' })).content], [0, faq(30)]);
+        });
+    // The round bound counts requests: the same three calls fit two rounds in one response and need four one at a time.
+    const calls = [call('read', { path: '/faq.md' }, 'call-a'), call('read', { path: '/policy.md' }, 'call-b'), call('search', { query: 'retention' }, 'call-c')];
+    await usingScenario('recall', 'none', async (context, host) => {
+        let round = 0;
+        await runAgent({ host, scenario: context.scenario, guide: 'none', parallelToolCalls: true, budget: { ...limits, rounds: 2 },
+            ask: async request => round++ ? final(request.model) : response(request.model, calls) });
+        assert.equal(host.events.length, 3);
+    });
+    await usingScenario('recall', 'none', async (context, host) => {
+        let round = 0;
+        await assert.rejects(runAgent({ host, scenario: context.scenario, guide: 'none', budget: { ...limits, rounds: 2 },
+            ask: async request => round < calls.length ? response(request.model, [calls[round++]]) : final(request.model) }), /Round budget/);
+    });
+});
+
+test('requestsByTurn counts each turn\'s requests, calls and calls per response, and when text first appeared and the turn ended', () => {
+    const text = value => ({ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: value }] });
+    const receipt = (startMs, durationMs, ...output) => ({ status: 'completed', startMs, durationMs, response: { output } });
+    const searching = call('search', { query: 'x' }), recording = call('write', { op: 'record', said: 'x' });
+    assert.deepEqual(requestsByTurn([
+        // Turn 1: a call, then the answer with a record, then a response without a call.
+        receipt(0, 100, searching), receipt(110, 200, text('The answer.'), recording), receipt(320, 50, text('')),
+        // Turn 2: a preamble of blank text does not count; the answer ends the turn.
+        receipt(400, 30, text('  '), searching, recording), receipt(440, 60, text('Second answer.')),
+        // A later conversation starts again at zero; a turn without an end is left out.
+        receipt(0, 20, text('Later answer.')), receipt(30, 10, searching),
+    ]), [
+        { requests: 3, toolCalls: 2, callsPerResponse: { 0: 1, 1: 2 }, firstText: { requests: 2, elapsedMs: 310 }, end: { requests: 3, elapsedMs: 370 } },
+        { requests: 2, toolCalls: 2, callsPerResponse: { 0: 1, 2: 1 }, firstText: { requests: 2, elapsedMs: 100 }, end: { requests: 2, elapsedMs: 100 } },
+        { requests: 1, toolCalls: 0, callsPerResponse: { 0: 1 }, firstText: { requests: 1, elapsedMs: 20 }, end: { requests: 1, elapsedMs: 20 } },
+    ]);
+    // A turn whose responses hold no text has no firstText; a failed request ends the count.
+    assert.deepEqual(requestsByTurn([receipt(0, 5, text('')), { status: 'failed_or_uncertain', startMs: 10, durationMs: 5 }, receipt(20, 5, text('x'))]),
+        [{ requests: 1, toolCalls: 0, callsPerResponse: { 0: 1 }, firstText: null, end: { requests: 1, elapsedMs: 5 } }]);
+});
+
+test('receipts record when each request started and how long it took, and requestsByTurn reaches the result and the report without changing any check', async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'tool-timing-'));
+    try {
+        const runs = [];
+        for (const wait of [0, 30]) {
+            const output = path.join(directory, `wait-${wait}`);
+            const run = await runEvaluation({ output, mode: 'model', guide: 'none', scenario: 'profile-read', parallelToolCalls: true,
+                askFactory: (scenario, guide) => {
+                    const script = scriptedAgent(scenario, guide);
+                    return async request => { await new Promise(resolve => setTimeout(resolve, wait)); return script(request); };
+                } });
+            const [result] = run.results;
+            const saved = JSON.parse(await readFile(path.join(output, result.id, 'request-1.json'), 'utf8'));
+            assert.deepEqual([saved.startMs, saved.durationMs], [result.receipts[1].startMs, result.receipts[1].durationMs]);
+            for (const receipt of result.receipts) assert(Number.isSafeInteger(receipt.startMs) && Number.isSafeInteger(receipt.durationMs) && receipt.durationMs >= wait - 1);
+            assert(result.receipts[1].startMs >= result.receipts[0].startMs + result.receipts[0].durationMs);
+            // One turn: the read and the record in one response, then the answer, the first text.
+            const [turn] = result.evaluation.behavior.requestsByTurn;
+            assert.deepEqual({ ...turn, firstText: turn.firstText.requests, end: turn.end.requests }, { requests: 2, toolCalls: 2, callsPerResponse: { 0: 1, 2: 1 }, firstText: 2, end: 2 });
+            assert.equal(turn.end.elapsedMs, result.receipts[1].startMs + result.receipts[1].durationMs - result.receipts[0].startMs);
+            const report = await readEvaluationReport(output);
+            assert.deepEqual(report.cases[0].evaluation.behavior.requestsByTurn, result.evaluation.behavior.requestsByTurn);
+            assert.deepEqual(report.cases[0].requests.map(request => [request.startMs, request.durationMs]), result.receipts.map(receipt => [receipt.startMs, receipt.durationMs]));
+            runs.push(result);
+        }
+        // Waiting longer for each response changes the times and no check.
+        assert(runs[1].evaluation.behavior.requestsByTurn[0].end.elapsedMs > runs[0].evaluation.behavior.requestsByTurn[0].end.elapsedMs);
+        assert.deepEqual(runs.map(result => [result.status, result.evaluation.checks, result.agent.answers]), [runs[0], runs[0]].map(result => [result.status, result.evaluation.checks, result.agent.answers]));
+    } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
 test('an edit after a read whose result exceeded the delivery limit counts as made without a read', async () => {

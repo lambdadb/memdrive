@@ -22,16 +22,16 @@ const dropUnbound = Object.freeze({ type: 'adaptive', block_binding: { prefix_mi
 
 /**
  * The request settings the transport adds or derives, in the form a manifest records them:
- * the effort (the override, else the request's reasoning effort), the tool choice for a request
- * that forbids parallel tool calls, automatic prompt caching, the thinking setting, which is left
+ * the effort (the override, else the request's reasoning effort), the tool choice, which forbids
+ * parallel tool calls unless `parallelToolCalls`, automatic prompt caching, the thinking setting, which is left
  * out because current Claude models always think and reject turning it off, and how tool input
  * schemas are sent (see `messagesTool`). A thinking block is bound to the system prompt, tool list
  * and messages of the request that produced it, so a caller whose tool list changes during a
  * conversation sets `dropUnboundThinking`: thinking is then sent as adaptive, which is what leaving
  * it out means, with the instruction to drop a block the request no longer matches, under a beta.
  */
-export const anthropicSettings = (effort, requestEffort = 'low', dropUnboundThinking = false) => ({ effort: effort ?? requestEffort,
-    tool_choice: { type: 'auto', disable_parallel_tool_use: true }, cache_control: { type: 'ephemeral' },
+export const anthropicSettings = (effort, requestEffort = 'low', dropUnboundThinking = false, parallelToolCalls = false) => ({ effort: effort ?? requestEffort,
+    tool_choice: parallelToolCalls ? { type: 'auto' } : { type: 'auto', disable_parallel_tool_use: true }, cache_control: { type: 'ephemeral' },
     ...(dropUnboundThinking ? { thinking: dropUnbound, betas: [bindingControls] } : { thinking: 'omitted' }),
     toolSchemas: 'unchanged; a tool with a top-level oneOf, anyOf or allOf fails the request' });
 
@@ -72,11 +72,11 @@ export function messagesRequest(request, effort, dropUnboundThinking = false) {
             add('assistant', structuredClone(item[carried]));
         } else assert.fail('Unsupported input item for the Anthropic transport');
     }
-    const settings = anthropicSettings(effort, request.reasoning?.effort, dropUnboundThinking);
+    // A request that does not set parallel_tool_calls to false allows parallel tool calls.
+    const settings = anthropicSettings(effort, request.reasoning?.effort, dropUnboundThinking, request.parallel_tool_calls !== false);
     const tools = request.tools ?? [];
     return { model: request.model, max_tokens: request.max_output_tokens, ...(system.length ? { system } : {}), messages,
-        ...(tools.length ? { tools: tools.map(messagesTool),
-        tool_choice: request.parallel_tool_calls === false ? settings.tool_choice : { type: 'auto' } } : {}),
+        ...(tools.length ? { tools: tools.map(messagesTool), tool_choice: settings.tool_choice } : {}),
         ...(settings.effort === undefined ? {} : { output_config: { effort: settings.effort } }), cache_control: settings.cache_control,
         ...(dropUnboundThinking ? { thinking: structuredClone(settings.thinking) } : {}) };
 }

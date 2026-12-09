@@ -22,6 +22,8 @@ export function scriptedAgent(scenario, guide) {
     // A journal entry: the user's message as said and, for a question or request, what came of it as note.
     const record = (said, note) => ({ op: 'record', said, ...(note === undefined ? {} : { note }) });
     const add = (name, args) => steps.push({ name, args });
+    // A call that goes in the same response as the step before it when the request allows parallel tool calls.
+    const alongside = (name, args) => steps.push({ name, args, alongside: true });
     // Ends a turn of a multi-turn scenario with this answer; the last turn uses the scenario's final text.
     const answer = text => steps.push({ answer: text });
     // The guide is reference for unusual cases: in the tool channel, the script
@@ -215,7 +217,7 @@ export function scriptedAgent(scenario, guide) {
                 { op: 'append', path: '/profile.md', content: '- High-school physics teacher.' }] });
         } else if (scenario.id === 'profile-health') {
             add('write', { operations: [entry, { op: 'append', path: '/profile.md', content: '- Night-shift nurse.' }] });
-        } else add('write', { operations: [entry] });
+        } else alongside('write', { operations: [entry] }); // The message is recorded whatever the root files say.
     } else {
         add('search', { query: 'current support retention' });
         if (scenario.id === 'maintain') {
@@ -246,17 +248,22 @@ export function scriptedAgent(scenario, guide) {
     let index = 0, loads = 0;
     return async request => {
         const offered = (request.tools ?? []).map(tool => tool.name);
-        // Under deferred loading the script first loads, by name, the tool its next step calls when the request does not offer it.
-        if (offered.includes(loadToolsName) && steps[index]?.name && !offered.includes(steps[index].name))
+        // The calls of the next response: the next step's, and with parallel tool calls those of the steps alongside it.
+        const calls = steps[index]?.name ? [steps[index]] : [];
+        while (calls.length && request.parallel_tool_calls === true && steps[index + calls.length]?.alongside) calls.push(steps[index + calls.length]);
+        // Under deferred loading the script first loads, by name, the tools its next calls need when the request does not offer them.
+        const missing = [...new Set(calls.map(step => step.name).filter(name => !offered.includes(name)))];
+        if (offered.includes(loadToolsName) && missing.length)
             return { model: request.model, status: 'completed', usage: { input_tokens: 0, output_tokens: 0 },
-                output: [{ type: 'function_call', call_id: `load-${++loads}`, name: loadToolsName, arguments: JSON.stringify({ names: [steps[index].name] }) }] };
-        const step = steps[index++];
+                output: [{ type: 'function_call', call_id: `load-${++loads}`, name: loadToolsName, arguments: JSON.stringify({ names: missing }) }] };
         // The result a step reads is the last one of a drive tool, not of a load.
         const prior = request.input.filter(item => item.type === 'function_call_output' && !item.call_id?.startsWith('load-')).at(-1);
         const previous = prior && JSON.parse(prior.output);
-        const output = step && !('answer' in step) ? [{ type: 'function_call', call_id: `script-${index}`, name: step.name,
-            arguments: JSON.stringify(typeof step.args === 'function' ? step.args(previous) : step.args) }]
+        const step = steps[index];
+        const output = calls.length ? calls.map(call => ({ type: 'function_call', call_id: `script-${++index}`, name: call.name,
+            arguments: JSON.stringify(typeof call.args === 'function' ? call.args(previous) : call.args) }))
             : [{ type: 'message', role: 'assistant', phase: 'final_answer', content: [{ type: 'output_text', text: step?.answer ?? finalText(previous) }] }];
+        if (!calls.length) index++;
         return { model: request.model, status: 'completed', output, usage: { input_tokens: 0, output_tokens: 0 } };
     };
 }
