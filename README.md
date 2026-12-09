@@ -1162,14 +1162,22 @@ with `at` fails with `INVALID_INPUT` before any storage request. Results carry n
 view selector either: `read` range pages and their `next`, and the `next` of
 `list` and `findText`, omit `at`, so a model forwards `next` unchanged. Other
 results are the SDK's, except that `read` and `search` limit their size, as described next,
-and that `search` searches in hybrid mode when the input has no `mode`
-([why](#file-stores)), while `drive.search()` keeps semantic as its default. `write` accepts one SDK operation or
+that `search` searches in hybrid mode when the input has no `mode`
+([why](#file-stores)), while `drive.search()` keeps semantic as its default,
+and that a `search` result has no `reranked`. The tools take no reranking and no
+declared metadata: `search` offers no `rerank` or `filter`, `findText` no
+`filter` and `write` operations no `metadata`, and an input with any of them
+fails with `INVALID_INPUT` before any storage request. A model has no basis to
+choose reranking per call, and no tool tells it which metadata fields a drive
+declares. `drive.search()`, `drive.findText()` and `drive.write()` keep these
+options; a file's metadata stays unchanged by the tools' writes and still
+appears in `read` and `list` results. `write` accepts one SDK operation or
 `{ operations: [...] }`, including `append`, and returns the SDK's plain
 write result: one result or an array in operation order, in which each
 written file is a `FileListEntry` without `content` and each deletion is
 `{ fileId }`. A written file keeps its `version` only when its operation fully
 determined the stored content, a `create` or an `update` with `content`, so a
-model gets no version from an append, exact edits, a move or a metadata change
+model gets no version from an append, exact edits or a move
 to a file it has not read. A model reads a file to see its text.
 
 The `write` tool's appends use the SDK's default join: each is
@@ -1202,7 +1210,7 @@ the result of the create or full-content update that last wrote it; otherwise
 it is changed with exact edits or appends. With `resultLimit: false` every
 unranged read is a whole read and carries the version.
 The tools offer `version` on `update` and `delete`: it is optional for exact
-edits, moves, metadata updates and deletes and checked when given
+edits, moves and deletes and checked when given
 (`FILE_CHANGED`, with nothing in the call written), and a `create` or `append`
 with a `version` fails with `INVALID_INPUT`. The `write` description asks for
 no read before an exact edit, move or delete, since an exact edit fails with
@@ -1611,8 +1619,7 @@ differing earlier entry said and when),
 how other saved content, such as documents the user asks for, keeps detailed
 passages and why they matter instead of generic summaries and distinguishes an
 added summary from quoted wording, what each write error means, moves and
-deletion caveats (`editing`). It does not require new
-metadata. Long originals can be delivered through ranged reads without reducing their stored
+deletion caveats (`editing`). Long originals can be delivered through ranged reads without reducing their stored
 detail. The guide `version` changes only in release pull requests.
 
 For a read-only connection, select only the needed query tools, for example
@@ -1620,8 +1627,7 @@ For a read-only connection, select only the needed query tools, for example
 rejects every other name with `TOOL_NOT_ALLOWED`, even though the drive supports
 writes. Descriptions keep their references to related tools in any subset; for
 example, `search` mentions `findText`, `tree` and `list`. Definitions are deeply frozen. Input Schemas describe JSON structure; the
-public SDK owns semantic validation such as UTF-8 limits, paths, declared
-metadata. No input schema has `oneOf`, `anyOf` or `allOf` at its top level,
+public SDK owns semantic validation such as UTF-8 limits and paths. No input schema has `oneOf`, `anyOf` or `allOf` at its top level,
 which some clients reject (the Claude Messages API) or rewrite into text of
 their own: each is one object schema, and the SDK, not the schema, rejects
 combinations such as more than one of `read`'s `fileId`, `path` and `paths`, a
@@ -1631,8 +1637,7 @@ take, and `operations` beside any other field, with `INVALID_INPUT` as before,
 before any check that could answer with another code. Nested unions stay: the `write`
 schema defines each operation once under `$defs` and the `operations` items
 refer to them with `$ref`, so a host must resolve `$ref` within a tool's input
-schema to offer `write`, as it already had to for the `filter` of `search` and
-`findText`. A host that read the top-level `oneOf` of these schemas, for
+schema to offer `write`. A host that read the top-level `oneOf` of these schemas, for
 example to list the `write` operations, now finds them under `$defs` or
 `properties.operations.items.oneOf`. The `readOnly` flag classifies content
 mutations, not backend credentials.

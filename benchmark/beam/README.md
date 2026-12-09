@@ -356,7 +356,7 @@ writes: every append chunks and embeds its whole file again, as it did in the
 run.
 
 The run must be a finished LambdaDB replay (`summary.json` reports `cleanup:
-"retained"`) of protocol `memdrive-beam-session-replay-v3` to `-v9` or `-v11` to `-v29`, whose
+"retained"`) of protocol `memdrive-beam-session-replay-v3` to `-v9` or `-v11` to `-v30`, whose
 write events share one format, made with checkpointed writes, with a ledger of
 `memdrive-beam-session-replay-store-v3` (some v3 and v4 runs have `-store-v2`
 ledgers and are refused); other protocols, fixture runs and unfinished runs are
@@ -508,7 +508,7 @@ per-session values. A turn is one user utterance.
   successful or not. The SDK instructions ask for one per turn;
 - `operations`: operations in successful `write` calls by kind: `create`,
   `updateEdits` (exact `edits`), `updateContent` (replaced `content`),
-  `updateOther` (only a new path or metadata), `append` and `delete`. A batch
+  `updateOther` (only a new path, or metadata in runs before v30, whose `write` took it), `append` and `delete`. A batch
   counts each of its operations;
 - the metrics below treat an `append` that created its file as a create and
   every other `append` as an update of the file it returned. Write results carry
@@ -620,7 +620,15 @@ tool name, and `perTurn`, the model request time and tool-call time of each
 turn, in milliseconds. Wall time per turn is not recorded. Fixture timings
 show only local overhead.
 
-This is protocol `memdrive-beam-session-replay-v29`: the `write` description
+This is protocol `memdrive-beam-session-replay-v30`: the `search` tool takes
+no `rerank` or `filter`, `findText` no `filter` and `write` operations no
+`metadata`, and an input with any of them fails with `INVALID_INPUT`; the
+schemas, the `search`, `findText` and `write` descriptions, the `embeddingQuery`
+description and the guide's `retrieval` and `editing` topics no longer mention
+reranking or declared metadata, and `search` results have no `reranked`. Runs
+of `memdrive-beam-session-replay-v29` offered those arguments and that text and
+returned `reranked: false`; they are otherwise the same, with the same store
+layout. Since v29, the `write` description
 asks a file outside the journal to refer to a person, project or subject that
 has its own file as a Markdown link with its drive path, and the `findText`
 description says to search for a file's path to find the files that refer to
@@ -842,7 +850,7 @@ node benchmark/beam/replay.mjs --questions --run artifacts/beam-replay/live-1 \
   --output artifacts/beam-replay/live-1-questions --env-file /path/to/evaluation.env
 ```
 
-The run must use replay protocol `memdrive-beam-session-replay-v29`, `-v28`, `-v27`, `-v26`, `-v25`, `-v24`, `-v23`, `-v22`, `-v21`, `-v20`, `-v19`, `-v18`, `-v17`, `-v16`, `-v15`, `-v14`, `-v13`, `-v12`, `-v11`, `-v9`, `-v8`, `-v7`, `-v6`, `-v5`, `-v4` or `-v3`
+The run must use replay protocol `memdrive-beam-session-replay-v30`, `-v29`, `-v28`, `-v27`, `-v26`, `-v25`, `-v24`, `-v23`, `-v22`, `-v21`, `-v20`, `-v19`, `-v18`, `-v17`, `-v16`, `-v15`, `-v14`, `-v13`, `-v12`, `-v11`, `-v9`, `-v8`, `-v7`, `-v6`, `-v5`, `-v4` or `-v3`
 (whose stores hold the same documents, but a store of a v16 run or earlier opens
 only after cleanup and a restore, see above; the stage offers its own current read
 tools whatever the run offered) and `--backend lambdadb`, have
@@ -956,7 +964,13 @@ unjudged (failed or with a failed judge request). Compare classes separately.
 Injected test transports report `measured: false`. With `--amendments on`
 (default) the stage also judges amended rubric items and reports
 `amendedScores` beside `scores`; see [amendments](#amendments). The stage
-protocol is `memdrive-beam-replay-questions-v23`: the `findText` description
+protocol is `memdrive-beam-replay-questions-v24`: the `search` tool takes no
+`rerank` or `filter` and `findText` no `filter`, and an input with any of them
+fails with `INVALID_INPUT`; their schemas and descriptions, the `embeddingQuery`
+description and the guide's `retrieval` and `editing` topics no longer mention
+reranking or declared metadata, and `search` results have no `reranked`;
+`-v23` was the same stage with those arguments and that text. Since v23, the
+`findText` description
 says to search for a file's path to find the files that refer to it; `-v22` was
 the same stage without that sentence. Since v22, an answer or judge request
 rejected with HTTP 400 is sent again once, as in the replay, and recorded with

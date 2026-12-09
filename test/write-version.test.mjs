@@ -21,8 +21,8 @@ async function setup(options = {}) {
 }
 
 /** Two agents of one host: separate tool instances on one drive, or on two drive objects of the same store. */
-async function agents(options) {
-    const context = await setup(options);
+async function agents() {
+    const context = await setup();
     const tools = ['read', 'list', 'search', 'findText', 'write'];
     return { ...context, a: createFileTools({ timeZone: 'UTC', agentName: 'Assistant', drive: context.drive, tools }), b: createFileTools({ timeZone: 'UTC', agentName: 'Assistant', drive: context.other, tools }) };
 }
@@ -271,9 +271,9 @@ test('the write tool refuses a full-content update without a version before any 
         { operations: [{ op: 'update', fileId: file.fileId, content: 'x', newPath: 'relative.md' }] }])
         await assert.rejects(tools.execute('write', input), { code: 'INVALID_INPUT' }, JSON.stringify(input));
     assert.equal(fixture.calls.length, start);
-    // Edits, moves, metadata, appends and deletes need no version.
+    // Edits, moves, appends and deletes need no version.
     const plain = createFileTools({ timeZone: 'UTC', agentName: 'Assistant', drive, tools: ['write'] });
-    const results = await plain.execute('write', { operations: [{ op: 'update', fileId: file.fileId, edits: [{ oldText: 'A', newText: 'A1' }], newPath: '/d.md', metadata: {} },
+    const results = await plain.execute('write', { operations: [{ op: 'update', fileId: file.fileId, edits: [{ oldText: 'A', newText: 'A1' }], newPath: '/d.md' },
         { op: 'append', path: '/e.md', content: 'E' }] });
     assert.equal(results.length, 2);
     assert.deepEqual(await plain.execute('write', { op: 'delete', fileId: file.fileId }), { fileId: file.fileId });
@@ -293,7 +293,7 @@ test('tool write results carry a version only for creates and full-content updat
         { op: 'create', path: '/c.md', content: 'C' },
     ] });
     assert.deepEqual(results.map(result => Object.hasOwn(result, 'version')), [false, false, true]);
-    for (const operation of [{ edits: [{ oldText: 'three', newText: '3' }] }, { newPath: '/d.md' }, { metadata: {} }])
+    for (const operation of [{ edits: [{ oldText: 'three', newText: '3' }] }, { newPath: '/d.md' }])
         assert.equal(Object.hasOwn(await tools.execute('write', { op: 'update', fileId: created.fileId, ...operation }), 'version'), false);
     // The SDK result of the same writes carries the version.
     assert.match((await drive.write({ op: 'append', fileId: created.fileId, content: 'five' })).version, uuid);
@@ -346,11 +346,10 @@ test('two agents in one process: a full replacement after another agent changed 
         update: (b, file) => b.execute('write', { op: 'update', fileId: file.fileId, version: file.version, content: seed.replace('30', '14') }),
         edits: (b, file) => b.execute('write', { op: 'update', fileId: file.fileId, edits: [{ oldText: '30', newText: '14' }] }),
         append: (b, file) => b.execute('write', { op: 'append', fileId: file.fileId, content: 'Contact: help@example.test' }),
-        metadata: (b, file) => b.execute('write', { op: 'update', fileId: file.fileId, metadata: { topic: 'support' } }),
         move: (b, file) => b.execute('write', { op: 'update', fileId: file.fileId, newPath: '/support/faq.md' }),
     };
     for (const [kind, change] of Object.entries(changes)) {
-        const { a, b, drive } = await agents({ metadataSchema: { topic: { type: 'string' } } });
+        const { a, b, drive } = await agents();
         const created = await drive.write({ op: 'create', path: '/faq.md', content: seed });
         const read = await a.execute('read', { fileId: created.fileId });
         await change(b, await b.execute('read', { fileId: created.fileId }));
@@ -363,7 +362,6 @@ test('two agents in one process: a full replacement after another agent changed 
         await a.execute('write', { op: 'update', fileId: created.fileId, version: again.version, content: again.content.replace('30', '42') });
         const final = await drive.read({ fileId: created.fileId });
         assert.equal(final.path, theirs.path, kind);
-        assert.deepEqual(final.metadata, theirs.metadata, kind);
         if (kind === 'append') assert.equal(final.content, `${seed.replace('30', '42')}\nContact: help@example.test\n`);
     }
     // Another agent's change is kept; after the other agent deleted the file, a replacement reports it missing.

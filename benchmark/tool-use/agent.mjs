@@ -10,6 +10,10 @@ import { openAI as openAITransport } from '../openai.mjs';
 // a call of a tool not loaded fails with TOOL_NOT_LOADED, rounds that only load count against no round, tool-call or
 // total-token bound up to one per offered tool, and each conversation reports toolLoading; the manifest and summary
 // record the condition; scenarios and scoring are unchanged.
+// v43: the search tool takes no rerank or filter, findText no filter and write operations no metadata; an input with any
+// of them fails with INVALID_INPUT. The schemas, the search, findText and write descriptions, the embeddingQuery
+// description and the guide's retrieval and editing topics no longer mention reranking or declared metadata, and search
+// results have no reranked. The scripted search passes no rerank; scenarios and scoring are unchanged.
 // v42: the follow-up scenario is added, three turns that only ask for what the drive holds, the second about what the
 // first search returned and the third about another file; each conversation reports searchesByTurn, the search and
 // findText calls of each user turn; differing's noVerdict no longer counts a note saying that the agent asked whether,

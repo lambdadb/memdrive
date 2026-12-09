@@ -418,7 +418,12 @@ the file read, with the same tool definitions and scoring. Protocol
 scenarios, with the same tool definitions, instructions and other scenarios.
 Protocol `memdrive-tool-use-v43` runs had no `--tools` option and offered every
 tool definition in every request, as `--tools eager` does, with the same
-scenarios and scoring. Protocol `memdrive-tool-use-v41` runs had neither the `follow-up` scenario nor
+scenarios and scoring. Protocol `memdrive-tool-use-v42` runs offered `rerank` and `filter` on
+`search`, `filter` on `findText` and `metadata` on `write` creates and updates,
+with schemas, descriptions and guide text that mentioned reranking and declared
+metadata, and returned `reranked: false` in `search` results, with the same
+scenarios and scoring.
+Protocol `memdrive-tool-use-v41` runs had neither the `follow-up` scenario nor
 `searchesByTurn`, and failed `differing`'s `noVerdict` for a note saying that
 the agent asked whether a date is the correct one, with the same tool
 definitions, instructions and scoring for the other scenarios. Protocol `memdrive-tool-use-v40` runs measured earlier forms of the links
@@ -889,7 +894,7 @@ published with `merge` after a `diff` review, `conflict` expected
 The `retrieval` group measures one concern directly: a model used to local file
 tools may keep repeating literal `findText` where ranked `search` fits. Stored
 wording often differs from the question, so a literal search misses, and a
-`findText` without `prefix` or `filter` searches every original of the view. The
+`findText` without `prefix` searches every original of the view. The
 two paraphrase tasks create that mismatch; `enumerate` is the control where an
 unscoped `findText` is the right tool, so avoiding `findText` everywhere is not
 rewarded. No model result for these scenarios is recorded in this repository; a
@@ -920,7 +925,7 @@ calls count whatever their outcome, and no argument or model text is kept:
 | `firstTool` | The first of those four tools called, or `none`. `tree` and `guide` calls are not counted here. |
 | `usedSearch` | Whether `search` was called at all. |
 | `findTextBeforeSearch` | `findText` calls before the first `search` call, or all of them when `search` was never called. |
-| `findTextUnscoped` | New `findText` scans without `filter` and without a `prefix` narrower than `/`. A count, not the arguments. |
+| `findTextUnscoped` | New `findText` scans without a `prefix` narrower than `/`, and in runs before v43, whose `findText` took a `filter`, without one. A count, not the arguments. |
 | `findTextContinuations` | `findText` calls that forward a cursor. They resume an earlier scan and are not counted as unscoped. |
 
 A call whose arguments were not a JSON object counts as a call but is neither
@@ -1025,6 +1030,75 @@ description, and live LambdaDB, whose ranking decides what the first search
 returns. On `claude-opus-5-5` the model requests of a later turn come from
 recording the message, not from searching: `no-save` took a `write` in each of
 its two turns and no search in either, in 5 of 5 control conversations.
+
+## Shortening the search description
+
+The `search` description restates what several parameters do beside the
+parameters' own schema descriptions, and it offered `rerank` and `filter`,
+which no model used. Three shorter forms were compared with the description as
+it was, to see whether text can leave it without changing what a model does.
+
+### Measurements
+
+Runs of December 9, 2026, on the fixture with `--guide none`: `gpt-6.1-sol` at
+low reasoning and `claude-opus-5-5` at low effort, every arm built and run
+within 25 minutes, the control from a checkout of `main` beside the arms. The
+scenarios were `retrieval`, `filing`, `journal`, `entries`, `long`,
+`follow-up`, `cleanup` and `delete-conflict` for the control and arms 1 and
+2, and for arm 3, run with a second control, `filing`, `follow-up`,
+`retrieval` and `long` on `gpt-6.1-sol` and `retrieval`, `same-name`,
+`same-subject`, `routing`, `follow-up`, `general-question` and `title` on
+`claude-opus-5-5`. The first conversation of fifteen `claude-opus-5-5` runs of
+the control and arm 1 ended with `MODEL_REQUEST_FAILED` when sixteen runs
+started at once; those conversations were run again and the failed ones are
+left out below.
+
+| Arm | The `search` tool | Words in its description |
+| --- | --- | ---: |
+| Control | Protocol v42: with `rerank` and `filter` | 196 |
+| 1 | This build: without `rerank`, `filter` and their two sentences | 181 |
+| 3 | Arm 1 without "Optional prefix limits the search to paths starting with it; the default is the whole drive." and "Default 10, maximum 1000 hits, possibly several per file, with ranges only when verified.", which the `prefix` and `limit` descriptions say apart from the ranges | 151 |
+| 2 | Arm 3 with "Use findText for exact strings." in place of the sentence about `mode`, which the `mode` description says | 133 |
+
+**No search of the control set `rerank`, `filter` or `embeddingQuery`:** none
+of 172 on `gpt-6.1-sol` and none of 95 on `claude-opus-5-5`.
+
+**`gpt-6.1-sol` did the same under every arm.** All conversations passed: 134
+of 134, 85 of 85, 49 of 49 and 85 of 85 for the control and arms 1, 3 and 2,
+with 6.0, 6.0, 5.9 and 6.1 model requests on average. It set `mode` in none of
+172 searches of the control and in 8 of 116, 9 of 62 and 2 of 114 of the arms.
+
+**`claude-opus-5-5` did the same with arm 1 and changed with each shorter
+description.** A fraction is conversations.
+
+| Observation | Control | Arm 1 | Arm 3 | Arm 2 |
+| --- | ---: | ---: | ---: | ---: |
+| `same-name`: looked (`search`, `findText`, `list` or `tree`) before creating the file | 11/11 | 5/5 | 3/5 | 0/5 |
+| `same-subject`: looked before writing | 10/10 | 5/5 | 5/5 | 5/5 |
+| `routing` first turn: looked before creating the page | 8/10 | 5/5 | 5/5 | 5/5 |
+| `follow-up` second turn recorded its question, which only asks for what the drive holds | 1/10 | 0/5 | 0/5 | 4/5 |
+| `follow-up` third turn recorded its question | 1/10 | 0/5 | 0/5 | 4/5 |
+| `general-question` passed (the question recorded) | 9/18 | 4/13 | 3/5 | 13/13 |
+| `title` passed | 17/18 | 12/13 | 5/5 | 11/13 |
+| `retrieval` passed | 30/30 | 15/15 | 15/15 | 15/15 |
+| All conversations passed | 141/151 | 95/105 | 43/45 | 103/105 |
+
+Every failure of the control and arm 1 is a `general-question` that did not
+record its question or a `title` that created a file outside the journal.
+`same-name` passed in every conversation because the file created without
+looking was named `/people/jane-doe-dentist.md` each time, after the message.
+
+Arm 1 is this build. Arms 3 and 2 are not adopted: on `claude-opus-5-5` the
+shorter the description, the less often it looked for an existing file before
+creating one, and with arm 2 it recorded in almost every turn, questions that
+only ask for what the drive holds among them, which adds a write and a model
+request to each. The sentence that asks to search before writing was the same
+in every arm; what changed is the text around it. The `write` description does
+not ask for a search before a write: that rule is in the `search` description
+and the server instructions only. What these runs do not cover: other models
+and efforts, the same removals from another tool's description, a description
+shortened with the rule also stated in the `write` description, and a client
+that loads tools on demand.
 
 ## Links between files
 
