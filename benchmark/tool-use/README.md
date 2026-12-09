@@ -771,7 +771,7 @@ Allowed to, both models sent several calls in one response in about half of
 their turns: `gpt-6.1-sol` in 71 of 126 eager turns and 47 of 75 deferred,
 `claude-opus-5-5` in 76 of 126 and 39 of 75. Almost all of them were the read of
 `/preferences.md` and `/profile.md` together with the first search (186 of
-the 229 responses with several calls), the rest a search with `tree`, `list`
+the 238 responses with several calls), the rest a search with `tree`, `list`
 or `findText`, or several reads. **No response combined a `write` with another
 call**: the record that ends most turns waits for the search it follows,
 because its note says what came of the turn. So parallel calls save about one
