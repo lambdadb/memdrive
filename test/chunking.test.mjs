@@ -462,7 +462,7 @@ test('a journal chunk holds at most 2,400 code points, notes included', async ()
     for (let index = 0; index < operations.length; index += 20) assert(!(await tools.execute('write', { operations: operations.slice(index, index + 20) })).error);
     const day = (await drive.read({ path: '/journal/2026-03-02.md' })).content;
     for (let copy = 3; copy <= 7; copy++) await drive.write({ op: 'create', path: `/journal/2026-03-0${copy}.md`, content: day });
-    const { hits } = await tools.execute('search', { query: '네', mode: 'keyword' });
+    const { hits } = await tools.execute('search', { query: '네' });
     assert(hits.length >= 5, String(hits.length));
     assert(hits.every(hit => [...hit.content].length <= 2400));
 });

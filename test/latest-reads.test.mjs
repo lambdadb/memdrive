@@ -339,7 +339,7 @@ test('file tools read the latest checkpoint with the hook or the read-only opt-i
         optIn: createFileTools({ timeZone: 'UTC', agentName: 'Assistant', drive, tools: readTools, readLatestCheckpoint: true }),
         plain: createFileTools({ timeZone: 'UTC', agentName: 'Assistant', drive, tools: [...readTools, 'write'] }),
     };
-    const inputs = { read: { fileId: ids[0] }, tree: {}, list: { limit: 1 }, search: { query: 'v1', mode: 'keyword' }, findText: { query: 'v1' } };
+    const inputs = { read: { fileId: ids[0] }, tree: {}, list: { limit: 1 }, search: { query: 'v1' }, findText: { query: 'v1' } };
     for (const [host, tools] of Object.entries(hosts)) for (const [tool, input] of Object.entries(inputs)) {
         const start = fixture.calls.length;
         const result = await tools.execute(tool, input);

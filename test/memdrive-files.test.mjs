@@ -370,7 +370,7 @@ test('keyword and hybrid search match the embedded text: heading words find a Ma
         // A file of another format is matched on its own text only.
         assert.deepEqual((await drive.search({ ...view, query: 'lights', mode: 'keyword' })).hits.map(hit => hit.path), ['/notes/plain.txt']);
     }
-    const tool = await createFileTools({ drive, tools: ['search'] }).execute('search', { query: 'quarterly', mode: 'keyword' });
+    const tool = await createFileTools({ drive, tools: ['search'] }).execute('search', { query: 'quarterly' });
     assert.deepEqual(tool.hits.find(hit => hit.content === table).range, tableHit.range);
     const searches = fixture.calls.filter(call => call.kind === 'query' && call.request.query.bool?.some(clause => clause.occur === 'must'));
     assert(searches.length && searches.every(call => call.request.query.bool.at(-1).queryString.defaultField === 'embeddingText'));

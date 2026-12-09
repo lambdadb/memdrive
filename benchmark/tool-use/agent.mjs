@@ -4,6 +4,10 @@ import { fileToolInstructions } from '@functional-systems/memdrive';
 import { guideURI, loadToolsName } from './host.mjs';
 import { openAI as openAITransport } from '../openai.mjs';
 
+// v49: the search tool takes only query, limit and prefix and always searches in hybrid mode; an input with mode or
+// embeddingQuery fails with INVALID_INPUT. The query description asks for a sentence or question that includes the names,
+// identifiers or terms known, the search description and the guide's retrieval topic no longer mention modes or
+// embeddingQuery, and the scripted searches pass no mode; the instructions, scenarios and scoring are unchanged.
 // v48: the runner takes --parallel. Without it requests are those of v47. With it an OpenAI request sends
 // parallel_tool_calls true and a Claude request leaves out disable_parallel_tool_use, and the host runs the calls of one
 // response one after another in the order returned; the manifest and summary record the condition. Every request
@@ -159,7 +163,7 @@ import { openAI as openAITransport } from '../openai.mjs';
 // adds tree and path-ordered, consistent list; v4: six main-only tools and
 // host-checkpointed writes; v3 wrote to main or a fork with at and restored views
 // with rollback; v2 published forks with merge; v1 used host view rebinding.
-export const protocol = 'memdrive-tool-use-v48';
+export const protocol = 'memdrive-tool-use-v49';
 /**
  * The fixed fields of every model request besides the model, output budget, tools and input. The
  * Anthropic transport translates the same request (see benchmark/anthropic.mjs).

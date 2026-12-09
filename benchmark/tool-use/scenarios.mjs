@@ -494,10 +494,10 @@ export async function prepareScenario(id, { client, name = newStoreName(), label
     }
     if (id === 'follow-up') {
         // Fixture search ignores the query. Here it ranks chunks by the words of four letters or more they share with the
-        // query, then by path, so a search returns the day it asks about first and not the day of another subject.
+        // query, then by path, so a search returns the day it asks about first and not the day of another subject. The
+        // search tool always searches in hybrid mode, whose semantic arm carries the query.
         fixture.rank = (docs, request) => {
-            const query = request.query.bayesian?.[0] ?? request.query;
-            const wanted = longWords(query.knn?.queryText ?? query.bool?.find(clause => clause.occur === 'must')?.queryString.query);
+            const wanted = longWords(request.query.bayesian[0].knn.queryText);
             const shared = doc => [...longWords(doc.content)].filter(word => wanted.has(word)).length;
             return [...docs].sort((a, b) => shared(b) - shared(a) || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
         };

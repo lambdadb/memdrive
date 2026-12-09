@@ -46,14 +46,6 @@ export function fileToolSchemas() {
     const operationDefs = { create, update, append, delete: remove, record };
     const operation = { type: 'object', oneOf: Object.keys(operationDefs).map(name => ({ $ref: `#/$defs/${name}` })) };
     const operations = described(array(operation, 100), 'One to 100 write operations. Not transactional; a failure can leave partial work.');
-    const searchProperties = { query: { type: 'string', minLength: 1,
-        description: 'Describe what you need for semantic or hybrid search. For keyword search, supply focused names, identifiers or terms; not a whole conversation. Keyword input is analyzed, not query syntax or an exact-match guarantee.' },
-        limit: { ...limit(1000), default: 10, description: 'Maximum ranked hits, 1–1000; defaults to 10. Multiple text hits can refer to the same file.' },
-        prefix: described(string, 'Absolute path prefix: search only files whose path starts with it. Defaults to /, the whole drive.', ['/notes/']),
-        mode: { type: 'string', enum: ['semantic', 'keyword', 'hybrid'], default: 'hybrid',
-            description: 'semantic: meaning and paraphrases. keyword: known terms. hybrid: combine both signals (default). No automatic mode switching.' },
-        embeddingQuery: { type: 'string', minLength: 1,
-            description: 'Optional separate input for embeddings; defaults to query. Hybrid keeps query for keyword matching. Keyword mode does not accept it.' } };
     const ranges = { startLine: { type: 'integer', minimum: 1, description: 'First line to read, one-based and inclusive; defaults to the first line.' },
         endLine: { type: 'integer', minimum: 1, description: 'Last line to read, one-based and inclusive; defaults to the last line.' },
         maxChars: { type: 'integer', minimum: 2, maximum: 64000, description: 'Maximum UTF-16 units per range page, 2–64000; defaults to 16000 for ranged reads. Omit all range options for a full original within the size limit.' },
@@ -66,10 +58,10 @@ export function fileToolSchemas() {
             dependencies: { offset: ['revision'], paths: { maxProperties: 1 } } },
         tree: object({ prefix: described(string, 'Folder to describe: an absolute path ending in /. Defaults to /, the whole drive.', ['/projects/']) }),
         list: continuation({ prefix: described(string, 'Absolute path prefix, usually a folder ending in /.', ['/notes/']), nameContains: described(string, 'Case-sensitive literal substring of the filename including its extension, not the directory path.', ['decision.md']), delimiter: { type: 'string', const: '/', description: 'Show each immediate subfolder once as a prefix, in path order with the files, instead of listing its files. Omit for every file below the prefix.' }, limit: { ...limit(1000), description: 'Maximum files and prefixes per page, 1–1000; defaults to 100.' } }),
-        search: { ...object(searchProperties, ['query']),
-            if: { properties: { mode: { const: 'keyword' } }, required: ['mode'] },
-            then: { not: { required: ['embeddingQuery'] } },
-        },
+        search: object({ query: { type: 'string', minLength: 1,
+            description: 'What you need, as a sentence or question in your own words that includes any names, identifiers or terms you know. It is matched by meaning and by its terms together. Not query syntax, and not a whole conversation.' },
+            limit: { ...limit(1000), default: 10, description: 'Maximum ranked hits, 1–1000; defaults to 10. Multiple text hits can refer to the same file.' },
+            prefix: described(string, 'Absolute path prefix: search only files whose path starts with it. Defaults to /, the whole drive.', ['/notes/']) }, ['query']),
         findText: continuation({ query: { type: 'string', minLength: 1, description: 'Nonempty literal string to find case-insensitively in originals.', examples: ['E-4172'] }, prefix: described(string, 'Absolute path prefix to narrow the literal scan.', ['/notes/']),
             limit: { ...limit(100), description: 'Maximum literal matches per page, 1–100; defaults to 20. An empty page may still return next.' } }),
         write: { ...object({ ...create.properties, ...updateProperties, version, said, note, op: { type: 'string', enum: ['create', 'update', 'append', 'delete', 'record'], description: 'Single write operation, with the fields of one operations item. Omit when using operations for a batch.' },

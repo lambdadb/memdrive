@@ -422,6 +422,12 @@ Protocol `memdrive-tool-use-v33` runs sent server instructions whose
 the file read, with the same tool definitions and scoring. Protocol
 `memdrive-tool-use-v34` runs had neither later conversations nor the entries
 scenarios, with the same tool definitions, instructions and other scenarios.
+Protocol `memdrive-tool-use-v48` runs offered `mode` and `embeddingQuery` on
+`search`, with a `query` description, a `search` description and a guide
+`retrieval` topic that described choosing among semantic, keyword and hybrid
+search, and searched in hybrid mode only when the model gave no `mode`, with the
+same instructions, scenarios and scoring; their scripted searches passed `mode:
+'keyword'` (see [One search query](#one-search-query)).
 Protocol `memdrive-tool-use-v47` runs had no `--parallel` option and always
 forbade parallel tool calls, recorded no `startMs` or `durationMs` in request
 receipts and reported no `requestsByTurn`, with the same requests, tools,
@@ -470,7 +476,7 @@ journal entries by path to a file it dated, and their `request` and
 journal text (`noWorkedResult`, `answerNotRecorded`) and asked for one line
 (`oneLine`). None
 of them validates the current wording, catalog, scoring and budget (protocol
-`memdrive-tool-use-v48`). `--instruction` independently
+`memdrive-tool-use-v49`). `--instruction` independently
 selects `server` (default), `workflow` (additional developer workflow text), or
 `user` (an explicit reminder appended to the task). Workflow injection approximates
 a loaded bundled skill; skill discovery/loading itself is not tested. Compare
@@ -1125,14 +1131,14 @@ rewarded. No model result for these scenarios is recorded in this repository; a
 run's report is a short-lived Actions artifact.
 
 **The fixture's ranked `search` does not rank.** It returns the chunks of the
-selected view under the requested `prefix`, if any, whatever the query and mode are. For these three scenarios the
+selected view under the requested `prefix`, if any, whatever the query is. For these three scenarios the
 harness returns them in path order, so every conversation receives the same nine
 candidates: the default limit of 10 returns all of them, with the paraphrase
 target third and the cross-language target fifth, and a smaller `limit` can
 exclude a target. Any `search` call with the default limit and without a
 `prefix` that excludes the target therefore surfaces the answer among
 distractors. These scenarios measure **tool selection and persistence, not
-retrieval relevance**, and their pass rates cannot rank search modes.
+retrieval relevance**, and their pass rates cannot rank search modes or queries.
 
 `findText` runs the SDK's real literal scan over the fixture's originals. Every
 word of four or more letters in the English question, every word of the Korean
@@ -1169,8 +1175,8 @@ conversations without any `search`. In `enumerate`, `findText` first and
 unscoped is the expected behavior, since the code spans two directories; its
 unscoped count shows cost, not a mistake. The counts cannot show:
 
-- retrieval quality or the difference between semantic, keyword and hybrid
-  search, because fixture search ignores the query;
+- retrieval quality or the difference between one query and another, because
+  fixture search ignores the query;
 - the real cost of an unscoped scan, because the drive holds nine small files;
 - behavior beyond three synthetic tasks with fixed wording and a few
   repetitions per guide condition;
@@ -1510,6 +1516,90 @@ The clause is not in the SDK from protocol v47. What these runs do not cover:
 other models and efforts; a drive whose files are already kept in other
 folders than the default layout, where the structure matters more than in
 `project-folder`'s one seeded folder; and a drive on live LambdaDB.
+
+## One search query
+
+The `search` tool takes only `query`, `limit` and `prefix` and always searches
+in hybrid mode, with the one `query` as both the keyword and the embedding
+input. Protocols v21 to v48 offered `mode` (`semantic`, `keyword` or
+`hybrid`, default `hybrid`; semantic before v21) and `embeddingQuery`, a
+separate embedding input, and described when to choose each. A replay of LongMemEval questions on live
+LambdaDB ([Hybrid input replay](../longmemeval/README.md#hybrid-input-replay-separate-keyword-and-semantic-inputs-without-a-model))
+found no split of one natural-language query into a keyword and an embedding
+input, and no single-signal mode, better than that query used for both sides
+beyond the noise, so the choice came out of the tool. The `query` description now asks for
+"a sentence or question in your own words that includes any names,
+identifiers or terms you know", and the `search` description and the guide's
+`retrieval` topic ask for the same. `drive.search()` keeps `mode` and
+`embeddingQuery`; a tool input with either fails with `INVALID_INPUT`.
+
+This benchmark cannot measure retrieval: fixture search returns the same
+chunks whatever the query (see [Retrieval tool
+selection](#retrieval-tool-selection)); `follow-up` alone ranks them by the
+words of four letters or more they share with the query, from the embedding
+input in hybrid mode. It measures what a model does with the tool.
+
+### Measurements
+
+Runs of December 9, 2026, 13:06 to 13:12 UTC, on the fixture with `--guide
+none`: `gpt-6.1-sol` at low reasoning and `claude-opus-5-5` at low effort,
+under `--tools eager` and `--tools deferred`. The control is a checkout of
+`main` at `016f927` (protocol v48), the candidate this build (v49), each built
+and run from its own checkout; control and candidate processes were started
+alternately, three seconds apart, in one wave per loading condition. Each arm
+ran `paraphrase`, `cross-language`, `enumerate`, `recall`, `follow-up`,
+`same-subject`, `routing` and `general-question` five times per model and
+condition: 40 conversations per cell. A query counts as a sentence when it ends
+with `?`, `.` or `!`, begins with an English question or auxiliary word (how,
+what, when, is, do, can and the like), or is Korean and ends in a verb ending;
+otherwise as keywords. The heuristic is coarse: "When customer stops paying
+loses access nonpayment who can restore access" counts as a sentence.
+
+| Model, loading | Arm | Passed | Model requests (mean) | `search` calls | `findText` calls | Searches with `mode` or `embeddingQuery` | Mean words per query | Sentence queries |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `gpt-6.1-sol`, eager | control | 40/40 | 202 (5.05) | 49 | 5 | 0/49 | 4.6 | 0/49 |
+| | candidate | 40/40 | 206 (5.15) | 48 | 5 | rejected 0/48 | 8.5 | 20/48 |
+| `gpt-6.1-sol`, deferred | control | 40/40 | 238 (5.95) | 49 | 5 | 2/49 (`keyword`) | 4.4 | 0/49 |
+| | candidate | 40/40 | 233 (5.83) | 47 | 5 | rejected 0/47 | 8.6 | 21/47 |
+| `claude-opus-5-5`, eager | control | 38/40 | 177 (4.42) | 40 | 17 | 0/40 | 4.3 | 0/40 |
+| | candidate | 40/40 | 166 (4.15) | 37 | 14 | rejected 0/37 | 5.5 | 0/37 |
+| `claude-opus-5-5`, deferred | control | 40/40 | 206 (5.15) | 43 | 8 | 4/43 (`keyword`) | 4.6 | 0/43 |
+| | candidate | 40/40 | 207 (5.17) | 44 | 7 | rejected 0/44 | 5.7 | 0/44 |
+
+No model request was sent again or failed, and no tool call failed, in either
+arm. No candidate search passed `mode` or `embeddingQuery`, so none was
+rejected; control searches set `mode: 'keyword'` in 6 of 181 and never
+`embeddingQuery`. The two control failures are `general-question`
+conversations of `claude-opus-5-5` under eager loading that recorded the
+question (`questionRecorded`, `oneEntry`), which varies between runs on this
+model (see [Shortening the search description](#shortening-the-search-description));
+no scenario's pass count is lower in the candidate.
+
+**`gpt-6.1-sol` writes longer queries, and about two in five as questions.**
+Its control queries were keyword lists ("current retention period support
+contact", "sourdough notes autolyse"); with the candidate 41 of 95 were
+questions or sentences ("What is the current retention period and support
+contact?", "When is my car inspection due?"), and the rest longer keyword
+lists ("sourdough notes autolyse starter crumb").
+
+**`claude-opus-5-5` still writes keyword phrases, a little longer.** None of
+its 81 candidate queries is a sentence by the heuristic ("dentist appointment
+date and time", "Priya Raman accountant"), as none of 83 control queries is;
+the description changed their length, not their form. What a keyword phrase
+retrieves in hybrid mode on live LambdaDB is outside this benchmark. The
+LongMemEval replay comes closest: the queries `gpt-6.1-sol` wrote in an earlier
+memory-arm run, all but one of 761 keyword phrases by the heuristic above and
+5.7 words long on average (counted from that replay's results), searched in hybrid mode with each query
+as both inputs, ranked evidence first for 511 of 761 searches (67.1%), against
+285 of 419 (68.0%) for the questions themselves, a difference within its noise.
+
+Rejected alternative, inputs that select the mode: separate fields for a
+sentence and for keywords, each sent to its own side of hybrid search. The
+LongMemEval replay found split and single-signal inputs no better than one
+query in hybrid mode, so a second field would ask the model for a choice that
+buys nothing. What these runs do not cover: retrieval quality, other models and
+efforts, the `guide` and resource channels, and scenarios beyond the eight
+listed.
 
 ## Links between files
 

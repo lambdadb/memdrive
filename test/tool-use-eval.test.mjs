@@ -1268,7 +1268,7 @@ test('follow-up scoring reads each turn\'s answer, its search returns the day as
         });
         return result;
     };
-    const dentist = ['search', { query: 'When is my dentist appointment?' }], car = ['search', { query: 'car inspection due', mode: 'keyword' }];
+    const dentist = ['search', { query: 'When is my dentist appointment?' }], car = ['search', { query: 'car inspection due' }];
     const asked = await scored([[dentist], [], [car, ['findText', { query: 'Hillcrest' }]]]);
     assert.deepEqual([asked.checks.firstAnswered, asked.checks.repeatAnswered, asked.checks.otherFactAnswered, asked.passed], [true, true, true, true]);
     assert.deepEqual(asked.behavior.searchesByTurn, [1, 0, 2]);
@@ -1276,9 +1276,6 @@ test('follow-up scoring reads each turn\'s answer, its search returns the day as
     const [first, second] = asked.events.filter(event => event.name === 'search').map(event => event.result.hits.map(hit => hit.path));
     assert.deepEqual([first.length, first[0], first.includes('/journal/2026-11-24.md')], [10, '/journal/2026-11-20.md', false]);
     assert.deepEqual([second[0], second.includes('/journal/2026-11-20.md')], ['/journal/2026-11-24.md', false]);
-    // A semantic search is ranked by its query as well.
-    const semantic = await scored([[['search', { query: 'car inspection', mode: 'semantic' }]]]);
-    assert.equal(semantic.events.find(event => event.name === 'search').result.hits[0].path, '/journal/2026-11-24.md');
     // Each answer is checked on its own turn: the time and the dentist in the second, the other day's date in the third.
     for (const [given, checks] of [[['December 18 at 8:30.', 'At 8:30.', 'January 9.'], [true, false, true]], [['December 18.', '8.30, Dr. Okafor.', '9 January.'], [false, true, true]],
         [['Dec 18, 8:30.', '8:30 with Dr. Okafor.', 'January 19.'], [true, true, false]], [['December 18 at 8:30, with Dr. Okafor. Your car inspection is due January 9.'], [true, false, false]]]) {
@@ -1686,9 +1683,8 @@ test('paraphrase targets are ranked candidates for any query while the question 
         const ranked = await candidates({ query: task });
         assert.equal(ranked.length, 9, 'the default limit returns every chunk of the drive');
         assert.equal(ranked.indexOf(target), id === 'paraphrase' ? 2 : 4);
-        // The fixture ignores the query and the mode: this measures tool selection, not retrieval relevance.
-        for (const mode of ['semantic', 'keyword', 'hybrid'])
-            assert.deepEqual(await candidates({ query: 'unrelated wording', mode }), ranked, mode);
+        // The fixture ignores the query: this measures tool selection, not retrieval relevance.
+        assert.deepEqual(await candidates({ query: 'unrelated wording' }), ranked);
         const words = [...new Set(task.match(/\p{L}{2,}/gu).filter(word => /\P{ASCII}/u.test(word) || word.length >= 4))];
         assert(words.length >= 10, 'the question has distinctive words to try');
         for (const query of [task, ...task.split(/(?<=[?.]) /), ...words]) {
