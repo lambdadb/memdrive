@@ -1276,7 +1276,13 @@ status (plus the writer's file details for stage `write`) and
 `unrestoredFileIds`/`createdFileIds`; checkpoint names are removed. The hook runs
 once per `write` call, before validation. Its names must be unique for the
 store's lifetime, including across host restarts, so do not use a counter that
-restarts. Without the hook, `write` is a plain write.
+restarts. The hook is called before the write enters the branch's write queue,
+and the checkpoint is created right after that write; when `write` calls
+overlap and the hook answers a later call sooner, that call's write and
+checkpoint go first, so the order the hook hands out names need not be the
+order of the changes they capture. A host that needs the two orders to agree
+runs its `write` calls one at a time. Without the hook, `write` is a plain
+write.
 
 With the hook, `read`, `tree`, `list`, `search` and `findText` also read main's
 [latest checkpoint](#read-the-latest-checkpoint) (`at: { kind: 'latest' }`)
