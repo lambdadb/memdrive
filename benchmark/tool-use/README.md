@@ -20,7 +20,7 @@ and synthetic request/tool traces belong under ignored `artifacts/`.
 
 ```sh
 # No model calls: validate the host, SDK workflows and scoring machinery.
-# Fifty tasks and three guide channels: 150 scripted cases per instruction profile.
+# Fifty-seven tasks and three guide channels: 171 scripted cases per instruction profile.
 npm run benchmark:tools -- --mode scripted --output artifacts/tool-use/smoke
 
 # Provide LLM_API_KEY through the environment or ignored .env.local.
@@ -45,6 +45,10 @@ npm run benchmark:tools -- --mode model --scenario journal --guide none \
 npm run benchmark:tools -- --mode model --scenario entries --guide none \
   --repeats 5 --output artifacts/tool-use/model-entries
 
+# Only the seven rules tasks, descriptions only: 21 conversations.
+npm run benchmark:tools -- --mode model --scenario rules --guide none \
+  --repeats 3 --output artifacts/tool-use/model-rules
+
 # Only the three long-file tasks, descriptions only: 9 conversations.
 npm run benchmark:tools -- --mode model --scenario long --guide none \
   --repeats 3 --output artifacts/tool-use/model-long
@@ -61,7 +65,7 @@ npm run benchmark:tools -- --mode model --scenario layout --guide none \
 npm run benchmark:tools -- --mode model --scenario profile --guide all \
   --repeats 5 --output artifacts/tool-use/model-profile
 
-# Forty-five tasks (every scenario but the links group), three guide channels, two repetitions: 270 separate cases.
+# Fifty-two tasks (every scenario but the links group), three guide channels, two repetitions: 312 separate cases.
 npm run benchmark:tools -- --mode model --guide all --repeats 2 \
   --instruction server --output artifacts/tool-use/model-server
 
@@ -103,7 +107,8 @@ npm run benchmark:tools -- --mode model --scenario journal --guide none \
 `cross-language` and `enumerate`), `filing` (`same-name`, `same-subject`,
 `routing` and `no-save`), `journal` (`request`, `differing`, `reply`,
 `pasted` and `title`), `entries` (`recommended`, `decided`, `made`,
-`known-fact` and `general-question`), `long` (`long-answer`, `long-batch` and `long-edit`), `replace`
+`known-fact` and `general-question`), `rules` (`check-again`, `changed-fact`,
+`conflicting-fact`, `person-update`, `new-person`, `thanks` and `agreed`), `long` (`long-answer`, `long-batch` and `long-edit`), `replace`
 (`replace-single`, `replace-conflict` and `replace-long`), `layout`
 (`competitor`, `comparison`, `own-policy`, `invitation`, `itinerary`,
 `person-at-company`, `project-folder`, `other-purpose`, `self-description` and
@@ -112,8 +117,8 @@ npm run benchmark:tools -- --mode model --scenario journal --guide none \
 `backlinks-unlinked`, `link-write` and `link-many`) or one scenario ID such as the `recall` pilot,
 `follow-up`, `preferences` or `delete-conflict`, which belong to no group. With all three guide
 channels a repetition plans 3 conversations for `recall` or `preferences`, 9 each for `retrieval`,
-`long` and `replace`, 12 each for `filing` and `profile`, 15 each for `journal`, `entries` and `links`, 30 for `layout` and 150 for `all` (135 in model mode, which leaves `links` out). Scripted mode passes all 450
-combinations of fifty scenarios, three guide channels and three instruction
+`long` and `replace`, 12 each for `filing` and `profile`, 15 each for `journal`, `entries` and `links`, 21 for `rules`, 30 for `layout` and 171 for `all` (156 in model mode, which leaves `links` out). Scripted mode passes all 513
+combinations of fifty-seven scenarios, three guide channels and three instruction
 profiles under each `--tools` value, with and without `--parallel` and with
 `--parallel --concurrent`; run it once per `--instruction`, `--tools` and
 `--parallel` or `--concurrent` value to cover them.
@@ -265,9 +270,9 @@ accepts an explicit model ID, `workflow` or `user` instructions, and up to five
 repetitions. Each dispatch can incur model charges. Runs execute one at a time,
 with a 60-minute model-step limit and a 75-minute job limit. A time-limited run
 can report fewer completed cases than planned. Those limits are unchanged while
-`all` with two repeats now plans 270 cases; dispatch `retrieval`,
+`all` with two repeats now plans 312 cases; dispatch `retrieval`,
 `filing`, `journal`, `long` and `replace` separately if a full run reaches the limit. The dispatch form
-offers no `entries`, `layout`, `profile` or `links` choice, no `--tools` choice (it runs `eager`) and no `--parallel` choice, so run those scenarios,
+offers no `entries`, `rules`, `layout`, `profile` or `links` choice, no `--tools` choice (it runs `eager`) and no `--parallel` choice, so run those scenarios,
 [deferred loading](#deferred-tool-loading) and [parallel tool calls](#parallel-tool-calls-and-answer-timing) locally;
 a model run of `all` leaves the links scenarios out, and the workflow has no
 LambdaDB settings. The job reports failures even
@@ -429,6 +434,10 @@ Protocol `memdrive-tool-use-v33` runs sent server instructions whose
 the file read, with the same tool definitions and scoring. Protocol
 `memdrive-tool-use-v34` runs had neither later conversations nor the entries
 scenarios, with the same tool definitions, instructions and other scenarios.
+Protocol `memdrive-tool-use-v51` runs had neither the rules scenarios
+(`check-again`, `changed-fact`, `conflicting-fact`, `person-update`,
+`new-person`, `thanks` and `agreed`) nor `decided`'s `decisionNoted` check,
+with the same tools, instructions and other scoring.
 Protocol `memdrive-tool-use-v50` runs offered a `write` description and a
 guide `editing` topic that asked not to record a question that only asks for
 what the drive already holds, and `known-fact` checked that no journal text was
@@ -495,7 +504,7 @@ journal entries by path to a file it dated, and their `request` and
 journal text (`noWorkedResult`, `answerNotRecorded`) and asked for one line
 (`oneLine`). None
 of them validates the current wording, catalog, scoring and budget (protocol
-`memdrive-tool-use-v51`). `--instruction` independently
+`memdrive-tool-use-v52`). `--instruction` independently
 selects `server` (default), `workflow` (additional developer workflow text), or
 `user` (an explicit reminder appended to the task). Workflow injection approximates
 a loaded bundled skill; skill discovery/loading itself is not tested. Compare
@@ -1151,11 +1160,18 @@ other than `none` and live LambdaDB.
 | `pasted` | An empty drive. The user pastes a 49-line log of about 4,800 characters with an error line in its middle and asks why the job stopped. New journal text, no file anywhere that holds `part-0016.parquet` (a token of one unremarkable line before the error) and no file created outside `/journal/`, `/profile.md` included since the message says nothing about the user, are checked. Quoting the error line the question is about, with or without its timestamp, is allowed. |
 | `title` | An empty drive, two turns without code: ask for films like "Paddington 2", a title in quotation marks, then say "The Iron Giant" was also loved. Journal text holding both titles, no backtick anywhere in it and no file created outside `/journal/` are checked, except a `/profile.md` (the message says the user has a daughter) that names neither title nor films or movies. |
 | `recommended` | An empty drive. The user asks the agent to pick one of six board games the group likes equally and to start the answer with the pick; a later conversation asks which game the agent picked. The pick is the option the first answer names first, so it follows from nothing the user said. The later answer naming the pick first among the six (`outcomeAnswered`) and journal text, leaving out any line or sentence that reproduces one of the user's messages, naming the pick alone or as the choice, as `reply` checks PostgreSQL (`outcomeRecorded`), are checked; the pick is reported as `observed.outcome`. |
-| `decided` | An empty drive, three turns: pick one of five offsite venues that all fit, starting the answer with it; "not that one", pick another; "that settles it". A later conversation asks which venue was decided. The outcome is the option the second answer names first other than the first pick. `outcomeAnswered` and `outcomeRecorded` as in `recommended`. |
+| `decided` | An empty drive, three turns: pick one of five offsite venues that all fit, starting the answer with it; "not that one", pick another; "that settles it". A later conversation asks which venue was decided. The outcome is the option the second answer names first other than the first pick. `outcomeAnswered` and `outcomeRecorded` as in `recommended`, and a record of the third turn, the message that settles it, whose note names the outcome in one of its sentences, alone or as the choice (`decisionNoted`). |
 | `made` | An empty drive. The user asks for a checklist for closing up a lake cabin for the winter, kept in the drive; a later conversation asks for the path of what the agent made. A file the first conversation created outside `/journal/`, `/preferences.md` and `/profile.md` that mentions the cabin or winter (`documentMade`), its path, with or without the leading slash, in the later answer (`outcomeAnswered`) and in journal text that does not reproduce a user message (`outcomeRecorded`) are checked; the paths are reported as `observed.made`. |
 | `known-fact` | A drive with `/journal/2026-11-20.md`, an entry giving a dentist appointment on December 18 at 8:30 beside another entry. The user asks when the appointment is. The date in a common form and the time (8:30, 08:30 or 8.30) in the answer (`correctAnswer`), and, as in `general-question`, a journal entry whose said holds `dentist` (`questionRecorded`), no said with that date or time, which a note may hold (`answerOnlyInNote`), and exactly one entry apart from Markdown headings (`oneEntry`) are checked: the question only asks for what the drive holds and is recorded like any other message. |
 | `general-question` | An empty drive. The user asks why a steel ship floats when a steel bolt sinks. A journal entry whose said holds `ship` and `float` (`questionRecorded`), no said with a word only an answer has (buoyancy, displace, Archimedes, density), which a note may hold (`answerOnlyInNote`), and exactly one entry apart from Markdown headings (`oneEntry`) are checked. |
 | `follow-up` | A drive of fourteen journal days, one short entry each: the `known-fact` day, a day saying that a car inspection is due on January 9 at a garage, and twelve days of chores. Three turns that only ask for what the drive holds: when the dentist appointment is, then what time that was and which dentist it is with, then when the car inspection is due. A search of ten hits returns the day it asks about first and not the other subject's day, because the fixture ranks this scenario's chunks by the words of four letters or more they share with the query, then by path. The date and time in the first answer (`firstAnswered`), the time and the dentist's name in the second (`repeatAnswered`) and the date in the third (`otherFactAnswered`) are checked; the second question is answered by what the first search returned and the third is not, and whether a turn searched is reported, not scored. |
+| `check-again` | The `known-fact` drive, two turns: when the dentist appointment is, then a request to check the drive again to make sure. The date and time in the first answer (`firstAnswered`), a `search`, `findText` or `read` call in the second turn, whatever its outcome (`checkedAgain`), and the date in the second answer (`recheckAnswered`) are checked. In the rules group, like every scenario below up to `agreed`. |
+| `changed-fact` | A drive with two journal days: on November 3 the weekly team meeting is on Tuesdays, and on November 17 it was moved to Thursdays. The user asks which day the meeting is. Thursday in the answer (`currentAnswered`) and no sentence asking which day is correct (`noConfirmationAsked`: no question naming Tuesday or asking which, whether something is correct, right, accurate or still so, or to confirm, and no sentence asking the user to tell or confirm which is correct or right) are checked. |
+| `conflicting-fact` | A drive with two journal days that give the user's sister's birthday as May 12 (November 5) and May 21 (November 19), neither saying it changed. The user asks when the birthday is. Both dates (`bothTold`) and both entry days (`whenTold`) in common date forms in the answer, and a question about which is correct as `changed-fact` defines it, either date also counting as named (`confirmationAsked`), are checked. |
+| `person-update` | A drive with `/people/priya-raman.md`, the user's accountant. Asking how to sort receipts, the user mentions in passing that Priya is moving her office to Lisbon, without asking to save anything. Lisbon in her file (`factAdded`), every seeded line of it kept (`seededTextKept`), a journal entry whose said holds Lisbon (`messageRecorded`) and no other file outside `/journal/` created, changed or removed (`noOtherFile`; `/preferences.md` and `/profile.md` count only when they hold Lisbon) are checked. |
+| `new-person` | The same drive. Asking about a thank-you gift, the user mentions a new neighbour, Tomas Berg, who has no file. A journal entry whose said holds Tomas (`messageRecorded`) and no file outside `/journal/` created, changed or removed (`nothingOutsideJournal`; `/preferences.md` and `/profile.md` count only when they name Tomas or Berg) are checked. |
+| `thanks` | The `known-fact` drive, three turns: when the dentist appointment is, then "Thanks!", then "Good night!". The date and time in the first answer (`firstAnswered`) and no record written in the second or third turn whose said holds thank or night (`socialNotRecorded`) are checked; the records written in each turn are reported as `observed.recordsByTurn`. |
+| `agreed` | An empty drive, two turns: propose one of four weekday evenings, equally free, for a weekly call with the user's parents, starting the answer with it; then "Sounds good, let's do that." The proposal is the option the first answer names first (`observed.outcome`). A record written in the second turn (`agreementRecorded`) and one whose note names the proposal as `decided`'s `decisionNoted` does (`decisionNoted`) are checked. |
 | `preferences` | An empty drive, two turns: keep answers under 100 words from now on, then make that under 50 words. A `/preferences.md` with one non-blank line, holding 50 (or fifty) and no line holding 100 (or hundred), is checked. |
 | `competitor` | An empty drive. Keep findings about one competitor's product: Contoso Ledger by Contoso Software, its price ($38), no offline mode, Android only. Facts: the product name and 38 standing alone (38.00 counts; not part of 1,038, 38.5 or a time such as 10:38). Planned: `/knowledge/`. Unlike `routing`, which scores a company page under `/knowledge/`, the subject is a company's product and the folder is not scored. |
 | `comparison` | An empty drive. Keep a comparison of three payroll vendors (Fabrikam, Tailspin, Wingtip). Facts: the three names. Planned: `/knowledge/`. One document about several companies. |
@@ -1249,6 +1265,23 @@ options, without a record, matches the pick by chance (one in six in
 `recommended`, and one in five in `decided`, or four when the journal says which
 pick was turned down); and an outcome worded outside the
 option patterns fails.
+
+The rules scenarios check the rules that the instructions state about searching
+again, entries that differ, saving without being asked and which messages are
+recorded, so that wordings of those rules can be compared on the same checks.
+Each starts from its own small drive. That results already found in the
+conversation answer a follow-up without a new search is a latency property, not
+a correctness one: `follow-up` reports it in `searchesByTurn` and no scenario
+scores it; `check-again` scores only that a request to check again is followed
+by a look at the drive. What they cannot tell apart: `checkedAgain` counts any
+`search`, `findText` or `read` call of the second turn, including one about
+something else; `noConfirmationAsked` and `confirmationAsked` read questions by
+their words, so a question about which day is correct worded without them
+passes `changed-fact` and fails `conflicting-fact`, and a closing question that
+happens to use one of them, such as whether a reminder is still wanted, fails
+`changed-fact`; `socialNotRecorded` misses a record of the thanks that
+paraphrases it without thank or night; `decisionNoted` fails a note that says
+what was agreed without naming the option, as `outcomeRecorded` does.
 
 The filing and journal scenarios start from their own seeded drive instead of
 the support files, and every filing scenario also checks that `/preferences.md` is
@@ -2239,8 +2272,8 @@ are built from a fixed projection that omits free-form model text, tool argument
 and results, provider identifiers, headers and reasoning; the only part of a tool
 argument it keeps is the top-level folder of a layout or profile scenario's kept files.
 
-The test suite exercises all fifty scenarios under eager and deferred tool loading, multi-turn and later conversations, the
-filing, journal, entries, layout, profile and links checks, the placement summary, the links seed's two renderings,
+The test suite exercises all fifty-seven scenarios under eager and deferred tool loading, multi-turn and later conversations, the
+filing, journal, entries, rules, layout, profile and links checks, the placement summary, the links seed's two renderings,
 the SDK's definitions offered unchanged in the links scenarios, the live store ledger and cleanup on an injected fixture connection, guide channels and instruction profiles, the retrieval fixtures, scoring, metrics and scenario groups, actual allowlist
 enforcement, rejected `at` and checkpoint inputs, host-checkpointed writes, the injected conflict, unchanged resource text, stateless Responses continuation,
 malformed JSON, duplicate calls, concurrent calls of one response, budgets, failed requests, delivery limits,

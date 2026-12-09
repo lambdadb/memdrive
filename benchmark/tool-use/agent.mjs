@@ -4,6 +4,12 @@ import { fileToolInstructions } from '@functional-systems/memdrive';
 import { guideURI, loadToolsName } from './host.mjs';
 import { openAI as openAITransport } from '../openai.mjs';
 
+// v52: the rules scenarios are added: check-again, changed-fact, conflicting-fact, person-update, new-person, thanks and
+// agreed, which score searching again when asked to check, answering from entries that differ with and without a stated
+// change, saving a new fact about a person who has a file and not creating one for a new person, not recording a message
+// that only thanks or says goodbye, and recording a short agreement with a note naming what was agreed; decided also checks
+// that the message that settles the decision is recorded with a note naming the venue (decisionNoted); tool definitions,
+// instructions and the other scenarios and scoring are unchanged.
 // v51: the write description and the guide's editing topic no longer ask not to record a question that only asks for what
 // the drive already holds, so every user message is recorded; known-fact checks one entry whose said holds its question,
 // with the date and time only in a note (questionRecorded, answerOnlyInNote and oneEntry, instead of noEntryAdded), and the
@@ -171,7 +177,7 @@ import { openAI as openAITransport } from '../openai.mjs';
 // adds tree and path-ordered, consistent list; v4: six main-only tools and
 // host-checkpointed writes; v3 wrote to main or a fork with at and restored views
 // with rollback; v2 published forks with merge; v1 used host view rebinding.
-export const protocol = 'memdrive-tool-use-v51';
+export const protocol = 'memdrive-tool-use-v52';
 /**
  * The fixed fields of every model request besides the model, output budget, tools and input. The
  * Anthropic transport translates the same request (see benchmark/anthropic.mjs).

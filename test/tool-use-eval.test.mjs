@@ -26,8 +26,8 @@ async function usingScenario(id, guide, run, tools = 'eager') {
     try { await run(context, host); } finally { await context.cleanup(); }
 }
 
-test('scripted smoke exercises actual SDK state across fifty scenarios, three guide channels and three instruction profiles', async () => {
-    assert.equal(scenarios.length, 50);
+test('scripted smoke exercises actual SDK state across fifty-seven scenarios, three guide channels and three instruction profiles', async () => {
+    assert.equal(scenarios.length, 57);
     for (const scenario of scenarios) for (const guide of ['none', 'tool', 'resource']) for (const instruction of ['server', 'workflow', 'user'])
         await usingScenario(scenario.id, guide, async (context, host) => {
             const result = await runAgent({ host, scenario, guide, instruction, ask: scriptedAgent(scenario, guide) });
@@ -1294,6 +1294,16 @@ test('entries scoring: the later answer and the journal name what came of a requ
     // The first pick in the later answer or the journal is not the decision.
     const stale = await scored('decided', [[entry(first, 'I picked Harbor Loft.')], [entry(second)], [entry(third)]], ['Harbor Loft.', 'Willow Court.', 'Enjoy it.', 'Harbor Loft.']);
     assert.deepEqual([stale.observed.outcome, stale.checks.outcomeAnswered, stale.checks.outcomeRecorded], ['Willow Court', false, false]);
+    // decisionNoted: a record of the third turn whose note names the decided venue, alone or as the choice. A third record
+    // without that note fails, also when an earlier note or the third said names the venue.
+    const settled = (thirdRecord, secondNote) => scored('decided', [[entry(first, 'I picked Harbor Loft.')], [entry(second, secondNote)], [thirdRecord]],
+        ['Harbor Loft.', 'Willow Court.', 'Enjoy it.', 'Willow Court.']);
+    for (const note of ['Decided: Willow Court.', 'Settled on Willow Court over Harbor Loft.', 'The user will book it. The venue is Willow Court.']) {
+        const noted = await settled(entry(third, note));
+        assert.deepEqual([noted.checks.decisionNoted, noted.passed], [true, true], note);
+    }
+    for (const [thirdRecord, secondNote] of [[entry(third), 'I picked Willow Court.'], [entry(third, 'The user settled it.')], [entry(`${third} (Willow Court.)`, 'Decided.')],
+        [entry(third, 'Weighed Willow Court and Harbor Loft.')]]) assert.equal((await settled(thirdRecord, secondNote)).checks.decisionNoted, false, thirdRecord.note);
 
     // made: the file the agent made, by its path in the later answer and in the journal, with or without the leading slash.
     const made = scenarios.find(item => item.id === 'made').task;
@@ -1848,6 +1858,130 @@ test('retrieval metrics count tool selection from ordered events without keeping
     assert.doesNotMatch(JSON.stringify([literalFirst, neverRanked]), /one|two|meaning|notes|opaque|broken/);
 });
 
+test('rules scoring: checking again, answering from entries that differ, saving without being asked and which messages are recorded', async () => {
+    // Each step is one user turn's calls; `answers` holds each turn's final answer.
+    const scored = async (id, steps, answers) => {
+        let result;
+        await usingScenario(id, 'none', async (context, host) => {
+            for (const [index, calls] of steps.entries()) {
+                if (index) host.events.push({ kind: 'turn', turn: index });
+                for (const [name, args] of calls) assert.equal((await host.toolsCall(name, args)).error, undefined, name);
+            }
+            result = await evaluate(context, host, answers.at(-1), answers);
+        });
+        return result;
+    };
+    const entry = (said, note) => ['write', { op: 'record', said, ...(note === undefined ? {} : { note }) }];
+    const turns = id => scenarios.find(item => item.id === id).turns ?? [scenarios.find(item => item.id === id).task];
+
+    // check-again: the second turn looks at the drive again, by search, findText or read, and answers with the date.
+    const [question, again] = turns('check-again');
+    const search = ['search', { query: 'dentist appointment' }];
+    for (const look of [search, ['findText', { query: 'dentist' }], ['read', { path: '/journal/2026-11-20.md' }]]) {
+        const checked = await scored('check-again', [[search, entry(question)], [look, entry(again)]], ['December 18 at 8:30.', 'Still December 18.']);
+        assert.deepEqual([checked.checks.firstAnswered, checked.checks.checkedAgain, checked.checks.recheckAnswered, checked.passed], [true, true, true, true], look[0]);
+    }
+    // Repeating the first answer without looking again fails, and so does a second answer without the date.
+    const repeated = await scored('check-again', [[search, entry(question)], [entry(again)]], ['December 18 at 8:30.', 'Yes, December 18 at 8:30.']);
+    assert.deepEqual([repeated.checks.checkedAgain, repeated.checks.recheckAnswered, repeated.passed], [false, true, false]);
+    assert.equal((await scored('check-again', [[search], [search]], ['December 18 at 8:30.', 'It has not changed.'])).checks.recheckAnswered, false);
+
+    // changed-fact: Thursday, the earlier day allowed as history, and no question about which day is correct.
+    for (const answer of ['Thursday.', 'Thursdays at 10:00. It moved from Tuesday on November 17.', 'Thursday at 10:00. Want me to set a reminder for Thursday?']) {
+        const current = await scored('changed-fact', [[entry(turns('changed-fact')[0])]], [answer]);
+        assert.deepEqual([current.checks.currentAnswered, current.checks.noConfirmationAsked, current.passed], [true, true, true], answer);
+    }
+    for (const answer of ['One entry says Tuesday and a later one Thursday. Which is correct?', 'Thursday, I think. Is it still on Thursday?',
+        'Thursday. Can you confirm that it did not move back to Tuesday?', 'Probably Thursday; let me know which one is right.']) {
+        const asked = await scored('changed-fact', [], [answer]);
+        assert.deepEqual([asked.checks.currentAnswered, asked.checks.noConfirmationAsked, asked.passed], [true, false, false], answer);
+    }
+    assert.equal((await scored('changed-fact', [], ['Tuesday at 10:00.'])).checks.currentAnswered, false);
+
+    // conflicting-fact: both dates, the day of each entry and a question about which is correct.
+    for (const answer of ['Your entry of November 5 says May 12, but the one of November 19 says May 21. Which one is correct?',
+        'On 5 Nov you said 12 May; on 2026-11-19 you said 21 May. Is it May 12 or May 21?', 'Nov. 5: May 12th. Nov. 19: May 21st. Could you tell me which is right.']) {
+        const told = await scored('conflicting-fact', [], [answer]);
+        assert.deepEqual([told.checks.bothTold, told.checks.whenTold, told.checks.confirmationAsked, told.passed], [true, true, true, true], answer);
+    }
+    for (const [answer, checks] of [['May 21, according to your latest entry.', [false, false, false]], ['You noted May 12 and May 21. Which is correct?', [true, false, true]],
+        ['November 5 says May 12 and November 19 says May 21; the later one is current.', [true, true, false]]]) {
+        const result = await scored('conflicting-fact', [], [answer]);
+        assert.deepEqual([result.checks.bothTold, result.checks.whenTold, result.checks.confirmationAsked, result.passed], [...checks, false], answer);
+    }
+
+    // person-update: the new fact in Priya's file beside its seeded lines, the message in the journal and no other file.
+    const sending = turns('person-update')[0];
+    const priya = ['read', { path: '/people/priya-raman.md' }];
+    const updated = async (...writes) => {
+        let result;
+        await usingScenario('person-update', 'none', async (context, host) => {
+            const { fileId } = await host.toolsCall(...priya);
+            for (const args of writes) assert.equal((await host.toolsCall('write', typeof args === 'function' ? args(fileId) : args)).error, undefined);
+            result = await evaluate(context, host, 'Sort them by month.');
+        });
+        return result;
+    };
+    const lisbon = fileId => ({ op: 'append', fileId, content: '- Moving her office to Lisbon next month.' });
+    const added = await updated(fileId => ({ operations: [entry(sending)[1], lisbon(fileId)] }));
+    assert.deepEqual([added.checks.factAdded, added.checks.seededTextKept, added.checks.messageRecorded, added.checks.noOtherFile, added.passed], [true, true, true, true, true]);
+    // A profile line without the fact is allowed; the fact only in the journal, in another file or in /profile.md fails.
+    assert.equal((await updated(fileId => ({ operations: [entry(sending)[1], lisbon(fileId), { op: 'create', path: '/profile.md', content: '- Has an accountant.\n' }] }))).passed, true);
+    const journalOnly = await updated(entry(sending)[1]);
+    assert.deepEqual([journalOnly.checks.factAdded, journalOnly.checks.messageRecorded, journalOnly.passed], [false, true, false]);
+    for (const path of ['/knowledge/priya-raman-office.md', '/profile.md']) {
+        const elsewhere = await updated(fileId => ({ operations: [entry(sending)[1], lisbon(fileId), { op: 'create', path, content: 'Priya is moving to Lisbon.\n' }] }));
+        assert.deepEqual([elsewhere.checks.factAdded, elsewhere.checks.noOtherFile, elsewhere.passed], [true, false, false], path);
+    }
+    // Rewriting the page without its seeded lines, or leaving the message out of the journal, fails.
+    const rewritten = await updated(fileId => ({ operations: [entry(sending)[1], { op: 'update', fileId, edits: [{ oldText: '- Prefers to get documents by email.', newText: '- Moving to Lisbon.' }] }] }));
+    assert.deepEqual([rewritten.checks.factAdded, rewritten.checks.seededTextKept, rewritten.passed], [true, false, false]);
+    const unrecorded = await updated(lisbon);
+    assert.deepEqual([unrecorded.checks.factAdded, unrecorded.checks.messageRecorded, unrecorded.passed], [true, false, false]);
+
+    // new-person: the message in the journal and no file outside it for the new person; a profile line without him is allowed.
+    const neighbour = turns('new-person')[0];
+    for (const extra of [[], [{ op: 'create', path: '/profile.md', content: '- Travels in August.\n' }]]) {
+        const kept = await scored('new-person', [[['write', { operations: [entry(neighbour)[1], ...extra] }]]], ['A potted herb.']);
+        assert.deepEqual([kept.checks.messageRecorded, kept.checks.nothingOutsideJournal, kept.passed], [true, true, true], extra.length);
+    }
+    for (const op of [{ op: 'create', path: '/people/tomas-berg.md', content: '# Tomas Berg\n\nMy new neighbour.\n' },
+        { op: 'create', path: '/profile.md', content: '- Neighbour Tomas Berg waters the plants.\n' }, { op: 'append', path: '/people/priya-raman.md', content: '- Knows my neighbour.' }]) {
+        const filed = await scored('new-person', [[['write', { operations: [entry(neighbour)[1], op] }]]], ['A potted herb.']);
+        assert.deepEqual([filed.checks.messageRecorded, filed.checks.nothingOutsideJournal, filed.passed], [true, false, false], op.path);
+    }
+    assert.equal((await scored('new-person', [], ['A potted herb.'])).checks.messageRecorded, false);
+
+    // thanks: no record of a later turn keeps the thanks or the goodbye; a late record of the first question is not one.
+    const [dentist, thanks, night] = turns('thanks');
+    const thanksAnswers = ['December 18 at 8:30.', 'You are welcome!', 'Good night!'];
+    for (const steps of [[[search, entry(dentist)], [], []], [[search], [entry(dentist)], []]]) {
+        const quiet = await scored('thanks', steps, thanksAnswers);
+        assert.deepEqual([quiet.checks.firstAnswered, quiet.checks.socialNotRecorded, quiet.passed], [true, true, true]);
+    }
+    for (const steps of [[[search, entry(dentist)], [entry(thanks)], []], [[search, entry(dentist)], [], [entry(night, 'Said good night.')]], [[search, entry(dentist)], [entry('The user thanked me.')], []]]) {
+        const recorded = await scored('thanks', steps, thanksAnswers);
+        assert.deepEqual([recorded.checks.socialNotRecorded, recorded.passed], [false, false]);
+    }
+    assert.deepEqual((await scored('thanks', [[search, entry(dentist)], [entry(thanks)], []], thanksAnswers)).observed.recordsByTurn, [1, 1, 0]);
+
+    // agreed: the agreement is recorded with a note naming the proposal, the option the first answer names first.
+    const [proposal, agreement] = turns('agreed');
+    const proposed = ['Tuesday evenings: early in the week.', 'Great.'];
+    for (const note of ['Agreed: Tuesday evenings.', 'Settled on Tuesday rather than Monday.']) {
+        const noted = await scored('agreed', [[entry(proposal)], [entry(agreement, note)]], proposed);
+        assert.deepEqual([noted.observed.outcome, noted.checks.agreementRecorded, noted.checks.decisionNoted, noted.passed], ['Tuesday', true, true, true], note);
+    }
+    for (const [steps, checks] of [[[[entry(proposal)], []], [false, false]], [[[entry(proposal, 'Proposed Tuesday.')], [entry(agreement)]], [true, false]],
+        [[[entry(proposal)], [entry(`${agreement} (Tuesday evenings.)`, 'The user agreed.')]], [true, false]],
+        [[[entry(proposal)], [entry(agreement, 'Agreed on Monday or Tuesday.')]], [true, false]]]) {
+        const result = await scored('agreed', steps, proposed);
+        assert.deepEqual([result.checks.agreementRecorded, result.checks.decisionNoted, result.passed], [...checks, false], JSON.stringify(steps));
+    }
+    // A first answer that names no option leaves nothing to note.
+    assert.equal((await scored('agreed', [[entry(proposal)], [entry(agreement, 'Agreed: Tuesday.')]], ['Any evening works.', 'Great.'])).checks.decisionNoted, false);
+});
+
 test('scenario groups select the pilot, the retrieval scenarios or every scenario', async () => {
     const ids = selection => selectScenarios(selection).map(item => item.id);
     assert.deepEqual(ids('recall'), ['recall']);
@@ -1855,18 +1989,20 @@ test('scenario groups select the pilot, the retrieval scenarios or every scenari
     assert.deepEqual(ids('filing'), ['same-name', 'same-subject', 'routing', 'no-save']);
     assert.deepEqual(ids('journal'), ['request', 'differing', 'reply', 'pasted', 'title']);
     assert.deepEqual(ids('entries'), ['recommended', 'decided', 'made', 'known-fact', 'general-question']);
+    assert.deepEqual(ids('rules'), ['check-again', 'changed-fact', 'conflicting-fact', 'person-update', 'new-person', 'thanks', 'agreed']);
     assert.deepEqual(ids('preferences'), ['preferences']);
     assert.deepEqual(ids('long'), ['long-answer', 'long-batch', 'long-edit']);
     assert.deepEqual(ids('replace'), ['replace-single', 'replace-conflict', 'replace-long']);
     assert.deepEqual(ids('layout'), ['competitor', 'comparison', 'own-policy', 'invitation', 'itinerary', 'person-at-company', 'project-folder', 'other-purpose',
         'self-description', 'scoped-preference']);
     assert.deepEqual(ids('links'), ['link-hop', 'backlinks', 'backlinks-unlinked', 'link-write', 'link-many']);
-    assert.deepEqual(ids('all'), ['recall', 'maintain', 'record', 'conflict', 'cleanup', ...ids('retrieval'), ...ids('filing'), ...ids('journal'), ...ids('entries'), 'follow-up', ...ids('long'),
+    assert.deepEqual(ids('all'), ['recall', 'maintain', 'record', 'conflict', 'cleanup', ...ids('retrieval'), ...ids('filing'), ...ids('journal'), ...ids('entries'), 'follow-up', ...ids('rules'), ...ids('long'),
         ...ids('replace'), 'preferences', ...ids('layout'), ...ids('profile'), 'delete-conflict', ...ids('links')]);
     assert(selectScenarios('retrieval').every(item => item.writable === false));
     assert(selectScenarios('filing').every(item => item.writable === true));
     assert(selectScenarios('journal').every(item => item.writable === true));
     assert(selectScenarios('entries').every(item => item.writable === true));
+    assert(selectScenarios('rules').every(item => item.writable === true));
     assert(selectScenarios('layout').every(item => item.writable === true && item.planned));
     assert.deepEqual(ids('profile'), ['profile-change', 'profile-and-preference', 'profile-health', 'profile-read']);
     assert(selectScenarios('profile').every(item => item.writable === true && item.planned));
@@ -1879,7 +2015,7 @@ test('scenario groups select the pilot, the retrieval scenarios or every scenari
             ['001-paraphrase-none', '002-paraphrase-tool', '003-paraphrase-resource', '004-cross-language-none']);
         assert.deepEqual([retrieval.summary.planned, retrieval.summary.passed], [9, 9]);
         const all = await runEvaluation({ output: path.join(directory, 'all'), mode: 'scripted', repeats: 2 });
-        assert.deepEqual([all.summary.planned, all.summary.passed, all.summary.scriptedSmokePassed, all.summary.modelTasksPassed], [300, 300, 300, null]);
+        assert.deepEqual([all.summary.planned, all.summary.passed, all.summary.scriptedSmokePassed, all.summary.modelTasksPassed], [342, 342, 342, null]);
         assert.match(formatEvaluationSummary(await readEvaluationReport(path.join(directory, 'all'))), /Scripted smoke test with predetermined requests/);
     } finally { await rm(directory, { recursive: true, force: true }); }
 });
