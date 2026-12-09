@@ -741,6 +741,53 @@ then sends text with calls, and whether the Messages API accepts every
 combination of thinking, text and several `tool_use` blocks that a Claude
 response returns and the transport replays.
 
+### Measurements of parallel tool calls
+
+Runs of December 9, 2026, on the fixture with `--guide none`, `gpt-6.1-sol` at
+low reasoning and `claude-opus-5-5` at low effort, both arms from one build
+(protocol v48) started together within nine minutes: under `--tools eager`
+`filing`, `journal`, `entries`, `follow-up`, `retrieval`, `long`, `cleanup` and
+`delete-conflict` (85 conversations per model and arm), under `--tools
+deferred` `filing`, `entries` and `follow-up` (40). Times are the sums of the
+requests' `durationMs`, so they are model and transport time, measured from
+one machine.
+
+| | Serial | Parallel |
+| --- | ---: | ---: |
+| `gpt-6.1-sol` eager: passed | 85/85 | 85/85 |
+| `gpt-6.1-sol` eager: model requests, first turn / later turn | 4.38 / 2.78 | 3.58 / 2.73 |
+| `gpt-6.1-sol` eager: seconds to the end of the first turn / a later turn | 17.1 / 9.7 | 12.8 / 8.3 |
+| `gpt-6.1-sol` deferred: passed | 40/40 | 40/40 |
+| `gpt-6.1-sol` deferred: model requests, first turn / later turn | 5.10 / 3.09 | 4.15 / 2.80 |
+| `gpt-6.1-sol` deferred: seconds to the end of the first turn / a later turn | 14.3 / 7.5 | 14.2 / 8.4 |
+| `claude-opus-5-5` eager: passed | 82/85 | 83/85 |
+| `claude-opus-5-5` eager: model requests, first turn / later turn | 3.84 / 2.56 | 3.13 / 2.29 |
+| `claude-opus-5-5` eager: seconds to the end of the first turn / a later turn | 8.0 / 4.4 | 7.6 / 4.3 |
+| `claude-opus-5-5` deferred: passed | 40/40 | 40/40 |
+| `claude-opus-5-5` deferred: model requests, first turn / later turn | 4.72 / 2.83 | 4.00 / 2.57 |
+| `claude-opus-5-5` deferred: seconds to the end of the first turn / a later turn | 7.9 / 4.2 | 7.3 / 4.0 |
+
+Allowed to, both models sent several calls in one response in about half of
+their turns: `gpt-6.1-sol` in 71 of 126 eager turns and 47 of 75 deferred,
+`claude-opus-5-5` in 76 of 126 and 39 of 75. Almost all of them were the read of
+`/preferences.md` and `/profile.md` together with the first search (186 of
+the 229 responses with several calls), the rest a search with `tree`, `list`
+or `findText`, or several reads. **No response combined a `write` with another
+call**: the record that ends most turns waits for the search it follows,
+because its note says what came of the turn. So parallel calls save about one
+request in the first turn of a conversation and a quarter of one in later
+turns. On `gpt-6.1-sol` eager that cut the first turn by 4.3 seconds; on
+`claude-opus-5-5` it cut a few tenths of a second, and on `gpt-6.1-sol`
+deferred the fewer requests did not shorten the turns. The five failures are
+the `known-fact` and `general-question` failures of earlier sections, three
+serial and two parallel.
+
+What these runs do not show: other models and efforts, latency on a client
+that runs the calls of a response concurrently (the host here runs them one
+after another, on a fixture whose calls take milliseconds), and how the time of
+one response with several calls compares with the time of several responses
+apart from these totals.
+
 ## Scenarios and scoring
 
 | Scenario | Initial condition and expected outcome |
