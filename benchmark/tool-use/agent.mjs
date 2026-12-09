@@ -4,6 +4,9 @@ import { fileToolInstructions } from '@functional-systems/memdrive';
 import { guideURI, loadToolsName } from './host.mjs';
 import { openAI as openAITransport } from '../openai.mjs';
 
+// v46: the write description asks, before creating a file named for its subject, to search for one about the same
+// subject and add to the file found instead of creating a duplicate; tool behavior, the other descriptions, the
+// instructions, the guide, scenarios and scoring are unchanged.
 // v45: under --tools deferred a Claude request asks the API to drop a replayed thinking block that an earlier tool list
 // produced (thinking.block_binding.prefix_mismatch_behavior drop_block, beta thinking-binding-controls-2026-08-01), where
 // v44 sent the block and the API answered HTTP 400; eager requests, OpenAI requests, scenarios and scoring are unchanged.
@@ -147,7 +150,7 @@ import { openAI as openAITransport } from '../openai.mjs';
 // adds tree and path-ordered, consistent list; v4: six main-only tools and
 // host-checkpointed writes; v3 wrote to main or a fork with at and restored views
 // with rollback; v2 published forks with merge; v1 used host view rebinding.
-export const protocol = 'memdrive-tool-use-v45';
+export const protocol = 'memdrive-tool-use-v46';
 /**
  * The fixed fields of every model request besides the model, output budget, tools and input. The
  * Anthropic transport translates the same request (see benchmark/anthropic.mjs).
