@@ -15,11 +15,12 @@ const usage = { input_tokens: 10, output_tokens: 5, cache_creation_input_tokens:
 /**
  * A stand-in Anthropic SDK client that plays the scripted agent of one scenario and guide: it hands the
  * script the tool results of the Messages request and answers with a thinking block and the script's
- * call or answer as Messages API blocks. It keeps every request body.
+ * call or answer as Messages API blocks. It keeps every request body, and for a request to the beta
+ * endpoint the betas it named.
  */
 function scriptedClaude(scenario, guide) {
-    const script = scriptedAgent(scenarios.find(item => item.id === scenario), guide), bodies = [];
-    return { bodies, messages: { create: async body => {
+    const script = scriptedAgent(scenarios.find(item => item.id === scenario), guide), bodies = [], betas = [];
+    const create = async body => {
         bodies.push(structuredClone(body));
         const input = body.messages.flatMap(message => message.role === 'user' ? message.content.filter(block => block.type === 'tool_result')
             .map(block => ({ type: 'function_call_output', call_id: block.tool_use_id, output: block.content })) : []);
@@ -28,7 +29,8 @@ function scriptedClaude(scenario, guide) {
             ? { type: 'tool_use', id: item.call_id, name: item.name, input: JSON.parse(item.arguments) } : { type: 'text', text: item.content[0].text })];
         return { id: 'msg_test', type: 'message', role: 'assistant', model: body.model, content, stop_reason: content.at(-1).type === 'tool_use' ? 'tool_use' : 'end_turn',
             stop_sequence: null, stop_details: null, usage };
-    } } };
+    };
+    return { bodies, betas, messages: { create }, beta: { messages: { create: async ({ betas: named, ...body }) => { betas.push(named); return create(body); } } } };
 }
 
 async function withDirectory(prefix, body) {
@@ -108,6 +110,10 @@ test('deferred tool loading runs through the Messages API translation and the sc
     assert.deepEqual(client.bodies.map(body => body.tools.map(tool => tool.name)),
         [['load_tools'], ['load_tools', 'write'], ['load_tools', 'write'], ['load_tools'], ['load_tools', 'search'], ['load_tools', 'search']]);
     assert.deepEqual(client.bodies[2].messages.flatMap(message => message.content.filter(block => block.type === 'thinking').map(block => block.signature)), ['SIG-1', 'SIG-2']);
+    // A thinking block is bound to the tool list of its request, so every request asks the API to drop one it no longer matches.
+    const thinking = { type: 'adaptive', block_binding: { prefix_mismatch_behavior: 'drop_block' } }, betas = ['thinking-binding-controls-2026-08-01'];
+    assert.deepEqual([client.bodies.map(body => body.thinking), client.betas], [client.bodies.map(() => thinking), client.bodies.map(() => betas)]);
+    assert.deepEqual([run.manifest.request.thinking, run.manifest.request.betas], [thinking, betas]);
     assert.deepEqual([run.manifest.tools, run.summary.tools], ['deferred', 'deferred']);
     // The scripted transport, eager and deferred: the report and the formatted summary name the condition.
     for (const tools of ['eager', 'deferred']) {

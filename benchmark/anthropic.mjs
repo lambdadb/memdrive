@@ -15,16 +15,24 @@ const completeStops = new Set(['end_turn', 'tool_use', 'stop_sequence']);
 const reasoningBlocks = new Set(['thinking', 'redacted_thinking']);
 /** The output-item field that carries the Messages API block an item came from, replayed verbatim. */
 const carried = 'anthropicBlock';
+/** The beta under which a request says what happens to a replayed thinking block that another request prefix produced. */
+const bindingControls = 'thinking-binding-controls-2026-08-01';
+/** Leaves such a block out of the request, where the API would otherwise reject the request with HTTP 400. */
+const dropUnbound = Object.freeze({ type: 'adaptive', block_binding: { prefix_mismatch_behavior: 'drop_block' } });
 
 /**
  * The request settings the transport adds or derives, in the form a manifest records them:
  * the effort (the override, else the request's reasoning effort), the tool choice for a request
  * that forbids parallel tool calls, automatic prompt caching, the thinking setting, which is left
  * out because current Claude models always think and reject turning it off, and how tool input
- * schemas are sent (see `messagesTool`).
+ * schemas are sent (see `messagesTool`). A thinking block is bound to the system prompt, tool list
+ * and messages of the request that produced it, so a caller whose tool list changes during a
+ * conversation sets `dropUnboundThinking`: thinking is then sent as adaptive, which is what leaving
+ * it out means, with the instruction to drop a block the request no longer matches, under a beta.
  */
-export const anthropicSettings = (effort, requestEffort = 'low') => ({ effort: effort ?? requestEffort,
-    tool_choice: { type: 'auto', disable_parallel_tool_use: true }, cache_control: { type: 'ephemeral' }, thinking: 'omitted',
+export const anthropicSettings = (effort, requestEffort = 'low', dropUnboundThinking = false) => ({ effort: effort ?? requestEffort,
+    tool_choice: { type: 'auto', disable_parallel_tool_use: true }, cache_control: { type: 'ephemeral' },
+    ...(dropUnboundThinking ? { thinking: dropUnbound, betas: [bindingControls] } : { thinking: 'omitted' }),
     toolSchemas: 'unchanged; a tool with a top-level oneOf, anyOf or allOf fails the request' });
 
 /**
@@ -46,7 +54,7 @@ export function messagesTool(tool) {
  * message; items this transport returned earlier replay their carried Messages API blocks
  * unchanged and in order, signatures included. `store` and `include` have no equivalent.
  */
-export function messagesRequest(request, effort) {
+export function messagesRequest(request, effort, dropUnboundThinking = false) {
     const system = [], messages = [];
     const add = (role, block) => {
         if (messages.at(-1)?.role === role) messages.at(-1).content.push(block);
@@ -64,12 +72,13 @@ export function messagesRequest(request, effort) {
             add('assistant', structuredClone(item[carried]));
         } else assert.fail('Unsupported input item for the Anthropic transport');
     }
-    const settings = anthropicSettings(effort, request.reasoning?.effort);
+    const settings = anthropicSettings(effort, request.reasoning?.effort, dropUnboundThinking);
     const tools = request.tools ?? [];
     return { model: request.model, max_tokens: request.max_output_tokens, ...(system.length ? { system } : {}), messages,
         ...(tools.length ? { tools: tools.map(messagesTool),
         tool_choice: request.parallel_tool_calls === false ? settings.tool_choice : { type: 'auto' } } : {}),
-        ...(settings.effort === undefined ? {} : { output_config: { effort: settings.effort } }), cache_control: settings.cache_control };
+        ...(settings.effort === undefined ? {} : { output_config: { effort: settings.effort } }), cache_control: settings.cache_control,
+        ...(dropUnboundThinking ? { thinking: structuredClone(settings.thinking) } : {}) };
 }
 
 /**
@@ -105,18 +114,20 @@ function responsesResponse(message) {
  * `client` defaults to a zero-argument SDK client
  * (credentials from `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or an `ant auth login` profile), or
  * one with `key`. Failures carry only what `requestFailure` records: an HTTP status, with the error's type and
- * code for a rejection that is not retried, or a cause code.
+ * code for a rejection that is not retried, or a cause code. With `dropUnboundThinking` (see
+ * `anthropicSettings`) the request goes to the beta Messages endpoint with the beta it needs.
  */
-export function anthropic({ client, key, effort, requestSeconds, wait = delay }) {
+export function anthropic({ client, key, effort, requestSeconds, dropUnboundThinking = false, wait = delay }) {
     assert(Number.isSafeInteger(requestSeconds) && requestSeconds > 0, 'Invalid request timeout');
     assert(effort === undefined || anthropicEfforts.includes(effort), 'Use --effort low, medium, high, xhigh or max');
     client ??= new Anthropic({ ...(key ? { apiKey: key } : {}), maxRetries: 0 });
     return async (request, { signal, onRetry } = {}) => {
-        const body = messagesRequest(request, effort);
+        const body = messagesRequest(request, effort, dropUnboundThinking), options = { signal, timeout: requestSeconds * 1000, maxRetries: 0 };
         return withRetry(async () => {
             let message;
             try {
-                message = await client.messages.create(body, { signal, timeout: requestSeconds * 1000, maxRetries: 0 });
+                message = dropUnboundThinking ? await client.beta.messages.create({ ...body, betas: [bindingControls] }, options)
+                    : await client.messages.create(body, options);
             } catch (error) {
                 // Most specific first: the timeout is a connection error, and every one of these is an APIError.
                 if (error instanceof Anthropic.APIUserAbortError) throw error;
