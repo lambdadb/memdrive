@@ -1,6 +1,7 @@
 // Deterministic transport smoke only. This is never evidence of model behavior.
 import { faq, paraphraseTargets, enumeratedCode, handoff, journalEvents, vendorList, faqTable, supportQuestions, concurrentQuestion, vendorsWithoutOsaka, linkTarget, manyTargets,
     analyticsPeople } from './scenarios.mjs';
+import { loadToolsName } from './host.mjs';
 
 const retention = [{ oldText: 'Retention is 30 days.', newText: 'Retention is 42 days.' }];
 // The file each scripted layout case keeps: where the default layout puts it, and /profile.md for the self-description.
@@ -242,10 +243,16 @@ export function scriptedAgent(scenario, guide) {
                                 : scenario.id === 'link-hop' ? `${/^.*notice.*$/m.exec(previous.content)[0]}\nSource: ${previous.path}`
                                     : scenario.id === 'backlinks' || scenario.id === 'backlinks-unlinked' ? analyticsPeople.join(', ')
                                         : scenario.id === 'link-write' ? [...analyticsPeople, 'Dana Okafor'].join(', ') : 'Done.';
-    let index = 0;
+    let index = 0, loads = 0;
     return async request => {
+        const offered = (request.tools ?? []).map(tool => tool.name);
+        // Under deferred loading the script first loads, by name, the tool its next step calls when the request does not offer it.
+        if (offered.includes(loadToolsName) && steps[index]?.name && !offered.includes(steps[index].name))
+            return { model: request.model, status: 'completed', usage: { input_tokens: 0, output_tokens: 0 },
+                output: [{ type: 'function_call', call_id: `load-${++loads}`, name: loadToolsName, arguments: JSON.stringify({ names: [steps[index].name] }) }] };
         const step = steps[index++];
-        const prior = request.input.filter(item => item.type === 'function_call_output').at(-1);
+        // The result a step reads is the last one of a drive tool, not of a load.
+        const prior = request.input.filter(item => item.type === 'function_call_output' && !item.call_id?.startsWith('load-')).at(-1);
         const previous = prior && JSON.parse(prior.output);
         const output = step && !('answer' in step) ? [{ type: 'function_call', call_id: `script-${index}`, name: step.name,
             arguments: JSON.stringify(typeof step.args === 'function' ? step.args(previous) : step.args) }]

@@ -80,6 +80,11 @@ npm run benchmark:tools -- --mode model --provider anthropic --scenario layout \
 # of which add a later conversation (see Links between files).
 npm run benchmark:tools -- --mode model --scenario links --guide none \
   --backend lambdadb --repeats 5 --output artifacts/tool-use/model-links
+
+# The filing tasks with tool definitions loaded on demand (see Deferred tool
+# loading); run the same command without --tools as the eager control.
+npm run benchmark:tools -- --mode model --scenario filing --guide none \
+  --tools deferred --repeats 3 --output artifacts/tool-use/model-filing-deferred
 ```
 
 `--scenario` takes `all` (default, every scenario; in model mode every scenario but the `links` group), `retrieval` (`paraphrase`,
@@ -97,7 +102,8 @@ npm run benchmark:tools -- --mode model --scenario links --guide none \
 channels a repetition plans 3 conversations for `recall` or `preferences`, 9 each for `retrieval`,
 `long` and `replace`, 12 each for `filing` and `profile`, 15 each for `journal`, `entries` and `links`, 30 for `layout` and 150 for `all` (135 in model mode, which leaves `links` out). Scripted mode passes all 450
 combinations of fifty scenarios, three guide channels and three instruction
-profiles; run it once per `--instruction` value to cover them.
+profiles under each `--tools` value; run it once per `--instruction` and
+`--tools` value to cover them.
 
 Model mode uses OpenAI Responses by default (a Claude model with
 [`--provider anthropic`](#model-provider)) with the explicit model ID, low reasoning,
@@ -144,7 +150,10 @@ Each conversation, with all turns of a multi-turn one together, is bounded by 16
 model rounds, 40 tool calls, a conservative 36,096-token request reservation,
 164,096 reported total tokens, 8,192 output tokens per request, 64,000 bytes per
 delivered tool result and a 15-minute model phase. A later conversation has the
-same bounds of its own, except the model phase, which covers both. The links
+same bounds of its own, except the model phase, which covers both. Under
+`--tools deferred`, rounds that only load tools are exempt from the round,
+tool-call and total-token bounds up to one per offered tool (see
+[Deferred tool loading](#deferred-tool-loading)). The links
 scenarios have a request reservation of 132,096 tokens and a total of 644,096
 (see [Links between files](#links-between-files)); a scenario's `limits` in the
 manifest's `scenarios` names the bounds it replaces. Each model request attempt has a three-minute timeout. The token estimator is
@@ -245,7 +254,8 @@ with a 60-minute model-step limit and a 75-minute job limit. A time-limited run
 can report fewer completed cases than planned. Those limits are unchanged while
 `all` with two repeats now plans 270 cases; dispatch `retrieval`,
 `filing`, `journal`, `long` and `replace` separately if a full run reaches the limit. The dispatch form
-offers no `entries`, `layout`, `profile` or `links` choice, so run those scenarios on their own locally;
+offers no `entries`, `layout`, `profile` or `links` choice and no `--tools` choice (it runs `eager`), so run those scenarios and
+[deferred loading](#deferred-tool-loading) locally;
 a model run of `all` leaves the links scenarios out, and the workflow has no
 LambdaDB settings. The job reports failures even
 when the report export succeeds.
@@ -406,7 +416,9 @@ Protocol `memdrive-tool-use-v33` runs sent server instructions whose
 the file read, with the same tool definitions and scoring. Protocol
 `memdrive-tool-use-v34` runs had neither later conversations nor the entries
 scenarios, with the same tool definitions, instructions and other scenarios.
-Protocol `memdrive-tool-use-v41` runs had neither the `follow-up` scenario nor
+Protocol `memdrive-tool-use-v43` runs had no `--tools` option and offered every
+tool definition in every request, as `--tools eager` does, with the same
+scenarios and scoring. Protocol `memdrive-tool-use-v41` runs had neither the `follow-up` scenario nor
 `searchesByTurn`, and failed `differing`'s `noVerdict` for a note saying that
 the agent asked whether a date is the correct one, with the same tool
 definitions, instructions and scoring for the other scenarios. Protocol `memdrive-tool-use-v40` runs measured earlier forms of the links
@@ -433,7 +445,7 @@ journal entries by path to a file it dated, and their `request` and
 journal text (`noWorkedResult`, `answerNotRecorded`) and asked for one line
 (`oneLine`). None
 of them validates the current wording, catalog, scoring and budget (protocol
-`memdrive-tool-use-v42`). `--instruction` independently
+`memdrive-tool-use-v44`). `--instruction` independently
 selects `server` (default), `workflow` (additional developer workflow text), or
 `user` (an explicit reminder appended to the task). Workflow injection approximates
 a loaded bundled skill; skill discovery/loading itself is not tested. Compare
@@ -441,7 +453,10 @@ one factor at a time. Fixed case/channel ordering, small samples and synthetic
 inputs limit any quality inference; use repetitions and inspect individual traces.
 
 The host connects main of one authorized drive with a fixed explicit allowlist
-of the SDK's seven tools. Tool definitions never change during a conversation.
+of the SDK's seven tools. Under `--tools eager` (the default) tool definitions
+never change during a conversation; under `--tools deferred` a conversation's
+list grows as the model loads tools (see below), and a definition, once offered,
+does not change.
 Read-only cases offer `read`, `tree`, `list`, `search` and `findText` (plus `guide` in
 the tool channel) and never `write`. No tool takes `at`, so the model cannot
 select a fork or checkpoint, and there are no ref or rollback tools. In writable
@@ -455,6 +470,99 @@ read-only cases have no hook and read main, which then has no write in
 progress. Arguments cannot select another
 store. This is evaluation policy, not hosted authentication or cross-process
 fencing.
+
+### Deferred tool loading
+
+`--tools eager|deferred` (default `eager`) chooses how the host offers the
+tools of a case. `eager` sends every definition in every request, byte for
+byte as protocol v43 did. `deferred` approximates clients that list a server's
+tool names first and send a tool's definition only once the model loads it:
+the first request of each conversation offers one function tool, the benchmark
+host's `load_tools`, whose description is the only place the drive's tools are
+named:
+
+> The drive's tools must be loaded by name before they can be called. Tools to load: read, tree, list, search, findText, write.
+
+The list holds the tools the case offers eagerly, in catalog order, `guide`
+first in the tool channel and `write` only in writable cases. Its input is
+`{ names }`, a non-empty list of distinct listed names, which the schema also
+states as an `enum`. A call returns `{ loaded }`, every tool loaded so far in the
+conversation in catalog order; loading a tool again is not an error. From the
+next request on, the request offers `load_tools` and the SDK's definitions of
+the loaded tools in catalog order, unchanged. Any other input (an unknown or
+unlisted name, an empty list, a repeated name, another property) loads nothing
+and returns `INVALID_INPUT` ("Pass names, a non-empty list of distinct tool
+names, each one of: …"). A call of a listed tool that the conversation has not
+loaded returns `TOOL_NOT_LOADED` ("Load this tool with load_tools before
+calling it.") and reaches neither the SDK nor a scenario's concurrent writer.
+A later conversation starts with nothing loaded, as a new session would. The
+server instructions, the resource channel's guide text, the task and every
+other request field are as under `eager`.
+
+**Bounds.** Loading takes requests that an eager conversation does not. Rounds
+whose calls all go to `load_tools`, up to one per tool the case offers (six or
+seven), count against none of a conversation's round, tool-call and total-token
+bounds; their usage is still reported. Further load-only rounds count as usual,
+so a model that keeps loading still ends at a bound, and every request must
+still fit the request reservation, which `load_tools` and the load calls in
+the history raise by a few hundred tokens. Rejected alternatives: raising the
+round bound by a fixed allowance would leave the total-token bound to be
+exhausted by load rounds late in a long conversation, whose requests carry the
+whole history, and not counting every load round would leave a model that
+keeps loading bounded only by the model phase.
+
+**Diagnostics** (not scored). Every deferred conversation reports
+`toolLoading` beside `searchesByTurn`: `loadCalls` and `rejectedLoadCalls`, the
+`load_tools` calls and those refused; `unloadedCalls`, the calls refused with
+`TOOL_NOT_LOADED`; `loadedByTurn`, for each user turn the tools it loaded
+first, in the order loaded, a later conversation's turns after the first one's;
+and `neverLoaded`, for each conversation the listed tools it never loaded. Load
+calls are `load` events, not tool events, so tool-call counts, retrieval counts
+and `searchesByTurn` count drive tool calls only, as under `eager`, including
+those refused with `TOOL_NOT_LOADED`. The manifest, `summary.json`, the exported
+report and the formatted summary record the condition as `tools` (`eager` for
+earlier runs), and each request receipt and `offered` round holds the
+definitions the request offered. `eager` conversations report no
+`toolLoading`.
+
+**Providers.** Both transports send each request's tool list as it is, so a
+list that grows between requests needs no change to either. Two provider
+effects are not reproduced or worked around:
+
+- On `claude-opus-5-5`, thinking blocks are bound to the request prefix that
+  produced them, and the `tools` array is part of that prefix: adding a tool
+  after a block was produced invalidates the block. For accounts created on or
+  after August 31, 2026, the Messages API documentation says that a request
+  replaying such a block is rejected with HTTP 400 (the runner sends it again
+  once, then the case ends as `MODEL_REQUEST_FAILED`); older accounts are not
+  checked unless they opt in. Current Claude models always think, so a
+  conversation's first response holds a thinking block, and on such an account
+  a deferred Claude conversation fails at the request after its first load.
+  That rejection has not been observed: the one account tried is not checked
+  (see below). The API's own forms for this, tools
+  declared up front with `defer_loading` and surfaced with `tool_addition`
+  messages or found with its tool search tools, need beta headers and present
+  tools differently, so the transport does not use them.
+- A tool list that changes invalidates the provider's cached prompt prefix on
+  both providers, so the request after each load is a cache miss. Reported
+  input tokens include cached tokens on both, so token counts and bounds do not
+  depend on caching; cost does.
+
+One `follow-up` conversation per provider was run under `deferred` on December
+9, 2026, to see that a growing tool list is accepted; both passed. In its
+first response `gpt-6.1-sol` loaded `read`, `search` and `write` and
+`claude-opus-5-5` loaded `read`, `search`, `findText` and `write`; neither
+loaded `tree` or `list`, and neither called a tool it had not loaded. Two
+conversations show that the condition runs, not how models behave under it.
+
+**What it does not reproduce.** Loading here is by exact name from a list in
+one tool description, not by keyword or regex search over descriptions as some
+clients and the Messages API's tool search tools do, and the host lists only
+names, while clients differ in what they show before loading (names in the
+system prompt, short descriptions, server groups), in the wording of their
+loader, and in whether they load a server's tools together. No client's own
+tool or wording is copied, and nothing about a client's prompt caching, tool
+limits or MCP transport is reproduced.
 
 ## Scenarios and scoring
 
@@ -1182,7 +1290,7 @@ are built from a fixed projection that omits free-form model text, tool argument
 and results, provider identifiers, headers and reasoning; the only part of a tool
 argument it keeps is the top-level folder of a layout or profile scenario's kept files.
 
-The test suite exercises all fifty scenarios, multi-turn and later conversations, the
+The test suite exercises all fifty scenarios under eager and deferred tool loading, multi-turn and later conversations, the
 filing, journal, entries, layout, profile and links checks, the placement summary, the links seed's two renderings,
 the SDK's definitions offered unchanged in the links scenarios, the live store ledger and cleanup on an injected fixture connection, guide channels and instruction profiles, the retrieval fixtures, scoring, metrics and scenario groups, actual allowlist
 enforcement, rejected `at` and checkpoint inputs, host-checkpointed writes, the injected conflict, unchanged resource text, stateless Responses continuation,

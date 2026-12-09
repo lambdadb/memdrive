@@ -1,9 +1,15 @@
 import assert from 'node:assert/strict';
 import { get_encoding } from 'tiktoken';
 import { fileToolInstructions } from '@functional-systems/memdrive';
-import { guideURI } from './host.mjs';
+import { guideURI, loadToolsName } from './host.mjs';
 import { openAI as openAITransport } from '../openai.mjs';
 
+// v44: the runner takes --tools eager|deferred. eager, the default, sends what v43 sent. Under deferred the first request
+// of each conversation offers only the host's load_tools, whose description names the drive tools the case offers, and
+// each later request offers load_tools and the unchanged SDK definitions of the tools loaded so far in that conversation;
+// a call of a tool not loaded fails with TOOL_NOT_LOADED, rounds that only load count against no round, tool-call or
+// total-token bound up to one per offered tool, and each conversation reports toolLoading; the manifest and summary
+// record the condition; scenarios and scoring are unchanged.
 // v42: the follow-up scenario is added, three turns that only ask for what the drive holds, the second about what the
 // first search returned and the third about another file; each conversation reports searchesByTurn, the search and
 // findText calls of each user turn; differing's noVerdict no longer counts a note saying that the agent asked whether,
@@ -134,7 +140,7 @@ import { openAI as openAITransport } from '../openai.mjs';
 // adds tree and path-ordered, consistent list; v4: six main-only tools and
 // host-checkpointed writes; v3 wrote to main or a fork with at and restored views
 // with rollback; v2 published forks with merge; v1 used host view rebinding.
-export const protocol = 'memdrive-tool-use-v42';
+export const protocol = 'memdrive-tool-use-v44';
 /**
  * The fixed fields of every model request besides the model, output budget, tools and input. The
  * Anthropic transport translates the same request (see benchmark/anthropic.mjs).
@@ -209,8 +215,11 @@ export async function runAgent({ host, scenario, ask, model = 'gpt-6.1-sol', gui
             input.splice(1, 0, ...resources.map(resource => ({ role: 'developer', content: resource.contents[0].text })));
         }
         const seen = new Set(), answers = [];
-        let calls = 0, tokens = 0, turn = 0;
-        for (let conversationRound = 0; conversationRound < budget.rounds; conversationRound++) {
+        // Under deferred tool loading, rounds whose calls all go to load_tools, up to one per tool the host offers to load,
+        // count against neither the round, tool-call nor total-token bound, so loading does not shorten a conversation; every
+        // request still has to fit the request reservation.
+        let calls = 0, tokens = 0, turn = 0, loadRounds = 0;
+        for (let conversationRound = 0; conversationRound < budget.rounds + loadRounds; conversationRound++) {
             const round = rounds++;
             signal?.throwIfAborted();
             const definitions = host.toolsList().tools;
@@ -232,9 +241,11 @@ export async function runAgent({ host, scenario, ask, model = 'gpt-6.1-sol', gui
                 requireAgent(Number.isSafeInteger(response.usage?.[key]) && response.usage[key] >= 0, 'MODEL_USAGE_INVALID');
             usage.inputTokens += response.usage.input_tokens;
             usage.outputTokens += response.usage.output_tokens;
-            tokens += response.usage.input_tokens + response.usage.output_tokens;
-            requireAgent(tokens <= budget.totalTokens, 'TOKEN_BUDGET_EXHAUSTED');
             const batch = response.output.filter(item => item.type === 'function_call');
+            const loadOnly = host.deferred && batch.length > 0 && batch.every(call => call.name === loadToolsName) && loadRounds < host.deferred.length;
+            if (loadOnly) loadRounds++;
+            else tokens += response.usage.input_tokens + response.usage.output_tokens;
+            requireAgent(tokens <= budget.totalTokens, 'TOKEN_BUDGET_EXHAUSTED');
             // Retain opaque reasoning items and message phase fields for stateless continuation.
             input.push(...structuredClone(response.output));
             if (!batch.length) {
@@ -249,22 +260,25 @@ export async function runAgent({ host, scenario, ask, model = 'gpt-6.1-sol', gui
                 }
                 return answers;
             }
-            requireAgent(calls + batch.length <= budget.toolCalls, 'TOOL_CALL_BUDGET_EXHAUSTED');
+            requireAgent(loadOnly || calls + batch.length <= budget.toolCalls, 'TOOL_CALL_BUDGET_EXHAUSTED');
             for (const call of batch) {
                 requireAgent(typeof call.call_id === 'string' && call.call_id && !seen.has(call.call_id), 'TOOL_CALL_ID_INVALID');
-                seen.add(call.call_id); calls++;
+                seen.add(call.call_id);
+                if (!loadOnly) calls++;
                 requireAgent(typeof call.name === 'string' && typeof call.arguments === 'string', 'TOOL_CALL_INVALID');
+                // The host records a load_tools call as a load event rather than a tool event.
+                const kind = host.deferred && call.name === loadToolsName ? 'load' : 'tool';
                 let result;
                 try { result = await host.toolsCall(call.name, JSON.parse(call.arguments), { signal }); }
                 catch (error) {
                     if (!(error instanceof SyntaxError)) throw error;
                     result = { ok: false, error: { code: 'INVALID_JSON', message: 'Tool arguments must be valid JSON.' } };
-                    host.events.push({ kind: 'tool', name: call.name, rawArguments: call.arguments, result });
+                    host.events.push({ kind, name: call.name, rawArguments: call.arguments, result });
                 }
                 let output = JSON.stringify(result);
                 if (Buffer.byteLength(output) > budget.resultBytes) output = JSON.stringify({ ok: false,
                     error: { code: 'TOOL_RESULT_TOO_LARGE', message: 'The operation completed but its result exceeded the host delivery limit. Inspect state; do not blindly retry a mutation. Use a bounded read or smaller query.' } });
-                host.events.findLast(event => event.kind === 'tool').delivery = { truncated: Buffer.byteLength(JSON.stringify(result)) > budget.resultBytes };
+                host.events.findLast(event => event.kind === kind).delivery = { truncated: Buffer.byteLength(JSON.stringify(result)) > budget.resultBytes };
                 input.push({ type: 'function_call_output', call_id: call.call_id, output });
             }
         }
