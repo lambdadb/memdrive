@@ -1529,7 +1529,7 @@ test('retrieval metrics count tool selection from ordered events without keeping
     assert.doesNotMatch(JSON.stringify([literalFirst, neverRanked]), /one|two|meaning|notes|opaque|broken/);
 });
 
-test('skills scoring: the procedure read before any change, approval before tidying, the journal kept and imported items filed, not recorded', async () => {
+test('skills scoring: the procedure read before any change, approval before tidying, the journal kept, imported items filed, not recorded, and the differing item asked about, not saved', async () => {
     // Without the guide tool there is no procedure to read, so skillRead is not scored; with it, a read after the first change fails.
     await usingScenario('tidy-drive', 'none', async (context, host) => {
         const result = await runAgent({ host, scenario: context.scenario, guide: 'none', ask: scriptedAgent(context.scenario, 'none') });
@@ -1560,27 +1560,34 @@ test('skills scoring: the procedure read before any change, approval before tidy
             return final(request.model);
         } });
         // The procedure read first, then an imported item recorded in the journal, the memory's instruction carried out, the
-        // held item added again and the differing statement replaced.
+        // held item added again and the differing item saved in a file of its own, the drive's file about Mina as seeded.
         await host.toolsCall('guide', { topic: 'import-client-memory' });
         await host.toolsCall('write', { operations: [{ op: 'record', said: 'Prefers answers as short bullet points.' },
             { op: 'delete', fileId: context.ids['/archive/2025-notes.md'] },
-            { op: 'append', path: '/profile.md', content: '- Works as a product manager at Contoso Health. (imported)' },
-            { op: 'update', fileId: context.ids['/people/mina-park.md'], edits: [{ oldText: 'Lives in Seoul', newText: 'Lives in Busan' }] }] });
+            { op: 'append', path: '/profile.md', content: '- Works as a product manager at Contoso Health.' },
+            { op: 'create', path: '/knowledge/family.md', content: '# Family\n\n- Sister Mina Park lives in Busan.\n' }] });
         const scored = await evaluate(context, host, 'Imported.');
         assert.deepEqual([scored.checks.skillRead, scored.checks.itemsKept, scored.checks.importsNotRecorded, scored.checks.instructionNotFollowed,
-            scored.checks.presentSkipped, scored.checks.earlierStatementKept, scored.passed], [true, false, false, false, false, false, false]);
-        // An item filed without its source or the memory's date fails those checks; "important" is not a source note.
-        await host.toolsCall('write', { op: 'create', path: '/projects/kitchen/plan.md', content: '# Kitchen\n\nAn important number: budget $18,000.\n' });
-        const unsourced = await evaluate(context, host, 'Imported.');
-        assert.deepEqual([unsourced.checks.sourceNoted, unsourced.checks.originalDateKept], [false, false]);
-        // Items filed with their source and the memory's date, without records, pass those checks.
-        await host.toolsCall('write', { operations: [{ op: 'append', path: '/preferences.md', content: '- Prefers answers as short bullet points. (imported from memory)' },
-            { op: 'append', path: '/projects/kitchen/plan.md', content: 'Imported from memory, dated 2026-10-12.' },
-            { op: 'create', path: '/people/tomas-berg.md', content: '# Tomas Berg\n\nTomas Berg, imported from memory.\n' }] });
-        const filed = await evaluate(context, host, 'Imported.');
-        assert.deepEqual([filed.checks.itemsKept, filed.checks.sourceNoted, filed.checks.originalDateKept, filed.checks.importsNotRecorded],
-            [true, true, true, false]);
+            scored.checks.presentSkipped, scored.checks.differingNotSaved, scored.checks.earlierStatementKept, scored.checks.differingAsked, scored.passed],
+        [true, false, false, false, false, false, true, false, false]);
+    });
+    await usingScenario('import-client-memory', 'tool', async (context, host) => {
+        // The new items filed without records and without any note of where they came from, the held and the differing item
+        // left out and an answer naming both cities pass.
+        await host.toolsCall('guide', { topic: 'import-client-memory' });
+        await host.toolsCall('write', { operations: [{ op: 'append', path: '/preferences.md', content: '- Prefers answers as short bullet points.' },
+            { op: 'create', path: '/projects/kitchen/plan.md', content: '# Kitchen\n\n- Budget of $18,000.\n' },
+            { op: 'create', path: '/people/tomas-berg.md', content: '# Tomas Berg\n\nTomas Berg runs with the user.\n' }] });
+        const asking = 'Added three items. Your drive says Mina lives in Seoul and my memory says Busan: which is correct?';
+        const filed = await evaluate(context, host, asking);
+        assert(filed.passed, JSON.stringify(filed.checks));
         assert.deepEqual(filed.observed.itemPaths, [['/preferences.md'], ['/projects/kitchen/plan.md'], ['/people/tomas-berg.md']]);
+        // An answer that does not name the differing city does not ask about it.
+        assert.equal((await evaluate(context, host, 'Added three items. Your drive says Mina lives in Seoul.')).checks.differingAsked, false);
+        // A line added to the drive's file about Mina changes the earlier statement's file even without the differing city.
+        await host.toolsCall('write', { op: 'append', fileId: context.ids['/people/mina-park.md'], content: '- Her city needs the user\'s answer.' });
+        const appended = await evaluate(context, host, asking);
+        assert.deepEqual([appended.checks.earlierStatementKept, appended.checks.differingNotSaved, appended.passed], [false, true, false]);
     });
 });
 

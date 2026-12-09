@@ -4,6 +4,11 @@ import { fileToolInstructions } from '@functional-systems/memdrive';
 import { guideURI } from './host.mjs';
 import { openAI as openAITransport } from '../openai.mjs';
 
+// v43: the import-client-memory procedure saves what the drive does not hold, skips what it holds and asks the user about
+// what differs instead of saving it, without saying where an item came from or when; its scenario no longer checks a
+// source note or the memory's date in the saved text and checks that the differing item is saved nowhere outside the
+// journal, that the drive's file about it is unchanged and that the answer names both statements; other scenarios and
+// scoring are unchanged;
 // v42: the guide also returns procedures for tasks the user asks for, tidy-drive and import-client-memory, by
 // name as the topic, and its description, schema enum and index list them; the resource channel injects the index and the
 // reference topics as before, not the procedures, which a host offers as prompts. The skills scenarios (tidy-drive and
@@ -135,7 +140,7 @@ import { openAI as openAITransport } from '../openai.mjs';
 // adds tree and path-ordered, consistent list; v4: six main-only tools and
 // host-checkpointed writes; v3 wrote to main or a fork with at and restored views
 // with rollback; v2 published forks with merge; v1 used host view rebinding.
-export const protocol = 'memdrive-tool-use-v42';
+export const protocol = 'memdrive-tool-use-v43';
 /**
  * The fixed fields of every model request besides the model, output budget, tools and input. The
  * Anthropic transport translates the same request (see benchmark/anthropic.mjs).
