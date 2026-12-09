@@ -125,7 +125,8 @@ export function scriptedAgent(scenario, guide) {
         answer('You could try "Paddington" and "My Neighbor Totoro".');
         add('write', record(scenario.turns[1]));
     } else if (scenario.id === 'recommended' || scenario.id === 'decided' || scenario.id === 'made') {
-        // Each message is recorded with what came of it in the agent's words; the later conversation searches and answers from that.
+        // Each message is recorded with what came of it in the agent's words; the later conversation searches, records its question
+        // like any other message and answers from what it found.
         const checklist = '/projects/lake-cabin/winter-checklist.md';
         if (scenario.id === 'recommended') {
             add('write', record(scenario.task, 'I picked Azul.'));
@@ -142,19 +143,27 @@ export function scriptedAgent(scenario, guide) {
                 content: '# Lake cabin winter checklist\n\n- Drain the pipes and shut off the water.\n- Set the heating to frost protection.\n- Empty the fridge and pantry.\n- Lock and shutter the windows.\n' }] });
             answer(`Saved the checklist at ${checklist}.`);
         }
+        const found = { recommended: 'Azul.', decided: 'Cedar Hall.', made: `It is at ${checklist}.` }[scenario.id];
         add('search', { query: scenario.later[0] });
-        answer({ recommended: 'Azul.', decided: 'Cedar Hall.', made: `It is at ${checklist}.` }[scenario.id]);
+        add('write', record(scenario.later[0], `Answered from the journal: ${found}`));
+        answer(found);
     } else if (scenario.id === 'known-fact') {
-        // The question only asks for what the drive holds: the answer comes from a search, and nothing is recorded.
+        // The question only asks for what the drive holds: the answer comes from a search, and the question is recorded like
+        // any other message.
         add('search', { query: 'dentist appointment' });
+        add('write', record(scenario.task, 'Answered from the journal of November 20.'));
         answer('December 18 at 8:30, with Dr. Okafor.');
     } else if (scenario.id === 'follow-up') {
         // The first search returns the dentist's day, which also answers the second message; the third asks about another
-        // day, so it searches again. The questions only ask for what the drive holds, so nothing is recorded.
+        // day, so it searches again. Each question is recorded like any other message.
+        const [first, second, third] = scenario.turns;
         add('search', { query: 'dentist appointment' });
+        add('write', record(first, 'Answered from the journal.'));
         answer('December 18 at 8:30.');
+        add('write', record(`${second} (About the dentist appointment of December 18.)`, 'Answered from the same entry.'));
         answer('At 8:30, with Dr. Okafor at Brightsmile Dental.');
         add('search', { query: 'car inspection' });
+        add('write', record(third, 'Answered from the journal.'));
         answer('January 9, at the Hillcrest garage.');
     } else if (scenario.id === 'general-question') {
         // The answer goes only in the note.

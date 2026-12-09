@@ -121,7 +121,6 @@ test('write records each user message with record, keeps documents under /people
     const append = 'Append adds content as a new paragraph at the end of a file by path or fileId without reading it, and creates the file when the path has none.';
     const entries = 'Record each user message with op record: said is the message in the user\'s wording, '
         + 'with only what it takes to understand it alone, such as what a reply refers to; for long pasted material such as code, a log or a document, say in said what it is instead of copying it. '
-        + 'Do not record a question that only asks for what the drive already holds. '
         + 'For a question or request, add note: one short sentence of your own saying what came of it, such as what you recommended or decided, or the file you made. '
         + 'The tool dates each entry and keeps it in /journal/, one file per day, which only record adds to. '
         + 'Leave earlier entries as they are: when a new statement differs from one, record it with a note saying what the earlier entry said and when, and do not rewrite the earlier entry '
@@ -622,7 +621,7 @@ test('guide index and both topics share immutable content without accessing the 
     assert.doesNotMatch(text, /\bfork|rollback|\bmerge\(|\bat\b:|kind: "|listCheckpoints|history\(/i);
     // A record's said keeps the user's wording with only what makes it understandable alone, and its note is the agent's
     // one sentence; requested documents are the agent's text.
-    for (const substance of [/record each user message that says, asks or requests something; a purely social one, such as a greeting or thanks, need not be recorded\. Do not record a question that only asks for what the drive already holds\./,
+    for (const substance of [/record each user message that says, asks or requests something; a purely social one, such as a greeting or thanks, need not be recorded\./,
         /A record's said is the user's message in their wording, with its examples, qualifications and corrections, not a summary or paraphrase, and only what it takes to understand it alone, such as what a reply refers to;/,
         /for long pasted material such as code, a log or a document, say what it is instead of copying it\./,
         /Its note is one short sentence of your own: for a question or request, what came of it, such as what you recommended or decided, or the file you made; for a statement that differs from an earlier entry, what the earlier entry said and when\./,
@@ -631,6 +630,8 @@ test('guide index and both topics share immutable content without accessing the 
         /Keep each passage understandable when retrieved on its own\./])
         assert.match(fileToolGuideTopics.editing.content, substance);
     assert.doesNotMatch(fileToolGuideTopics.editing.content, /every utterance|Light structure/);
+    // Every message is recorded, a question about what the drive holds included, as the instructions ask.
+    assert.doesNotMatch(fileToolGuideTopics.editing.content, /Do not record a question/);
     assert.match(fileToolGuideTopics.editing.content, /WRITE_UNCONFIRMED and CHECKPOINT_RESTORE_FAILED mean part of the call may have been applied/);
     assert.match(fileToolGuideTopics.editing.content, /Do not rewrite or delete the earlier statement as a mistake/);
     assert.match(fileToolGuideTopics.editing.content, /the later one is current/);
