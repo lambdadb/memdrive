@@ -399,3 +399,163 @@ questions. What the memory arm currently loses:
   `gpt-6.2-sol` classification of each loss.
 - `gpt-6.1-sol` asked for 5 or 6 hits in 57% of its 1,175 searches; the tool's
   default is 10.
+
+## Hybrid input replay: separate keyword and semantic inputs without a model
+
+`hybrid-inputs.mjs` asks whether giving hybrid search's two sides different
+inputs retrieves more evidence, and whether any gain is only the removal of
+stop words from the keyword side or needs terms a model chose. It makes no
+model request. For each selected question it builds the store exactly as the
+memory arm does (`buildQuestionStore` in `memory-arm.mjs`, with the same ledger,
+owner labels and confirmed deletion), runs these `drive.search` inputs against
+it, every one with the same `limit` (default 10) and `rerank: false`, and
+deletes the store:
+
+| Variant | `mode` | `query` (keyword side) | `embeddingQuery` (semantic side) |
+| --- | --- | --- | --- |
+| `question-both` | hybrid | question | (same) |
+| `question-stopwords-removed` | hybrid | question without stop words | question |
+| `question-semantic-only` | semantic | question | (same) |
+| `recorded-both` | hybrid | recorded query | (same) |
+| `recorded-keywords-question-embedding` | hybrid | recorded query | question |
+| `question-keywords-recorded-embedding` | hybrid | question | recorded query |
+| `recorded-keyword-only` | keyword | recorded query | none |
+
+`question-semantic-only` and `recorded-keyword-only` compare one-sided
+retrieval with hybrid on the same store, for a tool that receives one input.
+The stop words are a fixed list in the script (the NLTK English list with
+common contractions and `many` and `much`). Recorded queries are the `query` of
+every successful `search` call in a run of the memory arm's `hybrid-default`
+arm (`<run>/questions/<id>/hybrid-default.<model>.r<N>/events.jsonl`), whatever
+mode and limit the model chose, each distinct string once per question and
+model, both rounds pooled. Each model's queries are replayed and reported
+apart; a question without them gets only the question variants. A recorded
+variant scores the question by its best search, metric by metric.
+
+A hit is evidence when its range overlaps, by at least one UTF-16 unit, a
+nonblank user turn that the dataset marks `has_answer`. The script rebuilds
+each journal file's text and every turn's range from the dataset and checks it
+against each hit's verified range. Only questions where this applies are
+selected: abstention variants and questions whose marked turns are all
+assistant replies, which the store does not hold, are left out (419 of 500).
+Each line of `questions/<id>/results.jsonl` holds one variant (and model) with
+whether evidence was found, the first evidence rank, the evidence hits, the
+marked turns found, every search's input and hit ranges, and the LambdaDB
+requests and time of the question's searches. The protocol is
+`memdrive-longmemeval-hybrid-inputs-v1`.
+
+```sh
+node benchmark/longmemeval/hybrid-inputs.mjs run --dataset-root artifacts/lme-corpus --recorded RECORDED_RUN \
+  --output artifacts/lme-hybrid-inputs/pilot --max-questions 60 [--types A,B] [--seed 20261202] [--limit 10] [--concurrency 8] --dry-run
+node benchmark/longmemeval/hybrid-inputs.mjs run ... --env-file /path/to/evaluation.env
+node benchmark/longmemeval/hybrid-inputs.mjs summary --output artifacts/lme-hybrid-inputs/pilot [--metric found|search-found|search-rank1] [--types A,B] [--seed N] [--resamples 10000]
+node benchmark/longmemeval/hybrid-inputs.mjs cleanup --output artifacts/lme-hybrid-inputs/pilot --env-file /path/to/evaluation.env
+```
+
+`--dry-run` reads the local dataset and the recorded run and prints the plan
+(questions, stores, searches per variant and model, LambdaDB requests,
+embedded characters and wall time, estimated from the recorded run's store
+builds and search times) without any request; it stops when `dataset.json` is
+absent and never downloads it. `--max-questions` draws an equal seeded share
+per question type. A rerun skips questions whose results are written; a failed
+question leaves no results and runs again after its store is deleted. The
+first run writes `manifest.json` with the options, the selected questions, the
+source commit and the recorded run's identity, and later runs must match it.
+`summary` prints, per variant and model, a count, its total and their rate,
+and the rate's paired difference from `question-both` on the same questions
+with a seeded bootstrap 95% interval that resamples questions; recorded
+variants are also compared with `recorded-both`, which searches as many times.
+`--metric found` (the default) counts the questions where any of the variant's
+searches has evidence in its hits; `search-found` counts the variant's searches
+with evidence in their hits, and `search-rank1` those whose first hit is
+evidence, of all its searches. `--types` keeps the questions of those types.
+`run` and `cleanup` need the LambdaDB settings and hold the output's exclusive
+lease.
+
+What it cannot show:
+
+- It measures the retrieval value of separate inputs given queries models
+  already wrote. It does not show whether a model would fill a separate field,
+  what it would put there, or any effect on answers.
+- A recorded query was written after the hits of the model's earlier searches
+  in that run; replayed alone, it does not get the follow-up queries other hits
+  would have prompted. Best-over-queries variants search several times, so
+  compare them with `recorded-both` before `question-both`.
+- The recorded queries predate later SDK changes. The `lme-search` run
+  (`memdrive-longmemeval-search-arms-v1`) used an SDK based on `cd21d4c`, so its
+  keyword search matched chunk text alone, before `439453d` matched keyword and
+  hybrid search against the embedded chunk text (in these journal files the
+  two differ only where a user turn contains a Markdown heading), and before the tools' result
+  size limit (`f5f2ba6`), substring indexes (`4814c4d`) and the tools without
+  reranking (`feda7d3`). The replay runs on the current SDK.
+- Keyword matching uses the store's default `standard` analyzer, which keeps
+  stop words; what LambdaDB matches is inferred from recorded hits, not from
+  its documentation.
+
+### Results on 419 questions
+
+The full run (`artifacts/lme-hybrid-inputs/all`, run on `d51a099` with this
+script, `limit` 10) selected all 419 questions where evidence applies and
+deleted every store with a confirmed absence. The recorded run is the
+`lme-search` run's `hybrid-default` arm: `gpt-6.1-sol` queries cover all 419
+questions (761 distinct queries) and `gpt-6-luna` queries the 143 of its
+180-question subset that are selected (304 queries). Per-search counts take
+each search apart, one per question for the question variants; a recorded
+variant's difference is from `recorded-both` of the same model, whose searches
+are the same in number. The table counts searches (`summary --metric
+search-rank1` and `--metric search-found`) and gives differences in points with
+95% intervals.
+
+| Variant | Model | First hit is evidence | Evidence in the 10 hits |
+| --- | --- | --- | --- |
+| `question-both` | | 285/419 (68.0%) | 412/419 (98.3%) |
+| `question-stopwords-removed` | | 286/419 (68.3%), +0.2 [−1.9, +2.4] | 413/419 (98.6%), +0.2 [0.0, +0.7] |
+| `question-semantic-only` | | 270/419 (64.4%), −3.6 [−7.6, +0.2] | 411/419 (98.1%), −0.2 [−1.4, +0.7] |
+| `recorded-both` | sol | 511/761 (67.1%) | 745/761 (97.9%) |
+| `recorded-keywords-question-embedding` | sol | 515/761 (67.7%), +0.5 [−1.4, +2.5] | 750/761 (98.6%), +0.7 [−0.4, +1.7] |
+| `question-keywords-recorded-embedding` | sol | 502/761 (66.0%), −1.2 [−4.3, +2.0] | 739/761 (97.1%), −0.8 [−2.1, +0.4] |
+| `recorded-keyword-only` | sol | 504/761 (66.2%), −0.9 [−3.9, +2.0] | 722/761 (94.9%), −3.0 [−5.0, −1.3] |
+| `recorded-both` | luna | 201/304 (66.1%) | 290/304 (95.4%) |
+| `recorded-keywords-question-embedding` | luna | 206/304 (67.8%), +1.6 [−0.3, +3.7] | 292/304 (96.1%), +0.7 [−1.6, +2.9] |
+| `question-keywords-recorded-embedding` | luna | 193/304 (63.5%), −2.6 [−8.3, +3.0] | 293/304 (96.4%), +1.0 [−1.0, +3.2] |
+| `recorded-keyword-only` | luna | 205/304 (67.4%), +1.3 [−3.1, +6.0] | 279/304 (91.8%), −3.6 [−6.2, −1.3] |
+
+On the 143 `gpt-6-luna` questions, `question-both` put evidence first for 98
+(68.5%) and in the hits for 139 (97.2%).
+
+- Semantic search alone put evidence first for 15 fewer questions than hybrid
+  search with the same question (27 better, 42 worse); the interval reaches
+  +0.2, so the loss is likely but not established at 95%. Removing stop words
+  from the keyword side put evidence first for 11 questions and lost it for 10,
+  and found evidence for one more question.
+- Model-written queries did not beat the question. Searched in hybrid mode,
+  they put evidence first in 67.1% (sol) and 66.1% (luna) of searches, against
+  68.0% and 68.5% for the question on the same questions (−0.9 [−4.3, +2.6]
+  and −2.4 [−7.5, +2.6]). Using them only as
+  keyword input, with the question as embedding input, moved rank 1 by +0.5 and
+  +1.6 points over `recorded-both`, within the noise, and stayed below the
+  question alone (−0.3 [−3.6, +2.9] and −0.8 [−5.3, +4.0]). The reverse split
+  was lower still (luna −5.0 [−8.9, −1.4] against `question-both`).
+- Keyword search alone put evidence first about as often but missed it in
+  more searches: 39 of 761 (sol) and 25 of 304 (luna) searches had no evidence
+  in their hits, against 16 and 14 with the same queries in hybrid mode.
+  Preference questions (`--types single-session-preference`, 30) lost most:
+  evidence first in 25 of 58 and 28 of 65 searches against 37 of 58 and 35 of
+  65 in hybrid mode, and in
+  the hits in 48 of 58 and 53 of 65 against 58 of 58 and 57 of 65.
+- Counted per question as the best over a model's searches (`--metric found`),
+  `recorded-both` with `gpt-6.1-sol` found evidence for 417 of 419 (+1.2
+  [+0.2, +2.4] over `question-both`), from 761 searches against 419; it
+  measures searching more than once, not a better input.
+
+One natural-language query used for both the keyword and the semantic side in
+hybrid mode was as good as or better than every split or single-signal input
+measured: no per-search difference from it has an interval above zero. This
+supports giving the `search` file tool a single `query` that always searches
+in hybrid mode; that tool change is a separate pull request, measured on the
+tool-use benchmark. Rejected on this evidence: a separate
+keyword input next to the semantic one (no gain beyond the noise with
+model-written keywords, and lower with the question as keyword input and a
+model-written embedding input), removing stop words from the keyword side (no
+effect), semantic mode alone (lower at rank 1) and keyword mode alone (more
+searches without evidence, most on preference questions).
