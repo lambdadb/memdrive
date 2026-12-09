@@ -1184,8 +1184,27 @@ export async function evaluate(context, host, finalText, answers = [finalText]) 
         if (event.kind === 'turn' || event.kind === 'conversation') searchesByTurn.push(0);
         else if (event.kind === 'tool' && (event.name === 'search' || event.name === 'findText')) searchesByTurn[searchesByTurn.length - 1]++;
     }
+    // Under deferred tool loading: the load_tools calls and those refused, the calls of a drive tool not loaded yet, the
+    // tools each user turn loaded first in the order loaded (a later conversation's turns after the first one's), and per
+    // conversation the offered tools it never loaded.
+    let toolLoading;
+    if (host.deferred) {
+        toolLoading = { loadCalls: 0, rejectedLoadCalls: 0, unloadedCalls: 0, loadedByTurn: [[]], neverLoaded: [] };
+        let loaded = new Set();
+        const conversationEnds = () => toolLoading.neverLoaded.push(host.deferred.filter(name => !loaded.has(name)));
+        for (const event of host.events) {
+            if (event.kind === 'turn' || event.kind === 'conversation') toolLoading.loadedByTurn.push([]);
+            if (event.kind === 'conversation') { conversationEnds(); loaded = new Set(); }
+            else if (event.kind === 'load') {
+                toolLoading.loadCalls++;
+                if (event.result?.error) toolLoading.rejectedLoadCalls++;
+                else for (const name of event.result.loaded.filter(name => !loaded.has(name))) { loaded.add(name); toolLoading.loadedByTurn.at(-1).push(name); }
+            } else if (event.kind === 'tool' && event.result?.error?.code === 'TOOL_NOT_LOADED') toolLoading.unloadedCalls++;
+        }
+        conversationEnds();
+    }
     return { passed: Object.values(checks).every(Boolean), checks, observed, ...(placement ? { placement } : {}), ...(links ? { links } : {}),
-        behavior: { toolCalls: calls.length, searchesByTurn, journalShape, journalKeeping: journalKeeping(host.events, scenario), guideCalls: calls.filter(e => e.name === 'guide').length,
+        behavior: { toolCalls: calls.length, searchesByTurn, ...(toolLoading ? { toolLoading } : {}), journalShape, journalKeeping: journalKeeping(host.events, scenario), guideCalls: calls.filter(e => e.name === 'guide').length,
             resourceReadsByHost: host.events.filter(e => e.kind === 'resource_read').length,
             partialOverwrites, readBeforeChange, cutReads: cutReads(calls), writeCalls: writes.length, journalFilesAdded: journalFilesAdded.length, appendsByPathOutsideJournal, ...versions,
             exactEdits: writes.filter(e => e.args.edits || e.args.operations?.some(op => op.edits)).length,

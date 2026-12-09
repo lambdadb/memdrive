@@ -22,8 +22,8 @@ function scriptedClaude(scenario, guide) {
     return { bodies, messages: { create: async body => {
         bodies.push(structuredClone(body));
         const input = body.messages.flatMap(message => message.role === 'user' ? message.content.filter(block => block.type === 'tool_result')
-            .map(block => ({ type: 'function_call_output', output: block.content })) : []);
-        const { output } = await script({ model: body.model, input });
+            .map(block => ({ type: 'function_call_output', call_id: block.tool_use_id, output: block.content })) : []);
+        const { output } = await script({ model: body.model, tools: body.tools ?? [], input });
         const content = [{ type: 'thinking', thinking: '', signature: `SIG-${bodies.length}` }, ...output.map(item => item.type === 'function_call'
             ? { type: 'tool_use', id: item.call_id, name: item.name, input: JSON.parse(item.arguments) } : { type: 'text', text: item.content[0].text })];
         return { id: 'msg_test', type: 'message', role: 'assistant', model: body.model, content, stop_reason: content.at(-1).type === 'tool_use' ? 'tool_use' : 'end_turn',
@@ -96,6 +96,37 @@ test('with --provider anthropic each guide channel and a multi-turn conversation
     assert.deepEqual(roles.filter((role, index) => role === 'user' && roles[index - 1] === 'assistant'
         && client.bodies.at(-1).messages[index].content[0].type === 'text').length, scenarios.find(item => item.id === 'routing').turns.length - 1);
     assert.equal(routing.manifest.request.effort, 'low');
+}));
+
+test('deferred tool loading runs through the Messages API translation and the scripted transport, and runs record and report it', () => withDirectory('tool-deferred-', async directory => {
+    // Claude: the tool list grows as the script loads tools and starts again with load_tools alone in the later conversation,
+    // while every earlier block is replayed unchanged.
+    const client = scriptedClaude('recommended', 'none');
+    const run = await runEvaluation({ output: path.join(directory, 'claude'), mode: 'model', provider: 'anthropic', guide: 'none', scenario: 'recommended', tools: 'deferred',
+        anthropicClient: client });
+    assert.equal(run.summary.passed, 1);
+    assert.deepEqual(client.bodies.map(body => body.tools.map(tool => tool.name)),
+        [['load_tools'], ['load_tools', 'write'], ['load_tools', 'write'], ['load_tools'], ['load_tools', 'search'], ['load_tools', 'search']]);
+    assert.deepEqual(client.bodies[2].messages.flatMap(message => message.content.filter(block => block.type === 'thinking').map(block => block.signature)), ['SIG-1', 'SIG-2']);
+    assert.deepEqual([run.manifest.tools, run.summary.tools], ['deferred', 'deferred']);
+    // The scripted transport, eager and deferred: the report and the formatted summary name the condition.
+    for (const tools of ['eager', 'deferred']) {
+        const output = path.join(directory, tools);
+        const scripted = await runEvaluation({ output, mode: 'scripted', guide: 'none', scenario: 'recommended', ...(tools === 'eager' ? {} : { tools }) });
+        assert.deepEqual([scripted.summary.passed, scripted.manifest.tools, scripted.summary.tools], [1, tools, tools]);
+        const report = await readEvaluationReport(output);
+        const [exported] = report.cases;
+        assert.equal(report.manifest.tools, tools);
+        assert.deepEqual(exported.evaluation.behavior.toolLoading, tools === 'eager' ? undefined
+            : { loadCalls: 2, rejectedLoadCalls: 0, unloadedCalls: 0, loadedByTurn: [['write'], ['search']],
+                neverLoaded: [['read', 'tree', 'list', 'search', 'findText'], ['read', 'tree', 'list', 'findText', 'write']] });
+        assert.equal(exported.offered[0].tools.join(), tools === 'eager' ? 'read,tree,list,search,findText,write' : 'load_tools');
+        assert.match(formatEvaluationSummary(report), new RegExp(`Tool definitions: \`${tools}\``));
+    }
+    // A manifest from before the option offered every definition up front; an unknown condition is refused before any artifact.
+    assert.equal(summarize({ mode: 'scripted', transport: 'scripted', plan: [], instruction: 'server' }, []).tools, 'eager');
+    await assert.rejects(runEvaluation({ output: path.join(directory, 'refused'), mode: 'scripted', scenario: 'recall', guide: 'none', tools: 'lazy' }), /--tools eager or deferred/);
+    await assert.rejects(readFile(path.join(directory, 'refused', 'manifest.json')), { code: 'ENOENT' });
 }));
 
 test('the Anthropic transport is a model measurement, and the provider options are refused before anything is contacted', () => withDirectory('tool-provider-', async directory => {

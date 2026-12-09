@@ -3,7 +3,7 @@ import test from 'node:test';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { MemDrive, createFileTools, fileToolGuide, fileToolGuideTopics } from '@functional-systems/memdrive';
+import { MemDrive, createFileTools, fileToolGuide, getFileToolDefinitions, fileToolGuideTopics } from '@functional-systems/memdrive';
 import { createHost, guideURI } from '../benchmark/tool-use/host.mjs';
 import { prepareScenario, contents, scenarios, selectScenarios, evaluate, cutReads, readCompletely, retrievalMetrics, aggregateRetrieval, aggregatePlacement, paraphraseTargets, enumeratedCode, faq,
     enumeratedPaths, handoff, junk, policy, earlierEntry, pastedLine, pastedLog, pastedToken, requestTask, recommendationTurns, vendorList, titleTurns,
@@ -19,10 +19,10 @@ const final = (model, text = 'done') => ({ model, status: 'completed', usage: { 
     output: [{ type: 'message', role: 'assistant', phase: 'final_answer', content: [{ type: 'output_text', text }] }] });
 const response = (model, output) => ({ ...final(model), output });
 const call = (name, args, id = 'call-1') => ({ type: 'function_call', name, arguments: JSON.stringify(args), call_id: id });
-async function usingScenario(id, guide, run) {
+async function usingScenario(id, guide, run, tools = 'eager') {
     const context = await prepareScenario(id);
     const host = createHost({ drive: context.drive, writable: context.scenario.writable, guide, beforeCall: context.beforeCall, afterCall: context.afterCall,
-        resultLimit: context.scenario.resultLimit });
+        resultLimit: context.scenario.resultLimit, tools });
     try { await run(context, host); } finally { await context.cleanup(); }
 }
 
@@ -47,6 +47,84 @@ test('scripted smoke exercises actual SDK state across fifty scenarios, three gu
             if (scenario.group === 'retrieval') assert.deepEqual([firstTool, usedSearch],
                 scenario.id === 'enumerate' ? ['findText', false] : ['search', true], scenario.id);
         });
+});
+
+test('scripted smoke runs every scenario and guide channel under deferred tool loading, loading each tool before its first call', async () => {
+    for (const scenario of scenarios) for (const guide of ['none', 'tool', 'resource'])
+        await usingScenario(scenario.id, guide, async (context, host) => {
+            const result = await runAgent({ host, scenario, guide, ask: scriptedAgent(scenario, guide) });
+            const scored = await evaluate(context, host, result.finalText, result.answers);
+            assert(scored.passed, JSON.stringify({ scenario: scenario.id, guide, checks: scored.checks }));
+            // Each conversation's first request offers only load_tools; the script never calls a tool it has not loaded.
+            assert.deepEqual(result.offered.filter((round, index) => index === 0 || scenario.later && round.definitions.length === 1)
+                .map(round => round.definitions.map(tool => tool.name)), scenario.later ? [['load_tools'], ['load_tools']] : [['load_tools']], scenario.id);
+            const { loadCalls, rejectedLoadCalls, unloadedCalls, loadedByTurn } = scored.behavior.toolLoading;
+            assert.deepEqual([rejectedLoadCalls, unloadedCalls, loadedByTurn.flat().length], [0, 0, loadCalls], scenario.id);
+        }, 'deferred');
+});
+
+test('eager requests offer every SDK definition in catalog order, and the host reports no loading', async () => {
+    await usingScenario('maintain', 'tool', async (context, host) => {
+        const requests = [];
+        const script = scriptedAgent(context.scenario, 'tool');
+        const result = await runAgent({ host, scenario: context.scenario, guide: 'tool', ask: async request => { requests.push(request); return script(request); } });
+        const expected = getFileToolDefinitions({ tools: ['guide', 'read', 'tree', 'list', 'search', 'findText', 'write'] })
+            .map(tool => ({ type: 'function', name: tool.name, description: tool.description, parameters: tool.inputSchema, strict: false }));
+        assert(requests.length > 1 && requests.every(request => JSON.stringify(request.tools) === JSON.stringify(expected)));
+        assert.equal(host.deferred, null);
+        assert(host.events.every(event => event.kind !== 'load'));
+        assert.equal(Object.hasOwn((await evaluate(context, host, result.finalText, result.answers)).behavior, 'toolLoading'), false);
+    });
+});
+
+test('deferred loading offers load_tools, then the loaded definitions, refuses invalid loads and unloaded calls, and a later conversation starts unloaded', async () => {
+    await usingScenario('recommended', 'none', async (context, host) => {
+        const definitions = getFileToolDefinitions({ tools: ['read', 'tree', 'list', 'search', 'findText', 'write'] });
+        const offered = [], outputs = [];
+        // One call per round, each with its own ID; a later conversation answers at once.
+        const calls = [['search', { query: 'board game' }], ['load_tools', { names: ['nope'] }], ['load_tools', { names: [] }], ['load_tools', { names: ['read', 'read'] }],
+            ['load_tools', { names: ['read'], extra: true }], ['load_tools', { names: ['search', 'read'] }], ['load_tools', { names: ['search', 'write'] }], ['search', { query: 'board game' }]];
+        let round = 0;
+        // Six load-only rounds, one per offered tool, count against neither the round nor the tool-call bound, so nine requests and two
+        // other calls fit four rounds and two tool calls.
+        const result = await runAgent({ host, scenario: context.scenario, guide: 'none', budget: { ...limits, rounds: 4, toolCalls: 2 }, ask: async request => {
+            offered.push(request.tools);
+            outputs.push(request.input.filter(item => item.type === 'function_call_output').at(-1)?.output);
+            const at = round++;
+            return at < calls.length ? response(request.model, [call(...calls[at], `call-${at}`)]) : final(request.model, 'Azul.');
+        } });
+        assert.deepEqual(offered.map(tools => tools.map(tool => tool.name)), [['load_tools'], ['load_tools'], ['load_tools'], ['load_tools'], ['load_tools'], ['load_tools'],
+            ['load_tools', 'read', 'search'], ['load_tools', 'read', 'search', 'write'], ['load_tools', 'read', 'search', 'write'], ['load_tools']]);
+        // load_tools names the offered tools and nothing else describes them; a loaded tool's definition is the SDK's, unchanged.
+        assert.deepEqual(offered[0][0], { type: 'function', name: 'load_tools', strict: false,
+            description: 'The drive\'s tools must be loaded by name before they can be called. Tools to load: read, tree, list, search, findText, write.',
+            parameters: { type: 'object', properties: { names: { type: 'array', items: { type: 'string', enum: ['read', 'tree', 'list', 'search', 'findText', 'write'] },
+                minItems: 1, uniqueItems: true, description: 'Names of the tools to load.' } }, required: ['names'], additionalProperties: false } });
+        assert.deepEqual(offered[7].slice(1).map(tool => [tool.name, tool.description, tool.parameters]),
+            definitions.filter(tool => ['read', 'search', 'write'].includes(tool.name)).map(tool => [tool.name, tool.description, tool.inputSchema]));
+        const results = outputs.slice(1, 9).map(output => JSON.parse(output));
+        assert.deepEqual(results[0], { ok: false, error: { code: 'TOOL_NOT_LOADED', message: 'Load this tool with load_tools before calling it.' } });
+        for (const rejected of results.slice(1, 5)) assert.deepEqual(rejected, { ok: false,
+            error: { code: 'INVALID_INPUT', message: 'Pass names, a non-empty list of distinct tool names, each one of: read, tree, list, search, findText, write.' } });
+        // Loading an already loaded tool is no error; the result names everything loaded.
+        assert.deepEqual(results.slice(5, 7), [{ loaded: ['read', 'search'] }, { loaded: ['read', 'search', 'write'] }]);
+        assert(Array.isArray(results[7].hits));
+        assert.deepEqual([result.finalText, result.usage.requests], ['Azul.', 10]);
+        // The unloaded call is a tool event that reached neither the SDK nor the scenario's hooks; loads are their own events.
+        assert.deepEqual(host.events.map(event => event.kind === 'tool' ? event.name : event.kind), ['search', 'load', 'load', 'load', 'load', 'load', 'load', 'search', 'conversation']);
+        const { behavior } = await evaluate(context, host, result.finalText, result.answers);
+        assert.deepEqual(behavior.toolLoading, { loadCalls: 6, rejectedLoadCalls: 4, unloadedCalls: 1, loadedByTurn: [['read', 'search', 'write'], []],
+            neverLoaded: [['tree', 'list', 'findText'], ['read', 'tree', 'list', 'search', 'findText', 'write']] });
+        assert.deepEqual([behavior.toolCalls, behavior.searchesByTurn], [2, [2, 0]]);
+    }, 'deferred');
+    // Load-only rounds beyond one per offered tool count against the round bound; invalid JSON for load_tools is a load event.
+    await usingScenario('recall', 'none', async (context, host) => {
+        let requests = 0;
+        const ask = async request => response(request.model, [{ ...call('load_tools', { names: ['read'] }, `load-${requests++}`), ...(requests === 1 ? { arguments: '{' } : {}) }]);
+        await assert.rejects(runAgent({ host, scenario: context.scenario, guide: 'none', budget: { ...limits, rounds: 2 }, ask }), /Round budget/);
+        assert.equal(requests, 2 + host.deferred.length);
+        assert.deepEqual([host.events.length, host.events.every(event => event.kind === 'load'), host.events[0].result.error.code], [requests, true, 'INVALID_JSON']);
+    }, 'deferred');
 });
 
 test('recall sees consistent current retention on main while preserving the dated decision', async () => {

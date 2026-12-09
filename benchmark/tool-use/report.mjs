@@ -6,11 +6,11 @@ import { agentFailureCodes } from './agent.mjs';
 import { summarize } from './run.mjs';
 import { retrievalMetrics, scenarios } from './scenarios.mjs';
 
-// Protocols v5 and v6 offer guide, tree, list, read, search, findText and write; v4 had no tree.
-// The ref tools belong to protocol-v3 and earlier run directories; status, history,
+// Protocols v5 and v6 offer guide, tree, list, read, search, findText and write; v4 had no tree. v44 and later offer the
+// host's load_tools under deferred tool loading. The ref tools belong to protocol-v3 and earlier run directories; status, history,
 // diff and merge to v1 and v2.
 const toolNames = ['guide', 'tree', 'list', 'read', 'search', 'findText', 'fork', 'checkpoint', 'listForks', 'listCheckpoints',
-    'deleteFork', 'deleteCheckpoint', 'write', 'rollback', 'status', 'history', 'diff', 'merge'];
+    'deleteFork', 'deleteCheckpoint', 'write', 'rollback', 'status', 'history', 'diff', 'merge', 'load_tools'];
 // BINDING_CHANGED and REF_DELETED identify errors in protocol-v1 run directories. The HISTORY_*,
 // MERGE_*, LIST_SCAN_LIMIT, LIST_TOO_MANY_FILES, REF_*_UNCONFIRMED, HISTORICAL_VIEW_UNAVAILABLE and VERSION_NOT_FOUND
 // codes are no longer raised; earlier run directories can hold them.
@@ -22,7 +22,7 @@ const toolErrorCodes = [
     'INVALID_INPUT', 'INVALID_JSON', 'INVALID_RESULT', 'LIST_CURSOR_UNAVAILABLE', 'LIST_SCAN_LIMIT', 'LIST_TOO_MANY_FILES', 'MERGE_BLOCKED',
     'MERGE_CAPTURE_UNCONFIRMED', 'MERGE_CONFLICT', 'MERGE_REQUEST_CONFLICT', 'MERGE_SOURCE_CONFLICT', 'MERGE_SOURCE_NOT_READY',
     'PATH_AMBIGUOUS', 'PATH_EXISTS', 'READ_VERSION_CHANGED', 'REF_CREATION_UNCONFIRMED',
-    'REF_DELETED', 'REF_DELETION_UNCONFIRMED', 'STORE_NOT_FOUND', 'TARGET_NOT_AUTHORIZED', 'TOOL_EXECUTION_FAILED', 'TOOL_NOT_ALLOWED', 'TOOL_UNAVAILABLE',
+    'REF_DELETED', 'REF_DELETION_UNCONFIRMED', 'STORE_NOT_FOUND', 'TARGET_NOT_AUTHORIZED', 'TOOL_EXECUTION_FAILED', 'TOOL_NOT_ALLOWED', 'TOOL_NOT_LOADED', 'TOOL_UNAVAILABLE',
     'VERSION_NOT_FOUND', 'VERSION_REQUIRED', 'WRITE_UNCONFIRMED',
 ];
 const known = (value, choices) => choices.includes(value) ? value : undefined;
@@ -93,6 +93,13 @@ const linksDiagnostic = value => value && typeof value === 'object' ? {
     toolCalls: Object.fromEntries(Object.entries(value.toolCalls ?? {}).filter(([name, calls]) => toolNames.includes(name) && count(calls) !== undefined)),
 } : undefined;
 
+// Tool names only, each a known one.
+const toolList = value => Array.isArray(value) && value.every(name => toolNames.includes(name)) ? value : undefined;
+const toolLoadingDiagnostic = value => value && typeof value === 'object' ? { loadCalls: count(value.loadCalls), rejectedLoadCalls: count(value.rejectedLoadCalls),
+    unloadedCalls: count(value.unloadedCalls),
+    loadedByTurn: Array.isArray(value.loadedByTurn) && value.loadedByTurn.every(toolList) ? value.loadedByTurn : undefined,
+    neverLoaded: Array.isArray(value.neverLoaded) && value.neverLoaded.every(toolList) ? value.neverLoaded : undefined } : undefined;
+
 const readBeforeChangeDiagnostic = value => value && typeof value === 'object' ? Object.fromEntries(['edits', 'moves', 'deletes']
     .map(kind => [kind, { afterRead: count(value[kind]?.afterRead), withoutRead: count(value[kind]?.withoutRead) }])) : undefined;
 
@@ -125,6 +132,8 @@ function caseDiagnostic(entry, result, receipts, model) {
                 writeAfterFileChanged: typeof behavior.writeAfterFileChanged === 'boolean' ? behavior.writeAfterFileChanged : undefined,
                 // Protocol v42 and later count the search and findText calls of each user turn.
                 searchesByTurn: Array.isArray(behavior.searchesByTurn) && behavior.searchesByTurn.every(calls => count(calls) !== undefined) ? behavior.searchesByTurn : undefined,
+                // Protocol v44 and later report, under deferred tool loading, the load calls and the tools loaded per turn and never loaded.
+                toolLoading: toolLoadingDiagnostic(behavior.toolLoading),
                 // Protocol v36 and later count journal entries in the record shape and how the journal was kept.
                 journalShape: behavior.journalShape && { entries: count(behavior.journalShape.entries), shaped: count(behavior.journalShape.shaped) },
                 journalKeeping: behavior.journalKeeping && { entries: count(behavior.journalKeeping.entries), verbatim: count(behavior.journalKeeping.verbatim),
@@ -150,6 +159,8 @@ export async function readEvaluationReport(directory) {
     const { protocol, mode, transport, model, instruction, backend, node, startedAt, sourceCommit } = manifest;
     // Manifests before the provider option record none; their model runs used OpenAI.
     const provider = known(manifest.provider, ['openai', 'anthropic']) ?? null;
+    // Manifests before the tools option offered every definition in every request.
+    const tools = known(manifest.tools, ['eager', 'deferred']) ?? 'eager';
     // The runner generates this metadata directly from local inputs and source files.
     const plan = manifest.plan.map(({ id, scenario, guide, repetition }) => ({ id, scenario, guide, repetition }));
     const { rounds, toolCalls, contextTokens, totalTokens, outputTokens, resultBytes, requestSeconds } = manifest.limits;
@@ -170,7 +181,7 @@ export async function readEvaluationReport(directory) {
     const interrupted = cases.filter(result => result.status === 'interrupted').length;
     const summary = { ...summarize(manifest, attempted), interrupted };
     summary.complete = summary.complete && interrupted === 0;
-    return { version: 1, manifest: { protocol, mode, provider, transport, model, instruction, backend, node, startedAt, sourceCommit,
+    return { version: 1, manifest: { protocol, mode, provider, transport, model, instruction, tools, backend, node, startedAt, sourceCommit,
         packageVersion: manifest.package.version, lambdaDBVersion: manifest.package.dependencies['@functional-systems/lambdadb'],
         guideVersion: manifest.guide.version, plan,
         readOnlyScenarios: (manifest.scenarios ?? []).filter(item => item.writable === false && plan.some(entry => entry.scenario === item.id)).map(item => item.id),
@@ -221,7 +232,10 @@ export function formatEvaluationSummary(report) {
     // The groups whose scenarios have placement rows, which name the section.
     const placed = ['layout', 'profile'].filter(group => scenarios.some(item => item.group === group
         && ['none', 'tool', 'resource'].some(guide => summary.groups[guide]?.placementByScenario?.[item.id])));
-    return [heading, '', description, '',
+    const loading = summary.tools === 'deferred'
+        ? 'Tool definitions: `deferred`. Each conversation starts with only `load_tools`, and a drive tool\'s definition is offered once the model loads it by name.'
+        : 'Tool definitions: `eager`. Every request offers every tool definition of the case.';
+    return [heading, '', description, loading, '',
         `Attempted ${summary.attempted} of ${summary.planned} planned cases. Passed ${summary.passed}, failed ${summary.failed}, errors ${summary.errors} (including ${summary.interrupted} interrupted).`,
         `Model requests sent again (after HTTP 429 or 5xx or a failed connection, or once after HTTP 400): ${Object.values(summary.groups).reduce((sum, group) => sum + group.modelRequestRetries, 0)}.`, '',
         '| Guide | Planned | Attempted | Passed | Failed | Errors |', '| --- | ---: | ---: | ---: | ---: | ---: |', ...rows, '',

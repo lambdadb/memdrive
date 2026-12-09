@@ -82,7 +82,9 @@ export function summarize(manifest, cases) {
     // Manifests before the backend option name only the fixture.
     const live = manifest.backend === backends.lambdadb;
     const linksPlanned = manifest.plan.some(entry => linksScenario(entry.scenario));
-    return { protocol, mode: manifest.mode, provider: manifest.provider ?? null, transport: manifest.transport, backend: manifest.backend ?? backends.fixture, instruction: manifest.instruction,
+    // Manifests before the tools option offered every definition in every request.
+    const tools = manifest.tools ?? 'eager';
+    return { protocol, mode: manifest.mode, provider: manifest.provider ?? null, transport: manifest.transport, backend: manifest.backend ?? backends.fixture, instruction: manifest.instruction, tools,
         planned: manifest.plan.length, attempted: cases.length, complete: cases.length === manifest.plan.length,
         passed, failed: cases.filter(item => item.status === 'failed').length, errors: cases.filter(item => item.status === 'error').length,
         modelTasksPassed: measuredTransports.has(manifest.transport) ? passed : null,
@@ -93,6 +95,7 @@ export function summarize(manifest, cases) {
                     'Fixture search returns the same candidates for every query and mode; retrieval counts describe tool selection, not retrieval relevance.',
                     ...(linksPlanned ? ['In the links scenarios fixture search ignores the query, so a fixture run checks their machinery only, not how a model finds or follows references between files.'] : [])]),
             'Resource content is fetched and injected by the host, not autonomously fetched by the model.',
+            ...(tools === 'deferred' ? ['Deferred tools are loaded by name through the benchmark host\'s load_tools, not through a provider\'s or client\'s own tool search or loading.'] : []),
             'No MCP wire server/client compatibility, bundled-skill discovery, separate writer processes or automatic conflict resolution is tested; the conflict scenario injects one concurrent write between tool calls.'] };
 }
 
@@ -120,8 +123,9 @@ async function removeStore(directory, ledger, client) {
  * tests inject `askFactory`, or an Anthropic SDK `anthropicClient` behind the real translation.
  * `backend` `lambdadb` runs each conversation, of links scenarios only, on a new store of the LambdaDB project that
  * `connect(env)` gives; tests inject `connect`.
+ * `tools` `deferred` makes the host offer only `load_tools` until the model loads drive tools by name (see host.mjs).
  */
-export async function runEvaluation({ output, mode = 'model', provider = 'openai', guide = 'all', instruction = 'server', scenario = 'all', repeats = 1,
+export async function runEvaluation({ output, mode = 'model', provider = 'openai', guide = 'all', instruction = 'server', tools = 'eager', scenario = 'all', repeats = 1,
     backend = 'fixture', env = {}, connect = lambdadbConnection,
     model, effort, key, anthropicKey, anthropicClient, askFactory, prepare = prepareScenario }) {
     assert(['model', 'scripted'].includes(mode), 'Invalid mode');
@@ -132,6 +136,7 @@ export async function runEvaluation({ output, mode = 'model', provider = 'openai
     model ??= providers[provider].model;
     assert(['all', 'none', 'tool', 'resource'].includes(guide), 'Invalid guide delivery');
     assert(['server', 'workflow', 'user'].includes(instruction), 'Invalid instruction profile');
+    assert(['eager', 'deferred'].includes(tools), 'Use --tools eager or deferred');
     assert(Number.isInteger(repeats) && repeats >= 1 && repeats <= 5, 'repeats must be 1..5');
     assert(typeof model === 'string' && model.length > 0 && model.length <= 100, 'Invalid model');
     assert(Object.hasOwn(backends, backend), 'Use --backend fixture or lambdadb');
@@ -158,7 +163,7 @@ export async function runEvaluation({ output, mode = 'model', provider = 'openai
         'package-lock.json': hash(await readFile(path.join(root, 'package-lock.json'))) };
     const lock = JSON.parse(await readFile(path.join(root, 'package-lock.json'), 'utf8'));
     const manifest = { protocol, mode, provider: mode === 'model' ? provider : null,
-        transport: askFactory || (claude && anthropicClient) ? 'injected-test' : mode === 'model' ? providers[provider].transport : 'scripted', model, instruction,
+        transport: askFactory || (claude && anthropicClient) ? 'injected-test' : mode === 'model' ? providers[provider].transport : 'scripted', model, instruction, tools,
         // What the transport sends besides model, output budget, tools and input; an Anthropic request translates the same request.
         ...(mode === 'model' ? { request: claude ? anthropicSettings(effort, requestSettings.reasoning.effort) : requestSettings } : {}),
         ...(claude ? { effort: effort ?? null, modelSdk: { package: '@anthropic-ai/sdk', version: lock.packages['node_modules/@anthropic-ai/sdk']?.version ?? null } } : {}),
@@ -189,7 +194,7 @@ export async function runEvaluation({ output, mode = 'model', provider = 'openai
             context = await prepare(entry.scenario, ledger ? { client: connection.client, name: ledger.name, labels: ledger.labels } : {});
             result.initial = context.initial;
             host = createHost({ drive: context.drive, writable: context.scenario.writable, guide: entry.guide, beforeCall: context.beforeCall, afterCall: context.afterCall,
-                resultLimit: context.scenario.resultLimit });
+                resultLimit: context.scenario.resultLimit, tools });
             const transport = askFactory ? askFactory(context.scenario, entry.guide)
                 : mode === 'scripted' ? scriptedAgent(context.scenario, entry.guide) : modelAsk;
             signal = AbortSignal.timeout(900_000);
@@ -243,7 +248,7 @@ export async function runEvaluation({ output, mode = 'model', provider = 'openai
 }
 
 async function main() {
-    const { values } = parseArgs({ options: Object.fromEntries(['output', 'mode', 'provider', 'effort', 'guide', 'instruction', 'scenario', 'repeats', 'model', 'backend']
+    const { values } = parseArgs({ options: Object.fromEntries(['output', 'mode', 'provider', 'effort', 'guide', 'instruction', 'tools', 'scenario', 'repeats', 'model', 'backend']
         .map(key => [key, { type: 'string' }])) });
     assert(values.output, 'Pass --output artifacts/tool-use/<new-run>');
     let local = {};
