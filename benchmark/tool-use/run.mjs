@@ -149,7 +149,7 @@ export async function runEvaluation({ output, mode = 'model', provider = 'openai
     // Validate credentials before creating an artifact directory or any SDK state.
     const claude = mode === 'model' && provider === 'anthropic';
     const modelAsk = mode !== 'model' || askFactory ? undefined
-        : claude ? anthropic({ client: anthropicClient, key: anthropicKey, effort, requestSeconds: limits.requestSeconds }) : openAI({ key });
+        : claude ? anthropic({ client: anthropicClient, key: anthropicKey, effort, requestSeconds: limits.requestSeconds, dropUnboundThinking: tools === 'deferred' }) : openAI({ key });
     const connection = backend === 'lambdadb' ? connect(env) : null;
     const guides = guide === 'all' ? ['none', 'tool', 'resource'] : [guide];
     const plan = [];
@@ -165,7 +165,7 @@ export async function runEvaluation({ output, mode = 'model', provider = 'openai
     const manifest = { protocol, mode, provider: mode === 'model' ? provider : null,
         transport: askFactory || (claude && anthropicClient) ? 'injected-test' : mode === 'model' ? providers[provider].transport : 'scripted', model, instruction, tools,
         // What the transport sends besides model, output budget, tools and input; an Anthropic request translates the same request.
-        ...(mode === 'model' ? { request: claude ? anthropicSettings(effort, requestSettings.reasoning.effort) : requestSettings } : {}),
+        ...(mode === 'model' ? { request: claude ? anthropicSettings(effort, requestSettings.reasoning.effort, tools === 'deferred') : requestSettings } : {}),
         ...(claude ? { effort: effort ?? null, modelSdk: { package: '@anthropic-ai/sdk', version: lock.packages['node_modules/@anthropic-ai/sdk']?.version ?? null } } : {}),
         plan, limits, retry: modelRetry, startedAt: new Date().toISOString(),
         node: process.version, backend: backends[backend], store: connection ? { endpoint: connection.endpoint, project: connection.project, ledger: ledgerFile } : null,

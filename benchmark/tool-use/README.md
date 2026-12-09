@@ -416,7 +416,9 @@ Protocol `memdrive-tool-use-v33` runs sent server instructions whose
 the file read, with the same tool definitions and scoring. Protocol
 `memdrive-tool-use-v34` runs had neither later conversations nor the entries
 scenarios, with the same tool definitions, instructions and other scenarios.
-Protocol `memdrive-tool-use-v43` runs had no `--tools` option and offered every
+Protocol `memdrive-tool-use-v44` runs replayed every thinking block in deferred
+Claude requests, which the API rejects after the tool list changed, with the
+same requests otherwise. Protocol `memdrive-tool-use-v43` runs had no `--tools` option and offered every
 tool definition in every request, as `--tools eager` does, with the same
 scenarios and scoring. Protocol `memdrive-tool-use-v42` runs offered `rerank` and `filter` on
 `search`, `filter` on `findText` and `metadata` on `write` creates and updates,
@@ -450,7 +452,7 @@ journal entries by path to a file it dated, and their `request` and
 journal text (`noWorkedResult`, `answerNotRecorded`) and asked for one line
 (`oneLine`). None
 of them validates the current wording, catalog, scoring and budget (protocol
-`memdrive-tool-use-v44`). `--instruction` independently
+`memdrive-tool-use-v45`). `--instruction` independently
 selects `server` (default), `workflow` (additional developer workflow text), or
 `user` (an explicit reminder appended to the task). Workflow injection approximates
 a loaded bundled skill; skill discovery/loading itself is not tested. Compare
@@ -530,35 +532,88 @@ earlier runs), and each request receipt and `offered` round holds the
 definitions the request offered. `eager` conversations report no
 `toolLoading`.
 
-**Providers.** Both transports send each request's tool list as it is, so a
-list that grows between requests needs no change to either. Two provider
-effects are not reproduced or worked around:
+**Providers.** Both transports send each request's tool list as it is. Two
+provider effects follow from a list that grows:
 
 - On `claude-opus-5-5`, thinking blocks are bound to the request prefix that
   produced them, and the `tools` array is part of that prefix: adding a tool
-  after a block was produced invalidates the block. For accounts created on or
-  after August 31, 2026, the Messages API documentation says that a request
-  replaying such a block is rejected with HTTP 400 (the runner sends it again
-  once, then the case ends as `MODEL_REQUEST_FAILED`); older accounts are not
-  checked unless they opt in. Current Claude models always think, so a
-  conversation's first response holds a thinking block, and on such an account
-  a deferred Claude conversation fails at the request after its first load.
-  That rejection has not been observed: the one account tried is not checked
-  (see below). The API's own forms for this, tools
-  declared up front with `defer_loading` and surfaced with `tool_addition`
-  messages or found with its tool search tools, need beta headers and present
-  tools differently, so the transport does not use them.
+  after a block was produced invalidates the block, and a request that replays
+  it is rejected with HTTP 400. The Messages API documentation says this is
+  enforced for accounts created on or after August 31, 2026; the account used
+  here is one. Under protocol v44 both conversations whose first response held
+  a thinking block before its `load_tools` call ended as
+  `MODEL_REQUEST_FAILED` at the next request, and all 83 whose first response
+  held none completed. From v45 a deferred Claude request asks the API to drop
+  such a block instead
+  (`thinking.block_binding.prefix_mismatch_behavior: "drop_block"`, beta
+  `thinking-binding-controls-2026-08-01`, sent to the beta Messages endpoint),
+  so the conversation continues without what the model reasoned before a
+  load; eager requests are as before. At low effort 5 of 85 first responses
+  held such a block, and at high effort 3 of 3; all completed. The API's own
+  forms for a changing tool set, tools declared up front with `defer_loading`
+  and surfaced with `tool_addition` messages or found with its tool search
+  tools, present tools differently from the OpenAI transport, so the transport
+  does not use them.
 - A tool list that changes invalidates the provider's cached prompt prefix on
   both providers, so the request after each load is a cache miss. Reported
   input tokens include cached tokens on both, so token counts and bounds do not
   depend on caching; cost does.
 
-One `follow-up` conversation per provider was run under `deferred` on December
-9, 2026, to see that a growing tool list is accepted; both passed. In its
-first response `gpt-6.1-sol` loaded `read`, `search` and `write` and
-`claude-opus-5-5` loaded `read`, `search`, `findText` and `write`; neither
-loaded `tree` or `list`, and neither called a tool it had not loaded. Two
-conversations show that the condition runs, not how models behave under it.
+**Measurements.** Runs of December 9, 2026, on the fixture with `--guide none`,
+`gpt-6.1-sol` at low reasoning and `claude-opus-5-5` at low effort, the two
+conditions of a model from one build and started together: `retrieval`,
+`filing` and `follow-up` five times, `journal`, `entries`, `long`, `cleanup`
+and `delete-conflict` three times, 85 conversations per model and condition.
+The `gpt-6.1-sol` runs are protocol v44 and the `claude-opus-5-5` runs v45,
+started 22 minutes later; v45 changes no OpenAI request. A fraction is conversations.
+
+| | `gpt-6.1-sol` eager | deferred | `claude-opus-5-5` eager | deferred |
+| --- | ---: | ---: | ---: | ---: |
+| Passed | 85/85 | 85/85 | 85/85 | 84/85 |
+| Mean model requests | 5.9 | 6.7 | 5.0 | 6.3 |
+| Mean `load_tools` calls | | 1.1 | | 1.1 |
+| Loaded in more than one call | | 10/85 | | 10/85 |
+| Called a tool it had not loaded | | 0/85 | | 0/85 |
+| Called `tree` | 29/85 | 1/85 | 0/85 | 0/85 |
+| `same-name`: looked before creating the file | 5/5 | 5/5 | 5/5 | 2/5 |
+| `follow-up` second turn searched again | 2/5 | 5/5 | 0/5 | 0/5 |
+| `enumerate`: first lookup was `findText` | 5/5 | 5/5 | 5/5 | 5/5 |
+
+The one failure is a `general-question` that did not record its question.
+
+Tools loaded in a case's first conversation, of the conversations that
+offered them:
+
+| Tool | `gpt-6.1-sol` | `claude-opus-5-5` |
+| --- | ---: | ---: |
+| `read` | 85/85 | 85/85 |
+| `search` | 85/85 | 75/85 |
+| `write` (writable cases) | 64/64 | 63/64 |
+| `findText` | 5/85 | 15/85 |
+| `list` | 6/85 | 6/85 |
+| `tree` | 1/85 | 6/85 |
+
+A model loads in its first response what the task seems to need, by name
+alone, and rarely loads again: `read`, `search` and `write` in most cases,
+`findText` for the exact error code of `enumerate` (all ten conversations) and
+`tree` and `list` for the cleanup scenarios. Loading costs about one model
+request per conversation. What follows for the descriptions:
+
+- In most conversations the descriptions of `findText`, `tree` and `list` were
+  never sent, so what the `search` description says about them is all a model
+  read of them.
+- `gpt-6.1-sol` calls `tree` in a third of eager conversations, where the
+  `tree` description asks for it at the start of a conversation, and called it
+  in one deferred conversation, with the same passes.
+- `claude-opus-5-5` looked for an existing file before creating one in
+  `same-name` less often under `deferred`, with `search` loaded every time: 2
+  of 5 here and 3 of 5 in the v44 runs, against 5 of 5 eager in both. The
+  search before a write also fell when the `search` description was shortened
+  (see Shortening the search description); here the description is unchanged
+  and the other tools' descriptions are absent.
+
+No scenario here needs a tool whose name does not suggest it, so these runs do
+not show a model failing for want of an unloaded tool.
 
 **What it does not reproduce.** Loading here is by exact name from a list in
 one tool description, not by keyword or regex search over descriptions as some
