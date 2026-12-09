@@ -402,14 +402,27 @@ test('concurrent calls meet a scenario\'s other writer, load tools for the calls
             ask: once([call('search', { query: 'retention' }, 'call-a'), call('load_tools', { names: ['read', 'search'] }, 'call-b'), call('read', { path: '/faq.md' }, 'call-c')]) });
         assert.deepEqual(host.events.map(event => [event.kind, event.result.error?.code ?? 'ok']), [['tool', 'TOOL_NOT_LOADED'], ['load', 'ok'], ['tool', 'ok']]);
     }, 'deferred');
-    // A call that throws fails the conversation once the other calls of its response have finished and been recorded.
+    // Invalid JSON is recorded at once and a result over the delivery limit after its call finishes; both stay in call order.
+    await usingScenario('recall', 'none', async (context, host) => {
+        const requests = [];
+        await runAgent({ host, scenario: context.scenario, guide: 'none', parallelToolCalls: true, concurrentToolCalls: true, budget: { ...limits, resultBytes: 200 },
+            ask: async request => { requests.push(request); return once([call('read', { path: '/faq.md' }, 'call-a'),
+                { type: 'function_call', name: 'search', arguments: '{"query":', call_id: 'call-b' }, call('findText', { query: 'zzz-absent' }, 'call-c')])(request); } });
+        assert.deepEqual(host.events.map(event => [event.name, event.position, event.result.error?.code ?? 'ok', event.delivery.truncated]),
+            [['read', 0, 'ok', true], ['search', 1, 'INVALID_JSON', false], ['findText', 2, 'ok', false]]);
+        assert.deepEqual(requests[1].input.filter(item => item.type === 'function_call_output').map(item => [item.call_id, JSON.parse(item.output).error?.code ?? 'ok']),
+            [['call-a', 'TOOL_RESULT_TOO_LARGE'], ['call-b', 'INVALID_JSON'], ['call-c', 'ok']]);
+    });
+    // Calls that throw fail the conversation with the first failure in call order, once the other calls of their response
+    // have finished and been recorded.
     const context = await prepareScenario('recall');
-    const host = createHost({ drive: context.drive, writable: false, guide: 'none', beforeCall: async name => { if (name === 'search') throw new Error('injected failure'); } });
+    const host = createHost({ drive: context.drive, writable: false, guide: 'none', beforeCall: async name => { if (name !== 'read') throw new Error(`${name} failure`); } });
     try {
         await assert.rejects(runAgent({ host, scenario: context.scenario, guide: 'none', parallelToolCalls: true, concurrentToolCalls: true,
-            ask: once([call('read', { path: '/faq.md' }, 'call-a'), call('search', { query: 'retention' }, 'call-b'), call('read', { path: '/policy.md' }, 'call-c')]) }),
-        /injected failure/);
-        assert.deepEqual(host.events.map(event => [event.name, event.position, typeof event.endMs]), [['read', 0, 'number'], ['read', 2, 'number']]);
+            ask: once([call('read', { path: '/faq.md' }, 'call-a'), call('search', { query: 'retention' }, 'call-b'), call('findText', { query: 'retention' }, 'call-c'),
+                call('read', { path: '/policy.md' }, 'call-d')]) }),
+        /^Error: search failure$/);
+        assert.deepEqual(host.events.map(event => [event.name, event.position, typeof event.endMs]), [['read', 0, 'number'], ['read', 3, 'number']]);
     } finally { await context.cleanup(); }
 });
 

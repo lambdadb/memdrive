@@ -104,7 +104,8 @@ export function summarize(manifest, cases) {
             ...(parallelToolCalls ? [concurrentToolCalls
                 ? 'The tool calls of one response start together and run concurrently on one tools instance, and their events stay in call order; request and tool times are of this harness, not of a client.'
                 : 'The tool calls of one response run one after another in the order the model returned them, not concurrently; request times are of this harness\'s requests, not of a client.'] : []),
-            'No MCP wire server/client compatibility, bundled-skill discovery, separate writer processes or automatic conflict resolution is tested; the conflict scenario injects one concurrent write between tool calls.'] };
+            'No MCP wire server/client compatibility, bundled-skill discovery, separate writer processes or automatic conflict resolution is tested; the conflict scenario injects one concurrent write '
+                + (concurrentToolCalls ? 'at a tool call, alongside the other calls of its response.' : 'between tool calls.')] };
 }
 
 /**
@@ -149,7 +150,8 @@ export async function runEvaluation({ output, mode = 'model', provider = 'openai
     assert(['server', 'workflow', 'user'].includes(instruction), 'Invalid instruction profile');
     assert(['eager', 'deferred'].includes(tools), 'Use --tools eager or deferred');
     assert(typeof parallelToolCalls === 'boolean', 'parallelToolCalls must be a boolean');
-    assert(typeof concurrentToolCalls === 'boolean' && (!concurrentToolCalls || parallelToolCalls), concurrentRequiresParallel);
+    assert(typeof concurrentToolCalls === 'boolean', 'concurrentToolCalls must be a boolean');
+    assert(!concurrentToolCalls || parallelToolCalls, concurrentRequiresParallel);
     assert(Number.isInteger(repeats) && repeats >= 1 && repeats <= 5, 'repeats must be 1..5');
     assert(typeof model === 'string' && model.length > 0 && model.length <= 100, 'Invalid model');
     assert(Object.hasOwn(backends, backend), 'Use --backend fixture or lambdadb');

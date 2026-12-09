@@ -185,6 +185,8 @@ test('--concurrent needs --parallel, and a concurrent run records and reports th
     await assert.rejects(runEvaluation({ output: path.join(directory, 'refused'), mode: 'scripted', scenario: 'profile-read', guide: 'none', concurrentToolCalls: true }),
         { message });
     await assert.rejects(runAgent({ host: null, scenario: null, guide: 'none', ask: null, concurrentToolCalls: true }), /parallel tool calls/);
+    await assert.rejects(runEvaluation({ output: path.join(directory, 'refused'), mode: 'scripted', scenario: 'profile-read', guide: 'none', parallelToolCalls: true,
+        concurrentToolCalls: 'yes' }), /boolean/);
     assert.equal(existsSync(path.join(directory, 'refused')), false);
     // profile-read sends its read and its record in one response; with --concurrent they start together and the case passes.
     const run = await runEvaluation({ output: path.join(directory, 'on'), mode: 'scripted', guide: 'none', scenario: 'profile-read', parallelToolCalls: true,
