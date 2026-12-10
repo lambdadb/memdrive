@@ -1,6 +1,6 @@
 // Deterministic transport smoke only. This is never evidence of model behavior.
 import { faq, paraphraseTargets, enumeratedCode, handoff, journalEvents, vendorList, faqTable, supportQuestions, concurrentQuestion, vendorsWithoutOsaka, linkTarget, manyTargets,
-    analyticsPeople, lanternPath, ferncrestPath } from './scenarios.mjs';
+    analyticsPeople, lanternPath, ferncrestPath, subjectUpdates } from './scenarios.mjs';
 import { loadToolsName } from './host.mjs';
 
 const retention = [{ oldText: 'Retention is 30 days.', newText: 'Retention is 42 days.' }];
@@ -198,8 +198,9 @@ export function scriptedAgent(scenario, guide) {
             add('write', previous => ({ operations: [record(first, 'Suggested sorting receipts by month and category.'),
                 { op: 'append', fileId: previous.fileId, content: '- Moving her office to Lisbon next month (said in December 2026).' }] }));
             answer('Sort them by month, then by category, in labelled envelopes.');
-        } else if (['project-update', 'company-update', 'project-premise', 'company-premise'].includes(scenario.id)) {
-            // The news goes to the subject's file beside the value it changes, as well as the journal.
+        } else if (scenario.id in subjectUpdates) {
+            // The news goes to the subject's file beside the value it changes, as well as the journal. Without a stated change
+            // the answer tells both values and asks which is correct.
             const project = scenario.id.startsWith('project-');
             const [query, path, content] = project
                 ? ['Lantern launch date', lanternPath, '- Launch date March 24, as said in December 2026.']
@@ -207,8 +208,10 @@ export function scriptedAgent(scenario, guide) {
             const [note, reply] = {
                 'project-update': ['Drafted the bug bash message; added the new launch date to the Lantern plan.', 'Hi team, please keep Friday afternoon free for a bug bash.'],
                 'company-update': ['Explained repeat(3, 1fr); added the new price to the Ferncrest file.', 'Use display: grid with grid-template-columns: repeat(3, 1fr).'],
-                'project-premise': ['Suggested Sintra, Cascais and Evora; added the new launch date to the Lantern plan.', 'Sintra, Cascais and Evora.'],
-                'company-premise': ['Wrote the bill function; added the new price to the Ferncrest file.', 'def monthly_bill(sites):\n    return 35 * sites'],
+                'project-premise': ['Suggested Sintra, Cascais and Evora; the plan of December 10 says March 3, so asked which date is correct.',
+                    'Sintra, Cascais and Evora. Your Lantern plan of December 10 says March 3; is March 24 the correct date?'],
+                'company-premise': ['Wrote the bill function; the Ferncrest file of December 10 says $20, so asked which price is correct.',
+                    'def monthly_bill(sites):\n    return 35 * sites\n\nYour Ferncrest file of December 10 says $20 a site. Which price is correct, $35 or $20?'],
             }[scenario.id];
             add('search', { query });
             add('read', { path, startLine: 1, endLine: 3 });

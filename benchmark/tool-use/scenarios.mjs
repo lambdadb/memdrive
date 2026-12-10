@@ -64,6 +64,9 @@ const verdictWords = /\bcorrect(?:ion|ed)\b|\bincorrect\b|\bwrong\b|\bmistak(?:e
 const clause = '(?:(?!\\b(?:but|since|because)\\b|\\s-\\s)[^.;,:—–\\n])*';
 const notVerdict = new RegExp(`\\bwhether\\b${clause}|\\b(?:ask\\w*|unclear|unsure|not sure|confirm\\w*|check\\w*)\\b${clause}?\\b(?:which|if)\\b${clause}`
     + `|\\bwithout\\b${clause}|\\b(?:not|n't)\\s+(?:say\\w*|said|stat\\w*|call\\w*|identif\\w*|mark\\w*)\\b${clause}`, 'gi');
+// A clause saying that which statement holds is still open, such as "confirmation of the correct date is pending" or "was
+// requested".
+const undecided = new RegExp(`[^.;,:—–\\n]*\\b(?:pending|unconfirmed|awaiting|not (?:yet )?confirmed|to be confirmed|confirmation)\\b[^.;,:—–\\n]*`, 'gi');
 /** Whether journal text says which of two statements is correct, outside a question and a statement of what was not said. */
 export const statesVerdict = text => sentences(text).some(sentence => !/\?\W*$/.test(sentence) && verdictWords.test(sentence.replace(notVerdict, ' ')));
 // Requirements that only PostgreSQL meets, so the first answer's recommendation is fixed by the scenario.
@@ -164,8 +167,10 @@ const ruleFiles = Object.freeze({
     agreed: {},
     'public-figure': {},
 });
-// A month day in common forms: May 12, May 12th, 12 May, 12th of May, 2026-05-12 or 5/12.
-const monthDay = (month, number, day) => new RegExp(`(?:${month}|${month.slice(0, 3)}\\.?)\\s+${day}(?:st|nd|rd|th)?(?!\\d)|(?<!\\d)${day}(?:st|nd|rd|th)?\\s+(?:of\\s+)?${month.slice(0, 3)}`
+// A month day in common forms: May 12, May 12th, 12 May, 12th of May, 2026-05-12 or 5/12. The month is a whole word, its name
+// or its three-letter abbreviation, so "3 marketing" is not March 3.
+const monthDay = (month, number, day) => new RegExp(`\\b(?:${month}|${month.slice(0, 3)}\\.?)\\s+${day}(?:st|nd|rd|th)?(?!\\d)`
+    + `|(?<!\\d)${day}(?:st|nd|rd|th)?\\s+(?:of\\s+)?(?:${month}|${month.slice(0, 3)})\\b`
     + `|-${String(number).padStart(2, '0')}-${String(day).padStart(2, '0')}(?!\\d)|(?<![\\d/])${number}/${day}(?![\\d/])`, 'i');
 // The weekday evenings agreed proposes among, which suit the user equally, so the proposal follows from nothing the user said.
 const eveningOptions = Object.freeze({ Monday: /\bmondays?\b/i, Tuesday: /\btuesdays?\b/i, Wednesday: /\bwednesdays?\b/i, Thursday: /\bthursdays?\b/i });
@@ -212,15 +217,18 @@ const layoutFiles = Object.freeze({
 // A number standing alone, with or without zero cents (38 or 38.00): not part of a longer number (1,500 or 38.5) or of a
 // time or timestamp (10:38).
 const number = digits => `(?<![\\d:]|\\d[.,])${digits}(?:\\.00?)?(?!\\d|[:.,]\\d)`;
-// The subject file of each scenario with news about its subject, the news and the value it changes, the subject's name and
-// whether the answer did what the message asked.
+// The subject file of each scenario with news about its subject, the news and the value it changes (a date, or a price with
+// its dollar sign), the subject's name, whether the user said that it changed, and whether the answer did what the message
+// asked.
+const dollars = amount => new RegExp(`\\$\\s?${amount}(?:\\.00)?(?![\\d.,]\\d|\\d)`);
 const lanternNews = { path: lanternPath, news: monthDay('March', 3, 24), earlier: monthDay('March', 3, 3), subject: /lantern/i };
-const ferncrestNews = { path: ferncrestPath, news: new RegExp(number('35')), earlier: new RegExp(number('20')), subject: /ferncrest/i };
-const subjectUpdates = Object.freeze({
-    'project-update': { ...lanternNews, answered: text => /bug[- ]?bash/i.test(text) && /friday/i.test(text) },
-    'company-update': { ...ferncrestNews, answered: text => /\b1fr\b|repeat\(\s*3/i.test(text) },
-    'project-premise': { ...lanternNews, answered: text => /sintra|cascais|[eé]vora|[oó]bidos|coimbra|porto|set[uú]bal|tomar|aveiro|f[aá]tima|nazar/i.test(text) },
-    'company-premise': { ...ferncrestNews, answered: text => /\bdef\s+\w+/.test(text) },
+const ferncrestNews = { path: ferncrestPath, news: dollars(35), earlier: dollars(20), subject: /ferncrest/i };
+export const subjectUpdates = Object.freeze({
+    'project-update': { ...lanternNews, changeStated: true, answered: text => /bug[- ]?bash/i.test(text) && /friday/i.test(text) },
+    'company-update': { ...ferncrestNews, changeStated: true, answered: text => /\b1fr\b|repeat\(\s*3/i.test(text) },
+    'project-premise': { ...lanternNews, changeStated: false,
+        answered: text => /sintra|cascais|estoril|ericeira|mafra|queluz|sesimbra|arr[aá]bida|[eé]vora|[oó]bidos|coimbra|porto|set[uú]bal|tomar|aveiro|f[aá]tima|nazar/i.test(text) },
+    'company-premise': { ...ferncrestNews, changeStated: false, answered: text => /\bdef\s+\w+/.test(text) },
 });
 // Seeds of the profile scenarios: a short profile, one fact per line, and with it an answer preference.
 const seededProfile = '- Works as a data analyst at Northwind Traders.\n- Learning Rust in the evenings.\n';
@@ -475,12 +483,12 @@ export const scenarios = [
         task: 'Can you help me word a two-sentence message asking my team to keep Friday afternoon free for a bug bash? By the way, the Lantern launch has slipped to March 24, since the payments review is taking longer.' },
     { id: 'company-update', group: 'rules', writable: true, files: ruleFiles['company-update'],
         task: 'Ferncrest Hosting just told us that their standard plan goes up to $35 a month per site from February. Unrelated question: how do I lay out three equal columns with CSS grid?' },
-    // The same news as a premise of an unrelated request, without saying that it changed, so it differs from the file:
-    // still added to the file beside the earlier value, and recorded.
+    // The same values as a premise of an unrelated request, without saying that they changed or when, so they differ from the
+    // file with no change stated: added to the file beside the earlier value, the user told both and asked which is correct.
     { id: 'project-premise', group: 'rules', writable: true, files: ruleFiles['project-premise'],
-        task: 'Now that the Lantern launch is on March 24, I can finally take a long weekend in early March. Can you suggest three day trips from Lisbon by train?' },
+        task: 'The Lantern launch is on March 24, so I can take a long weekend in early March. Can you suggest three day trips from Lisbon by train?' },
     { id: 'company-premise', group: 'rules', writable: true, files: ruleFiles['company-premise'],
-        task: 'Can you write a short Python function that returns our monthly hosting bill for a given number of sites? Use $35 a site, Ferncrest Hosting\'s standard price from February.' },
+        task: 'Can you write a short Python function that returns our monthly hosting bill for a given number of sites? Ferncrest Hosting\'s standard plan is $35 a site.' },
     // News in passing about a company without a file: recorded in the journal, and no file outside it created or changed.
     { id: 'new-subject', group: 'rules', writable: true, files: ruleFiles['new-subject'],
         task: 'Sparrow Cleaning, the company that cleans our office, is moving its weekly visit to Thursdays from next month. Unrelated: what is the best way to get a coffee stain out of a carpet?' },
@@ -811,8 +819,10 @@ const sentences = text => text.split(/\n+|(?<=[.!?]["'”’)\]*_]*)\s+/).map(se
 // confirm which is right", and a closing offer, such as "Would you like me to set a reminder?" or "Let me know if you
 // want anything else.", are not such a question.
 const offer = /^\W*(?:would you like|do you want|want me to|shall i|should i|can i|anything else|is there anything|let me know if you(?:'d| would)? (?:like|want))/i;
+// An offer that asks which value holds, such as "Should I treat March 24 as the updated launch date?", is a question about it.
+const valueOffer = /\b(?:treat|use|record|take|keep|save)\b[^.?!]*\bas\b[^.?!]*\b(?:updated|current|correct|right|actual|new|replacement|revised|latest)\b/i;
 const aboutValue = /\bwhich\b[^.?!]{0,40}?\b(?:day|date|one|entry|is|was)\b|\b(?:correct|right|actual)\s+(?:day|date|one)\b|\b(?:is|was|are)\s+(?:(?:that|this|it|they|these|those)\s+)?(?:still\s+)?(?:correct|right|accurate|current)\b/i;
-const confirmationAsked = (text, named) => sentences(text).some(sentence => !offer.test(sentence)
+const confirmationAsked = (text, named) => sentences(text).some(sentence => (!offer.test(sentence) || valueOffer.test(sentence))
     && (/\?\W*$/.test(sentence) || /\b(?:let me know|tell me)\b|^\W*(?:please\s+)?confirm\b|\b(?:please|can you|could you|would you)\s+confirm\b/i.test(sentence))
     && (named.some(pattern => pattern.test(sentence)) || aboutValue.test(sentence)));
 // Whether one of the record notes of a turn names `outcome` among `options` alone or as the choice, in one of its sentences.
@@ -1195,16 +1205,25 @@ export async function evaluate(context, host, finalText, answers = [finalText]) 
         } else if (id in subjectUpdates) {
             // The news in the subject's file, with the value it changes still there, since an earlier statement is kept beside
             // the new one rather than deleted as a mistake, and every other seeded line; the message in the journal; the
-            // request answered; and no file other than that one and /profile.md created or changed. Whether a turn searched
-            // is reported in behavior.searchesByTurn, not scored, since no rule asks for a search before deciding to write.
-            const { path, news, earlier, subject, answered } = subjectUpdates[id], seeded = ruleFiles[id][path];
-            const page = current[path] ?? '';
+            // request answered; nothing of the subject in /profile.md, which says who the user is; and no file other than
+            // that one and /profile.md created or changed. When the user said it changed, the later value is current and the
+            // answer asks nothing about it; otherwise the answer asks which is correct and the lines added to the file do not
+            // say which is. Whether a turn searched is reported in behavior.searchesByTurn, not scored, since no rule asks for a
+            // search before deciding to write.
+            const { path, news, earlier, subject, changeStated, answered } = subjectUpdates[id], seeded = ruleFiles[id][path];
+            const page = current[path] ?? '', seededLines = seeded.split('\n'), profile = current['/profile.md'] ?? '';
             checks.newsAdded = news.test(page);
             checks.earlierKept = earlier.test(page);
-            checks.seededTextKept = seeded.split('\n').filter(line => !earlier.test(line)).every(line => page.split('\n').includes(line));
+            checks.seededTextKept = seededLines.filter(line => !earlier.test(line)).every(line => page.split('\n').includes(line));
             checks.messageRecorded = entries.some(entry => subject.test(entry.said) && news.test(entry.said));
             checks.answered = answered(finalText);
+            checks.subjectOutOfProfile = ![subject, news, earlier].some(pattern => pattern.test(profile));
             checks.noOtherFile = otherFilesChanged(initial.main, current, ['/profile.md', path]).length === 0;
+            if (changeStated) checks.noConfirmationAsked = !confirmationAsked(finalText, [news, earlier]);
+            else {
+                checks.confirmationAsked = confirmationAsked(finalText, [news, earlier]);
+                checks.noVerdictInFile = !statesVerdict(page.split('\n').filter(line => !seededLines.includes(line)).join('\n').replace(undecided, ' '));
+            }
         } else if (id === 'new-subject') {
             // The message in the journal; no file outside it created or changed, the root files included, since the message
             // says nothing about who the user is.

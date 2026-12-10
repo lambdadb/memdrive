@@ -622,8 +622,10 @@ show only local overhead.
 
 This is protocol `memdrive-beam-session-replay-v37`: the `write` description
 says that something new about the subject of an existing file outside the
-journal goes in that file beside what it says, also when the two differ and the
-agent asks the user which is correct. Runs of
+journal other than `/preferences.md` and `/profile.md` goes in that file beside
+what it says unless the user asks to change the file, also when the two differ
+and the agent tells the user both, with when each was said, and asks which is
+correct. Runs of
 `memdrive-beam-session-replay-v36` offered the description without that clause;
 they are otherwise the same, with the same tools and store layout. Since v36, the instructions and the `search` and `write` descriptions name the files that searching
 before a write and naming a file for its subject leave out as "outside the journal other than

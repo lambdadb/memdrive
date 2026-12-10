@@ -9,9 +9,10 @@ import { get_encoding } from 'tiktoken';
 import { createFileTools, fileToolError, getFileToolDefinitions } from '@functional-systems/memdrive';
 import { openAI as openAITransport, requestFailure } from '../openai.mjs';
 
-// v37: the write description says that something new about the subject of an existing file outside the journal goes in
-// that file beside what it says, also when the two differ and the agent asks the user which is correct; tool behavior and
-// the store layout are unchanged.
+// v37: the write description says that something new about the subject of an existing file outside the journal other than
+// /preferences.md and /profile.md goes in that file beside what it says unless the user asks to change the file, also when
+// the two differ and the agent tells the user both and asks which is correct; tool behavior and the store layout are
+// unchanged.
 // v36: the instructions and the search and write descriptions name the files that searching before a write and naming a
 // file for its subject leave out as "outside the journal other than /preferences.md and /profile.md"; the tool
 // descriptions, schema field descriptions and guide topics name the drive rather than LambdaDB, say files and their

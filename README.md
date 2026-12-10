@@ -1402,8 +1402,10 @@ model once it has loaded the tools, so the descriptions carry everything
 ordinary use needs, including when to use each tool: `write`, for example, says what to save and not to wait to be
 asked: the user's messages in the journal, except one that only greets, thanks,
 says goodbye or reacts, `/preferences.md` and `/profile.md` kept current, and something new about the subject of an existing file outside
-the journal added to that file beside what it says, also when the two differ
-and the agent asks the user which is correct, while a new file outside the journal is created
+the journal other than `/preferences.md` and `/profile.md` added to that file beside what
+it says unless the user asks to change the file, also when the two differ and
+the agent tells the user both, with when each was said, and asks which is
+correct, while a new file outside the journal is created
 only when the user asks to write, keep or maintain one. `write` offers `append`, says it adds content as a new
 paragraph at the end of a file without reading it, says that replacing a file's whole content needs
 the version from a read that returned all of it and to reread on

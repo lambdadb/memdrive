@@ -4,12 +4,15 @@ import { fileToolInstructions } from '@functional-systems/memdrive';
 import { guideURI, loadToolsName } from './host.mjs';
 import { openAI as openAITransport } from '../openai.mjs';
 
-// v54: the write description says that something new about the subject of an existing file outside the journal goes in
-// that file beside what it says, also when the two differ and the agent asks the user which is correct. Scenarios added in
-// the rules group: project-update and company-update (news in passing about a project and a company that each have a file),
-// project-premise and company-premise (the same news as the premise of an unrelated request, without saying that it
-// changed) and new-subject (news about a company without a file). Tool behavior and the other scenarios and scoring are
-// unchanged.
+// v54: the write description says that something new about the subject of an existing file outside the journal other
+// than /preferences.md and /profile.md goes in that file beside what it says unless the user asks to change the file, also
+// when the two differ and the agent tells the user both and asks which is correct. Scenarios added in the rules group:
+// project-update and company-update (news in passing about a project and a company that each have a file, with a stated
+// change; no question about which value is correct), project-premise and company-premise (the new value as the premise of
+// an unrelated request, without saying that it changed or when; the answer asks which is correct and the lines added to
+// the file state no verdict) and new-subject (news about a company without a file). confirmationAsked also counts an offer
+// that asks which value holds, such as "Should I treat March 24 as the updated launch date?", and the month-day patterns
+// match the month only as a whole word. Tool behavior and the other scenarios and scoring are unchanged.
 // v53: the instructions and the search and write descriptions name the files that searching before a write and naming a
 // file for its subject leave out as "outside the journal other than /preferences.md and /profile.md"; the tool
 // descriptions, schema field descriptions and guide topics name the drive rather than LambdaDB, say files and their

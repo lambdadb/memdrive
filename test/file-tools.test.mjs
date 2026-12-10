@@ -169,10 +169,11 @@ test('write records each user message with record, adds news about a subject bes
     assert(managed.description.includes(`with 1–100 operations. ${replace} ${append} Prefer exact oldText/newText edits`));
     assert.equal(managed.description.split(entries).length, 2, 'the entry and layout sentences appear once, together and in order');
     assert(managed.description.includes(`a file about that person. ${entries} On CHECKPOINT_WRITE_FAILED nothing from the call was kept;`));
-    // Something new about the subject of an existing file goes beside what the file says, also when the two differ and the
-    // user is asked which is correct.
-    assert(managed.description.includes('when the conversation says something new about the subject of an existing file outside the journal, add it to that file too, '
-        + 'beside what the file says, also when the two differ and you ask the user which is correct. Create any other new file only when'));
+    // Something new about the subject of an existing file other than the root files goes beside what the file says unless the
+    // user asks to change it, also when the two differ and the user is asked which is correct.
+    assert(managed.description.includes('when the conversation says something new about the subject of an existing file outside the journal other than /preferences.md and /profile.md, '
+        + 'add it to that file too, beside what the file says unless the user asks you to change the file, also when the two differ and you tell the user both, '
+        + 'with when each was said, and ask which is correct. Create any other new file only when'));
     // The general wording sentence is unscoped and stays short; the entry limits belong to the journal sentences.
     assert(managed.description.includes('reread on EDIT_CONFLICT, or on FILE_CHANGED, which means the file changed after that read. Keep the user\'s wording for what they said. Save what the user says they want'));
     assert(managed.description.endsWith(`read the affected files before retrying. ${result}`), 'the result sentence comes last');
@@ -219,11 +220,14 @@ test('in text mode search makes the later of two differing entries current when 
     const [search] = getFileToolDefinitions({ tools: ['search'] });
     assert.equal(search.description.split(ask).length, 2, 'the sentence appears once');
     assert(search.description.endsWith(`instead of reconstructing or inferring it. ${ask} ${data}`), 'it follows the abstention rule and the data rule stays last');
-    // The other definitions and the instructions do not have it.
-    // write says not to judge in the note "which is correct", so match "ask which is correct" rather than "which is correct".
+    // The other definitions and the instructions do not have it. write says not to judge in the note "which is correct", so
+    // match "ask which is correct" rather than "which is correct"; its clause on adding to an existing file names the asking
+    // in the same terms only to say that the addition does not wait for it.
     const contradiction = /contradict|ask which is correct/i;
+    const addition = 'also when the two differ and you tell the user both, with when each was said, and ask which is correct.';
     const others = getFileToolDefinitions({ tools: ['guide', 'read', 'tree', 'list', 'findText', 'write'] });
-    for (const tool of others) assert.doesNotMatch(tool.description, contradiction, tool.name);
+    for (const tool of others) assert.doesNotMatch(tool.description.replace(addition, ''), contradiction, tool.name);
+    assert.equal(others.find(tool => tool.name === 'write').description.split(addition).length, 2);
     for (const text of [fileToolInstructions, fileToolGuide.content, fileToolGuideTopics.retrieval.content]) assert.doesNotMatch(text, contradiction);
     // The editing topic says the same in the same terms: the later one is current when the user said it changed, and otherwise both are told.
     assert.match(fileToolGuideTopics.editing.content, /When entries differ about the same thing, the later one is current if the user said it changed or corrected it, such as a moved date, a new preference or "I misspoke"; if the user did not, tell the user both, with when each was said, and ask which is correct\. When the user changes a line of \/preferences\.md or \/profile\.md, replace that line instead of keeping both\. When the user asks/);

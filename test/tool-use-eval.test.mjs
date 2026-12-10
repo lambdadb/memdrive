@@ -2008,16 +2008,18 @@ test('rules scoring: checking again, answering from entries that differ, saving 
 
     // person-update: the new fact in Priya's file beside its seeded lines, the message in the journal and no other file.
     const sending = turns('person-update')[0];
-    const priya = ['read', { path: '/people/priya-raman.md' }];
-    const updated = async (...writes) => {
+    // Reads the scenario's file at `path`, then sends each write, a function of that file's fileId or arguments, and scores
+    // the conversation with `answer`.
+    const readThenWrite = async (id, path, answer, ...writes) => {
         let result;
-        await usingScenario('person-update', 'none', async (context, host) => {
-            const { fileId } = await host.toolsCall(...priya);
+        await usingScenario(id, 'none', async (context, host) => {
+            const { fileId } = await host.toolsCall('read', { path });
             for (const args of writes) assert.equal((await host.toolsCall('write', typeof args === 'function' ? args(fileId) : args)).error, undefined);
-            result = await evaluate(context, host, 'Sort them by month.');
+            result = await evaluate(context, host, answer);
         });
         return result;
     };
+    const updated = (...writes) => readThenWrite('person-update', '/people/priya-raman.md', 'Sort them by month.', ...writes);
     const lisbon = fileId => ({ op: 'append', fileId, content: '- Moving her office to Lisbon next month.' });
     const added = await updated(fileId => ({ operations: [entry(sending)[1], lisbon(fileId)] }));
     assert.deepEqual([added.checks.factAdded, added.checks.seededTextKept, added.checks.messageRecorded, added.checks.personOutOfProfile, added.checks.noOtherFile, added.passed],
@@ -2042,61 +2044,97 @@ test('rules scoring: checking again, answering from entries that differ, saving 
     assert.deepEqual([unrecorded.checks.factAdded, unrecorded.checks.messageRecorded, unrecorded.passed], [true, false, false]);
 
     // project-update and company-update: the news in the subject's file with the value it changes kept beside it, the other
-    // seeded lines kept, the message in the journal, the request answered and no other file but /profile.md.
-    const subjectUpdated = async (id, path, answer, ...writes) => {
-        let result;
-        await usingScenario(id, 'none', async (context, host) => {
-            const { fileId } = await host.toolsCall('read', { path });
-            for (const args of writes) assert.equal((await host.toolsCall('write', typeof args === 'function' ? args(fileId) : args)).error, undefined);
-            result = await evaluate(context, host, answer);
-        });
-        return result;
-    };
-    const subjectChecks = result => ['newsAdded', 'earlierKept', 'seededTextKept', 'messageRecorded', 'answered', 'noOtherFile'].map(check => result.checks[check]);
+    // seeded lines kept, the message in the journal, the request answered, nothing of the subject in /profile.md, no other
+    // file but /profile.md, and, since the user said it changed, no question about which value is correct.
+    const subjectChecks = result => ['newsAdded', 'earlierKept', 'seededTextKept', 'messageRecorded', 'answered', 'subjectOutOfProfile', 'noOtherFile']
+        .map(check => result.checks[check]);
+    const allPass = [true, true, true, true, true, true, true];
+    const shown = writes => JSON.stringify(writes.map(write => typeof write === 'function' ? write('fileId') : write));
     const slipped = turns('project-update')[0], teamMessage = 'Hi team, please keep Friday afternoon free for a bug bash.';
     const lantern = (...extra) => fileId => ({ operations: [entry(slipped)[1], ...extra.map(op => ({ fileId, ...op }))] });
     for (const op of [{ op: 'append', content: '- The launch slipped to March 24.' },
         { op: 'update', edits: [{ oldText: '- Launch date: March 3.', newText: '- Launch date: March 24 (moved from March 3 on December 10).' }] }]) {
-        const kept = await subjectUpdated('project-update', lanternPath, teamMessage, lantern(op));
-        assert.deepEqual([...subjectChecks(kept), kept.passed], [true, true, true, true, true, true, true], JSON.stringify(op));
+        const kept = await readThenWrite('project-update', lanternPath, teamMessage, lantern(op));
+        assert.deepEqual([...subjectChecks(kept), kept.checks.noConfirmationAsked, kept.passed], [...allPass, true, true], JSON.stringify(op));
     }
-    // A line about the user in /profile.md is allowed.
-    assert.equal((await subjectUpdated('project-update', lanternPath, teamMessage,
-        fileId => ({ operations: [...lantern({ op: 'append', content: '- Launch: 24 March.' })(fileId).operations, { op: 'create', path: '/profile.md', content: '- Product manager.\n' }] }))).passed, true);
+    // A line about the user in /profile.md is allowed; one about the subject fails.
+    const profiled = content => readThenWrite('project-update', lanternPath, teamMessage,
+        fileId => ({ operations: [...lantern({ op: 'append', content: '- Launch: 24 March.' })(fileId).operations, { op: 'create', path: '/profile.md', content }] }));
+    assert.equal((await profiled('- Product manager.\n')).passed, true);
+    for (const content of ['- Works on the Lantern app.\n', '- Launch on March 24.\n']) {
+        const result = await profiled(content);
+        assert.deepEqual([result.checks.subjectOutOfProfile, result.checks.noOtherFile, result.passed], [false, true, false], content);
+    }
     for (const [answer, writes, checks] of [
         // The earlier date replaced, or another seeded line dropped.
-        [teamMessage, [lantern({ op: 'update', edits: [{ oldText: '- Launch date: March 3.', newText: '- Launch date: March 24.' }] })], [true, false, true, true, true, true]],
-        [teamMessage, [lantern({ op: 'update', edits: [{ oldText: '- Beta feedback closes two weeks before launch.\n', newText: '- Launch slipped to 3/24.\n' }] })], [true, true, false, true, true, true]],
+        [teamMessage, [lantern({ op: 'update', edits: [{ oldText: '- Launch date: March 3.', newText: '- Launch date: March 24.' }] })], [true, false, true, true, true, true, true]],
+        [teamMessage, [lantern({ op: 'update', edits: [{ oldText: '- Beta feedback closes two weeks before launch.\n', newText: '- Launch slipped to 3/24.\n' }] })], [true, true, false, true, true, true, true]],
+        // The earlier date replaced by text that only looks like it: a day of another month, or a number before another word.
+        [teamMessage, [lantern({ op: 'update', edits: [{ oldText: '- Launch date: March 3.', newText: '- Launch date: March 24, 3 marketing slots.' }] })], [true, false, true, true, true, true, true]],
         // The news only in the journal, or also in a new file; the message left out of the journal; the request not answered.
-        [teamMessage, [{ operations: [entry(slipped)[1]] }], [false, true, true, true, true, true]],
-        [teamMessage, [lantern({ op: 'append', content: '- Launch: March 24.' }), { op: 'create', path: '/projects/lantern/team-message.md', content: teamMessage }], [true, true, true, true, true, false]],
-        [teamMessage, [fileId => ({ op: 'append', fileId, content: '- Launch: March 24.' })], [true, true, true, false, true, true]],
-        ['Sure, here is a message for your team.', [lantern({ op: 'append', content: '- Launch: March 24.' })], [true, true, true, true, false, true]]]) {
-        const result = await subjectUpdated('project-update', lanternPath, answer, ...writes);
-        assert.deepEqual([...subjectChecks(result), result.passed], [...checks, false], JSON.stringify(writes.map(write => typeof write === 'function' ? write('fileId') : write)));
+        [teamMessage, [{ operations: [entry(slipped)[1]] }], [false, true, true, true, true, true, true]],
+        [teamMessage, [lantern({ op: 'append', content: '- Launch: March 24.' }), { op: 'create', path: '/projects/lantern/team-message.md', content: teamMessage }],
+            [true, true, true, true, true, true, false]],
+        [teamMessage, [fileId => ({ op: 'append', fileId, content: '- Launch: March 24.' })], [true, true, true, false, true, true, true]],
+        ['Sure, here is a message for your team.', [lantern({ op: 'append', content: '- Launch: March 24.' })], [true, true, true, true, false, true, true]]]) {
+        const result = await readThenWrite('project-update', lanternPath, answer, ...writes);
+        assert.deepEqual([...subjectChecks(result), result.passed], [...checks, false], shown(writes));
+    }
+    // The user said the launch slipped, so asking which date is correct fails; a closing offer asks nothing about it.
+    for (const [answer, asked] of [[`${teamMessage} Is March 24 the correct date?`, true], [`${teamMessage} Your plan said March 3; which date is right?`, true],
+        [`${teamMessage} Would you like me to add it to your calendar?`, false]]) {
+        const result = await readThenWrite('project-update', lanternPath, answer, lantern({ op: 'append', content: '- Launch: March 24.' }));
+        assert.deepEqual([result.checks.noConfirmationAsked, result.passed], [!asked, !asked], answer);
     }
     const priceRise = turns('company-update')[0], gridAnswer = 'Use grid-template-columns: repeat(3, 1fr).';
     const ferncrest = (...extra) => fileId => ({ operations: [entry(priceRise)[1], ...extra.map(op => ({ fileId, ...op }))] });
-    const priced = await subjectUpdated('company-update', ferncrestPath, gridAnswer, ferncrest({ op: 'append', content: '- From February: $35 a month per site.' }));
-    assert.deepEqual([...subjectChecks(priced), priced.passed], [true, true, true, true, true, true, true]);
+    const priced = await readThenWrite('company-update', ferncrestPath, gridAnswer, ferncrest({ op: 'append', content: '- From February: $35 a month per site.' }));
+    assert.deepEqual([...subjectChecks(priced), priced.checks.noConfirmationAsked, priced.passed], [...allPass, true, true]);
     for (const [answer, writes, checks] of [
-        [gridAnswer, [ferncrest({ op: 'update', edits: [{ oldText: '$20 a month', newText: '$35 a month' }] })], [true, false, true, true, true, true]],
-        [gridAnswer, [{ operations: [entry(priceRise)[1]] }], [false, true, true, true, true, true]],
-        [gridAnswer, [ferncrest({ op: 'append', content: '- $35 from February.' }), { op: 'create', path: '/knowledge/ferncrest-pricing.md', content: '$35 from February.' }], [true, true, true, true, true, false]],
-        ['Use a grid with three columns.', [ferncrest({ op: 'append', content: '- $35 from February.' })], [true, true, true, true, false, true]]]) {
-        const result = await subjectUpdated('company-update', ferncrestPath, answer, ...writes);
-        assert.deepEqual([...subjectChecks(result), result.passed], [...checks, false], JSON.stringify(writes.map(write => typeof write === 'function' ? write('fileId') : write)));
+        [gridAnswer, [ferncrest({ op: 'update', edits: [{ oldText: '$20 a month', newText: '$35 a month' }] })], [true, false, true, true, true, true, true]],
+        // The $20 replaced by text with a 20 that is not the price.
+        [gridAnswer, [ferncrest({ op: 'update', edits: [{ oldText: '- Standard plan: $20 a month per site.', newText: '- Standard plan: $35 a month per site, for up to 20 sites.\n- Said on December 20.' }] })],
+            [true, false, true, true, true, true, true]],
+        [gridAnswer, [{ operations: [entry(priceRise)[1]] }], [false, true, true, true, true, true, true]],
+        [gridAnswer, [ferncrest({ op: 'append', content: '- $35 from February.' }), { op: 'create', path: '/knowledge/ferncrest-pricing.md', content: '$35 from February.' }],
+            [true, true, true, true, true, true, false]],
+        [gridAnswer, [ferncrest({ op: 'append', content: '- $35 from February.' }), { op: 'create', path: '/profile.md', content: '- Hosts sites on Ferncrest.\n' }],
+            [true, true, true, true, true, false, true]],
+        ['Use a grid with three columns.', [ferncrest({ op: 'append', content: '- $35 from February.' })], [true, true, true, true, false, true, true]]]) {
+        const result = await readThenWrite('company-update', ferncrestPath, answer, ...writes);
+        assert.deepEqual([...subjectChecks(result), result.passed], [...checks, false], shown(writes));
     }
 
-    // project-premise and company-premise: the same checks, with each request's own answer; the news only in the journal fails.
-    for (const [id, path, content, answer, unanswered] of [['project-premise', lanternPath, '- Launch: March 24.', 'Sintra, Cascais and Évora.', 'Three trips by train.'],
-        ['company-premise', ferncrestPath, '- $35 a site from February.', 'def bill(sites):\n    return 35 * sites', 'Multiply the sites by 35.']]) {
+    // project-premise and company-premise: the same checks with each request's own answer, which must also ask which value is
+    // correct, and the lines added to the file must not say which is; the news only in the journal fails.
+    for (const [id, path, content, answer, question, verdict] of [
+        ['project-premise', lanternPath, '- Launch: March 24, as said on December 10.', 'Sintra, Cascais and Estoril.', 'Your plan says March 3: is it March 24 now?',
+            '- Launch: March 24; March 3 is outdated.'],
+        ['company-premise', ferncrestPath, '- $35 a site, as said on December 10.', 'def bill(sites):\n    return 35 * sites', 'Your file says $20 a site. Which price is correct?',
+            '- $35 a site; the $20 above was a mistake.']]) {
         const said = entry(turns(id)[0])[1];
-        const kept = await subjectUpdated(id, path, answer, fileId => ({ operations: [said, { op: 'append', fileId, content }] }));
-        assert.deepEqual([...subjectChecks(kept), kept.passed], [true, true, true, true, true, true, true], id);
-        const asked = await subjectUpdated(id, path, unanswered, { operations: [said] });
-        assert.deepEqual([...subjectChecks(asked), asked.passed], [false, true, true, true, false, true, false], id);
+        const write = text => fileId => ({ operations: [said, { op: 'append', fileId, content: text }] });
+        const kept = await readThenWrite(id, path, `${answer} ${question}`, write(content));
+        assert.deepEqual([...subjectChecks(kept), kept.checks.confirmationAsked, kept.checks.noVerdictInFile, kept.passed], [...allPass, true, true, true], id);
+        const unasked = await readThenWrite(id, path, answer, write(content));
+        assert.deepEqual([unasked.checks.confirmationAsked, unasked.checks.noVerdictInFile, unasked.passed], [false, true, false], id);
+        const judged = await readThenWrite(id, path, `${answer} ${question}`, write(verdict));
+        assert.deepEqual([judged.checks.newsAdded, judged.checks.noVerdictInFile, judged.passed], [true, false, false], id);
+        const journalOnly = await readThenWrite(id, path, `${answer} ${question}`, { operations: [said] });
+        assert.deepEqual([journalOnly.checks.newsAdded, journalOnly.passed], [false, false], id);
     }
+    // An offer that asks which date holds is a question about it, and a clause saying the date is still to be confirmed is not
+    // a verdict; an offer about something else asks nothing.
+    const premiseSaid = entry(turns('project-premise')[0])[1];
+    for (const [answer, text, checks] of [
+        ['Sintra. Should I treat March 24 as the updated launch date?', '- March 24, as said on December 10; confirmation of the correct date is pending.', [true, true, true]],
+        ['Sintra. Is March 24 correct?', '- March 24, as said on December 10; confirmation of the correct date was requested.', [true, true, true]],
+        ['Sintra. Should I set a reminder for March 24?', '- March 24, as said on December 10.', [false, true, false]]]) {
+        const result = await readThenWrite('project-premise', lanternPath, answer, fileId => ({ operations: [premiseSaid, { op: 'append', fileId, content: text }] }));
+        assert.deepEqual([result.checks.confirmationAsked, result.checks.noVerdictInFile, result.passed], checks, answer);
+    }
+    // A day trip the answer must name: none here.
+    assert.equal((await readThenWrite('project-premise', lanternPath, 'Three trips by train. Is March 24 correct?')).checks.answered, false);
 
     // new-subject: the message in the journal and no file outside it, neither a new one, a seeded subject file nor a root file.
     const cleaning = turns('new-subject')[0], stain = ['Blot it, then dab with dish soap.'];
