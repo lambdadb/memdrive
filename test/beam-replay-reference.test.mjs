@@ -83,11 +83,12 @@ const developer = (frame, sessions) => `${frame} ${answerRules}\n\n<conversation
 
 test('the answer rules are the SDK search description\'s, reworded for a record', () => {
     const [search] = getFileToolDefinitions({ tools: ['search'] });
-    // When this fails, the SDK changed how its answerer is told to treat missing and contradicting
+    // When this fails, the SDK changed how its answerer is told to treat missing and differing
     // entries: review answerRules in replay-reference.mjs and the protocol with it.
     for (const sentence of answerRuleSources) assert(search.description.includes(sentence), sentence);
     assert.equal(answerRules, 'If the record does not hold something, treat it as not recorded and say so instead of reconstructing or inferring it. '
-        + 'When two statements in the record contradict each other about the same fact, tell the user both, with when each was said, and ask which is correct.');
+        + 'When statements in the record differ about the same thing, the later one is current if the user said it changed or corrected it, such as a moved date, '
+        + 'a new preference or "I misspoke"; otherwise tell the user both, with when each was said, and ask which is correct.');
 });
 
 test('the user variant shows every user turn in order under its session date, and no annotation reaches the answer', async t => {

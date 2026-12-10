@@ -211,7 +211,9 @@ test('a run builds, answers, judges and deletes each question\'s store, and refe
     const oracle = await json(path.join(run, 'questions', 'q1', 'oracle-user.sol-x.r1', 'result.json'));
     assert.deepEqual([oracle.status, oracle.correct, oracle.recordSha256.length], ['answered', true, 64]);
     await assert.rejects(runReferenceArm({ run, arm: 'full-both', model: 'luna-x', ask, judge, profile }), /does not plan full-both/);
-    // A run of an earlier protocol, whose guide editing topic asked not to record a question that only asks for what the
+    // A run of an earlier protocol, whose search description, guide editing topic and reference answer rules said to ask
+    // which of two contradicting statements is correct whether or not the user said it changed (v17), whose guide editing
+    // topic also asked not to record a question that only asks for what the
     // drive already holds (v16), whose search tool also took mode and embeddingQuery (v15), whose tree description also asked
     // for a call at the start of a conversation (v14), whose
     // search and findText tools also took rerank and declared-metadata filters (v13), whose
@@ -221,8 +223,8 @@ test('a run builds, answers, judges and deletes each question\'s store, and refe
     // search query descriptions also spoke of the originals scanned and of semantic search alone (v8), whose read description and instructions also asked only for /preferences.md at the start (v7),
     // whose read, list and findText schemas also repeated each property in their unions (v6), whose findText also read every original in scope (v5), whose instructions also did not say when to use the drive
     // (v4), whose keyword search also matched chunk text alone (v3), whose search tool also searched semantically by
-    // default (v2) and returned every hit (v1), still answers the reference arms, which use no tools or SDK
-    // instructions, but not the memory arm.
+    // default (v2) and returned every hit (v1), answers neither the memory arm nor, since their answer rules changed at
+    // v18, the reference arms.
     const manifestFile = path.join(run, 'manifest.json'), current = await json(manifestFile);
     for (const [protocol, arm] of [['memdrive-longmemeval-memory-arm-v1', 'full-user'], ['memdrive-longmemeval-memory-arm-v2', 'full-both'],
         ['memdrive-longmemeval-memory-arm-v3', 'oracle-user'], ['memdrive-longmemeval-memory-arm-v4', 'full-user'],
@@ -231,11 +233,12 @@ test('a run builds, answers, judges and deletes each question\'s store, and refe
         ['memdrive-longmemeval-memory-arm-v9', 'oracle-user'], ['memdrive-longmemeval-memory-arm-v10', 'full-user'],
         ['memdrive-longmemeval-memory-arm-v11', 'full-both'], ['memdrive-longmemeval-memory-arm-v12', 'oracle-user'],
         ['memdrive-longmemeval-memory-arm-v13', 'full-user'], ['memdrive-longmemeval-memory-arm-v14', 'full-both'],
-        ['memdrive-longmemeval-memory-arm-v15', 'oracle-user'], ['memdrive-longmemeval-memory-arm-v16', 'full-user']]) {
+        ['memdrive-longmemeval-memory-arm-v15', 'oracle-user'], ['memdrive-longmemeval-memory-arm-v16', 'full-user'],
+        ['memdrive-longmemeval-memory-arm-v17', 'full-both']]) {
         await writeFile(manifestFile, JSON.stringify({ ...current, protocol }));
-        await assert.rejects(runMemoryArm({ run, connect, ask, judge, profile, ids: ['q1'] }), new RegExp(`made with ${protocol}, an earlier protocol .* prepare a new run directory`));
-        await runReferenceArm({ run, arm, model: 'sol-x', ask, judge, profile });
-        assert.equal((await json(path.join(run, 'questions', 'q1', `${arm}.sol-x.r1`, 'result.json'))).status, 'answered');
+        const earlier = new RegExp(`made with ${protocol}, an earlier protocol .* prepare a new run directory`);
+        await assert.rejects(runMemoryArm({ run, connect, ask, judge, profile, ids: ['q1'] }), earlier);
+        await assert.rejects(runReferenceArm({ run, arm, model: 'sol-x', ask, judge, profile }), earlier);
     }
 });
 

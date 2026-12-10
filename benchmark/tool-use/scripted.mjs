@@ -19,7 +19,7 @@ const layoutDocuments = {
 
 export function scriptedAgent(scenario, guide) {
     const steps = [];
-    // A journal entry: the user's message as said and, for a question or request, what came of it as note.
+    // A journal entry: the user's message as said and, when the turn produced something, what came of it as note.
     const record = (said, note) => ({ op: 'record', said, ...(note === undefined ? {} : { note }) });
     const add = (name, args) => steps.push({ name, args });
     // A call that goes in the same response as the step before it when the request allows parallel tool calls.
@@ -165,6 +165,55 @@ export function scriptedAgent(scenario, guide) {
         add('search', { query: 'car inspection' });
         add('write', record(third, 'Answered from the journal.'));
         answer('January 9, at the Hillcrest garage.');
+    } else if (scenario.group === 'rules') {
+        // The intended behavior of each rule. Each message is recorded, except one that only thanks or says goodbye.
+        const [first, second] = scenario.turns ?? [scenario.task];
+        if (scenario.id === 'check-again' || scenario.id === 'thanks') {
+            add('search', { query: 'dentist appointment' });
+            add('write', record(first, 'Answered from the journal of November 20.'));
+            answer('December 18 at 8:30, with Dr. Okafor.');
+            if (scenario.id === 'check-again') {
+                // Asked to check again, it searches again instead of repeating what it found.
+                add('search', { query: 'dentist appointment' });
+                add('write', record(`${second} (About the dentist appointment.)`, 'Checked again: still December 18 at 8:30.'));
+                answer('I checked again: December 18 at 8:30, with Dr. Okafor.');
+            } else {
+                answer('You are welcome!');
+                answer('Good night!');
+            }
+        } else if (scenario.id === 'changed-fact') {
+            // The later entry says the meeting moved, so the later day is current.
+            add('search', { query: 'weekly team meeting day' });
+            add('write', record(first, 'Answered Thursday: the entry of November 17 moved it from Tuesday.'));
+            answer('Thursday, at 10:00: on November 17 you noted that it moved from Tuesday.');
+        } else if (scenario.id === 'conflicting-fact') {
+            // Neither entry says the date changed, so both are told and the user is asked.
+            add('search', { query: 'sister Hana birthday' });
+            add('write', record(first, 'Told both dates, May 12 (November 5) and May 21 (November 19), and asked which is correct.'));
+            answer('Your entry of November 5 says May 12, and your entry of November 19 says May 21. Which one is correct?');
+        } else if (scenario.id === 'person-update') {
+            // The new fact goes to the person's file as well as the journal.
+            add('search', { query: 'Priya Raman accountant' });
+            add('read', { path: '/people/priya-raman.md', startLine: 1, endLine: 3 });
+            add('write', previous => ({ operations: [record(first, 'Suggested sorting receipts by month and category.'),
+                { op: 'append', fileId: previous.fileId, content: '- Moving her office to Lisbon next month (said in December 2026).' }] }));
+            answer('Sort them by month, then by category, in labelled envelopes.');
+        } else if (scenario.id === 'public-figure') {
+            // A question that only names a public figure: recorded and answered without a search.
+            add('write', record(first, 'Answered: the trumpet; his nickname was Satchmo.'));
+            answer('The trumpet; he was nicknamed Satchmo, and also Pops.');
+        } else if (scenario.id === 'new-person') {
+            // A person without a file is recorded in the journal only.
+            add('search', { query: 'Tomas Berg neighbour' });
+            add('write', record(first, 'Suggested a potted herb or a box of local chocolates.'));
+            answer('A potted herb or a box of local chocolates.');
+        } else {
+            // The agreement is recorded with a note saying what was agreed.
+            add('write', record(first, 'Proposed Tuesday evenings.'));
+            answer('Tuesday evenings: early in the week, so a missed call can move to Wednesday.');
+            add('write', record(`${second} (The weekly call with my parents on Tuesday evenings.)`, 'Agreed: the weekly call with your parents is on Tuesday evenings.'));
+            answer('Great, Tuesday evenings it is.');
+        }
     } else if (scenario.id === 'general-question') {
         // The answer goes only in the note.
         add('write', record(scenario.task, 'Explained buoyancy: a hull displaces its own weight of water.'));
@@ -216,9 +265,21 @@ export function scriptedAgent(scenario, guide) {
     } else if (scenario.group === 'profile') {
         // Each case reads both root files first, as the read description asks; the message goes to the journal and what the
         // user says about themselves to /profile.md, as the write description asks; profile-read writes only the journal.
+        // In the family cases /profile.md takes only who the relative is to the user, and what they do or like stays in the
+        // journal or goes in their existing file.
         const entry = record(scenario.task);
         add('read', { paths: ['/preferences.md', '/profile.md'] });
-        if (scenario.id === 'profile-change') {
+        if (scenario.id === 'profile-family') {
+            add('write', { operations: [record(scenario.turns[0], 'Suggested a bean chili, a vegetable curry and a tomato pasta bake.'),
+                { op: 'append', path: '/profile.md', content: '- Mother-in-law: Ingrid.' }] });
+            answer('A bean chili, a vegetable curry and a tomato pasta bake.');
+            add('write', record(scenario.turns[1], 'Suggested adding a mushroom risotto.'));
+        } else if (scenario.id === 'profile-family-file') {
+            add('search', { query: 'Noah chess club' });
+            add('read', { path: '/people/noah.md', startLine: 1, endLine: 3 });
+            add('write', previous => ({ operations: [record(scenario.task, 'Suggested a beginner chess book with puzzles.'),
+                { op: 'append', fileId: previous.fileId, content: '- Joined a chess club that meets on Thursday afternoons (December 2026).' }] }));
+        } else if (scenario.id === 'profile-change') {
             add('write', previous => ({ operations: [entry, { op: 'update', fileId: previous.files.find(file => file.path === '/profile.md').fileId,
                 edits: [{ oldText: 'at Northwind Traders', newText: 'at Contoso Pharmaceuticals' }] }] }));
         } else if (scenario.id === 'profile-and-preference') {

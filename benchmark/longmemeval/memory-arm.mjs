@@ -26,6 +26,13 @@ import { answerRules, developerText, referenceFrames, sessionBlock, turnText, wi
 import { assertOwner, findStore, lambdadbConnection } from '../beam/replay-store.mjs';
 import { modelRetry, requestFailure } from '../openai.mjs';
 
+// v18: the search description and the guide's editing topic say that of differing entries the later one is current when
+// the user said it changed or corrected it, and otherwise to tell both and ask; the memory arm's developer message, the
+// SDK's fileToolInstructions, and the search description say that results found earlier in the conversation answer a
+// follow-up unless the user said it changed or asked to check again. The reference arms' answer rules say the same of
+// differing statements in the record, so they continue only runs of v18 on. The instructions, the write description and
+// the guide's editing topic also say which messages are recorded and when a note is added, and that /profile.md includes
+// the people close to the user and the agent searches for a file about someone the user knows. Tool behavior is unchanged.
 // v17: the guide's editing topic no longer asks not to record a question that only asks for what the drive already
 // holds; tool behavior is unchanged.
 // v16: the search tool takes only query, limit and prefix and always searches in hybrid mode; an input with mode or
@@ -62,15 +69,11 @@ import { modelRetry, requestFailure } from '../openai.mjs';
 // v4: keyword and hybrid search match each chunk's embedded text, a Markdown chunk's heading path with its text,
 // instead of the chunk text alone; v3: in text mode the search tool searches in hybrid mode when the model gives no
 // mode, and its description and schema say so; v2: each search tool result keeps its ranked hits within the tools' result size limit (40,000 bytes of JSON),
-// with a notice counting the lowest-ranked hits left out; v1 returned every ranked hit. The reference arms use no
-// tools, so they also resume and read v1 to v16 runs.
-const runProtocol = 'memdrive-longmemeval-memory-arm-v17';
-const referenceProtocols = Object.freeze(['memdrive-longmemeval-memory-arm-v1', 'memdrive-longmemeval-memory-arm-v2',
-    'memdrive-longmemeval-memory-arm-v3', 'memdrive-longmemeval-memory-arm-v4', 'memdrive-longmemeval-memory-arm-v5',
-    'memdrive-longmemeval-memory-arm-v6', 'memdrive-longmemeval-memory-arm-v7', 'memdrive-longmemeval-memory-arm-v8',
-    'memdrive-longmemeval-memory-arm-v9', 'memdrive-longmemeval-memory-arm-v10', 'memdrive-longmemeval-memory-arm-v11',
-    'memdrive-longmemeval-memory-arm-v12', 'memdrive-longmemeval-memory-arm-v13', 'memdrive-longmemeval-memory-arm-v14',
-    'memdrive-longmemeval-memory-arm-v15', 'memdrive-longmemeval-memory-arm-v16', runProtocol]);
+// with a notice counting the lowest-ranked hits left out; v1 returned every ranked hit. Up to v17 the reference arms, which
+// use no tools, also resumed and read runs of earlier protocols.
+const runProtocol = 'memdrive-longmemeval-memory-arm-v18';
+/** Run protocols whose reference arms this code continues: those that share its answer rules, from v18 on. */
+const referenceProtocols = Object.freeze([runProtocol]);
 const storeProtocol = 'memdrive-longmemeval-journal-store-v1';
 const questionTypes = Object.freeze(['single-session-user', 'single-session-assistant', 'single-session-preference', 'multi-session',
     'temporal-reasoning', 'knowledge-update']);
@@ -507,7 +510,7 @@ export async function prepareRun({ datasetRoot, output, seed = 20261202, scope =
 async function loadRun(run, profile, protocols = [runProtocol]) {
     const manifest = await readJSON(path.join(run, 'manifest.json'));
     assert(typeof manifest.protocol === 'string' && manifest.protocol.startsWith('memdrive-longmemeval-memory-arm-'), 'Use a memory-arm run directory');
-    assert(protocols.includes(manifest.protocol), `The run was made with ${manifest.protocol}, an earlier protocol whose memory answers this code does not continue; prepare a new run directory`);
+    assert(protocols.includes(manifest.protocol), `The run was made with ${manifest.protocol}, an earlier protocol whose answers this code does not continue; prepare a new run directory`);
     const loaded = await loadQuestions(manifest.dataset.root, profile);
     assert.equal(loaded.sha256, manifest.dataset.sha256, 'The dataset differs from the run manifest');
     return { manifest, questions: new Map(loaded.questions.map(question => [question.id, question])) };

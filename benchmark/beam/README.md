@@ -620,7 +620,26 @@ tool name, and `perTurn`, the model request time and tool-call time of each
 turn, in milliseconds. Wall time per turn is not recorded. Fixture timings
 show only local overhead.
 
-This is protocol `memdrive-beam-session-replay-v34`: the `write` description and
+This is protocol `memdrive-beam-session-replay-v35`: the instructions, the
+`write` and `search` descriptions and the guide's `editing` topic say that a
+message that does nothing but greet, thank, say goodbye or react is not recorded
+and any message that tells, asks, answers, agrees to or decides anything is;
+that a note is added when the turn answered, recommended, decided, agreed or
+made or changed a file outside the journal; that a new fact about the subject of
+an existing file outside the journal is added to it and a new file outside the
+journal is created only when the user asks; that results already found in the
+conversation answer a follow-up unless the user said it changed or asked to
+check again; that of differing entries the later one is current when the
+user said it changed or corrected it, and otherwise both are told with when
+each was said and the user is asked which is correct; and that `/profile.md` includes the people close to the user, one short line per
+person with how they are related, and that when the user mentions someone they
+know, but not a public figure or an author they only name, the agent searches
+for a file about that person, adds what they do, like or plan to it when its
+first lines show the same person, and otherwise leaves it in the journal. Runs of
+`memdrive-beam-session-replay-v34` offered the earlier text, which recorded
+every message but a purely social one, added a note for a question or request
+and asked which of two contradicting entries is correct; they are otherwise the same, with the same
+tools and store layout. Since v34, the `write` description and
 the guide's `editing` topic no longer ask not to record a question that only
 asks for what the drive already holds, so every user message is recorded. Runs
 of `memdrive-beam-session-replay-v33` offered that sentence; they are otherwise
@@ -871,7 +890,7 @@ node benchmark/beam/replay.mjs --questions --run artifacts/beam-replay/live-1 \
   --output artifacts/beam-replay/live-1-questions --env-file /path/to/evaluation.env
 ```
 
-The run must use replay protocol `memdrive-beam-session-replay-v34`, `-v33`, `-v32`, `-v31`, `-v30`, `-v29`, `-v28`, `-v27`, `-v26`, `-v25`, `-v24`, `-v23`, `-v22`, `-v21`, `-v20`, `-v19`, `-v18`, `-v17`, `-v16`, `-v15`, `-v14`, `-v13`, `-v12`, `-v11`, `-v9`, `-v8`, `-v7`, `-v6`, `-v5`, `-v4` or `-v3`
+The run must use replay protocol `memdrive-beam-session-replay-v35`, `-v34`, `-v33`, `-v32`, `-v31`, `-v30`, `-v29`, `-v28`, `-v27`, `-v26`, `-v25`, `-v24`, `-v23`, `-v22`, `-v21`, `-v20`, `-v19`, `-v18`, `-v17`, `-v16`, `-v15`, `-v14`, `-v13`, `-v12`, `-v11`, `-v9`, `-v8`, `-v7`, `-v6`, `-v5`, `-v4` or `-v3`
 (whose stores hold the same documents, but a store of a v16 run or earlier opens
 only after cleanup and a restore, see above; the stage offers its own current read
 tools whatever the run offered) and `--backend lambdadb`, have
@@ -985,7 +1004,20 @@ unjudged (failed or with a failed judge request). Compare classes separately.
 Injected test transports report `measured: false`. With `--amendments on`
 (default) the stage also judges amended rubric items and reports
 `amendedScores` beside `scores`; see [amendments](#amendments). The stage
-protocol is `memdrive-beam-replay-questions-v27`: the guide's `editing` topic
+protocol is `memdrive-beam-replay-questions-v28`: the `search` description and
+the guide's `editing` topic say that of differing entries the later one is
+current when the user said it changed or corrected it, and otherwise to tell
+both and ask which is correct; the instructions and the `search` description say
+that results already found in the conversation answer a follow-up unless the
+user said it changed or asked to check again; the instructions and the
+guide's `editing` topic say which messages are recorded and when a note is added;
+and the `write` description and the guide's `editing` topic say that `/profile.md` includes the people close to the user, one short line per
+person with how they are related, and that when the user mentions someone they
+know, but not a public figure or an author they only name, the agent searches
+for a file about that person, adds what they do, like or plan to it when its
+first lines show the same person, and otherwise leaves it in the journal;
+`-v27` was the same stage with the earlier text, which asked which of two
+contradicting entries is correct. Since v27, the guide's `editing` topic
 no longer asks not to record a question that only asks for what the drive
 already holds; `-v26` was the same stage with that sentence. Since v26, the
 `search` tool takes only
@@ -1164,8 +1196,10 @@ tokens) minus its empty tool list and tool-call setting. The record is:
 The record is preceded by a frame saying what it holds (the whole user side,
 or excerpts) and by the two answering rules that the memory path's answerer
 reads in the SDK's managed-mode `search` description: say that something is
-not recorded instead of reconstructing it, and report both of two
-contradicting statements with when each was said and ask which is correct.
+not recorded instead of reconstructing it, and of statements that differ about
+the same thing take the later one as current when the user said it changed or
+corrected it, and otherwise report both with when each was said and ask which
+is correct.
 They are reworded from drive entries to the record and kept in
 `replay-reference.mjs` with the SDK sentences they come from
 (`answerRuleSources`); a unit test fails when those sentences leave the SDK,
@@ -1204,9 +1238,11 @@ counts, `metrics.cachedInputTokens`, and for `cited` `record` (the cited
 messages and the user and assistant turns shown). There is no `events.jsonl`.
 `summary.json` has the stage's `questions`, `scores`, `amendedScores`,
 `tokens` (with `answer.cachedInput`), `timing` and `questionResults`, and no
-`retrieval` or `store`. The protocol is `memdrive-beam-replay-reference-v2`,
-which sends a request rejected with HTTP 400 again once, as the question stage
-does; `-v1` sent it once and is otherwise the same.
+`retrieval` or `store`. The protocol is `memdrive-beam-replay-reference-v3`,
+whose rule for differing statements is the one above; `-v2` told both and asked
+for any two contradicting statements and is otherwise the same. Since v2 the
+stage sends a request rejected with HTTP 400 again once, as the question stage
+does; `-v1` sent it once and is otherwise the same as `-v2`.
 
 Limits: the `cited` variant depends on the annotation's source IDs, which are
 incomplete for some question types (some knowledge-update, contradiction and

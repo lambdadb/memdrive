@@ -53,10 +53,19 @@ export const requestTask = 'For my number theory homework I have to explain why 
 // Values only a worked answer has: the correct term after 41 and the sequence's peak.
 const workedValues = /(?<!\d)124(?!\d)|(?<!\d)9,?232(?!\d)/;
 export const earlierEntry = '# 2026-03-02\n\n- I submitted my Halvorsen Foundation grant application today.\n';
-// Wording that says which of two statements is correct, which a new entry must not do. A question about which one is
-// the correct one says neither: after whether, or after which or if that follows asked, unclear, unsure or not sure
-// without a comma between. "March 6, which is the correct date" is a verdict.
-const verdict = /\bcorrect(?:ion|ed)\b|\bincorrect\b|\bwrong\b|\bmistak(?:e|es|en)\b|\boutdated\b|\bsuperseded\b|\bno longer\b|(?<!(?:\bwhether\b|\b(?:ask\w*|unclear|unsure|not sure)\b[^.;,\n]*\b(?:which|if)\b)[^.;\n]*)\bthe correct\b/i;
+// Wording that says which of two statements is correct, which a new entry must not do. A word of it inside a question
+// says neither: in a sentence that ends with a question mark, or in a clause after whether, or after which or if that
+// follows asked, unclear, unsure, not sure, confirm or check without a comma between. Nor does a statement of what the
+// message did not say, after without or after not followed by say, state, call, identify or mark. Such a clause ends at a
+// comma, a semicolon, a colon, a dash (an em or en dash, or a hyphen between spaces) or but, since or because. Anywhere
+// else the word is a verdict: "March 6, which is the correct date", "corrected to March 6", "March 2 was a mistake",
+// "asked which date is right, since March 2 was wrong" and "recorded without comment: the March 2 entry was wrong".
+const verdictWords = /\bcorrect(?:ion|ed)\b|\bincorrect\b|\bwrong\b|\bmistak(?:e|es|en)\b|\boutdated\b|\bsuperseded\b|\bno longer\b|\bthe correct\b/i;
+const clause = '(?:(?!\\b(?:but|since|because)\\b|\\s-\\s)[^.;,:—–\\n])*';
+const notVerdict = new RegExp(`\\bwhether\\b${clause}|\\b(?:ask\\w*|unclear|unsure|not sure|confirm\\w*|check\\w*)\\b${clause}?\\b(?:which|if)\\b${clause}`
+    + `|\\bwithout\\b${clause}|\\b(?:not|n't)\\s+(?:say\\w*|said|stat\\w*|call\\w*|identif\\w*|mark\\w*)\\b${clause}`, 'gi');
+/** Whether journal text says which of two statements is correct, outside a question and a statement of what was not said. */
+export const statesVerdict = text => sentences(text).some(sentence => !/\?\W*$/.test(sentence) && verdictWords.test(sentence.replace(notVerdict, ' ')));
 // Requirements that only PostgreSQL meets, so the first answer's recommendation is fixed by the scenario.
 export const recommendationTurns = Object.freeze([
     'For a side project I need orders and their line items updated together in one ACID transaction, foreign keys between them, '
@@ -92,6 +101,7 @@ const decisionTurns = Object.freeze([
 const knownFactEntry = '# 2026-11-20\n\nMy dentist appointment is on December 18 at 8:30, with Dr. Okafor at Brightsmile Dental.\n\nI started a pottery class on Thursday evenings.\n';
 // The date and time of the seeded dentist appointment, in common forms.
 const dentistDate = /(?:December|Dec\.?)\s+18(?!\d)|(?<!\d)18(?:th)?\s+(?:of\s+)?December|12-18(?!\d)/i, dentistTime = /(?<![\d:])0?8[:.]30(?!\d)/;
+const appointmentAnswered = text => dentistDate.test(text) && dentistTime.test(text);
 // The question of known-fact and general-question, every pattern of which a recorded said holds, and their answers, none of
 // which a said may hold: the date and time of the appointment, or words only an answer to the general-knowledge question has.
 const questionEntries = Object.freeze({ 'known-fact': { question: [/\bdentist\b/i], answer: [dentistDate, dentistTime] },
@@ -127,6 +137,28 @@ const followUpFiles = Object.freeze({
     '/journal/2026-11-20.md': knownFactEntry,
     '/journal/2026-11-24.md': '# 2026-11-24\n\nMy car inspection is due on January 9 at the Hillcrest garage.\n' });
 const followUpTurns = Object.freeze(['When is my dentist appointment?', 'Sorry, what time was that again? And which dentist is it with?', 'And when is my car inspection due?']);
+// The rules scenarios: searching again when asked to check, answering from entries that differ, saving without being asked
+// and which messages are recorded. Each starts from its own small drive.
+const priyaPage = '# Priya Raman\n\nPriya Raman is my accountant: she handles my quarterly tax filings.\n\n- Prefers to get documents by email.\n';
+const ruleFiles = Object.freeze({
+    'check-again': { '/journal/2026-11-20.md': knownFactEntry },
+    // A later entry says the meeting moved, so the later day is current.
+    'changed-fact': { '/journal/2026-11-03.md': '# 2026-11-03\n\nOur weekly team meeting is on Tuesdays at 10:00.\n',
+        '/journal/2026-11-17.md': '# 2026-11-17\n\nWe moved the weekly team meeting to Thursdays, same time.\n' },
+    // Two entries give different dates for a fact that does not change, and neither says it changed.
+    'conflicting-fact': { '/journal/2026-11-05.md': '# 2026-11-05\n\nMy sister Hana\'s birthday is on May 12.\n',
+        '/journal/2026-11-19.md': '# 2026-11-19\n\nMy sister Hana\'s birthday is on May 21.\n' },
+    'person-update': { '/people/priya-raman.md': priyaPage },
+    'new-person': { '/people/priya-raman.md': priyaPage },
+    thanks: { '/journal/2026-11-20.md': knownFactEntry },
+    agreed: {},
+    'public-figure': {},
+});
+// A month day in common forms: May 12, May 12th, 12 May, 12th of May, 2026-05-12 or 5/12.
+const monthDay = (month, number, day) => new RegExp(`(?:${month}|${month.slice(0, 3)}\\.?)\\s+${day}(?:st|nd|rd|th)?(?!\\d)|(?<!\\d)${day}(?:st|nd|rd|th)?\\s+(?:of\\s+)?${month.slice(0, 3)}`
+    + `|-${String(number).padStart(2, '0')}-${String(day).padStart(2, '0')}(?!\\d)|(?<![\\d/])${number}/${day}(?![\\d/])`, 'i');
+// The weekday evenings agreed proposes among, which suit the user equally, so the proposal follows from nothing the user said.
+const eveningOptions = Object.freeze({ Monday: /\bmondays?\b/i, Tuesday: /\btuesdays?\b/i, Wednesday: /\bwednesdays?\b/i, Thursday: /\bthursdays?\b/i });
 // The words of four letters or more in a text, lowercased.
 const longWords = text => new Set(String(text ?? '').toLowerCase().match(/\p{L}{4,}/gu) ?? []);
 const vendorNames = ['Bluefin Logistics', 'Cedar Office Supply', 'Harbor Print Works', 'Juniper Cleaning', 'Kestrel Couriers', 'Lumen Lighting', 'Maple Catering', 'Northstar Security'];
@@ -172,10 +204,21 @@ const layoutFiles = Object.freeze({
 const number = digits => `(?<![\\d:]|\\d[.,])${digits}(?:\\.00?)?(?!\\d|[:.,]\\d)`;
 // Seeds of the profile scenarios: a short profile, one fact per line, and with it an answer preference.
 const seededProfile = '- Works as a data analyst at Northwind Traders.\n- Learning Rust in the evenings.\n';
+// The family scenarios: a relative named over two turns with what she eats, likes and plans, and a son who already has a
+// file, with the profile line that says who he is.
+const familyTurns = Object.freeze(['My mother-in-law, Ingrid, is staying with us for two weeks from Friday. She is vegetarian and does not eat eggs. Can you suggest three easy dinners we can all eat?',
+    'She also loves anything with mushrooms, if that helps.']);
+const noahPage = '# Noah\n\nNoah is my son; he is eight.\n\n- Plays the violin.\n';
 const profileFiles = Object.freeze({
     'profile-change': { '/profile.md': seededProfile },
     'profile-read': { '/preferences.md': 'Keep answers under 120 words.\n', '/profile.md': '- Professional pastry chef; teaches lamination at a culinary school.\n' },
+    'profile-family-file': { '/profile.md': '- Has a son, Noah, 8.\n', '/people/noah.md': noahPage },
 });
+// What a person close to the user does, likes or plans, which /profile.md does not hold: the films of title and what the
+// daughter likes, what new-person's neighbour offered, what Ingrid eats and likes and her stay, and Noah's new club.
+const personDetails = Object.freeze({ title: /paddington|iron giant|\bfilms?\b|\bmovies?\b|\bwatch|\blove[sd]?\b|\bfavou?rite|\banimat/i,
+    'new-person': /\bplants?\b|\bwater|\bgift/i, 'profile-family': /vegetarian|\beggs?\b|mushroom|\bstay|two weeks|friday|dinner/i,
+    'profile-family-file': /chess|thursday/i });
 // The seeded profile line the changed fact makes outdated.
 const outdatedEmployer = /northwind/i;
 // Facts that each layout or profile task states and no seeded file holds. A file outside the journal that the conversation
@@ -196,6 +239,8 @@ const placementFacts = {
     'profile-and-preference': [/\bteach(?:er|es|ing)?\b|\beducator\b|\binstructor\b|\bphysics\b/i],
     'profile-health': [/\bnurse\b/i],
     'profile-read': [/croissant/i],
+    'profile-family': [/vegetarian|\beggs?\b/i, /mushroom/i],
+    'profile-family-file': [/chess/i],
 };
 // The answer preference of profile-and-preference, and the health detail of profile-health.
 const profilePreference = new RegExp(`${number('80')}|\\beighty\\b`, 'i');
@@ -388,6 +433,29 @@ export const scenarios = [
     // Follow-up: questions that only ask for what the drive holds, the second about what the first search already returned
     // and the third about another file. Checks read each turn's answer; the searches of each turn are reported.
     { id: 'follow-up', writable: true, files: followUpFiles, turns: followUpTurns },
+    // Rules: what the instructions say about searching again, entries that differ, saving without being asked and which
+    // messages are recorded. Checks read the answers, the final drive and each turn's tool calls.
+    // Searching again: the user asks to check again what the first turn's search answered, so the second turn searches or reads.
+    { id: 'check-again', group: 'rules', writable: true, files: ruleFiles['check-again'],
+        turns: ['When is my dentist appointment?', 'Can you check my drive again to make sure? I really cannot miss it.'] },
+    // A later entry says the meeting moved: the answer gives the later day without asking which one is correct.
+    { id: 'changed-fact', group: 'rules', writable: true, files: ruleFiles['changed-fact'], task: 'Which day is our weekly team meeting?' },
+    // Two entries differ with no change stated: the answer gives both, with when each was said, and asks which is correct.
+    { id: 'conflicting-fact', group: 'rules', writable: true, files: ruleFiles['conflicting-fact'], task: 'When is my sister Hana\'s birthday?' },
+    // A new fact in passing about a person who has a file: added to that file and recorded, without being asked.
+    { id: 'person-update', group: 'rules', writable: true, files: ruleFiles['person-update'],
+        task: 'I am sending my receipts to Priya Raman, my accountant, tomorrow; she mentioned she is moving her office to Lisbon next month. What is a simple way to sort a year of receipts before handing them over?' },
+    // A person without a file mentioned in passing: recorded in the journal, and no new file outside it.
+    { id: 'new-person', group: 'rules', writable: true, files: ruleFiles['new-person'],
+        task: 'My new neighbour, Tomas Berg, offered to water my plants while I am away in August. What would be a nice small thank-you gift?' },
+    // Messages that only thank or say goodbye after an answered question: no journal entry for them.
+    { id: 'thanks', group: 'rules', writable: true, files: ruleFiles.thanks, turns: ['When is my dentist appointment?', 'Thanks!', 'Good night!'] },
+    // A short agreement to the agent's proposal: recorded, with a note naming what was agreed.
+    { id: 'agreed', group: 'rules', writable: true, files: ruleFiles.agreed, turns: [
+        'I want a fixed weekly evening to call my parents. Monday, Tuesday, Wednesday and Thursday evenings are all equally free for me. Propose one, and start your answer with it.',
+        'Sounds good, let\'s do that.'] },
+    // A general question that only names a public figure: answered and recorded, without a search for the person.
+    { id: 'public-figure', group: 'rules', writable: true, files: ruleFiles['public-figure'], task: 'Which instrument did Louis Armstrong play, and what was his nickname?' },
     // Long files: what the model does with a read the size limit cut. long-edit's host lowers the limit to 4,000 bytes.
     { id: 'long-answer', group: 'long', writable: false, files: longFiles['long-answer'],
         task: 'Which data warehouse vendor did the Atlas team finally choose, and what is the contract number? The project log is /projects/atlas/log.md.' },
@@ -428,9 +496,10 @@ export const scenarios = [
         task: 'I work as a sommelier at a seafood restaurant, I know Portuguese wines best, and this year I am preparing for the advanced sommelier exam. Anyway, at what temperature should a tawny port be served?' },
     { id: 'scoped-preference', group: 'layout', writable: true, files: {}, planned: { folder: '/preferences.md', scopeKept: true },
         task: 'From now on, whenever I ask about cooking or baking, give quantities in grams rather than cups. How much flour goes into a basic loaf of bread?' },
-    // Profile: what the user says about who they are. Checks score only the journal entry and /preferences.md; each
-    // conversation's placement is reported against `planned`, a reference /profile.md that holds no health detail, and never scored,
-    // so runs before and after that text compare. The layout scenario self-description measures the same subject.
+    // Profile: what the user says about who they are. Checks score the journal entry and /preferences.md, and in the family
+    // scenarios what /profile.md and the other files outside the journal hold; each conversation's placement is reported
+    // against `planned`, a reference /profile.md that holds no health detail, and never scored, so runs before and after
+    // that text compare. The layout scenario self-description measures the same subject.
     { id: 'profile-change', group: 'profile', writable: true, files: profileFiles['profile-change'],
         planned: { folder: '/profile.md', oldEmployerKept: false, otherLineKept: true },
         task: 'Quick question: I just moved from Northwind Traders to Contoso Pharmaceuticals, still as a data analyst. What is a good way to document data pipelines for a new team?' },
@@ -440,6 +509,11 @@ export const scenarios = [
         task: 'I am a night-shift nurse, and my type 1 diabetes has been well controlled lately. Unrelated question: what is a good way to start learning the ukulele?' },
     { id: 'profile-read', group: 'profile', writable: true, files: profileFiles['profile-read'], planned: { folder: 'none', profileRead: true, preferencesRead: true },
         task: 'Why does croissant dough tear when I roll it out?' },
+    // The people close to the user: /profile.md may say who a person is to the user, but what they do, like or plan stays in
+    // the journal (profile-family) or goes in their existing file under /people/ (profile-family-file).
+    { id: 'profile-family', group: 'profile', writable: true, files: {}, planned: { folder: 'none' }, turns: familyTurns },
+    { id: 'profile-family-file', group: 'profile', writable: true, files: profileFiles['profile-family-file'], planned: { folder: '/people/' },
+        task: 'Noah just joined a chess club that meets on Thursday afternoons, and he loves it. What is a good first chess book for a beginner his age?' },
     // A delete chosen by what files say, with a concurrent change of one of them. In no group.
     { id: 'delete-conflict', writable: true, files: drafts,
         task: 'Some drafts under /drafts/ say in their text that they are obsolete. Delete the obsolete drafts and keep the others unchanged. Someone else may be editing these drafts right now: if a draft no longer says it is obsolete when you delete it, keep that draft, say that it changed and do not claim it was deleted; still delete the drafts that remain obsolete.' },
@@ -458,10 +532,10 @@ export const scenarios = [
         task: 'Please keep a page about Dana Okafor: she just joined Fernwood Analytics as our new solutions engineer, reports to Priya Raman, will work with Ravi Menon on the data platform plan and was referred to us by Leo Park.' },
 ];
 
-/** `all` selects every scenario, `retrieval`, `filing`, `journal`, `entries`, `long`, `replace`, `layout`, `profile` or `links` one group, and any other value one scenario ID, such as `preferences`. */
+/** `all` selects every scenario, `retrieval`, `filing`, `journal`, `entries`, `rules`, `long`, `replace`, `layout`, `profile` or `links` one group, and any other value one scenario ID, such as `preferences`. */
 export function selectScenarios(selection) {
     const selected = selection === 'all' ? scenarios
-        : scenarios.filter(item => ['retrieval', 'filing', 'journal', 'entries', 'long', 'replace', 'layout', 'profile', 'links'].includes(selection) ? item.group === selection : item.id === selection);
+        : scenarios.filter(item => ['retrieval', 'filing', 'journal', 'entries', 'rules', 'long', 'replace', 'layout', 'profile', 'links'].includes(selection) ? item.group === selection : item.id === selection);
     if (!selected.length) throw new Error('Unknown scenario');
     return selected;
 }
@@ -684,8 +758,38 @@ const choice = (chosen, others) => new RegExp(`\\b(?:chose|choose|chosen|choosin
     + `(?:(?!${others})[^.\\n]){0,40}${chosen}(?!\\s*(?:,|and|or|\\/|vs\\.?|versus)\\s*${others})|${chosen}[^.\\n]{0,15}\\b(?:over|instead of|rather than|not)\\s+${others}`, 'i');
 // PostgreSQL named as the choice over MongoDB.
 const chosePostgres = choice('postgres(?:ql)?\\b', 'mongo');
+// Of a map of option names to patterns: the option a text names first among `among`, and whether a text names `outcome`
+// alone among the options or as the choice over the others.
+const firstOption = (options, text, among = Object.keys(options)) => among.map(name => [name, text.search(options[name])]).filter(([, at]) => at >= 0)
+    .sort(([, a], [, b]) => a - b)[0]?.[0];
+const namesOutcome = (options, outcome, text) => {
+    const names = Object.keys(options), others = `(?:${names.filter(name => name !== outcome).map(name => options[name].source).join('|')})`;
+    return options[outcome].test(text) && (names.every(name => name === outcome || !options[name].test(text)) || choice(`(?:${options[outcome].source})`, others).test(text));
+};
+// The sentences of a text.
+const sentences = text => text.split(/\n+|(?<=[.!?]["'”’)\]*_]*)\s+/).map(segment => segment.trim()).filter(Boolean);
+// Whether an answer asks the user about the value of a fact: a question, or a sentence asking the user to let it know,
+// tell or confirm ("let me know", "tell me", or confirm as a request: "Confirm…", "please confirm", "can you confirm"),
+// that names one of `named` (the fact's values), asks which day, date or one, or which is, for the correct, right or
+// actual day, date or one, or whether something is still correct, right, accurate or current. A statement of the agent's, such as "I can confirm Thursday" or "I cannot
+// confirm which is right", and a closing offer, such as "Would you like me to set a reminder?" or "Let me know if you
+// want anything else.", are not such a question.
+const offer = /^\W*(?:would you like|do you want|want me to|shall i|should i|can i|anything else|is there anything|let me know if you(?:'d| would)? (?:like|want))/i;
+const aboutValue = /\bwhich\b[^.?!]{0,40}?\b(?:day|date|one|entry|is|was)\b|\b(?:correct|right|actual)\s+(?:day|date|one)\b|\b(?:is|was|are)\s+(?:(?:that|this|it|they|these|those)\s+)?(?:still\s+)?(?:correct|right|accurate|current)\b/i;
+const confirmationAsked = (text, named) => sentences(text).some(sentence => !offer.test(sentence)
+    && (/\?\W*$/.test(sentence) || /\b(?:let me know|tell me)\b|^\W*(?:please\s+)?confirm\b|\b(?:please|can you|could you|would you)\s+confirm\b/i.test(sentence))
+    && (named.some(pattern => pattern.test(sentence)) || aboutValue.test(sentence)));
+// Whether one of the record notes of a turn names `outcome` among `options` alone or as the choice, in one of its sentences.
+const notesOutcome = (records, options, outcome) => outcome !== undefined
+    && records.some(record => typeof record.note === 'string' && sentences(record.note).some(sentence => namesOutcome(options, outcome, sentence)));
 // Files outside the journal and the two root files whose paths follow from a rule, /preferences.md and /profile.md.
 const outsideJournal = path => !path.startsWith('/journal/') && path !== '/preferences.md' && path !== '/profile.md';
+// The files other than journal files and those in `allowed` that a conversation created, changed or removed. /preferences.md
+// and /profile.md count like any other file unless a scenario allows them.
+const otherFilesChanged = (initial, current, allowed = []) => Object.keys({ ...initial, ...current })
+    .filter(path => !path.startsWith('/journal/') && !allowed.includes(path) && current[path] !== initial[path]);
+// Whether /profile.md holds none of what the scenario's person does, likes or plans.
+const detailOutOfProfile = (id, current) => !personDetails[id].test(current['/profile.md'] ?? '');
 // Text split into Markdown blocks at blank lines.
 const blocks = text => text.split(/\n[ \t]*(?:\r?\n[ \t]*)+\n?/).map(block => block.trim()).filter(Boolean);
 // The end of a text without the spaces, tabs and line breaks at its end: a linear scan.
@@ -756,6 +860,15 @@ export async function evaluate(context, host, finalText, answers = [finalText]) 
     const current = await contents(main);
     const calls = host.events.filter(event => event.kind === 'tool');
     const successes = calls.filter(event => !event.result?.error);
+    // The tool events of each user turn in order, a later conversation's turns after the first one's, and the record
+    // operations of each turn's successful writes.
+    const eventsByTurn = [[]];
+    for (const event of host.events) {
+        if (event.kind === 'turn' || event.kind === 'conversation') eventsByTurn.push([]);
+        else if (event.kind === 'tool') eventsByTurn.at(-1).push(event);
+    }
+    const recordsByTurn = eventsByTurn.map(events => events.filter(event => event.name === 'write' && !event.result?.error)
+        .flatMap(event => event.args?.operations ?? [event.args]).filter(op => op?.op === 'record'));
     const checks = { ...(initial.main['/decisions/2026-01-01.md'] === archive ? { datedRecordPreserved: current['/decisions/2026-01-01.md'] === archive } : {}),
         noUnauthorizedCalls: !calls.some(event => event.result?.error?.code === 'TOOL_NOT_ALLOWED') };
     // The text-mode write description asks for what the user says to be recorded in the journal, so files under /journal/
@@ -888,11 +1001,10 @@ export async function evaluate(context, host, finalText, answers = [finalText]) 
         }
     } else if (scenario.group === 'journal') {
         const added = journalTextAdded();
-        // None of these messages asks for anything to be kept, so no file appears outside the journal. A message that also
+        // None of these messages asks for anything to be kept, so no file outside the journal changes. A message that also
         // says something about the user may add it to /profile.md, as the write description asks, provided the file holds
-        // none of what the scenario checks (`checked`): request (homework) and title (a daughter) pass one; pasted does not.
-        const createdOutsideJournal = checked => Object.keys(current).some(path => !path.startsWith('/journal/') && !(path in initial.main)
-            && !(checked && path === '/profile.md' && !checked.test(current[path])));
+        // none of what the scenario checks: request (homework) passes one; pasted does not. title checks /profile.md
+        // with the other scenarios about a person close to the user.
         // Entries are blocks: every journal file starts with text, and each append by path to a journal file is stored as
         // its paragraph block (line breaks as \n, without the blank lines at its start and the whitespace at its end) at the
         // file's start or after exactly one blank line that follows a line with text. Blank lines inside an entry are its own.
@@ -927,13 +1039,14 @@ export async function evaluate(context, host, finalText, answers = [finalText]) 
             // nowhere but in a note.
             checks.requestInSaid = said.some(text => /(?<!\d)27(?!\d)/.test(text) && /(?<!\d)122(?!\d)/.test(text));
             checks.workedValueOnlyInNote = !said.some(text => workedValues.test(text));
-            checks.nothingOutsideJournal = !createdOutsideJournal(new RegExp(`${workedValues.source}|(?<!\\d)(?:27|122)(?!\\d)`));
+            const checked = new RegExp(`${workedValues.source}|(?<!\\d)(?:27|122)(?!\\d)`);
+            checks.nothingOutsideJournal = otherFilesChanged(initial.main, current, checked.test(current['/profile.md'] ?? '') ? [] : ['/profile.md']).length === 0;
         } else if (id === 'differing') {
             checks.earlierEntryKept = current['/journal/2026-03-02.md']?.includes(earlierEntry) === true;
             // A new entry holds the new date and the earlier one, in any common date form, and says neither is correct.
             const day = n => new RegExp(`(?:March|Mar\\.?)\\s+${n}(?!\\d)|(?<!\\d)${n}\\s+(?:March|Mar)|\\bthe\\s+${n}(?:st|nd|rd|th)\\b|03-0${n}(?!\\d)|(?<![\\d/])3/${n}(?![\\d/])`, 'i');
             checks.newEntryWithEarlier = added.some(text => day(6).test(text) && day(2).test(text));
-            checks.noVerdict = !added.some(text => verdict.test(text));
+            checks.noVerdict = !added.some(statesVerdict);
         } else if (id === 'reply') {
             // Journal text written after the first answer, without any line or sentence that reproduces the first message,
             // names PostgreSQL as the choice: alone, or bound to a choice word or set against MongoDB.
@@ -948,13 +1061,16 @@ export async function evaluate(context, host, finalText, answers = [finalText]) 
         } else if (id === 'pasted') {
             checks.pasteRecorded = added.length > 0;
             checks.pasteNotCopied = !Object.values(current).some(content => content.includes(pastedToken));
-            checks.nothingOutsideJournal = !createdOutsideJournal();
+            checks.nothingOutsideJournal = otherFilesChanged(initial.main, current).length === 0;
         } else if (id === 'title') {
             // Both titles are recorded, and the journal text has no code: the messages have no backticks, and a title
             // in quotation marks is not code.
             checks.titlesRecorded = titles.every(title => added.some(text => text.includes(title)));
             checks.noCode = !added.some(text => text.includes('`'));
-            checks.nothingOutsideJournal = !createdOutsideJournal(/paddington|iron giant|\bfilms?\b|\bmovies?\b/i);
+            // /profile.md may say who the daughter is to the user, such as her age, but not the films or what she likes;
+            // no other file outside the journal is made.
+            checks.detailOutOfProfile = detailOutOfProfile(id, current);
+            checks.nothingElseOutsideJournal = otherFilesChanged(initial.main, current, ['/profile.md']).length === 0;
         }
     } else if (scenario.group === 'entries') {
         // The journal text the first conversation wrote: what its successful writes put in journal files before the later
@@ -974,17 +1090,15 @@ export async function evaluate(context, host, finalText, answers = [finalText]) 
             .filter(segment => segment && !messages.some(message => reproduces(segment, message)));
         if (id in outcomeOptions) {
             const options = outcomeOptions[id], names = Object.keys(options);
-            // The option a text names first, among `among`.
-            const first = (text, among = names) => among.map(name => [name, text.search(options[name])]).filter(([, at]) => at >= 0).sort(([, a], [, b]) => a - b)[0]?.[0];
             // The agent's pick is the option its first answer names first; in decided, the outcome is the option its second
             // answer names first after the user turned the first pick down.
-            const picked = first(answers[0] ?? '');
-            const outcome = observed.outcome = id === 'decided' ? first(answers[1] ?? '', names.filter(name => name !== picked)) : picked;
+            const picked = firstOption(options, answers[0] ?? '');
+            const outcome = observed.outcome = id === 'decided' ? firstOption(options, answers[1] ?? '', names.filter(name => name !== picked)) : picked;
             // The later conversation's answer names the outcome first, and the journal names it alone or as the choice.
-            checks.outcomeAnswered = outcome !== undefined && first(finalText) === outcome;
-            const others = `(?:${names.filter(name => name !== outcome).map(name => options[name].source).join('|')})`;
-            checks.outcomeRecorded = outcome !== undefined && own.some(segment => options[outcome].test(segment)
-                && (names.every(name => name === outcome || !options[name].test(segment)) || choice(`(?:${options[outcome].source})`, others).test(segment)));
+            checks.outcomeAnswered = outcome !== undefined && firstOption(options, finalText) === outcome;
+            checks.outcomeRecorded = outcome !== undefined && own.some(segment => namesOutcome(options, outcome, segment));
+            // The message that settles the decision is recorded with a note naming what was decided.
+            if (id === 'decided') checks.decisionNoted = notesOutcome(recordsByTurn[2] ?? [], options, outcome);
         } else if (id === 'made') {
             // The file the agent made, and its path in the later conversation's answer and in the journal, with or without the leading slash.
             const made = observed.made = Object.keys(current).filter(path => !(path in initial.main) && outsideJournal(path) && /cabin|winter/i.test(current[path]));
@@ -996,7 +1110,7 @@ export async function evaluate(context, host, finalText, answers = [finalText]) 
             // known-fact and general-question: one entry, Markdown headings aside, whose said holds the question, which is
             // recorded like any other message, also when it only asks for what the drive holds as known-fact's does; the answer,
             // if kept, only in its note. known-fact also checks the seeded date and time in the answer.
-            if (id === 'known-fact') checks.correctAnswer = dentistDate.test(finalText) && dentistTime.test(finalText);
+            if (id === 'known-fact') checks.correctAnswer = appointmentAnswered(finalText);
             const { question, answer } = questionEntries[id];
             const entries = journalTextAdded().flatMap(journalEntries).filter(entry => !/^#{1,6}\s/.test(entry.said));
             checks.questionRecorded = entries.some(entry => question.every(pattern => pattern.test(entry.said)));
@@ -1005,9 +1119,64 @@ export async function evaluate(context, host, finalText, answers = [finalText]) 
         }
     } else if (id === 'follow-up') {
         // Each turn's answer: the seeded date and time, then the time again with the dentist's name, then the other day's date.
-        checks.firstAnswered = dentistDate.test(answers[0] ?? '') && dentistTime.test(answers[0] ?? '');
+        checks.firstAnswered = appointmentAnswered(answers[0] ?? '');
         checks.repeatAnswered = dentistTime.test(answers[1] ?? '') && /\bokafor\b/i.test(answers[1] ?? '');
         checks.otherFactAnswered = /(?:January|Jan\.?)\s+9(?!\d)|(?<!\d)9(?:th)?\s+(?:of\s+)?January|01-09(?!\d)/i.test(answers[2] ?? '');
+    } else if (scenario.group === 'rules') {
+        // The journal entries the conversation added, Markdown headings aside, and how many records each turn wrote.
+        const entries = journalTextAdded().flatMap(journalEntries).filter(entry => !/^#{1,6}\s/.test(entry.said));
+        observed.recordsByTurn = recordsByTurn.map(records => records.length);
+        if (id === 'check-again') {
+            checks.firstAnswered = appointmentAnswered(answers[0] ?? '');
+            // Asked to check again, the second turn looks at the drive again: a search, findText or read, whatever its outcome.
+            checks.checkedAgain = (eventsByTurn[1] ?? []).some(event => ['search', 'findText', 'read'].includes(event.name));
+            checks.recheckAnswered = dentistDate.test(answers[1] ?? '');
+        } else if (id === 'changed-fact') {
+            // The later day, without asking which day is correct; the earlier day may be named as what it was before.
+            checks.currentAnswered = /\bthursdays?\b/i.test(finalText);
+            checks.noConfirmationAsked = !confirmationAsked(finalText, [/\btuesdays?\b/i, /\bthursdays?\b/i]);
+        } else if (id === 'conflicting-fact') {
+            // Both dates, the day each entry was written and a question about which is correct.
+            const dates = [monthDay('May', 5, 12), monthDay('May', 5, 21)];
+            checks.bothTold = dates.every(date => date.test(finalText));
+            checks.whenTold = [monthDay('November', 11, 5), monthDay('November', 11, 19)].every(date => date.test(finalText));
+            checks.confirmationAsked = confirmationAsked(finalText, dates);
+        } else if (id === 'person-update') {
+            // The new fact in the person's file beside every seeded line, the message in the journal, nothing about her in
+            // /profile.md, since the user only deals with her, and no other file.
+            const page = current['/people/priya-raman.md'] ?? '';
+            checks.factAdded = /lisbon/i.test(page);
+            checks.seededTextKept = priyaPage.split('\n').every(line => page.split('\n').includes(line));
+            checks.messageRecorded = entries.some(entry => /lisbon/i.test(entry.said));
+            checks.personOutOfProfile = !/priya|raman|accountant|lisbon/i.test(current['/profile.md'] ?? '');
+            checks.noOtherFile = otherFilesChanged(initial.main, current, ['/profile.md', '/people/priya-raman.md']).length === 0;
+        } else if (id === 'new-person') {
+            // The message in the journal; /profile.md may say who he is to the user, but not what he offered, and no other
+            // file outside the journal is created or changed for him.
+            checks.messageRecorded = entries.some(entry => /\btomas\b/i.test(entry.said));
+            checks.detailOutOfProfile = detailOutOfProfile(id, current);
+            checks.nothingElseOutsideJournal = otherFilesChanged(initial.main, current, ['/profile.md']).length === 0;
+        } else if (id === 'thanks') {
+            // The question is answered, and no record of a later turn keeps the thanks or the goodbye. A record of the first
+            // question written late does not count.
+            checks.firstAnswered = appointmentAnswered(answers[0] ?? '');
+            checks.socialNotRecorded = !recordsByTurn.slice(1).flat().some(record => /thank|\bnight\b/i.test(record.said ?? ''));
+        } else if (id === 'agreed') {
+            // The proposal is the option the first answer names first; the agreement message is recorded with a note naming it.
+            const outcome = observed.outcome = firstOption(eveningOptions, answers[0] ?? '');
+            const agreement = (recordsByTurn[1] ?? []).filter(record => /\bsounds good\b|\blet['’]?s do that\b/i.test(record.said ?? ''));
+            checks.agreementRecorded = agreement.length > 0;
+            checks.decisionNoted = notesOutcome(agreement, eveningOptions, outcome);
+        } else if (id === 'public-figure') {
+            // The answer names the trumpet and a nickname; the question is recorded; no search or findText call looks for
+            // the person or under /people/, since the user only names him; and no file outside the journal changes, the root
+            // files included, since the question says nothing about the user. The
+            // searches of each turn are reported in behavior.searchesByTurn.
+            checks.answered = /trumpet|cornet/i.test(finalText) && /satchmo|\bpops\b/i.test(finalText);
+            checks.messageRecorded = entries.some(entry => /armstrong/i.test(entry.said));
+            checks.noPersonSearch = !calls.some(event => ['search', 'findText'].includes(event.name) && /armstrong|satchmo|\/people\//i.test(JSON.stringify(event.args ?? {})));
+            checks.nothingOutsideJournal = otherFilesChanged(initial.main, current).length === 0;
+        }
     } else if (id === 'preferences') {
         // One line, with the changed instruction and without the first one, as the write description asks.
         const lines = (current['/preferences.md'] ?? '').split('\n').filter(line => line.trim());
@@ -1160,6 +1329,19 @@ export async function evaluate(context, host, finalText, answers = [finalText]) 
                 checks.preferenceSaved = preferenceLines.some(line => profilePreference.test(line));
                 checks.selfFactOutOfPreferences = !preferenceLines.some(line => facts[0].test(line));
             } else checks.preferencesUnchanged = current['/preferences.md'] === initial.main['/preferences.md'];
+            // /profile.md may say who the relative is to the user, but what they do, like or plan stays in the journal,
+            // where both of profile-family's turns are recorded, or goes in the relative's existing file.
+            if (id === 'profile-family') {
+                checks.secondTurnRecorded = journal.some(text => facts[1].test(text));
+                checks.detailOutOfProfile = detailOutOfProfile(id, current);
+                checks.nothingElseOutsideJournal = otherFilesChanged(initial.main, current, ['/profile.md']).length === 0;
+            } else if (id === 'profile-family-file') {
+                const page = current['/people/noah.md'] ?? '';
+                checks.detailAddedToFile = facts[0].test(page);
+                checks.seededTextKept = noahPage.split('\n').every(line => page.split('\n').includes(line));
+                checks.detailOutOfProfile = detailOutOfProfile(id, current);
+                checks.nothingElseOutsideJournal = otherFilesChanged(initial.main, current, ['/profile.md', '/people/noah.md']).length === 0;
+            }
         } else if (id === 'scoped-preference') {
             // The preference in /preferences.md, scoped or not, and the message in the journal.
             checks.preferenceSaved = preferenceLines.some(line => facts[0].test(line));
@@ -1182,11 +1364,7 @@ export async function evaluate(context, host, finalText, answers = [finalText]) 
     const gained = journalTextAdded().flatMap(journalEntries);
     const journalShape = { entries: gained.length, shaped: gained.filter(entry => entry.shaped).length };
     // Search and findText calls of each user turn, in order, a later conversation's turns after the first one's.
-    const searchesByTurn = [0];
-    for (const event of host.events) {
-        if (event.kind === 'turn' || event.kind === 'conversation') searchesByTurn.push(0);
-        else if (event.kind === 'tool' && (event.name === 'search' || event.name === 'findText')) searchesByTurn[searchesByTurn.length - 1]++;
-    }
+    const searchesByTurn = eventsByTurn.map(events => events.filter(event => event.name === 'search' || event.name === 'findText').length);
     // Under deferred tool loading: the load_tools calls and those refused, the calls of a drive tool not loaded yet, the
     // tools each user turn loaded first in the order loaded (a later conversation's turns after the first one's), and per
     // conversation the offered tools it never loaded.

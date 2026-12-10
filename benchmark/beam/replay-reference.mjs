@@ -15,9 +15,12 @@ import { amendedScoreSummary, amendmentCounts, amendmentRecord, answerMetrics, c
 import { dateOf, hash, loadSessions, stripMarker } from './replay-sessions.mjs';
 import { modelRetry } from '../openai.mjs';
 
+// v3: the rule for differing statements follows the SDK's search description: the later one is current when the user
+// said it changed or corrected it, and otherwise both are told with when each was said and the user is asked which is
+// correct; v2 told both and asked for any two statements that contradict each other.
 // v2: an answer or judge request rejected with HTTP 400 is sent again once, unchanged, apart from the retries after HTTP
 // 429, 5xx and failed connections, as in the question stage; v1 sent it once.
-export const referenceProtocol = 'memdrive-beam-replay-reference-v2';
+export const referenceProtocol = 'memdrive-beam-replay-reference-v3';
 /** `user`: every user turn of the conversation; `cited`: only the turns a question's annotation cites. */
 export const referenceVariants = Object.freeze(['user', 'cited']);
 /** Which cited turns the `cited` variant shows: the user's only, or the dataset assistant's as well. */
@@ -32,10 +35,12 @@ export const citedRoleSettings = Object.freeze(['user', 'all']);
  */
 export const answerRuleSources = Object.freeze([
     'If rephrased searches and findText do not find it, treat it as not recorded and say so instead of reconstructing or inferring it.',
-    'When two entries contradict each other about the same fact, tell the user both, with when each was said, and ask which is correct.',
+    'When entries differ about the same thing, the later one is current if the user said it changed or corrected it, such as a moved date, a new preference or "I misspoke"; '
+        + 'otherwise tell the user both, with when each was said, and ask which is correct.',
 ]);
 export const answerRules = 'If the record does not hold something, treat it as not recorded and say so instead of reconstructing or inferring it. '
-    + 'When two statements in the record contradict each other about the same fact, tell the user both, with when each was said, and ask which is correct.';
+    + 'When statements in the record differ about the same thing, the later one is current if the user said it changed or corrected it, such as a moved date, '
+    + 'a new preference or "I misspoke"; otherwise tell the user both, with when each was said, and ask which is correct.';
 
 /** What the developer message says about the record, before the answer rules. */
 export const referenceFrames = Object.freeze({

@@ -25,9 +25,10 @@ test('a candidate replaces text exactly once in the surface it names and leaves 
     const text = modelText();
     const topic = Object.keys(text.guide.topics)[0];
     const schemaText = getFileToolDefinitions({ tools: ['search'] })[0].inputSchema.properties.query.description;
+    const writeStart = text.tools.find(tool => tool.name === 'write').description.slice(0, 30);
     const replacements = parseCandidate({ replacements: [
         { in: 'instructions', from: 'long-term memory', to: 'LONG-TERM MEMORY' },
-        { in: 'tool:write', from: 'Save information to the drive.', to: 'SAVE.' },
+        { in: 'tool:write', from: writeStart, to: 'SAVE.' },
         { in: 'schema:search', from: schemaText, to: 'QUERY.' },
         { in: `guide:${topic}`, from: text.guide.topics[topic].slice(0, 20), to: 'TOPIC' },
         { in: 'guide', from: '# Using MemDrive file tools', to: '# GUIDE' },
