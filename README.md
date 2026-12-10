@@ -1521,8 +1521,10 @@ one per line, replacing a line when one changes, with nothing else in that
 file. That includes the people close to the user, such as family members, a
 partner or a manager, one short line per person with only how they are related
 and their name or age, but not people the user only deals with, such as a
-doctor, a plumber or a client. When the user mentions anyone, the agent
-searches for that person's file under `/people/` before finishing the turn:
+doctor, a plumber or a client. When the user mentions someone they know, such
+as a relative, a friend, a colleague or their doctor, but not a public figure or
+an author they only name, the agent searches for that person's file under
+`/people/` before finishing the turn:
 what they do, like or plan goes in that file when the search finds one, and
 otherwise stays in the journal. `read` says to read `/preferences.md` and `/profile.md` together
 with `paths` before the first answer. `/profile.md` says who the user is: its

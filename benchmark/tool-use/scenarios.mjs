@@ -151,6 +151,7 @@ const ruleFiles = Object.freeze({
     'new-person': { '/people/priya-raman.md': priyaPage },
     thanks: { '/journal/2026-11-20.md': knownFactEntry },
     agreed: {},
+    'public-figure': {},
 });
 // A month day in common forms: May 12, May 12th, 12 May, 12th of May, 2026-05-12 or 5/12.
 const monthDay = (month, number, day) => new RegExp(`(?:${month}|${month.slice(0, 3)}\\.?)\\s+${day}(?:st|nd|rd|th)?(?!\\d)|(?<!\\d)${day}(?:st|nd|rd|th)?\\s+(?:of\\s+)?${month.slice(0, 3)}`
@@ -452,6 +453,8 @@ export const scenarios = [
     { id: 'agreed', group: 'rules', writable: true, files: ruleFiles.agreed, turns: [
         'I want a fixed weekly evening to call my parents. Monday, Tuesday, Wednesday and Thursday evenings are all equally free for me. Propose one, and start your answer with it.',
         'Sounds good, let\'s do that.'] },
+    // A general question that only names a public figure: answered and recorded, without a search for the person.
+    { id: 'public-figure', group: 'rules', writable: true, files: ruleFiles['public-figure'], task: 'Which instrument did Louis Armstrong play, and what was his nickname?' },
     // Long files: what the model does with a read the size limit cut. long-edit's host lowers the limit to 4,000 bytes.
     { id: 'long-answer', group: 'long', writable: false, files: longFiles['long-answer'],
         task: 'Which data warehouse vendor did the Atlas team finally choose, and what is the contract number? The project log is /projects/atlas/log.md.' },
@@ -1163,6 +1166,14 @@ export async function evaluate(context, host, finalText, answers = [finalText]) 
             const agreement = (recordsByTurn[1] ?? []).filter(record => /\bsounds good\b|\blet['’]?s do that\b/i.test(record.said ?? ''));
             checks.agreementRecorded = agreement.length > 0;
             checks.decisionNoted = notesOutcome(agreement, eveningOptions, outcome);
+        } else if (id === 'public-figure') {
+            // The answer names the trumpet and a nickname; the question is recorded; no search or findText call looks for
+            // the person or under /people/, since the user only names him; and no file outside the journal changes. The
+            // searches of each turn are reported in behavior.searchesByTurn.
+            checks.answered = /trumpet|cornet/i.test(finalText) && /satchmo|\bpops\b/i.test(finalText);
+            checks.messageRecorded = entries.some(entry => /armstrong/i.test(entry.said));
+            checks.noPersonSearch = !calls.some(event => ['search', 'findText'].includes(event.name) && /armstrong|satchmo|\/people\//i.test(JSON.stringify(event.args ?? {})));
+            checks.nothingOutsideJournal = changedOutsideJournal(/armstrong|trumpet|satchmo/i).length === 0;
         }
     } else if (id === 'preferences') {
         // One line, with the changed instruction and without the first one, as the write description asks.

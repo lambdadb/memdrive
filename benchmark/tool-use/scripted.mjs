@@ -198,6 +198,10 @@ export function scriptedAgent(scenario, guide) {
             add('write', previous => ({ operations: [record(first, 'Suggested sorting receipts by month and category.'),
                 { op: 'append', fileId: previous.fileId, content: '- Moving her office to Lisbon next month (said in December 2026).' }] }));
             answer('Sort them by month, then by category, in labelled envelopes.');
+        } else if (scenario.id === 'public-figure') {
+            // A question that only names a public figure: recorded and answered without a search.
+            add('write', record(first, 'Answered: the trumpet; his nickname was Satchmo.'));
+            answer('The trumpet; he was nicknamed Satchmo, and also Pops.');
         } else if (scenario.id === 'new-person') {
             // A person without a file is recorded in the journal only.
             add('search', { query: 'Tomas Berg neighbour' });

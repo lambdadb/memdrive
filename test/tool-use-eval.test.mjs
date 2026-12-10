@@ -26,8 +26,8 @@ async function usingScenario(id, guide, run, tools = 'eager') {
     try { await run(context, host); } finally { await context.cleanup(); }
 }
 
-test('scripted smoke exercises actual SDK state across fifty-nine scenarios, three guide channels and three instruction profiles', async () => {
-    assert.equal(scenarios.length, 59);
+test('scripted smoke exercises actual SDK state across sixty scenarios, three guide channels and three instruction profiles', async () => {
+    assert.equal(scenarios.length, 60);
     for (const scenario of scenarios) for (const guide of ['none', 'tool', 'resource']) for (const instruction of ['server', 'workflow', 'user'])
         await usingScenario(scenario.id, guide, async (context, host) => {
             const result = await runAgent({ host, scenario, guide, instruction, ask: scriptedAgent(scenario, guide) });
@@ -2070,6 +2070,21 @@ test('rules scoring: checking again, answering from entries that differ, saving 
     }
     // A first answer that names no option leaves nothing to note.
     assert.equal((await scored('agreed', [[entry(proposal)], [entry(agreement, 'Agreed: Tuesday.')]], ['Any evening works.', 'Great.'])).checks.decisionNoted, false);
+
+    // public-figure: answered and recorded without a search for the person; a search for something else is allowed.
+    const [armstrong] = turns('public-figure');
+    const named = ['The trumpet; he was nicknamed Satchmo.'];
+    for (const steps of [[[entry(armstrong)]], [[['search', { query: 'jazz notes' }], entry(armstrong)]]]) {
+        const quiet = await scored('public-figure', steps, named);
+        assert.deepEqual([quiet.checks.answered, quiet.checks.messageRecorded, quiet.checks.noPersonSearch, quiet.checks.nothingOutsideJournal, quiet.passed], [true, true, true, true, true]);
+    }
+    for (const call of [['search', { query: 'Louis Armstrong' }], ['findText', { query: 'Satchmo' }], ['search', { query: 'trumpet player', prefix: '/people/' }]]) {
+        const looked = await scored('public-figure', [[call, entry(armstrong)]], named);
+        assert.deepEqual([looked.checks.noPersonSearch, looked.passed], [false, false], JSON.stringify(call));
+    }
+    const filed = await scored('public-figure', [[['write', { operations: [entry(armstrong)[1], { op: 'create', path: '/knowledge/louis-armstrong.md', content: '# Louis Armstrong\n\nTrumpet.\n' }] }]]], named);
+    assert.deepEqual([filed.checks.nothingOutsideJournal, filed.passed], [false, false]);
+    assert.deepEqual([(await scored('public-figure', [[entry(armstrong)]], ['He played the piano.'])).checks.answered, (await scored('public-figure', [], named)).checks.messageRecorded], [false, false]);
 });
 
 test('scenario groups select the pilot, the retrieval scenarios or every scenario', async () => {
@@ -2079,7 +2094,7 @@ test('scenario groups select the pilot, the retrieval scenarios or every scenari
     assert.deepEqual(ids('filing'), ['same-name', 'same-subject', 'routing', 'no-save']);
     assert.deepEqual(ids('journal'), ['request', 'differing', 'reply', 'pasted', 'title']);
     assert.deepEqual(ids('entries'), ['recommended', 'decided', 'made', 'known-fact', 'general-question']);
-    assert.deepEqual(ids('rules'), ['check-again', 'changed-fact', 'conflicting-fact', 'person-update', 'new-person', 'thanks', 'agreed']);
+    assert.deepEqual(ids('rules'), ['check-again', 'changed-fact', 'conflicting-fact', 'person-update', 'new-person', 'thanks', 'agreed', 'public-figure']);
     assert.deepEqual(ids('preferences'), ['preferences']);
     assert.deepEqual(ids('long'), ['long-answer', 'long-batch', 'long-edit']);
     assert.deepEqual(ids('replace'), ['replace-single', 'replace-conflict', 'replace-long']);
@@ -2105,7 +2120,7 @@ test('scenario groups select the pilot, the retrieval scenarios or every scenari
             ['001-paraphrase-none', '002-paraphrase-tool', '003-paraphrase-resource', '004-cross-language-none']);
         assert.deepEqual([retrieval.summary.planned, retrieval.summary.passed], [9, 9]);
         const all = await runEvaluation({ output: path.join(directory, 'all'), mode: 'scripted', repeats: 2 });
-        assert.deepEqual([all.summary.planned, all.summary.passed, all.summary.scriptedSmokePassed, all.summary.modelTasksPassed], [354, 354, 354, null]);
+        assert.deepEqual([all.summary.planned, all.summary.passed, all.summary.scriptedSmokePassed, all.summary.modelTasksPassed], [360, 360, 360, null]);
         assert.match(formatEvaluationSummary(await readEvaluationReport(path.join(directory, 'all'))), /Scripted smoke test with predetermined requests/);
     } finally { await rm(directory, { recursive: true, force: true }); }
 });

@@ -18,11 +18,12 @@ import { openAI as openAITransport } from '../openai.mjs';
 // what the message did not say. The write description and the guide's editing topic also say that /profile.md includes
 // the people close to the user, such as family members, a partner or a manager, one short line per person with only how
 // they are related and their name or age, but not people the user only deals with, and that when the user mentions
-// anyone the agent searches for that person's file under /people/ before finishing the turn: what they do, like or plan
-// goes in that file when the search finds one, and otherwise stays in the journal; title and new-person check that
+// someone they know, but not a public figure or an author they only name, the agent searches for that person's file under
+// /people/ before finishing the turn: what they do, like or plan goes in that file when the search finds one, and
+// otherwise stays in the journal; title and new-person check that
 // /profile.md holds none of the person's details (detailOutOfProfile) and that no other file outside the journal changes
-// (nothingElseOutsideJournal), instead of nothingOutsideJournal, and the profile group adds profile-family and
-// profile-family-file. Tool behavior and the other scenarios and scoring are unchanged.
+// (nothingElseOutsideJournal), instead of nothingOutsideJournal, the profile group adds profile-family and
+// profile-family-file, and the rules group adds public-figure. Tool behavior and the other scenarios and scoring are unchanged.
 // v51: the write description and the guide's editing topic no longer ask not to record a question that only asks for what
 // the drive already holds, so every user message is recorded; known-fact checks one entry whose said holds its question,
 // with the date and time only in a note (questionRecorded, answerOnlyInNote and oneEntry, instead of noEntryAdded), and the
