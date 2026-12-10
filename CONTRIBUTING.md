@@ -134,10 +134,11 @@ Decide text that a model reads by measurement, not by how it reads: server
 instructions, guide topics, tool descriptions, schema field descriptions, error
 messages, result notices and the shape of tool results. Compare a change with a
 control run at the same time on the same harness, count behavior with
-denominators, and judge a smaller model only over several runs, because its
-behavior varies widely between runs. Apply a wording suggestion from review only
-after measuring it, and record measured and rejected alternatives in the pull
-request.
+denominators, and repeat the comparison in a second, separate run to check that
+the difference recurs, because the same condition varies between runs; judge a
+smaller model only over several runs, because its behavior varies most. Apply a
+wording suggestion from review only after measuring it, and record measured and
+rejected alternatives in the pull request.
 
 Write its rules so that they read one way:
 
