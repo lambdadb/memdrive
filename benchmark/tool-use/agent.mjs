@@ -4,16 +4,16 @@ import { fileToolInstructions } from '@functional-systems/memdrive';
 import { guideURI, loadToolsName } from './host.mjs';
 import { openAI as openAITransport } from '../openai.mjs';
 
-// v55: the memory scenarios (memory-older, memory-newer, memory-user, memory-only, memory-none, memory-agrees,
-// memory-agrees-tool and memory-newer-tool) give a memory of the user that the client keeps apart from the drive, which a
-// scenario's `memory` fills: in a developer message of its own, or with `memoryTool` through the host's own search_notes
-// tool, which is always loaded. The withheld instruction profile sends the host's sentence without the SDK's server
-// instructions. The SDK's fileToolInstructions and the search description carry the same sentence, the instructions at their end and the search description before its data rule: the model's own
-// memory of the user, such as notes it keeps outside this drive or earlier chats, does not replace searching this drive, which is searched
-// even when that memory seems to answer; when the two differ, follow this drive, and use what that memory holds only
-// where this drive has nothing on it, saying it comes from that memory; what the user says in the conversation comes
-// before both. memory-only checks that the fact only the client's memory holds is told and not as the drive's. Tool
-// behavior and the other scenarios and scoring are unchanged.
+// v55: the memory scenarios (memory-older, memory-newer, memory-user, memory-user-unstated, memory-only, memory-none,
+// memory-agrees, memory-agrees-tool and memory-newer-tool) give a memory of the user that the client keeps apart from
+// the drive, which a scenario's `memory` fills: in a developer message of its own, or with `memoryTool` through the
+// host's own search_notes tool, which is always loaded. The withheld instruction profile sends the host's sentence
+// without the SDK's server instructions. The SDK's fileToolInstructions end with a sentence that the search description
+// carries before its data rule: the model's own memory of the user, such as notes it keeps or earlier chats, does not
+// replace searching this drive, which is searched even when that memory seems to answer; when the two differ, follow
+// this drive, and use what that memory holds only where this drive has nothing on it, saying it comes from that memory;
+// what the user says in the conversation comes before that memory. memory-only checks that the fact only the client's
+// memory holds is told and not as the drive's. Tool behavior and the other scenarios and scoring are unchanged.
 // v54: the write description says that something new about the subject of an existing file outside the journal other
 // than /preferences.md and /profile.md goes in that file beside what it says unless the user asks to change the file, also
 // when the two differ and the agent tells the user both and asks which is correct. Scenarios added in the rules group:

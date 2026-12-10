@@ -9,7 +9,12 @@ import { get_encoding } from 'tiktoken';
 import { createFileTools, fileToolError, getFileToolDefinitions } from '@functional-systems/memdrive';
 import { openAI as openAITransport, requestFailure } from '../openai.mjs';
 
-// v38: the SDK's fileToolInstructions and the search description end with the same sentence: the model's own memory of the user, such as notes it keeps or earlier chats, does not replace searching this drive, which is searched even when that memory seems to answer; when the two differ, follow this drive, and use what that memory holds only where this drive has nothing on it, saying it comes from that memory; what the user says in the conversation comes before both; tool behavior and the store layout are unchanged.
+// v38: the SDK's fileToolInstructions and the search description carry the same sentence, the instructions at their end
+// and the search description before its data rule: the model's own memory of the user, such as notes it keeps or
+// earlier chats, does not replace searching this drive, which is searched even when that memory seems to answer; when
+// the two differ, follow this drive, and use what that memory holds only where this drive has nothing on it, saying it
+// comes from that memory; what the user says in the conversation comes before that memory; tool behavior and the store
+// layout are unchanged.
 // v37: the write description says that something new about the subject of an existing file outside the journal other than
 // /preferences.md and /profile.md goes in that file beside what it says unless the user asks to change the file, also when
 // the two differ and the agent tells the user both and asks which is correct; tool behavior and the store layout are

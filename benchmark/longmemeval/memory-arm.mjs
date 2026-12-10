@@ -26,8 +26,13 @@ import { answerRules, developerText, referenceFrames, sessionBlock, turnText, wi
 import { assertOwner, findStore, lambdadbConnection } from '../beam/replay-store.mjs';
 import { modelRetry, requestFailure } from '../openai.mjs';
 
-// v20: of what the memory arm sends, the SDK's fileToolInstructions and the search description end with the same sentence: the model's own memory of the user, such as notes it keeps or earlier chats, does not replace searching this drive, which is searched even when that memory seems to answer; when the two differ, follow this drive, and use what that memory holds only where this drive has nothing on it, saying it comes from that memory; what the user says in the conversation comes before both. Tool behavior and the reference arms' answer rules are unchanged, so the
-// reference arms also continue runs of v18 and v19.
+// v20: of what the memory arm sends, the SDK's fileToolInstructions and the search description carry the same sentence,
+// the instructions at their end and the search description before its data rule: the model's own memory of the user,
+// such as notes it keeps or earlier chats, does not replace searching this drive, which is searched even when that
+// memory seems to answer; when the two differ, follow this drive, and use what that memory holds only where this drive
+// has nothing on it, saying it comes from that memory; what the user says in the conversation comes before that memory.
+// Tool behavior and the reference arms' answer rules are unchanged, so the reference arms also continue runs of v18 and
+// v19.
 // v19: the memory arm offers guide, read, tree, list, search and findText, and of what it sends these changed: the
 // instructions and the search description name the files that searching before a write leaves out as "outside the
 // journal other than /preferences.md and /profile.md"; the read, tree and findText descriptions, the read and findText

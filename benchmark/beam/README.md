@@ -620,7 +620,7 @@ tool name, and `perTurn`, the model request time and tool-call time of each
 turn, in milliseconds. Wall time per turn is not recorded. Fixture timings
 show only local overhead.
 
-This is protocol `memdrive-beam-session-replay-v38`: the `search` description and `fileToolInstructions` end with the same sentence: the model's own memory of the user, such as notes it keeps or earlier chats, does not replace searching this drive, which is searched even when that memory seems to answer; when the two differ, follow this drive, and use what that memory holds only where this drive has nothing on it, saying it comes from that memory; what the user says in the conversation comes before both. Runs of
+This is protocol `memdrive-beam-session-replay-v38`: the `search` description and `fileToolInstructions` carry the same sentence, the instructions at their end and the search description before its data rule: the model's own memory of the user, such as notes it keeps or earlier chats, does not replace searching this drive, which is searched even when that memory seems to answer; when the two differ, follow this drive, and use what that memory holds only where this drive has nothing on it, saying it comes from that memory; what the user says in the conversation comes before that memory. Runs of
 `memdrive-beam-session-replay-v37` sent both without that sentence; they are
 otherwise the same, with the same tools and store layout. Since v37, the `write` description
 says that something new about the subject of an existing file outside the
@@ -1025,7 +1025,7 @@ unjudged (failed or with a failed judge request). Compare classes separately.
 Injected test transports report `measured: false`. With `--amendments on`
 (default) the stage also judges amended rubric items and reports
 `amendedScores` beside `scores`; see [amendments](#amendments). The stage
-protocol is `memdrive-beam-replay-questions-v30`: of what the stage sends, the `search` description and `fileToolInstructions` end with the same sentence: the model's own memory of the user, such as notes it keeps or earlier chats, does not replace searching this drive, which is searched even when that memory seems to answer; when the two differ, follow this drive, and use what that memory holds only where this drive has nothing on it, saying it comes from that memory; what the user says in the conversation comes before both.
+protocol is `memdrive-beam-replay-questions-v30`: of what the stage sends, the `search` description and `fileToolInstructions` carry the same sentence, the instructions at their end and the search description before its data rule: the model's own memory of the user, such as notes it keeps or earlier chats, does not replace searching this drive, which is searched even when that memory seems to answer; when the two differ, follow this drive, and use what that memory holds only where this drive has nothing on it, saying it comes from that memory; what the user says in the conversation comes before that memory.
 `-v29` was the same stage without that sentence. Since v29, of what the stage sends with its
 `guide`, `read`, `tree`, `list`, `search` and `findText` tools, these changed: the
 instructions and the `search` description name the files that searching before a

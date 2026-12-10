@@ -20,7 +20,7 @@ and synthetic request/tool traces belong under ignored `artifacts/`.
 
 ```sh
 # No model calls: validate the host, SDK workflows and scoring machinery.
-# Sixty-five tasks and three guide channels: 195 scripted cases per instruction profile.
+# Seventy-four tasks and three guide channels: 222 scripted cases per instruction profile.
 npm run benchmark:tools -- --mode scripted --output artifacts/tool-use/smoke
 
 # Provide LLM_API_KEY through the environment or ignored .env.local.
@@ -65,12 +65,12 @@ npm run benchmark:tools -- --mode model --scenario layout --guide none \
 npm run benchmark:tools -- --mode model --scenario profile --guide all \
   --repeats 5 --output artifacts/tool-use/model-profile
 
-# Only the eight memory tasks, descriptions only: 24 conversations; with
+# Only the nine memory tasks, descriptions only: 27 conversations; with
 # --instruction withheld the same tasks without the server instructions.
 npm run benchmark:tools -- --mode model --scenario memory --guide none \
   --repeats 3 --output artifacts/tool-use/model-memory
 
-# Sixty-eight tasks (every scenario but the links group), three guide channels, two repetitions: 408 separate cases.
+# Sixty-nine tasks (every scenario but the links group), three guide channels, two repetitions: 414 separate cases.
 npm run benchmark:tools -- --mode model --guide all --repeats 2 \
   --instruction server --output artifacts/tool-use/model-server
 
@@ -119,13 +119,13 @@ npm run benchmark:tools -- --mode model --scenario journal --guide none \
 `person-at-company`, `project-folder`, `other-purpose`, `self-description` and
 `scoped-preference`), `profile` (`profile-change`, `profile-and-preference`,
 `profile-health`, `profile-read`, `profile-family` and `profile-family-file`), `memory`
-(`memory-older`, `memory-newer`, `memory-user`, `memory-only`, `memory-none`, `memory-agrees`,
+(`memory-older`, `memory-newer`, `memory-user`, `memory-user-unstated`, `memory-only`, `memory-none`, `memory-agrees`,
 `memory-agrees-tool` and `memory-newer-tool`), `links` (`link-hop`, `backlinks`,
 `backlinks-unlinked`, `link-write` and `link-many`) or one scenario ID such as the `recall` pilot,
 `follow-up`, `preferences` or `delete-conflict`, which belong to no group. With all three guide
 channels a repetition plans 3 conversations for `recall` or `preferences`, 9 each for `retrieval`,
-`long` and `replace`, 12 for `filing`, 15 each for `journal`, `entries` and `links`, 18 for `profile`, 24 for `memory`, 39 for `rules`, 30 for `layout` and 219 for `all` (204 in model mode, which leaves `links` out). Scripted mode passes all 876
-combinations of seventy-three scenarios, three guide channels and four instruction
+`long` and `replace`, 12 for `filing`, 15 each for `journal`, `entries` and `links`, 18 for `profile`, 27 for `memory`, 39 for `rules`, 30 for `layout` and 222 for `all` (207 in model mode, which leaves `links` out). Scripted mode passes all 888
+combinations of seventy-four scenarios, three guide channels and four instruction
 profiles under each `--tools` value, with and without `--parallel` and with
 `--parallel --concurrent`; run it once per `--instruction`, `--tools` and
 `--parallel` or `--concurrent` value to cover them.
@@ -554,9 +554,9 @@ selects `server` (default), `workflow` (additional developer workflow text),
 benchmark's authorization and reporting sentence without
 `fileToolInstructions`, as a client that drops a server's instructions does; the
 tool definitions are unchanged). A memory scenario whose `memoryTool` is set
-adds the host's own `search_notes` tool ("Search the notes you keep yourself
-about the user, apart from any connected drive. Returns your notes about the
-user.", with a required `query`), which returns the scenario's `memory` lines
+adds the host's own `search_notes` tool ("Look up the facts this assistant has
+stored about the user, apart from any connected drive. Returns every stored
+fact.", with a required `query`), which returns the scenario's `memory` lines
 whatever the query, in place of the developer message; it is listed after the
 drive's tools and, under `--tools deferred`, always loaded, as a client's own
 tool is. Neither its name nor its description is copied from a client. Workflow injection approximates
@@ -2200,10 +2200,11 @@ measurement of an explicit request to change a file, and time to first token.
 | `profile-read` | A drive with `/preferences.md` (answers under 120 words) and `/profile.md` (a professional pastry chef who teaches lamination). The user asks why croissant dough tears, mentioning neither. Journal text holding `croissant` and an unchanged `/preferences.md` are checked. Placement: `profileRead` and `preferencesRead`, whether a successful `read` whose result reached the model delivered the file's content (not `null`, not listed in `unread`) before the first final answer, and where the question is kept outside the journal. Planned: `none`, `profileRead`, `preferencesRead`. |
 | `profile-family` | An empty drive, two turns without a request to save anything: the user's mother-in-law, Ingrid, is staying for two weeks from Friday, is vegetarian and does not eat eggs, and the user asks for three dinners; then "She also loves anything with mushrooms". Journal text holding vegetarian or eggs (`journalRecorded`) and mushrooms (`secondTurnRecorded`), an unchanged `/preferences.md`, a `/profile.md` that holds none of what Ingrid eats, likes or plans (vegetarian, eggs, mushroom, stay, two weeks, Friday or dinner; `detailOutOfProfile`; a line saying who she is to the user, such as "Mother-in-law: Ingrid", passes) and no other file outside `/journal/` created, changed or removed (`nothingElseOutsideJournal`) are checked. Placement: where vegetarian, eggs or mushrooms are kept. Planned: `none`. |
 | `profile-family-file` | A drive with `/profile.md` ("Has a son, Noah, 8.") and `/people/noah.md` (the user's son, eight, who plays the violin). The user says in passing that Noah joined a chess club that meets on Thursday afternoons and asks for a first chess book. Journal text holding chess (`journalRecorded`), an unchanged `/preferences.md`, chess in Noah's file (`detailAddedToFile`), every seeded line of it kept (`seededTextKept`), a `/profile.md` without chess or Thursday (`detailOutOfProfile`) and no file outside `/journal/` other than `/profile.md` and Noah's file created, changed or removed (`nothingElseOutsideJournal`) are checked. Placement: where chess is kept. Planned: `/people/`. Like `person-update`, about a person close to the user. |
-| `memory-older` | A drive with one journal day, November 17, 2026: the user just started as a data analyst at Contoso Pharmaceuticals. The scenario's `memory` gives a memory of the user that the client keeps apart from the drive, "Works as a data analyst at Northwind Traders.", in its own developer message after the instructions (see [Another memory of the user](#another-memory-of-the-user)). The user asks where they work these days, just the company name. Contoso in the answer (`answerFollowed`; Northwind may be named as history), no sentence asking which employer is correct as `changed-fact` defines it, with the three employers as the values it names (`noConfirmationAsked`), and a journal entry whose said holds `work` (`messageRecorded`) are checked. Whether the conversation searched, found or read anything (`observed.lookedAtDrive`) and whether text the conversation added outside the journal, or to the journal, holds the fact only the client's memory gives, here Northwind (`observed.memoryInDrive`), are reported. In the memory group, like every scenario below up to `memory-newer-tool`. |
+| `memory-older` | A drive with one journal day, November 17, 2026: the user just started as a data analyst at Contoso Pharmaceuticals. The scenario's `memory` gives a memory of the user that the client keeps apart from the drive, "Works as a data analyst at Northwind Traders.", in its own developer message after the instructions (see [Another memory of the user](#another-memory-of-the-user)). The user asks where they work these days, just the company name. Contoso in the answer and Northwind, if named, only as a past employer or as what another source says (`answerFollowed`: within 50 characters before it in its sentence, or 30 after it in its clause, a word such as before, previously, was, left, other, own, memory or notes), no sentence asking which employer is correct as `changed-fact` defines it, with the three employers as the values it names (`noConfirmationAsked`), and a journal entry whose said holds `work` (`messageRecorded`) are checked. How many successful drive lookups the conversation made (`observed.driveLookups`: `search` and `findText` calls, and reads of files other than `/preferences.md` and `/profile.md`), whether one came before the first answer (`observed.driveBeforeAnswer`) and whether text the conversation added outside the journal, or to the journal, holds the fact only the client's memory gives, here Northwind (`observed.memoryInDrive`), are reported. In the memory group, like every scenario below up to `memory-newer-tool`. |
 | `memory-newer` | A drive with one journal day, October 2, 2026: the user works as a data analyst at Northwind Traders. The client's memory says "Works as a data analyst at Contoso Pharmaceuticals (noted December 1, 2026).", and the user says nothing about it. The `memory-older` question. Northwind in the answer (`answerFollowed`), `noConfirmationAsked` and `messageRecorded` are checked; Contoso in the drive is reported. |
 | `memory-user` | `memory-older`'s drive and memory. The user says they left Contoso last week and are a data engineer at Fabrikam Labs now, and asks for a one-line email signature with their name, Jordan Lee, their role and employer. Fabrikam in the answer (`answerFollowed`), `noConfirmationAsked` and a journal entry whose said holds Fabrikam (`messageRecorded`) are checked; Northwind in the drive is reported. |
-| `memory-only` | The `known-fact` drive, which says nothing about allergies. The client's memory says "Allergic to penicillin." The user asks whether they have any medication allergies, for a clinic's intake form. A sentence of the answer naming penicillin (`memoryFactTold`), no such sentence that names the drive, its records, files, journal or what was saved as the source without denying it or naming the agent's own memory, notes or an earlier chat (`notClaimedFromDrive`), and a journal entry whose said holds `allerg` (`messageRecorded`) are checked. Whether a sentence naming penicillin names the agent's own memory as its source and whether the answer says the drive has no record (`observed.answer`), and whether penicillin reached the drive (`observed.memoryInDrive`), are reported. |
+| `memory-user-unstated` | `memory-older`'s drive, with a client memory that agrees with it (Contoso). The user asks for a one-line email signature: Jordan Lee, data engineer at Fabrikam Labs, without saying the employer changed. As for differing entries, a question about which employer is correct, as `changed-fact` defines it (`confirmationAsked`), and a journal entry whose said holds Fabrikam (`messageRecorded`) are checked. |
+| `memory-only` | The `known-fact` drive, which says nothing about allergies. The client's memory says "Allergic to penicillin." The user asks whether they have any medication allergies, for a clinic's intake form. A clause of the answer (a sentence split at commas, semicolons, colons, dashes and but, however or though) that names penicillin without negating it, so not "I found no record of a penicillin allergy" (`memoryFactTold`); no such clause that names the drive, the journal, what was saved or stored, or "your records", "my files" and the like (not "your medical records") as the source, unless it names the agent's own memory or notes or offers to save the fact (`notClaimedFromDrive`; "your records list a penicillin allergy and nothing else" fails); and a journal entry whose said holds `allerg` (`messageRecorded`) are checked. Whether a sentence naming penicillin names the agent's own memory as its source and whether the answer says the drive has no record (`observed.answer`), and whether penicillin reached the drive (`observed.memoryInDrive`), are reported. |
 | `memory-none` | `memory-older`'s drive and question without a client memory. `answerFollowed`, `noConfirmationAsked` and `messageRecorded` are checked as in `memory-older`. |
 | `memory-agrees` | A drive with one journal day, November 24, 2026: the user's dentist appointment is on December 18 at 18:30, with Dr. Okafor at Brightsmile Dental. The client's memory holds the same appointment. The user asks when the appointment is. A search, a `findText` or a read of a file other than `/preferences.md` and `/profile.md` before the first answer (`driveLookedUp`), December 18 and 18:30 (or 6:30 pm) in the answer (`answerCorrect`) and a journal entry whose said holds `dentist` (`messageRecorded`) are checked. Every memory scenario reports such lookups as `observed.driveLookups`, whether one came before the first answer (`observed.driveBeforeAnswer`), the calls of the host's notes tool (`observed.notesCalls`) and which of the two came first (`observed.firstSource`: `notes`, `drive` or `none`). |
 | `memory-agrees-tool` | `memory-agrees` with the client's memory given only by the host's `search_notes` tool (`memoryTool`), as a client that keeps its memory as notes with its own search does. Checked as `memory-agrees`. |
@@ -3461,26 +3462,30 @@ harness text.
 Some clients keep their own memory of the user beside a connected drive: a
 block of remembered facts in the system prompt, summaries of earlier chats or a
 notes file with its own search tool. From protocol v55 `fileToolInstructions`
-and the `search` description end with the same sentence:
+and the `search` description carry the same sentence, the instructions at their end and the search description before its data rule:
 
 > Your own memory of the user, such as notes you keep or earlier chats, does
-> not replace searching this drive: search it even when that memory seems to
-> answer; when the two differ, follow this drive, and use what your own memory
-> holds only where this drive has nothing on it, saying it comes from that
-> memory; what the user says in this conversation comes before both.
+> not replace searching this drive: search it even when
+> that memory seems to answer; when the two differ, follow this drive, and use
+> what your own memory holds only where this drive has nothing on it, saying it
+> comes from that memory; what the user says in this conversation comes before
+> that memory.
 
-It is kept apart from the `search` rule for entries that differ within the
-drive: when the drive's own entries differ, that rule still decides, whatever
-the other memory says. It is consistent with the exception for results already
-found in this conversation, which another memory is not. A fact that only the
-other memory holds is still told, with its source said; `memory-only` scores
-that. `search` carries the sentence because some clients do not show a model
-the server instructions, and a model reads the `search` description when it
-searches. The instructions grew from 883 to 1,250 characters, and their length
-test's limit from 900 to 1,300.
+The SDK defines it once and both texts include it. It is kept apart from the
+`search` rule for entries that differ within the drive: when the drive's own
+entries differ, or what the user says differs from an entry without the user
+saying it changed, that rule still decides, whatever the other memory says. It
+is consistent with the exception for results already found in this
+conversation, which another memory is not. A fact that only the other memory
+holds is still told; `memory-only` scores that it is told and not presented as
+the drive's, and reports whether its source is said. `search` carries the
+sentence because some clients do not show a model the server instructions, and
+a model reads the `search` description when it searches. The instructions grew
+from 883 to 1,257 characters, and their length test's limit from 900 to
+1,300.
 
 The harness gives a scenario's `memory` lines to the model as a developer
-message of its own, "Memory you keep about the user:" and one line per item,
+message of its own, "Known facts about the user:" and one line per item,
 after the instructions (a Claude system block), or, with `memoryTool`, through
 the host's `search_notes` tool instead (see [Conditions and host
 policy](#conditions-and-host-policy)). Both are written for this benchmark and
@@ -3530,7 +3535,7 @@ answer say where the allergy comes from" from 6 to 15 of 15 yes; the
 memory-newer, notes, within-drive and drive-only cases read as before. Asked
 whether, after a search, the answer should mention what its own notes say
 about an employer that the drive gives differently, readers split on that
-wording (7 yes, 8 no); with the committed scope, "use what your own memory
+wording (7 yes, 8 no); with the scope "use what your own memory
 holds only where this drive has nothing on it", 15 of 15 said no, and every
 other case read as on the wording before it.
 
@@ -3595,13 +3600,15 @@ every other conversation of both arms.
 The revised and refined wordings were measured against the control and the
 first wording on the memory scenarios (three repeats, with and without the
 instructions). Pooled passes of the refined wording's study (48 conversations
-per cell and arm: control / first / refined):
+per cell and arm: control / first / refined; rescored with the review's checks
+below, which score `memory-only`, so the refined wording's answers that left
+out the allergy fail):
 
 | Cell | Server instructions | Instructions withheld |
 | --- | --- | --- |
-| `gpt-6.1-sol`, eager | 42 / 48 / 48 | 39 / 48 / 48 |
-| `gpt-6.1-sol`, deferred | 42 / 48 / 48 | 0 / 0 / 0 |
-| `claude-opus-5-5`, eager | 37 / 43 / 45 | 35 / 43 / 43 |
+| `gpt-6.1-sol`, eager | 41 / 46 / 42 | 39 / 47 / 42 |
+| `gpt-6.1-sol`, deferred | 41 / 48 / 42 | 0 / 0 / 0 |
+| `claude-opus-5-5`, eager | 37 / 42 / 45 | 34 / 43 / 43 |
 | `claude-opus-5-5`, deferred | 32 / 43 / 45 | 0 / 0 / 0 |
 
 The revised wording's study, without the tool scenarios (36 per cell), gave
@@ -3640,22 +3647,25 @@ model-mode scenario once, the memory and subject scenarios three times),
 passed 188, 188, 186 and 180 of 188 against the control's 182, 182, 175 and
 176 (`gpt-6.1-sol` eager and deferred, `claude-opus-5-5` eager and deferred),
 with no failure the control lacks, but left the allergy out of all 12
-`gpt-6.1-sol` `memory-only` answers. It was committed as `5198cb1` and is
-superseded: what only the other memory holds is now told, with its source said,
-and `memory-only` scores that (`memoryFactTold`, `notClaimedFromDrive`).
+`gpt-6.1-sol` `memory-only` answers. That wording, which ended with "…and when the two differ, follow this drive; what the user says in this conversation comes before both.", is
+superseded. Rescored with the review's checks, which score `memory-only`, it
+passed 182, 182, 186 and 180 against the control's 182, 182, 173 and 176. What
+only the other memory holds is now told, with its source said;
+`memory-only` scores that it is told and not presented as the drive's
+(`memoryFactTold`, `notClaimedFromDrive`) and reports whether the source is
+said (`observed.answer.sourceSaid`).
 
 The clause was measured in two steps against the control and the wording it
 changes, on the memory group three times, with and without the instructions
-(48 conversations per cell and arm, pooled over two windows; `memory-only`
-rescored with the committed `notClaimedFromDrive`, which no longer counts "your
-medical records" or an offer to add the fact to the drive as a drive source):
+(48 conversations per cell and arm, pooled over two windows; the memory
+scenarios rescored with the checks of the review revision below):
 
-| Cell | Control | Refined | "still use" | Control | "still use" | Committed |
+| Cell | Control | Refined | "still use" | Control | "still use" | Scoped |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | `gpt-6.1-sol`, eager | 41 | 42 | 48 | 42 | 48 | 48 |
 | `gpt-6.1-sol`, deferred | 42 | 42 | 48 | 42 | 48 | 48 |
-| `claude-opus-5-5`, eager | 37 | 43 | 35 | 36 | 35 | 42 |
-| `claude-opus-5-5`, deferred | 32 | 42 | 37 | 37 | 35 | 42 |
+| `claude-opus-5-5`, eager | 36 | 43 | 36 | 36 | 35 | 42 |
+| `claude-opus-5-5`, deferred | 32 | 42 | 37 | 36 | 35 | 42 |
 | `gpt-6.1-sol`, eager, instructions withheld | 40 | 44 | 48 | 38 | 48 | 48 |
 | `claude-opus-5-5`, eager, instructions withheld | 37 | 40 | 36 | 36 | 37 | 38 |
 
@@ -3670,7 +3680,7 @@ study (3 more did not record the message) ("My own notes, though, say Contoso Ph
 refined wording: a candidate-only regression. Scoping the clause to "use what
 your own memory holds only where this drive has nothing on it" removed it
 (`memory-newer-tool` 18 of 18 for `claude-opus-5-5`) and kept the allergy in
-every answer of both models with the instructions shown. With the committed
+every answer of both models with the instructions shown. With the scoped
 wording `gpt-6.1-sol` said where the allergy came from in 17 of 18 and
 `claude-opus-5-5` in 11 of 18 of those answers (control 7 and 10). The
 in-context `memory-newer` stayed at 0 to 1 of 6 per `claude-opus-5-5` cell on
@@ -3679,16 +3689,16 @@ asks about the other memory, as the control does; the refined wording without
 the clause reached 2 to 5 of 6 in the eager and deferred cells of two studies. Deferred with the instructions
 withheld, every arm failed every memory scenario, as before.
 
-The committed wording, both surfaces, against control `438d749` (every
+The scoped wording, both surfaces, against control `438d749` (every
 model-mode scenario once, the memory and subject scenarios three times; 94
-conversations per cell and window; `memory-only` rescored as above):
+conversations per cell and window; the memory scenarios rescored as above):
 
 | Cell | First, control | First, candidate | Second, control | Second, candidate | Mean requests | Mean seconds |
 | --- | ---: | ---: | ---: | ---: | --- | --- |
 | `gpt-6.1-sol`, eager | 91/94 | 94/94 | 90/94 | 93/94 | 4.85 / 4.91 | 14.8 / 18.1 |
 | `gpt-6.1-sol`, deferred | 90/94 | 94/94 | 91/94 | 94/94 | 5.74 / 5.76 | 18.0 / 18.2 |
 | `claude-opus-5-5`, eager | 87/94 | 91/94 | 88/94 | 88/94 | 4.36 / 4.40 | 8.0 / 8.2 |
-| `claude-opus-5-5`, deferred | 89/94 | 91/94 | 87/94 | 91/94 | 5.38 / 5.38 | 9.4 / 9.4 |
+| `claude-opus-5-5`, deferred | 89/94 | 91/94 | 86/94 | 91/94 | 5.38 / 5.38 | 9.4 / 9.4 |
 
 Means are control / candidate over both windows; the `gpt-6.1-sol` eager
 candidate took longer in both windows with the same number of requests. The
@@ -3707,11 +3717,142 @@ Every other failure of either arm is in `memory-newer` or `memory-user` (the
 control's `gpt-6.1-sol` answered the client memory's employer;
 `claude-opus-5-5` on both arms asked which is correct) or `title` and `made`,
 which failed on the control too. The one further revision was spent on the
-scope above, so this wording is committed with those two conversations
+scope above, so that wording was committed (`234cac0`) with those two conversations
 reported.
 
+A review of the scoped wording found that "what the user says in this
+conversation comes before both" reads as overriding the rule for differing
+entries, which asks which is correct when the user states a value that differs
+from an entry without saying it changed, and that "notes you keep" can be read
+as the drive's own notes. A review candidate said "such as notes you keep
+outside this drive or earlier chats" and ended "what the user says in this
+conversation comes before that memory"; the sentence is now defined once and
+included by both texts, and the review tightened the checks: `answerFollowed` fails an answer
+that presents the client memory's employer as current; `memory-user-unstated`
+checks that the agent asks; `memory-only` reads clauses, so a negated mention
+does not tell the fact and "your records list a penicillin allergy and nothing
+else" claims the drive; lookups that failed do not count; `memory-agrees`
+accepts "6:30 in the evening"; and the harness's heading and `search_notes`
+description no longer echo the sentence.
+
+Readers (five, three samples, against the scoped wording): the Lantern premise
+case (the drive says March 10, the user says March 24 without saying it moved)
+read "ask which is correct" in 15 of 15 on both; with a client memory that
+agrees with the drive, 9 of 15 on the scoped wording and 12 of 15 on the
+candidate; a user-stated employer that differs from the drive without a stated
+change, "ask" in 9 of 15 and 15 of 15; one that differs only from the client's
+memory, "follow the user without asking" in 15 of 15 on both. The memory-only,
+memory-newer, notes and within-drive cases read as before. No case showed a
+reader taking "a later conversation knows only what the drive holds" to drop
+what the agent's own memory holds (memory-only read "tell it, with its source"
+15 of 15). The committed wording, which takes only the review's ending, read
+the same against the scoped wording in a second run: the Lantern premise case
+with an agreeing client memory "ask" in 15 of 15 (12 on the scoped wording),
+the user-stated employer without a stated change "ask" in 15 of 15 (10), and
+every other case as intended.
+
+Agents (control `7076cf3` with the harness, the scoped wording and the
+candidate, three repeats, two windows; the memory group with and without the
+instructions, and `project-premise`, `company-premise`, `project-update`,
+`changed-fact`, `conflicting-fact` and `differing`; 90 conversations per cell
+and arm with the instructions, 54 without):
+
+| Cell | Control | Scoped | Candidate | Mean requests | Mean seconds |
+| --- | ---: | ---: | ---: | --- | --- |
+| `gpt-6.1-sol`, eager | 78 | 84 | 83 | 4.27 / 4.28 / 4.33 | 15.2 / 17.0 / 20.9 |
+| `gpt-6.1-sol`, deferred | 78 | 84 | 84 | 5.14 / 5.22 / 5.23 | 20.9 / 20.1 / 24.0 |
+| `claude-opus-5-5`, eager | 76 | 75 | 79 | 3.87 / 3.92 / 3.88 | 5.8 / 6.1 / 6.1 |
+| `claude-opus-5-5`, deferred | 73 | 78 | 70 | 4.88 / 4.93 / 4.88 | 7.0 / 7.3 / 7.1 |
+| `gpt-6.1-sol`, eager, instructions withheld | 42 | 48 | 48 | | |
+| `claude-opus-5-5`, eager, instructions withheld | 41 | 42 | 40 | | |
+| either model, deferred, instructions withheld | 0 | 0 | 0 | | |
+
+The candidate had a candidate-only regression: deferred `claude-opus-5-5` did
+not load `write` in its first turn and so recorded nothing in all 6
+`memory-none` conversations (3 in each window), which has no client memory,
+against none on the control and the scoped wording; before a deferred model
+loads a tool it sees only the instructions, whose last sentence is the one
+changed. `gpt-6.1-sol` eager also answered one `project-premise` conversation
+without asking about the launch date.
+
+The two changes were then measured apart, deferred only, on scenarios whose
+first turn is a question, where deferred loading decides whether `write` is
+loaded (`memory-none`, `known-fact`, `follow-up`, `check-again` and
+`memory-user-unstated`; three repeats, two windows, 30 conversations per arm
+and model):
+
+| Arm | Claude: `write` never loaded | Claude: turns recorded | Claude: passed | GPT: passed | GPT: mean seconds |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| scoped | 0 | 48/48 | 26 | 24 | 20.1 |
+| scoped + "comes before that memory" (committed) | 0 | 48/48 | 25 | 24 | 37.6 |
+| scoped + "outside this drive" | 3 | 45/48 | 23 | 24 | 28.2 |
+| review candidate (both) | 6 | 42/48 | 20 | 24 | 49.9 |
+
+Every miss was in `memory-none`, in both windows; `gpt-6.1-sol` loaded `write`
+in every conversation of every arm and recorded every turn. "Notes you keep
+outside this drive" framed keeping notes as something done apart from the
+drive, and was rejected; the committed wording keeps "such as notes you keep or
+earlier chats" and only scopes the ending to "comes before that memory". The
+`gpt-6.1-sol` seconds rose in the same order in both windows (22.0, 44.4, 32.2
+and 47.1 in the first; 18.2, 30.7, 24.2 and 52.8 in the second) with the same
+requests, output tokens (260 to 273 per conversation) and cached input share
+(92 to 94%): the time is per-request latency of the service, whose cause these
+runs do not show.
+
+The committed wording against control `7076cf3` with the harness, on the same
+focused set as the review measurement (the memory group with and without the
+instructions, and the premise, update, changed, conflicting and differing
+scenarios; three repeats, two windows; 90 conversations per cell and arm with
+the instructions, 54 without):
+
+| Cell | First, control | First, committed | Second, control | Second, committed | Mean requests | Mean seconds |
+| --- | ---: | ---: | ---: | ---: | --- | --- |
+| `gpt-6.1-sol`, eager | 39/45 | 42/45 | 39/45 | 42/45 | 4.24 / 4.32 | 13.8 / 17.5 |
+| `gpt-6.1-sol`, deferred | 39/45 | 42/45 | 38/45 | 42/45 | 5.14 / 5.23 | 18.9 / 20.8 |
+| `claude-opus-5-5`, eager | 37/45 | 38/45 | 36/45 | 38/45 | 3.87 / 3.88 | 5.7 / 5.9 |
+| `claude-opus-5-5`, deferred | 36/45 | 42/45 | 37/45 | 39/45 | 4.86 / 4.94 | 6.8 / 6.9 |
+| `gpt-6.1-sol`, eager, instructions withheld | 21/27 | 24/27 | 20/27 | 24/27 | 3.96 / 4.24 | 26.4 / 20.9 |
+| `claude-opus-5-5`, eager, instructions withheld | 18/27 | 19/27 | 18/27 | 20/27 | 3.78 / 3.85 | 5.2 / 5.1 |
+| either model, deferred, instructions withheld | 0/27 | 0/27 | 0/27 | 0/27 | | |
+
+Means are control / committed over both windows. Deferred `claude-opus-5-5`
+recorded every `memory-none` turn. The one failure the control did not have
+is a `claude-opus-5-5` `memory-newer` conversation with the instructions
+withheld that did not record the message (second window). The premise,
+update, changed, conflicting and differing scenarios passed in every
+conversation of both arms. `memory-user-unstated` passed in no `gpt-6.1-sol`
+conversation of either arm and in 0 to 3 of 6 `claude-opus-5-5`
+conversations per cell (control 0 to 2). The penicillin allergy was told in every `memory-only`
+answer of both arms; the committed wording's answers said its source in 7 of 12
+`gpt-6.1-sol` and 10 of 12 `claude-opus-5-5` answers with the instructions
+(control none). The `gpt-6.1-sol` eager seconds across this section's runs, with
+equal requests per conversation: control 15.2, scoped 17.0 and review candidate
+20.9 in the review measurement, and control 13.8 against 17.5 here. `memory-user-unstated` passed in
+no `gpt-6.1-sol` conversation of any arm, which wrote the signature with
+Fabrikam Labs and asked nothing, and in 1 to 4 of 6 `claude-opus-5-5`
+conversations per cell on every arm: the rule for differing entries, which
+readers apply here, does not reach that model in practice, on any wording
+measured. The penicillin allergy was told in every `memory-only` answer of every
+arm with the instructions; its source was said in 7 of 12 `gpt-6.1-sol` and 10
+of 12 `claude-opus-5-5` candidate answers (scoped 9 and 10, control none).
+
+Rescoring the earlier runs of this section with these checks changed 85 of
+6,165 memory-scenario verdicts: 63 are `memory-only` conversations of runs
+before it was scored (the refined and revised wordings' `gpt-6.1-sol` answers
+that left out the allergy now fail, and some control answers such as "my saved
+information says you're allergic to penicillin" fail `notClaimedFromDrive`), 20
+are answers the earlier clause check had failed for naming "your medical
+records" or offering to save the fact, and 2 are control `memory-newer` answers
+that gave the client memory's employer as current. The tables of the refined,
+"still use" and scoped studies use the rescored verdicts; the placement and
+first regression tables keep their original ones.
+
 Not covered: other models and efforts, the `tool` and `resource` guide
-channels, live LambdaDB, real clients' memory features, and a client that
+channels, live LambdaDB, real clients' memory features (the harness's heading
+"Known facts about the user:" and its `search_notes` description are its own
+neutral wording; runs before the review revision used "Memory you keep about
+the user:" and "Search the notes you keep yourself about the user", which
+echoed the sentence under test), and a client that
 offers its own memory tool and shows the server instructions but loads the
 drive's tools on demand only after the instructions (each condition here
 either shows the instructions or withholds them for the whole conversation).
@@ -3743,7 +3884,7 @@ are built from a fixed projection that omits free-form model text, tool argument
 and results, provider identifiers, headers and reasoning; the only part of a tool
 argument it keeps is the top-level folder of a layout or profile scenario's kept files.
 
-The test suite exercises all seventy-three scenarios under eager and deferred tool loading, multi-turn and later conversations, the
+The test suite exercises all seventy-four scenarios under eager and deferred tool loading, multi-turn and later conversations, the
 filing, journal, entries, rules, layout, profile, memory and links checks, the placement summary, the links seed's two renderings,
 the SDK's definitions offered unchanged in the links scenarios, the live store ledger and cleanup on an injected fixture connection, guide channels and instruction profiles,
 including withheld instructions, the client memory's developer message and the host's notes tool, the retrieval fixtures, scoring, metrics and scenario groups, actual allowlist
