@@ -26,6 +26,13 @@ import { answerRules, developerText, referenceFrames, sessionBlock, turnText, wi
 import { assertOwner, findStore, lambdadbConnection } from '../beam/replay-store.mjs';
 import { modelRetry, requestFailure } from '../openai.mjs';
 
+// v19: the instructions and the search and write descriptions name the files that searching before a write and naming a
+// file for its subject leave out as "outside the journal other than /preferences.md and /profile.md"; the tool descriptions, schema
+// field descriptions and guide topics name the drive rather than LambdaDB, say files and their text rather than originals and
+// no longer mention the ranges of search hits; list and findText each describe their own cursor; the update operation's
+// version says where it comes from as the single operation's does; every fileId says it comes from an earlier tool result;
+// and the guide description ends with its topics. Tool behavior and the reference arms' answer rules are
+// unchanged, so the reference arms also continue runs of v18.
 // v18: the search description and the guide's editing topic say that of differing entries the later one is current when
 // the user said it changed or corrected it, and otherwise to tell both and ask; the memory arm's developer message, the
 // SDK's fileToolInstructions, and the search description say that results found earlier in the conversation answer a
@@ -71,9 +78,9 @@ import { modelRetry, requestFailure } from '../openai.mjs';
 // mode, and its description and schema say so; v2: each search tool result keeps its ranked hits within the tools' result size limit (40,000 bytes of JSON),
 // with a notice counting the lowest-ranked hits left out; v1 returned every ranked hit. Up to v17 the reference arms, which
 // use no tools, also resumed and read runs of earlier protocols.
-const runProtocol = 'memdrive-longmemeval-memory-arm-v18';
+const runProtocol = 'memdrive-longmemeval-memory-arm-v19';
 /** Run protocols whose reference arms this code continues: those that share its answer rules, from v18 on. */
-const referenceProtocols = Object.freeze([runProtocol]);
+const referenceProtocols = Object.freeze(['memdrive-longmemeval-memory-arm-v18', runProtocol]);
 const storeProtocol = 'memdrive-longmemeval-journal-store-v1';
 const questionTypes = Object.freeze(['single-session-user', 'single-session-assistant', 'single-session-preference', 'multi-session',
     'temporal-reasoning', 'knowledge-update']);

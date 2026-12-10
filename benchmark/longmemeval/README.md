@@ -310,7 +310,15 @@ answers the memory arm and `full-user` on a stratified subset. Both commands
 skip recorded work and resume after an interruption; a recorded failure (an
 answer or judgment that failed, or a question whose store failed to build twice)
 stays recorded, so delete its directory or `memory.json` to ask it again.
-The run protocol is `memdrive-longmemeval-memory-arm-v18`, whose `search`
+The run protocol is `memdrive-longmemeval-memory-arm-v19`, whose instructions
+and `search` and `write` descriptions name the files that searching before a
+write and naming a file for its subject leave out as "outside the journal other than
+`/preferences.md` and `/profile.md`", whose tool descriptions,
+schema field descriptions and guide topics name the drive rather than LambdaDB,
+say files and their text rather than originals and no longer mention the ranges
+of `search` hits, whose `list` and `findText` each describe their own `cursor`,
+whose `fileId` fields say they come from an earlier tool result and whose `guide`
+description ends with its topics, whose `search`
 description and guide `editing` topic say that of differing entries the later
 one is current when the user said it changed or corrected it and otherwise to
 tell both and ask, whose `fileToolInstructions` and `search` description say
@@ -347,8 +355,8 @@ sends `fileToolInstructions` that ask to search before writing, no longer to
 read before every write, whose `read`,
 `list` and `findText` input schemas have no top-level `oneOf` (the SDK still
 rejects the inputs those unions excluded), whose `findText`
-description says its cost grows with the originals that contain the literal but
-can grow with all originals in scope, as for a one- or two-character literal,
+description says its cost grows with the files that contain the literal but
+can grow with all files in scope, as for a one- or two-character literal,
 and whose `search` `query` description asks for what is needed in semantic or
 hybrid search, whose `read`
 description and `fileToolInstructions` ask for `/preferences.md` and
@@ -361,7 +369,10 @@ without being asked (including recording with `write`, which this read-only arm
 does not offer), whose keyword and
 hybrid search match each chunk's embedded text (a Markdown boundary chunk's
 heading path with its text), whose search tool keeps its results within the
-tools' result size limit; `memory` and `reference` refuse a run directory of
+tools' result size limit; `memory` refuses a run directory of the earlier
+`-v18` (with the earlier text of those sentences), whose reference arms
+`reference` continues, since their answer rules are unchanged; `memory` and
+`reference` refuse a run directory of
 the earlier `-v17` (with the earlier differing-statements text and answer
 rules), `-v16` (also that `editing` sentence), `-v15` (also `mode`, `embeddingQuery` and their
 text), `-v14` (also the `tree`

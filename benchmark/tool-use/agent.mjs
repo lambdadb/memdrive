@@ -4,6 +4,12 @@ import { fileToolInstructions } from '@functional-systems/memdrive';
 import { guideURI, loadToolsName } from './host.mjs';
 import { openAI as openAITransport } from '../openai.mjs';
 
+// v53: the instructions and the search and write descriptions name the files that searching before a write and naming a
+// file for its subject leave out as "outside the journal other than /preferences.md and /profile.md"; the tool descriptions, schema
+// field descriptions and guide topics name the drive rather than LambdaDB, say files and their text rather than originals and
+// no longer mention the ranges of search hits; list and findText each describe their own cursor; the update operation's
+// version says where it comes from as the single operation's does; every fileId says it comes from an earlier tool result;
+// and the guide description ends with its topics. Tool behavior, the guide topics' rules, scenarios and scoring are unchanged.
 // v52: the instructions, the write and search descriptions and the guide's editing topic state four rules: results already
 // found in the conversation answer a follow-up unless the user said it changed or asked to check again, and search before
 // writing concerns files outside the journal, /preferences.md and /profile.md; of differing entries the later one is
@@ -198,7 +204,7 @@ import { openAI as openAITransport } from '../openai.mjs';
 // adds tree and path-ordered, consistent list; v4: six main-only tools and
 // host-checkpointed writes; v3 wrote to main or a fork with at and restored views
 // with rollback; v2 published forks with merge; v1 used host view rebinding.
-export const protocol = 'memdrive-tool-use-v52';
+export const protocol = 'memdrive-tool-use-v53';
 /**
  * The fixed fields of every model request besides the model, output budget, tools and input. The
  * Anthropic transport translates the same request (see benchmark/anthropic.mjs).

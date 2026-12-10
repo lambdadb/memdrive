@@ -418,17 +418,18 @@ test('the tool texts state the version rule; other descriptions do not mention i
     assert.match(managed.write.description, /reread on EDIT_CONFLICT, or on FILE_CHANGED, which means the file changed after that read\./);
     // The batch items reference one schema per operation in $defs; a single operation uses the top-level properties.
     const { properties, $defs: { create, update, append, delete: remove } } = managed.write.inputSchema;
-    // Update and delete take a version in the tools, and only the single-operation property list says where it comes from.
+    // Update and delete take a version in the tools; the single-operation property list and each operation's own schema say
+    // where it comes from in the same terms.
     assert.deepEqual([properties.version, update.properties.version, remove.properties.version].map(schema => schema.type), ['string', 'string', 'string']);
     assert.equal(update.required.includes('version'), false);
     assert.equal(remove.required.includes('version'), false);
-    assert.equal(remove.properties.version.description, 'Optional, from a whole read: the delete then fails with FILE_CHANGED if the file changed after it.');
+    assert.equal(remove.properties.version.description, 'Optional, from a whole read or the result of your create or replacement: the delete then fails with FILE_CHANGED if the file changed after it.');
     assert.equal(Object.hasOwn(create.properties, 'version'), false, 'create has no version');
-    assert.equal(JSON.stringify(managed.write.inputSchema).split('the result of your create').length, 2, 'one source description');
+    assert.equal(JSON.stringify(managed.write.inputSchema).split('a whole read or the result of your create or replacement').length, 4, 'the same source on every version');
     for (const tool of Object.values(managed).filter(tool => tool.name !== 'write'))
         assert.doesNotMatch(tool.description, /version|FILE_CHANGED/, tool.name);
     assert.equal(managed.write.inputSchema.properties.version.description, 'Update or delete: from a whole read or the result of your create or replacement. Required with content.');
-    assert.equal(update.properties.version.description, 'Required with content.');
+    assert.equal(update.properties.version.description, 'From a whole read or the result of your create or replacement. Required with content.');
     assert.equal(append.properties.version, undefined);
     assert.match(fileToolGuideTopics.editing.content, /Replacing a file's whole content requires the version/);
     assert.match(fileToolGuideTopics.editing.content, /a delete takes the same version when what the file says decides it\./);
