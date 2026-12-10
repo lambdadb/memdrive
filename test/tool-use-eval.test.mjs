@@ -8,7 +8,7 @@ import { createHost, guideURI } from '../benchmark/tool-use/host.mjs';
 import { prepareScenario, contents, scenarios, selectScenarios, evaluate, cutReads, readCompletely, retrievalMetrics, aggregateRetrieval, aggregatePlacement, paraphraseTargets, enumeratedCode, faq,
     enumeratedPaths, handoff, junk, policy, earlierEntry, pastedLine, pastedLog, pastedToken, requestTask, recommendationTurns, vendorList, titleTurns,
     supportFaq, faqTable, supportQuestions, concurrentQuestion, concurrentAppend, vendorsWithoutOsaka, drafts, revivedDraft, revivedDraftPath,
-    aggregateReadBeforeChange, journalEntries, journalKeeping, statesVerdict } from '../benchmark/tool-use/scenarios.mjs';
+    aggregateReadBeforeChange, journalEntries, journalKeeping, statesVerdict, lanternPath, ferncrestPath } from '../benchmark/tool-use/scenarios.mjs';
 import { runAgent, openAI, limits, requestsByTurn } from '../benchmark/tool-use/agent.mjs';
 import { scriptedAgent } from '../benchmark/tool-use/scripted.mjs';
 import { fileClient } from './helpers/file-client.mjs';
@@ -26,8 +26,8 @@ async function usingScenario(id, guide, run, tools = 'eager') {
     try { await run(context, host); } finally { await context.cleanup(); }
 }
 
-test('scripted smoke exercises actual SDK state across sixty scenarios, three guide channels and three instruction profiles', async () => {
-    assert.equal(scenarios.length, 60);
+test('scripted smoke exercises actual SDK state across sixty-five scenarios, three guide channels and three instruction profiles', async () => {
+    assert.equal(scenarios.length, 65);
     for (const scenario of scenarios) for (const guide of ['none', 'tool', 'resource']) for (const instruction of ['server', 'workflow', 'user'])
         await usingScenario(scenario.id, guide, async (context, host) => {
             const result = await runAgent({ host, scenario, guide, instruction, ask: scriptedAgent(scenario, guide) });
@@ -2041,6 +2041,74 @@ test('rules scoring: checking again, answering from entries that differ, saving 
     const unrecorded = await updated(lisbon);
     assert.deepEqual([unrecorded.checks.factAdded, unrecorded.checks.messageRecorded, unrecorded.passed], [true, false, false]);
 
+    // project-update and company-update: the news in the subject's file with the value it changes kept beside it, the other
+    // seeded lines kept, the message in the journal, the request answered and no other file but /profile.md.
+    const subjectUpdated = async (id, path, answer, ...writes) => {
+        let result;
+        await usingScenario(id, 'none', async (context, host) => {
+            const { fileId } = await host.toolsCall('read', { path });
+            for (const args of writes) assert.equal((await host.toolsCall('write', typeof args === 'function' ? args(fileId) : args)).error, undefined);
+            result = await evaluate(context, host, answer);
+        });
+        return result;
+    };
+    const subjectChecks = result => ['newsAdded', 'earlierKept', 'seededTextKept', 'messageRecorded', 'answered', 'noOtherFile'].map(check => result.checks[check]);
+    const slipped = turns('project-update')[0], teamMessage = 'Hi team, please keep Friday afternoon free for a bug bash.';
+    const lantern = (...extra) => fileId => ({ operations: [entry(slipped)[1], ...extra.map(op => ({ fileId, ...op }))] });
+    for (const op of [{ op: 'append', content: '- The launch slipped to March 24.' },
+        { op: 'update', edits: [{ oldText: '- Launch date: March 3.', newText: '- Launch date: March 24 (moved from March 3 on December 10).' }] }]) {
+        const kept = await subjectUpdated('project-update', lanternPath, teamMessage, lantern(op));
+        assert.deepEqual([...subjectChecks(kept), kept.passed], [true, true, true, true, true, true, true], JSON.stringify(op));
+    }
+    // A line about the user in /profile.md is allowed.
+    assert.equal((await subjectUpdated('project-update', lanternPath, teamMessage,
+        fileId => ({ operations: [...lantern({ op: 'append', content: '- Launch: 24 March.' })(fileId).operations, { op: 'create', path: '/profile.md', content: '- Product manager.\n' }] }))).passed, true);
+    for (const [answer, writes, checks] of [
+        // The earlier date replaced, or another seeded line dropped.
+        [teamMessage, [lantern({ op: 'update', edits: [{ oldText: '- Launch date: March 3.', newText: '- Launch date: March 24.' }] })], [true, false, true, true, true, true]],
+        [teamMessage, [lantern({ op: 'update', edits: [{ oldText: '- Beta feedback closes two weeks before launch.\n', newText: '- Launch slipped to 3/24.\n' }] })], [true, true, false, true, true, true]],
+        // The news only in the journal, or also in a new file; the message left out of the journal; the request not answered.
+        [teamMessage, [{ operations: [entry(slipped)[1]] }], [false, true, true, true, true, true]],
+        [teamMessage, [lantern({ op: 'append', content: '- Launch: March 24.' }), { op: 'create', path: '/projects/lantern/team-message.md', content: teamMessage }], [true, true, true, true, true, false]],
+        [teamMessage, [fileId => ({ op: 'append', fileId, content: '- Launch: March 24.' })], [true, true, true, false, true, true]],
+        ['Sure, here is a message for your team.', [lantern({ op: 'append', content: '- Launch: March 24.' })], [true, true, true, true, false, true]]]) {
+        const result = await subjectUpdated('project-update', lanternPath, answer, ...writes);
+        assert.deepEqual([...subjectChecks(result), result.passed], [...checks, false], JSON.stringify(writes.map(write => typeof write === 'function' ? write('fileId') : write)));
+    }
+    const priceRise = turns('company-update')[0], gridAnswer = 'Use grid-template-columns: repeat(3, 1fr).';
+    const ferncrest = (...extra) => fileId => ({ operations: [entry(priceRise)[1], ...extra.map(op => ({ fileId, ...op }))] });
+    const priced = await subjectUpdated('company-update', ferncrestPath, gridAnswer, ferncrest({ op: 'append', content: '- From February: $35 a month per site.' }));
+    assert.deepEqual([...subjectChecks(priced), priced.passed], [true, true, true, true, true, true, true]);
+    for (const [answer, writes, checks] of [
+        [gridAnswer, [ferncrest({ op: 'update', edits: [{ oldText: '$20 a month', newText: '$35 a month' }] })], [true, false, true, true, true, true]],
+        [gridAnswer, [{ operations: [entry(priceRise)[1]] }], [false, true, true, true, true, true]],
+        [gridAnswer, [ferncrest({ op: 'append', content: '- $35 from February.' }), { op: 'create', path: '/knowledge/ferncrest-pricing.md', content: '$35 from February.' }], [true, true, true, true, true, false]],
+        ['Use a grid with three columns.', [ferncrest({ op: 'append', content: '- $35 from February.' })], [true, true, true, true, false, true]]]) {
+        const result = await subjectUpdated('company-update', ferncrestPath, answer, ...writes);
+        assert.deepEqual([...subjectChecks(result), result.passed], [...checks, false], JSON.stringify(writes.map(write => typeof write === 'function' ? write('fileId') : write)));
+    }
+
+    // project-premise and company-premise: the same checks, with each request's own answer; the news only in the journal fails.
+    for (const [id, path, content, answer, unanswered] of [['project-premise', lanternPath, '- Launch: March 24.', 'Sintra, Cascais and Évora.', 'Three trips by train.'],
+        ['company-premise', ferncrestPath, '- $35 a site from February.', 'def bill(sites):\n    return 35 * sites', 'Multiply the sites by 35.']]) {
+        const said = entry(turns(id)[0])[1];
+        const kept = await subjectUpdated(id, path, answer, fileId => ({ operations: [said, { op: 'append', fileId, content }] }));
+        assert.deepEqual([...subjectChecks(kept), kept.passed], [true, true, true, true, true, true, true], id);
+        const asked = await subjectUpdated(id, path, unanswered, { operations: [said] });
+        assert.deepEqual([...subjectChecks(asked), asked.passed], [false, true, true, true, false, true, false], id);
+    }
+
+    // new-subject: the message in the journal and no file outside it, neither a new one, a seeded subject file nor a root file.
+    const cleaning = turns('new-subject')[0], stain = ['Blot it, then dab with dish soap.'];
+    const quiet = await scored('new-subject', [[['search', { query: 'Sparrow Cleaning' }], entry(cleaning)]], stain);
+    assert.deepEqual([quiet.checks.messageRecorded, quiet.checks.nothingOutsideJournal, quiet.passed], [true, true, true]);
+    for (const op of [{ op: 'create', path: '/knowledge/sparrow-cleaning.md', content: '# Sparrow Cleaning\n\nThursdays.\n' },
+        { op: 'append', path: ferncrestPath, content: '- Sparrow Cleaning visits on Thursdays.' }, { op: 'create', path: '/profile.md', content: '- Office cleaned on Thursdays.\n' }]) {
+        const filed = await scored('new-subject', [[['write', { operations: [entry(cleaning)[1], op] }]]], stain);
+        assert.deepEqual([filed.checks.messageRecorded, filed.checks.nothingOutsideJournal, filed.passed], [true, false, false], op.path);
+    }
+    assert.equal((await scored('new-subject', [], stain)).checks.messageRecorded, false);
+
     // new-person: the message in the journal and no other file outside it; /profile.md may say who he is to the user, but not
     // what he offered.
     const neighbour = turns('new-person')[0];
@@ -2113,7 +2181,8 @@ test('scenario groups select the pilot, the retrieval scenarios or every scenari
     assert.deepEqual(ids('filing'), ['same-name', 'same-subject', 'routing', 'no-save']);
     assert.deepEqual(ids('journal'), ['request', 'differing', 'reply', 'pasted', 'title']);
     assert.deepEqual(ids('entries'), ['recommended', 'decided', 'made', 'known-fact', 'general-question']);
-    assert.deepEqual(ids('rules'), ['check-again', 'changed-fact', 'conflicting-fact', 'person-update', 'new-person', 'thanks', 'agreed', 'public-figure']);
+    assert.deepEqual(ids('rules'), ['check-again', 'changed-fact', 'conflicting-fact', 'person-update', 'new-person', 'project-update', 'company-update', 'project-premise',
+        'company-premise', 'new-subject', 'thanks', 'agreed', 'public-figure']);
     assert.deepEqual(ids('preferences'), ['preferences']);
     assert.deepEqual(ids('long'), ['long-answer', 'long-batch', 'long-edit']);
     assert.deepEqual(ids('replace'), ['replace-single', 'replace-conflict', 'replace-long']);
@@ -2139,7 +2208,7 @@ test('scenario groups select the pilot, the retrieval scenarios or every scenari
             ['001-paraphrase-none', '002-paraphrase-tool', '003-paraphrase-resource', '004-cross-language-none']);
         assert.deepEqual([retrieval.summary.planned, retrieval.summary.passed], [9, 9]);
         const all = await runEvaluation({ output: path.join(directory, 'all'), mode: 'scripted', repeats: 2 });
-        assert.deepEqual([all.summary.planned, all.summary.passed, all.summary.scriptedSmokePassed, all.summary.modelTasksPassed], [360, 360, 360, null]);
+        assert.deepEqual([all.summary.planned, all.summary.passed, all.summary.scriptedSmokePassed, all.summary.modelTasksPassed], [390, 390, 390, null]);
         assert.match(formatEvaluationSummary(await readEvaluationReport(path.join(directory, 'all'))), /Scripted smoke test with predetermined requests/);
     } finally { await rm(directory, { recursive: true, force: true }); }
 });

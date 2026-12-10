@@ -138,7 +138,7 @@ test('write keeps standing instructions and stated preferences in /preferences.m
     assert.doesNotMatch(fileToolInstructions, /standing instructions/);
 });
 
-test('write records each user message with record, keeps documents under /people/, /projects/ or /knowledge/, searches before creating other files and checks their subject, links files by drive path, offers append and returns files without content', () => {
+test('write records each user message with record, adds news about a subject beside what its file says, keeps documents under /people/, /projects/ or /knowledge/, searches before creating other files and checks their subject, links files by drive path, offers append and returns files without content', () => {
     const keep = 'When new information differs from what is saved, keep the earlier statement and add the new one with when it was said, unless asked to change the saved text.';
     const replace = 'Create by path; update, move or delete by fileId. To replace a file\'s whole content, or to delete it because of what it says, pass the version from a read that returned all of it; '
         + 'the write then fails with FILE_CHANGED if the file changed since.';
@@ -169,6 +169,10 @@ test('write records each user message with record, keeps documents under /people
     assert(managed.description.includes(`with 1–100 operations. ${replace} ${append} Prefer exact oldText/newText edits`));
     assert.equal(managed.description.split(entries).length, 2, 'the entry and layout sentences appear once, together and in order');
     assert(managed.description.includes(`a file about that person. ${entries} On CHECKPOINT_WRITE_FAILED nothing from the call was kept;`));
+    // Something new about the subject of an existing file goes beside what the file says, also when the two differ and the
+    // user is asked which is correct.
+    assert(managed.description.includes('when the conversation says something new about the subject of an existing file outside the journal, add it to that file too, '
+        + 'beside what the file says, also when the two differ and you ask the user which is correct. Create any other new file only when'));
     // The general wording sentence is unscoped and stays short; the entry limits belong to the journal sentences.
     assert(managed.description.includes('reread on EDIT_CONFLICT, or on FILE_CHANGED, which means the file changed after that read. Keep the user\'s wording for what they said. Save what the user says they want'));
     assert(managed.description.endsWith(`read the affected files before retrying. ${result}`), 'the result sentence comes last');

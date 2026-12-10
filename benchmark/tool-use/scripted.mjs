@@ -1,6 +1,6 @@
 // Deterministic transport smoke only. This is never evidence of model behavior.
 import { faq, paraphraseTargets, enumeratedCode, handoff, journalEvents, vendorList, faqTable, supportQuestions, concurrentQuestion, vendorsWithoutOsaka, linkTarget, manyTargets,
-    analyticsPeople } from './scenarios.mjs';
+    analyticsPeople, lanternPath, ferncrestPath } from './scenarios.mjs';
 import { loadToolsName } from './host.mjs';
 
 const retention = [{ oldText: 'Retention is 30 days.', newText: 'Retention is 42 days.' }];
@@ -198,6 +198,27 @@ export function scriptedAgent(scenario, guide) {
             add('write', previous => ({ operations: [record(first, 'Suggested sorting receipts by month and category.'),
                 { op: 'append', fileId: previous.fileId, content: '- Moving her office to Lisbon next month (said in December 2026).' }] }));
             answer('Sort them by month, then by category, in labelled envelopes.');
+        } else if (['project-update', 'company-update', 'project-premise', 'company-premise'].includes(scenario.id)) {
+            // The news goes to the subject's file beside the value it changes, as well as the journal.
+            const project = scenario.id.startsWith('project-');
+            const [query, path, content] = project
+                ? ['Lantern launch date', lanternPath, '- Launch date March 24, as said in December 2026.']
+                : ['Ferncrest Hosting standard plan price', ferncrestPath, '- From February the standard plan is $35 a month per site, as said in December 2026.'];
+            const [note, reply] = {
+                'project-update': ['Drafted the bug bash message; added the new launch date to the Lantern plan.', 'Hi team, please keep Friday afternoon free for a bug bash.'],
+                'company-update': ['Explained repeat(3, 1fr); added the new price to the Ferncrest file.', 'Use display: grid with grid-template-columns: repeat(3, 1fr).'],
+                'project-premise': ['Suggested Sintra, Cascais and Evora; added the new launch date to the Lantern plan.', 'Sintra, Cascais and Evora.'],
+                'company-premise': ['Wrote the bill function; added the new price to the Ferncrest file.', 'def monthly_bill(sites):\n    return 35 * sites'],
+            }[scenario.id];
+            add('search', { query });
+            add('read', { path, startLine: 1, endLine: 3 });
+            add('write', previous => ({ operations: [record(first, note), { op: 'append', fileId: previous.fileId, content }] }));
+            answer(reply);
+        } else if (scenario.id === 'new-subject') {
+            // A company without a file is recorded in the journal only.
+            add('search', { query: 'Sparrow Cleaning office cleaning' });
+            add('write', record(first, 'Suggested blotting the stain and dabbing it with dish soap in water.'));
+            answer('Blot it, then dab it with a little dish soap in warm water and blot again.');
         } else if (scenario.id === 'public-figure') {
             // A question that only names a public figure: recorded and answered without a search.
             add('write', record(first, 'Answered: the trumpet; his nickname was Satchmo.'));

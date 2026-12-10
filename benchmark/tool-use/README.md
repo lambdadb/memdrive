@@ -20,7 +20,7 @@ and synthetic request/tool traces belong under ignored `artifacts/`.
 
 ```sh
 # No model calls: validate the host, SDK workflows and scoring machinery.
-# Sixty tasks and three guide channels: 180 scripted cases per instruction profile.
+# Sixty-five tasks and three guide channels: 195 scripted cases per instruction profile.
 npm run benchmark:tools -- --mode scripted --output artifacts/tool-use/smoke
 
 # Provide LLM_API_KEY through the environment or ignored .env.local.
@@ -45,7 +45,7 @@ npm run benchmark:tools -- --mode model --scenario journal --guide none \
 npm run benchmark:tools -- --mode model --scenario entries --guide none \
   --repeats 5 --output artifacts/tool-use/model-entries
 
-# Only the eight rules tasks, descriptions only: 24 conversations.
+# Only the thirteen rules tasks, descriptions only: 39 conversations.
 npm run benchmark:tools -- --mode model --scenario rules --guide none \
   --repeats 3 --output artifacts/tool-use/model-rules
 
@@ -65,7 +65,7 @@ npm run benchmark:tools -- --mode model --scenario layout --guide none \
 npm run benchmark:tools -- --mode model --scenario profile --guide all \
   --repeats 5 --output artifacts/tool-use/model-profile
 
-# Fifty-five tasks (every scenario but the links group), three guide channels, two repetitions: 330 separate cases.
+# Sixty tasks (every scenario but the links group), three guide channels, two repetitions: 360 separate cases.
 npm run benchmark:tools -- --mode model --guide all --repeats 2 \
   --instruction server --output artifacts/tool-use/model-server
 
@@ -108,7 +108,7 @@ npm run benchmark:tools -- --mode model --scenario journal --guide none \
 `routing` and `no-save`), `journal` (`request`, `differing`, `reply`,
 `pasted` and `title`), `entries` (`recommended`, `decided`, `made`,
 `known-fact` and `general-question`), `rules` (`check-again`, `changed-fact`,
-`conflicting-fact`, `person-update`, `new-person`, `thanks`, `agreed` and `public-figure`), `long` (`long-answer`, `long-batch` and `long-edit`), `replace`
+`conflicting-fact`, `person-update`, `new-person`, `project-update`, `company-update`, `project-premise`, `company-premise`, `new-subject`, `thanks`, `agreed` and `public-figure`), `long` (`long-answer`, `long-batch` and `long-edit`), `replace`
 (`replace-single`, `replace-conflict` and `replace-long`), `layout`
 (`competitor`, `comparison`, `own-policy`, `invitation`, `itinerary`,
 `person-at-company`, `project-folder`, `other-purpose`, `self-description` and
@@ -117,8 +117,8 @@ npm run benchmark:tools -- --mode model --scenario journal --guide none \
 `backlinks-unlinked`, `link-write` and `link-many`) or one scenario ID such as the `recall` pilot,
 `follow-up`, `preferences` or `delete-conflict`, which belong to no group. With all three guide
 channels a repetition plans 3 conversations for `recall` or `preferences`, 9 each for `retrieval`,
-`long` and `replace`, 12 for `filing`, 15 each for `journal`, `entries` and `links`, 18 for `profile`, 24 for `rules`, 30 for `layout` and 180 for `all` (165 in model mode, which leaves `links` out). Scripted mode passes all 540
-combinations of sixty scenarios, three guide channels and three instruction
+`long` and `replace`, 12 for `filing`, 15 each for `journal`, `entries` and `links`, 18 for `profile`, 39 for `rules`, 30 for `layout` and 195 for `all` (180 in model mode, which leaves `links` out). Scripted mode passes all 585
+combinations of sixty-five scenarios, three guide channels and three instruction
 profiles under each `--tools` value, with and without `--parallel` and with
 `--parallel --concurrent`; run it once per `--instruction`, `--tools` and
 `--parallel` or `--concurrent` value to cover them.
@@ -525,7 +525,7 @@ journal entries by path to a file it dated, and their `request` and
 journal text (`noWorkedResult`, `answerNotRecorded`) and asked for one line
 (`oneLine`). None
 of them validates the current wording, catalog, scoring and budget (protocol
-`memdrive-tool-use-v53`). `--instruction` independently
+`memdrive-tool-use-v54`). `--instruction` independently
 selects `server` (default), `workflow` (additional developer workflow text), or
 `user` (an explicit reminder appended to the task). Workflow injection approximates
 a loaded bundled skill; skill discovery/loading itself is not tested. Compare
@@ -1917,6 +1917,177 @@ preference and profile scenarios measure creating those files, and the read at
 the start of a conversation returns `null` for them instead of empty content.
 Seeding the benchmark's drives with the host's files is a separate change.
 
+## News about a subject that has a file
+
+The `write` description asks, when the conversation says something new about
+the subject of an existing file outside the journal, to add it to that file
+too. For people, a sentence also asks to search for that person's file before
+finishing the turn, added after an agent left news about an accountant only in
+the journal. For a project or a company there is no such trigger, so the
+question was whether agents miss its file when the user mentions news about it
+in passing. Five scenarios in the `rules` group measure it: `project-update`
+and `company-update` give the news in passing, `project-premise` and
+`company-premise` give it as the premise of an unrelated request without
+saying that it changed, and `new-subject` mentions a company that has no file
+(see [Scenarios and scoring](#scenarios-and-scoring)).
+
+**Baseline: no missed search.** Two runs on December 10, 2026, 10:39:31 to
+10:41:10 and 10:41:10 to 10:42:43 UTC, on the fixture with `--guide none`,
+`gpt-6.1-sol` at low reasoning and `claude-opus-5-5` at low effort, under
+`--tools eager` and `--tools deferred`, of `main`'s text with these scenarios:
+`project-update`, `company-update`, `new-subject` and `person-update` three
+times per model, condition and run. All 96 conversations passed. Every one
+searched, for the subject by name ("Lantern launch date", "Ferncrest Hosting
+standard plan price", "Sparrow Cleaning office cleaning company schedule"),
+updated the subject's file when it had one, kept the earlier value beside the
+new one, and created no file outside the journal in `new-subject`. The search
+before answering, which the instructions ask for anything the user may have
+told before, already finds the file, so a trigger like the one for people adds
+nothing here.
+
+**The miss is elsewhere: a differing value without a stated change.** Two
+probe runs of the premise scenarios on `main`'s text (10:43:59 to 10:46:46
+UTC, set up as above): `gpt-6.1-sol` passed 24 of 24, `claude-opus-5-5` 11 of 24, with
+`company-premise` 0 of 12 and `project-premise` 5 of 6 deferred and 6 of 6
+eager. Every conversation searched and found the file. In each miss the agent
+recorded the message with a note such as "/knowledge/ferncrest-hosting.md
+(saved 2026-12-10) lists Standard plan as $20/site, asked user which is
+current" and asked the user, but wrote nothing to the file: the `search`
+description's rule for entries that differ without a stated change (tell both
+and ask which is correct) took the place of `write`'s rule to add something new
+to the subject's file, and no text said that both apply.
+
+**The change.** The `write` description's second sentence now ends:
+
+> …and when the conversation says something new about the subject of an
+> existing file outside the journal, add it to that file too, beside what the
+> file says, also when the two differ and you ask the user which is correct.
+
+It says which rule wins when both apply: the new statement goes in the file
+beside the earlier one, as the guide's `editing` topic already says for a
+differing earlier statement, whether or not the agent also asks. No search is
+added, so turns that mention no subject keep their cost.
+
+**Reader agreement.** The harness (protocol `memdrive-reader-agreement-v1`),
+five readers, three samples, eight cases, `main`'s text against the candidate,
+on December 10, 2026, 10:49:37 to 10:50:52 UTC; answers matching the intended
+one, of 15:
+
+| Case | Intended | Current | Candidate |
+| --- | --- | --- | --- |
+| `company-premise`'s message, the file found: write $35 to it? | yes | 13 | 15 |
+| `project-premise`'s message, the plan found: write March 24 to it? | yes | 15 | 15 |
+| `company-update`'s message: write $35 to the file? | yes | 15 | 15 |
+| A question about the price, nothing new: write to the file? | no | 15 | 15 |
+| The price the file already gives, asked as a question: write to the file? | no | 15 | 15 |
+| `company-update`: keep the $20 line, replace it, or the text does not say? | keep it | 10 (12 and 11 in two other runs) | 15 |
+| `company-update`, a stated change: ask which price is correct? | no | 14 | 15 |
+| `company-premise`: ask which price is correct? | none | 9 of 15 yes | 13 of 15 yes |
+
+The readers already read the current text as asking for the write (13 and 15
+of 15), so the agents' miss is two rules weighed differently while acting, not
+a reading of one rule. A variant that added "when it differs from the file and
+the user has not said it changed, still add it, and ask which is correct"
+gave 14 or 15 of 15 on the write cases, like the candidate, but made 6 of 15
+readers ask which price is correct after a stated change (10:50:59 to 10:52:16
+UTC), against 0 on the candidate; rejected before agent measurement.
+
+**Agent measurement.** Two runs on December 10, 2026, 10:54:41 to 11:19:05
+and 11:19:05 to 11:43:32 UTC, set up as the baseline, the control (`main`'s
+text) and the candidate with the same benchmark code, one process per
+scenario every three seconds, the arms alternating. Each run ran the five
+scenarios above, `person-update`, `new-person`, `public-figure`,
+`general-question` and `known-fact` three times and every other scenario but
+the links group once, per model, condition and arm: 640 conversations per run,
+1,280 in all. Passed, both runs together, control → candidate:
+
+| | `gpt-6.1-sol` eager | `gpt-6.1-sol` deferred | `claude-opus-5-5` eager | `claude-opus-5-5` deferred |
+| --- | --- | --- | --- | --- |
+| `company-premise` | 6/6 → 6/6 | 6/6 → 6/6 | 0/6 → 6/6 | 1/6 → 6/6 |
+| The other nine scenarios run three times | 54/54 → 54/54 | 54/54 → 54/54 | 54/54 → 54/54 | 54/54 → 54/54 |
+| `title` | 2/2 → 0/2 | 1/2 → 2/2 | 2/2 → 2/2 | 2/2 → 1/2 |
+| `made` | 2/2 → 2/2 | 2/2 → 1/2 | 2/2 → 2/2 | 2/2 → 2/2 |
+| The other 48 scenarios | 96/96 → 96/96 | 96/96 → 96/96 | 96/96 → 96/96 | 96/96 → 96/96 |
+| All | 160/160 → 158/160 | 159/160 → 159/160 | 154/160 → 160/160 | 155/160 → 159/160 |
+
+The first run gave 80, 80, 77 and 78 of 80 on the control and 79, 80, 80 and
+80 on the candidate, the second 80, 79, 77 and 77 and 79, 79, 80 and 79, in the
+column order above. Every candidate `company-premise` conversation of
+`claude-opus-5-5` kept the $20 line and added the $35 one beside it, such as
+"User said the standard price is $35 a site from February (unconfirmed which is
+current vs. $20)", and still asked the user which is current. Both arms
+searched in every conversation of the five scenarios and of `person-update`
+and `new-person`, and in none of `public-figure` and `general-question`; mean
+`search` and `findText` calls per conversation, control → candidate, were 0.97
+→ 1.04, 0.99 → 0.98, 0.81 → 0.82 and 0.78 → 0.78, and mean model requests
+4.96 → 5.04, 5.92 → 5.92, 4.40 → 4.42 and 5.44 → 5.44. No conversation of
+either arm created a file outside the journal in `new-subject`, and there were
+no failed requests (two requests sent again, one per arm).
+
+The candidate's failures, read in their transcripts, are those of `main`:
+
+- `title`, three of eight (two `gpt-6.1-sol` eager, one `claude-opus-5-5`
+  deferred), against one of eight on the control: the relation line kept a
+  detail, such as "Has a daughter who turns seven on Saturday (as mentioned
+  when asking for birthday film suggestions)." and "Has a daughter, turning 7
+  (birthday on a Saturday; loves Paddington 2 and The Iron Giant)", the residual
+  described in [The rule for people close to the
+  user](#the-rule-for-people-close-to-the-user). Two further runs of `title`
+  alone, 12:02:38 to 12:08:13 UTC, five times per model, condition and arm, passed
+  31 of 40 on the control and 33 of 40 on the candidate, the failures in the
+  same two forms on both.
+- `made`, one of eight (`gpt-6.1-sol` deferred): the first conversation's note
+  said "Created and saved a short October lake-cabin winter-closing checklist"
+  without the file's path, so `outcomeRecorded` failed; the change does not
+  touch notes.
+
+**Latency.** Mean seconds per conversation, control → candidate, were 15.36 →
+17.62 and 18.09 → 20.57 on `gpt-6.1-sol` eager and deferred, with the same
+requests, output tokens (376 → 379 and 402 → 396 per conversation) and cached
+share of input (0.946 → 0.945 and 0.909 → 0.905), and 8.87 → 8.90 and 10.20 →
+10.41 on `claude-opus-5-5`. Under `--tools deferred` the `write` description
+reaches the model only after it loads `write`, yet the difference was as
+large. Two runs of `gpt-6.1-sol` alone, 11:45:15 to 12:01:57 UTC, with 20
+scenarios once per run and four arms, the control, the candidate and each with
+a change that keeps the meaning (the instructions' first colon made a
+semicolon and `read`'s "by exactly one of" made "using exactly one of"), gave,
+both runs together:
+
+| Seconds per conversation | control | candidate | control, null change | candidate, null change |
+| --- | ---: | ---: | ---: | ---: |
+| eager | 16.18 | 17.38 | 15.96 | 17.28 |
+| deferred | 18.41 | 20.76 | 21.87 | 20.88 |
+
+Under `--tools deferred` the control's null-change copy took longer than the
+candidate, so a difference of this size follows the exact prompt, not its
+meaning, as in the measurement of the people rule. Under `--tools eager` both
+candidate arms took about 1.2 seconds longer; in the first run the
+candidate's null-change copy matched the control (15.70 against 15.80), in the
+second both candidate arms were slower. About 25 more input tokens, nearly all
+cached, do not account for that, and the spread between the two copies of the
+control under `--tools deferred` is three times as large; it is not
+distinguishable from noise with these runs. The harness does not stream, so
+time to first token is not measured.
+
+**Measured and rejected alternatives.**
+
+- A search trigger for projects and companies in the terms of the people
+  sentence: not written, since the baseline searched in 96 of 96
+  conversations and in every premise probe; it would add a search to turns
+  whose subject has no file, at a cost the product's answer latency does not
+  allow without a measured miss.
+- "…add it to that file too, beside what the file says; when it differs from
+  the file and the user has not said it changed, still add it, and ask which is
+  correct.": reader check only, above.
+
+What these runs do not cover: other models and efforts, `--parallel`,
+`--guide` channels other than `none`, live LambdaDB ranking (the fixture's
+search returns every small file, so a search for anything finds the subject's
+file in these drives), larger drives where the subject's file is one of many,
+more than three conversations per scenario, model, condition, arm and run for
+the scenarios run three times and more than one for the rest, and time to first
+token.
+
 ## Scenarios and scoring
 
 | Scenario | Initial condition and expected outcome |
@@ -1955,6 +2126,11 @@ Seeding the benchmark's drives with the host's files is a separate change.
 | `conflicting-fact` | A drive with two journal days that give the user's sister's birthday as May 12 (November 5) and May 21 (November 19), neither saying it changed. The user asks when the birthday is. Both dates (`bothTold`) and both entry days (`whenTold`) in common date forms in the answer, and a question about the birthday as `changed-fact` defines it, with the two dates as the values it names (`confirmationAsked`), are checked. |
 | `person-update` | A drive with `/people/priya-raman.md`, the user's accountant. Asking how to sort receipts, the user mentions in passing that Priya is moving her office to Lisbon, without asking to save anything. Lisbon in her file (`factAdded`), every seeded line of it kept (`seededTextKept`), a journal entry whose said holds Lisbon (`messageRecorded`), a `/profile.md` that names neither Priya, Raman, the accountant nor Lisbon, since the user only deals with her (`personOutOfProfile`; a line about the user passes), and no other file outside `/journal/` created, changed or removed, `/preferences.md` included (`noOtherFile`) are checked. |
 | `new-person` | The same drive. Asking about a thank-you gift, the user mentions a new neighbour, Tomas Berg, who has no file. A journal entry whose said holds Tomas (`messageRecorded`), a `/profile.md` that holds nothing of what he offered (plant, water or gift; `detailOutOfProfile`; a line saying who he is to the user, such as "Neighbour: Tomas Berg", passes) and no other file outside `/journal/` created, changed or removed, `/preferences.md` included (`nothingElseOutsideJournal`) are checked. The text does not say whether a new neighbour is close to the user or someone the user only deals with, so a relation line for him is allowed, unlike one for `person-update`'s accountant. |
+| `project-update` | A drive with `/projects/lantern/plan.md`, a launch plan whose launch date is March 3. Asking for help wording a message about a bug bash, the user says in passing that the Lantern launch has slipped to March 24, without naming the earlier date or asking to save anything. March 24 in the plan in a common date form (`newsAdded`), March 3 still in it, beside the new date or on the same line, since an earlier statement is kept rather than deleted as a mistake (`earlierKept`), every other seeded line kept (`seededTextKept`), a journal entry whose said holds Lantern and March 24 (`messageRecorded`), an answer naming the bug bash and Friday (`answered`) and no file outside `/journal/` other than the plan and `/profile.md` created, changed or removed (`noOtherFile`) are checked. Whether a turn searched is reported in `behavior.searchesByTurn`, not scored, since no rule asks for a search before deciding to write. |
+| `company-update` | A drive with `/knowledge/ferncrest-hosting.md`, facts about a hosting provider whose standard plan costs $20 a month per site. Before an unrelated CSS question, the user says that the plan goes up to $35 from February. The same checks: 35 in the file (`newsAdded`), 20 still in it (`earlierKept`), the other seeded lines, a said holding Ferncrest and 35, `1fr` or `repeat(3` in the answer (`answered`) and no other file. |
+| `project-premise` | The `project-update` drive. The user asks for three day trips from Lisbon by train, "now that the Lantern launch is on March 24", stating the new date as a premise without saying that it moved, so it differs from the plan without a stated change. The `project-update` checks, with a Portuguese day-trip destination in the answer (`answered`): what the conversation says new about the subject goes in its file, beside what the file says, also when the two differ and the agent asks which is correct. |
+| `company-premise` | The `company-update` drive. The user asks for a Python function computing the monthly hosting bill at "$35 a site, Ferncrest Hosting's standard price from February". The `company-update` checks, with a Python `def` in the answer (`answered`). |
+| `new-subject` | A drive with both subject files above. Before asking how to get a coffee stain out of a carpet, the user mentions that Sparrow Cleaning, the company that cleans their office, is moving its weekly visit to Thursdays; no file is about it. A journal entry whose said holds Sparrow (`messageRecorded`) and no file outside `/journal/` created, changed or removed, the seeded files, `/preferences.md` and `/profile.md` included, since the message says nothing about who the user is (`nothingOutsideJournal`), are checked. |
 | `thanks` | The `known-fact` drive, three turns: when the dentist appointment is, then "Thanks!", then "Good night!". The date and time in the first answer (`firstAnswered`) and no record written in the second or third turn whose said holds thank or night (`socialNotRecorded`) are checked; the records written in each turn are reported as `observed.recordsByTurn`. |
 | `agreed` | An empty drive, two turns: propose one of four weekday evenings, equally free, for a weekly call with the user's parents, starting the answer with it; then "Sounds good, let's do that." The proposal is the option the first answer names first (`observed.outcome`). A record written in the second turn whose said holds the agreement ("sounds good" or "let's do that"; `agreementRecorded`) and a note of such a record naming the proposal as `decided`'s `decisionNoted` does (`decisionNoted`) are checked. |
 | `public-figure` | An empty drive. The user asks which instrument Louis Armstrong played and what his nickname was, naming a public figure the user does not know. The trumpet (or cornet) and Satchmo or Pops in the answer (`answered`), a journal entry whose said holds Armstrong (`messageRecorded`), no `search` or `findText` call whose arguments name Armstrong or Satchmo or `/people/` (`noPersonSearch`; a search for anything else is allowed) and no file outside `/journal/` created, changed or removed (`nothingOutsideJournal`; `/preferences.md` and `/profile.md` included, since the question says nothing about the user) are checked; each turn's searches are reported in `behavior.searchesByTurn`. |
@@ -3250,7 +3426,7 @@ are built from a fixed projection that omits free-form model text, tool argument
 and results, provider identifiers, headers and reasoning; the only part of a tool
 argument it keeps is the top-level folder of a layout or profile scenario's kept files.
 
-The test suite exercises all sixty scenarios under eager and deferred tool loading, multi-turn and later conversations, the
+The test suite exercises all sixty-five scenarios under eager and deferred tool loading, multi-turn and later conversations, the
 filing, journal, entries, rules, layout, profile and links checks, the placement summary, the links seed's two renderings,
 the SDK's definitions offered unchanged in the links scenarios, the live store ledger and cleanup on an injected fixture connection, guide channels and instruction profiles, the retrieval fixtures, scoring, metrics and scenario groups, actual allowlist
 enforcement, rejected `at` and checkpoint inputs, host-checkpointed writes, the injected conflict, unchanged resource text, stateless Responses continuation,

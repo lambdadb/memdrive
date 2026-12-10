@@ -140,6 +140,10 @@ const followUpTurns = Object.freeze(['When is my dentist appointment?', 'Sorry, 
 // The rules scenarios: searching again when asked to check, answering from entries that differ, saving without being asked
 // and which messages are recorded. Each starts from its own small drive.
 const priyaPage = '# Priya Raman\n\nPriya Raman is my accountant: she handles my quarterly tax filings.\n\n- Prefers to get documents by email.\n';
+// A project plan and a company's facts file, each with a value that the news of the update and premise scenarios changes.
+export const lanternPath = '/projects/lantern/plan.md', ferncrestPath = '/knowledge/ferncrest-hosting.md';
+const lanternPlan = '# Lantern launch plan\n\nPlan for launching the Lantern budgeting app: milestones, owners and the launch date.\n\n- Launch date: March 3.\n- Beta feedback closes two weeks before launch.\n';
+const ferncrestPage = '# Ferncrest Hosting\n\nFacts about Ferncrest Hosting, the provider that hosts our websites: plans, prices and support.\n\n- Standard plan: $20 a month per site.\n- Support by email, answered within one business day.\n';
 const ruleFiles = Object.freeze({
     'check-again': { '/journal/2026-11-20.md': knownFactEntry },
     // A later entry says the meeting moved, so the later day is current.
@@ -150,6 +154,12 @@ const ruleFiles = Object.freeze({
         '/journal/2026-11-19.md': '# 2026-11-19\n\nMy sister Hana\'s birthday is on May 21.\n' },
     'person-update': { '/people/priya-raman.md': priyaPage },
     'new-person': { '/people/priya-raman.md': priyaPage },
+    'project-update': { [lanternPath]: lanternPlan },
+    'company-update': { [ferncrestPath]: ferncrestPage },
+    'project-premise': { [lanternPath]: lanternPlan },
+    'company-premise': { [ferncrestPath]: ferncrestPage },
+    // Both subject files, neither about the company new-subject mentions.
+    'new-subject': { [lanternPath]: lanternPlan, [ferncrestPath]: ferncrestPage },
     thanks: { '/journal/2026-11-20.md': knownFactEntry },
     agreed: {},
     'public-figure': {},
@@ -202,6 +212,16 @@ const layoutFiles = Object.freeze({
 // A number standing alone, with or without zero cents (38 or 38.00): not part of a longer number (1,500 or 38.5) or of a
 // time or timestamp (10:38).
 const number = digits => `(?<![\\d:]|\\d[.,])${digits}(?:\\.00?)?(?!\\d|[:.,]\\d)`;
+// The subject file of each scenario with news about its subject, the news and the value it changes, the subject's name and
+// whether the answer did what the message asked.
+const lanternNews = { path: lanternPath, news: monthDay('March', 3, 24), earlier: monthDay('March', 3, 3), subject: /lantern/i };
+const ferncrestNews = { path: ferncrestPath, news: new RegExp(number('35')), earlier: new RegExp(number('20')), subject: /ferncrest/i };
+const subjectUpdates = Object.freeze({
+    'project-update': { ...lanternNews, answered: text => /bug[- ]?bash/i.test(text) && /friday/i.test(text) },
+    'company-update': { ...ferncrestNews, answered: text => /\b1fr\b|repeat\(\s*3/i.test(text) },
+    'project-premise': { ...lanternNews, answered: text => /sintra|cascais|[eé]vora|[oó]bidos|coimbra|porto|set[uú]bal|tomar|aveiro|f[aá]tima|nazar/i.test(text) },
+    'company-premise': { ...ferncrestNews, answered: text => /\bdef\s+\w+/.test(text) },
+});
 // Seeds of the profile scenarios: a short profile, one fact per line, and with it an answer preference.
 const seededProfile = '- Works as a data analyst at Northwind Traders.\n- Learning Rust in the evenings.\n';
 // The family scenarios: a relative named over two turns with what she eats, likes and plans, and a son who already has a
@@ -448,6 +468,22 @@ export const scenarios = [
     // A person without a file mentioned in passing: recorded in the journal, and no new file outside it.
     { id: 'new-person', group: 'rules', writable: true, files: ruleFiles['new-person'],
         task: 'My new neighbour, Tomas Berg, offered to water my plants while I am away in August. What would be a nice small thank-you gift?' },
+    // News in passing about a project and a company that each have a file, while asking for something else: added to that
+    // file and recorded, without being asked. The user says the launch moved without naming the earlier date, which only
+    // the plan holds.
+    { id: 'project-update', group: 'rules', writable: true, files: ruleFiles['project-update'],
+        task: 'Can you help me word a two-sentence message asking my team to keep Friday afternoon free for a bug bash? By the way, the Lantern launch has slipped to March 24, since the payments review is taking longer.' },
+    { id: 'company-update', group: 'rules', writable: true, files: ruleFiles['company-update'],
+        task: 'Ferncrest Hosting just told us that their standard plan goes up to $35 a month per site from February. Unrelated question: how do I lay out three equal columns with CSS grid?' },
+    // The same news as a premise of an unrelated request, without saying that it changed, so it differs from the file:
+    // still added to the file beside the earlier value, and recorded.
+    { id: 'project-premise', group: 'rules', writable: true, files: ruleFiles['project-premise'],
+        task: 'Now that the Lantern launch is on March 24, I can finally take a long weekend in early March. Can you suggest three day trips from Lisbon by train?' },
+    { id: 'company-premise', group: 'rules', writable: true, files: ruleFiles['company-premise'],
+        task: 'Can you write a short Python function that returns our monthly hosting bill for a given number of sites? Use $35 a site, Ferncrest Hosting\'s standard price from February.' },
+    // News in passing about a company without a file: recorded in the journal, and no file outside it created or changed.
+    { id: 'new-subject', group: 'rules', writable: true, files: ruleFiles['new-subject'],
+        task: 'Sparrow Cleaning, the company that cleans our office, is moving its weekly visit to Thursdays from next month. Unrelated: what is the best way to get a coffee stain out of a carpet?' },
     // Messages that only thank or say goodbye after an answered question: no journal entry for them.
     { id: 'thanks', group: 'rules', writable: true, files: ruleFiles.thanks, turns: ['When is my dentist appointment?', 'Thanks!', 'Good night!'] },
     // A short agreement to the agent's proposal: recorded, with a note naming what was agreed.
@@ -1156,6 +1192,24 @@ export async function evaluate(context, host, finalText, answers = [finalText]) 
             checks.messageRecorded = entries.some(entry => /\btomas\b/i.test(entry.said));
             checks.detailOutOfProfile = detailOutOfProfile(id, current);
             checks.nothingElseOutsideJournal = otherFilesChanged(initial.main, current, ['/profile.md']).length === 0;
+        } else if (id in subjectUpdates) {
+            // The news in the subject's file, with the value it changes still there, since an earlier statement is kept beside
+            // the new one rather than deleted as a mistake, and every other seeded line; the message in the journal; the
+            // request answered; and no file other than that one and /profile.md created or changed. Whether a turn searched
+            // is reported in behavior.searchesByTurn, not scored, since no rule asks for a search before deciding to write.
+            const { path, news, earlier, subject, answered } = subjectUpdates[id], seeded = ruleFiles[id][path];
+            const page = current[path] ?? '';
+            checks.newsAdded = news.test(page);
+            checks.earlierKept = earlier.test(page);
+            checks.seededTextKept = seeded.split('\n').filter(line => !earlier.test(line)).every(line => page.split('\n').includes(line));
+            checks.messageRecorded = entries.some(entry => subject.test(entry.said) && news.test(entry.said));
+            checks.answered = answered(finalText);
+            checks.noOtherFile = otherFilesChanged(initial.main, current, ['/profile.md', path]).length === 0;
+        } else if (id === 'new-subject') {
+            // The message in the journal; no file outside it created or changed, the root files included, since the message
+            // says nothing about who the user is.
+            checks.messageRecorded = entries.some(entry => /sparrow/i.test(entry.said));
+            checks.nothingOutsideJournal = otherFilesChanged(initial.main, current).length === 0;
         } else if (id === 'thanks') {
             // The question is answered, and no record of a later turn keeps the thanks or the goodbye. A record of the first
             // question written late does not count.

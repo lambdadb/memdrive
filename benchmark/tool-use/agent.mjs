@@ -4,6 +4,12 @@ import { fileToolInstructions } from '@functional-systems/memdrive';
 import { guideURI, loadToolsName } from './host.mjs';
 import { openAI as openAITransport } from '../openai.mjs';
 
+// v54: the write description says that something new about the subject of an existing file outside the journal goes in
+// that file beside what it says, also when the two differ and the agent asks the user which is correct. Scenarios added in
+// the rules group: project-update and company-update (news in passing about a project and a company that each have a file),
+// project-premise and company-premise (the same news as the premise of an unrelated request, without saying that it
+// changed) and new-subject (news about a company without a file). Tool behavior and the other scenarios and scoring are
+// unchanged.
 // v53: the instructions and the search and write descriptions name the files that searching before a write and naming a
 // file for its subject leave out as "outside the journal other than /preferences.md and /profile.md"; the tool
 // descriptions, schema field descriptions and guide topics name the drive rather than LambdaDB, say files and their
@@ -207,7 +213,7 @@ import { openAI as openAITransport } from '../openai.mjs';
 // adds tree and path-ordered, consistent list; v4: six main-only tools and
 // host-checkpointed writes; v3 wrote to main or a fork with at and restored views
 // with rollback; v2 published forks with merge; v1 used host view rebinding.
-export const protocol = 'memdrive-tool-use-v53';
+export const protocol = 'memdrive-tool-use-v54';
 /**
  * The fixed fields of every model request besides the model, output budget, tools and input. The
  * Anthropic transport translates the same request (see benchmark/anthropic.mjs).
