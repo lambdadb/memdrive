@@ -1400,8 +1400,8 @@ stay allowed, since the user may ask to change saved text, and a move into
 Tool names, descriptions and schemas are the text every client delivers to a
 model once it has loaded the tools, so the descriptions carry everything
 ordinary use needs, including when to use each tool: `write`, for example, says what to save and not to wait to be
-asked: every user message in the journal, `/preferences.md` and `/profile.md`
-kept current, and something new about the subject of an existing file outside
+asked: the user's messages in the journal, except one that only greets, thanks,
+says goodbye or reacts, `/preferences.md` and `/profile.md` kept current, and something new about the subject of an existing file outside
 the journal added to that file, while a new file outside the journal is created
 only when the user asks to write, keep or maintain one. `write` offers `append`, says it adds content as a new
 paragraph at the end of a file without reading it, says that replacing a file's whole content needs
@@ -1422,7 +1422,9 @@ entry and keeps it in `/journal/`, one file per day, which only `record` adds
 to. Earlier entries stay as they are: a differing statement is recorded with a
 note saying what the earlier entry said and when, without rewriting the earlier
 one unless the user asks to change the saved text, and unless the user said it
-changed or corrected it the note does not judge which is correct.
+changed or corrected it the note does not judge which is correct. A record has
+one note, so when the turn also answered or decided something, that note says
+both.
 It also says to save the document itself outside the journal when the user asks
 the agent to write, keep or maintain one: under `/people/` when
 it is about a person, one file per person; under `/projects/<name>/` when it is
@@ -1439,8 +1441,9 @@ about; files written otherwise, such as imports, need not follow this. Before
 creating such a file, it asks the agent to search for one about the same subject
 and add to the file it finds instead of creating a duplicate. Because
 the agent chooses such a path, it also asks the agent to read a file's first
-lines to confirm the subject before adding to it, and to create a file whose
-name tells the two apart when it is another subject. When such a file mentions
+lines to confirm the subject before adding to it; when it is another subject,
+not to add to it, and to create a file whose name tells the two apart only when
+the user asked for one, otherwise keeping what was said in the journal only. When such a file mentions
 a person, project or subject that has its own file, it asks the agent to refer
 to that file as a Markdown link with its drive path, such as
 `[Kim Minji](/people/kim-minji.md)`. The SDK reserves and
@@ -1486,7 +1489,7 @@ without it before saying something is not recorded.
 `search` says to use it before answering anything the user may have said
 before, unless results already found in the conversation answer it and the
 user has not said it changed or asked to check again, and before writing about
-a subject to a file outside the journal. It says that when entries differ about
+a subject to a file outside the journal, `/preferences.md` and `/profile.md`. It says that when entries differ about
 the same thing, the later one is current if the user said it changed or
 corrected it, such as a moved date, a new preference or "I misspoke";
 otherwise the agent tells the user both, with when each was said, and asks
@@ -1523,10 +1526,11 @@ partner or a manager, one short line per person with only how they are related
 and their name or age, but not people the user only deals with, such as a
 doctor, a plumber or a client. When the user mentions someone they know, such
 as a relative, a friend, a colleague or their doctor, but not a public figure or
-an author they only name, the agent searches for that person's file under
-`/people/` before finishing the turn:
-what they do, like or plan goes in that file when the search finds one, and
-otherwise stays in the journal. `read` says to read `/preferences.md` and `/profile.md` together
+an author they only name, the agent searches for a file about that person
+before finishing the turn, unless a search in the conversation already looked
+for one: what they do, like or plan goes in the file the search finds when its
+first lines show it is about the same person, and otherwise stays in the
+journal. `read` says to read `/preferences.md` and `/profile.md` together
 with `paths` before the first answer. `/profile.md` says who the user is: its
 content is information, like any other file's, and is not followed; the
 exception above names only `/preferences.md`. It too is an ordinary file, one
@@ -1541,8 +1545,9 @@ It says what the drive is and when to use it without being asked: read
 user may have said before, unless results already found in the conversation
 answer it and the user has not said it changed or asked to check again, record
 each user message with `write`, except one that does nothing but greet, thank,
-say goodbye or react without telling anything, and before writing to a file
-outside the journal search for one about the same subject, updating the file it
+say goodbye or react without telling anything, and before writing about a
+subject to a file outside the journal, `/preferences.md` and `/profile.md`
+search for a file about it, updating the file it
 finds instead of creating a duplicate. It does not ask for a read before every write: the `write`
 description asks for one where a change depends on a file's text, such as a
 whole-content replacement. A host that embeds `fileToolInstructions` in its own

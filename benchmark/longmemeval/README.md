@@ -316,7 +316,14 @@ one is current when the user said it changed or corrected it and otherwise to
 tell both and ask, whose `fileToolInstructions` and `search` description say
 that results already found in the conversation answer a follow-up unless the
 user said it changed or asked to check again, and whose reference arms' answer
-rules say the same of differing statements in the record; whose guide
+rules say the same of differing statements in the record; whose instructions,
+`write` description and guide `editing` topic say which messages are recorded
+(not one that only greets, thanks, says goodbye or reacts) and when a note is
+added, and that `/profile.md` includes the people close to the user, one short line per
+person with how they are related, and that when the user mentions someone they
+know, but not a public figure or an author they only name, the agent searches
+for a file about that person, adds what they do, like or plan to it when its
+first lines show the same person, and otherwise leaves it in the journal; whose guide
 `editing` topic no longer asks not to record a question that only asks for what
 the drive already holds, whose `search` tool
 takes only `query`, `limit` and `prefix` and always searches in hybrid mode (an

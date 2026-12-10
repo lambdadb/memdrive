@@ -629,9 +629,13 @@ made or changed a file outside the journal; that a new fact about the subject of
 an existing file outside the journal is added to it and a new file outside the
 journal is created only when the user asks; that results already found in the
 conversation answer a follow-up unless the user said it changed or asked to
-check again; and that of differing entries the later one is current when the
+check again; that of differing entries the later one is current when the
 user said it changed or corrected it, and otherwise both are told with when
-each was said and the user is asked which is correct. Runs of
+each was said and the user is asked which is correct; and that `/profile.md` includes the people close to the user, one short line per
+person with how they are related, and that when the user mentions someone they
+know, but not a public figure or an author they only name, the agent searches
+for a file about that person, adds what they do, like or plan to it when its
+first lines show the same person, and otherwise leaves it in the journal. Runs of
 `memdrive-beam-session-replay-v34` offered the earlier text, which recorded
 every message but a purely social one, added a note for a question or request
 and asked which of two contradicting entries is correct; they are otherwise the same, with the same
@@ -1005,8 +1009,13 @@ the guide's `editing` topic say that of differing entries the later one is
 current when the user said it changed or corrected it, and otherwise to tell
 both and ask which is correct; the instructions and the `search` description say
 that results already found in the conversation answer a follow-up unless the
-user said it changed or asked to check again; and the instructions and the
+user said it changed or asked to check again; the instructions and the
 guide's `editing` topic say which messages are recorded and when a note is added;
+and the `write` description and the guide's `editing` topic say that `/profile.md` includes the people close to the user, one short line per
+person with how they are related, and that when the user mentions someone they
+know, but not a public figure or an author they only name, the agent searches
+for a file about that person, adds what they do, like or plan to it when its
+first lines show the same person, and otherwise leaves it in the journal;
 `-v27` was the same stage with the earlier text, which asked which of two
 contradicting entries is correct. Since v27, the guide's `editing` topic
 no longer asks not to record a question that only asks for what the drive

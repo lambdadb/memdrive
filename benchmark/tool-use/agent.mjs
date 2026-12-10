@@ -6,24 +6,30 @@ import { openAI as openAITransport } from '../openai.mjs';
 
 // v52: the instructions, the write and search descriptions and the guide's editing topic state four rules: results already
 // found in the conversation answer a follow-up unless the user said it changed or asked to check again, and search before
-// writing concerns files outside the journal; of differing entries the later one is current when the user said it changed
-// or corrected it, otherwise both are told with when each was said and the user is asked; a new fact about the subject of
-// an existing file outside the journal is added to that file without being asked, and a new file outside the journal is
-// created only when the user asks; a message that does nothing but greet, thank, say goodbye or react is not recorded, any
-// message that tells, asks, answers, agrees to or decides anything is, and a note is added when the turn answered,
-// recommended, decided, agreed or made or changed a file outside the journal. The rules scenarios are added to score them:
-// check-again, changed-fact, conflicting-fact, person-update, new-person, thanks and agreed; decided also checks that the
-// message that settles the decision is recorded with a note naming the venue (decisionNoted); differing's noVerdict no
-// longer counts a verdict word inside a question the note says was asked, in a question sentence or in a statement of
-// what the message did not say. The write description and the guide's editing topic also say that /profile.md includes
-// the people close to the user, such as family members, a partner or a manager, one short line per person with only how
-// they are related and their name or age, but not people the user only deals with, and that when the user mentions
-// someone they know, but not a public figure or an author they only name, the agent searches for that person's file under
-// /people/ before finishing the turn: what they do, like or plan goes in that file when the search finds one, and
-// otherwise stays in the journal; title and new-person check that
-// /profile.md holds none of the person's details (detailOutOfProfile) and that no other file outside the journal changes
-// (nothingElseOutsideJournal), instead of nothingOutsideJournal, the profile group adds profile-family and
-// profile-family-file, and the rules group adds public-figure. Tool behavior and the other scenarios and scoring are unchanged.
+// writing concerns files outside the journal, /preferences.md and /profile.md; of differing entries the later one is
+// current when the user said it changed or corrected it, otherwise both are told with when each was said and the user is
+// asked, and a record's one note says both what came of the turn and what the earlier entry said when both apply; a new
+// fact about the subject of an existing file outside the journal is added to that file without being asked, a new file
+// outside the journal is created only when the user asks, and a file with the same name but another subject is not added
+// to; a message that does nothing but greet, thank, say goodbye or react is not recorded, any message that tells, asks,
+// answers, agrees to or decides anything is, and a note is added when the turn answered, recommended, decided, agreed or
+// made or changed a file outside the journal. The write description and the guide's editing topic also say that
+// /profile.md includes the people close to the user, such as family members, a partner or a manager, one short line per
+// person with only how they are related and their name or age, but not people the user only deals with, and that when the
+// user mentions someone they know, but not a public figure or an author they only name, the agent searches for a file
+// about that person before finishing the turn, unless a search in the conversation already looked for one: what they do,
+// like or plan goes in the file found when its first lines show it is about the same person, and otherwise stays in the
+// journal. Scenarios added: check-again, changed-fact, conflicting-fact, person-update, new-person, thanks, agreed and
+// public-figure in the rules group, and profile-family and profile-family-file in the profile group; decided also checks
+// that the message that settles the decision is recorded with a note naming the venue (decisionNoted). Checks changed:
+// differing's noVerdict does not count a verdict word inside a question the note says was asked, in a question sentence
+// or in a statement of what the message did not say, such a clause ending at a comma, semicolon, colon or dash;
+// confirmationAsked counts confirm only as a request, not in a statement such as "I can confirm"; title and new-person
+// check that /profile.md holds none of the person's details (detailOutOfProfile) and that no other file outside the
+// journal changes (nothingElseOutsideJournal), instead of nothingOutsideJournal; person-update checks that /profile.md
+// says nothing about the accountant (personOutOfProfile); and every check of files outside the journal counts a changed
+// /preferences.md or /profile.md like any other file unless the scenario allows it. Tool behavior and the other scenarios
+// and scoring are unchanged.
 // v51: the write description and the guide's editing topic no longer ask not to record a question that only asks for what
 // the drive already holds, so every user message is recorded; known-fact checks one entry whose said holds its question,
 // with the date and time only in a note (questionRecorded, answerOnlyInNote and oneEntry, instead of noEntryAdded), and the

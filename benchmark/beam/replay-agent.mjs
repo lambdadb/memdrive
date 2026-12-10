@@ -15,7 +15,9 @@ import { openAI as openAITransport, requestFailure } from '../openai.mjs';
 // existing file outside the journal is added to it, and a new file outside the journal is created only when asked; results
 // found earlier in the conversation answer a follow-up unless the user said it changed or asked to check again; and of
 // differing entries the later one is current when the user said it changed or corrected it, otherwise both are told and
-// the user is asked. Tool behavior and the store layout are unchanged.
+// the user is asked; and /profile.md includes the people close to the user, one short line per person, while for someone
+// the user knows the agent searches for a file about that person and adds what they do, like or plan to it when it is
+// the same person, otherwise leaving it in the journal. Tool behavior and the store layout are unchanged.
 // v34: the write description and the guide's editing topic no longer ask not to record a question that only asks for what
 // the drive already holds, so every user message is recorded; tool behavior and the store layout are unchanged.
 // v33: the search tool takes only query, limit and prefix and always searches in hybrid mode; an input with mode or

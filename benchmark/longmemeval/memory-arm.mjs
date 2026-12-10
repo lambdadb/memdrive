@@ -30,7 +30,9 @@ import { modelRetry, requestFailure } from '../openai.mjs';
 // the user said it changed or corrected it, and otherwise to tell both and ask; the memory arm's developer message, the
 // SDK's fileToolInstructions, and the search description say that results found earlier in the conversation answer a
 // follow-up unless the user said it changed or asked to check again. The reference arms' answer rules say the same of
-// differing statements in the record, so they continue only runs of v18 on. Tool behavior is unchanged.
+// differing statements in the record, so they continue only runs of v18 on. The instructions, the write description and
+// the guide's editing topic also say which messages are recorded and when a note is added, and that /profile.md includes
+// the people close to the user and the agent searches for a file about someone the user knows. Tool behavior is unchanged.
 // v17: the guide's editing topic no longer asks not to record a question that only asks for what the drive already
 // holds; tool behavior is unchanged.
 // v16: the search tool takes only query, limit and prefix and always searches in hybrid mode; an input with mode or

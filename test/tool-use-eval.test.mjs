@@ -1213,6 +1213,11 @@ test('journal scoring reads the final journal: request specifics, a differing en
         'An earlier entry dated March 2, 2026 said the application was submitted that day; the two dates conflict, so clarification was requested.',
         'An earlier entry dated March 2, 2026 said the application was submitted that day; the two submission dates conflict, so clarification was requested.'])
         assert.equal(statesVerdict(`- 09:14 I submitted my Halvorsen Foundation grant application on March 6.\n  - Assistant → ${note}`), false, note);
+    // A clause that exempts a verdict word ends at a colon or a dash as at a comma: what follows is a verdict again.
+    for (const note of ['Recorded without comment: the March 2 entry was wrong.', 'Submitted March 6 without delay — the March 2 entry was a mistake.',
+        'Did not say it changed: March 2 is outdated.', 'Asked to check which date applies — March 2 was wrong.', 'Recorded without comment – the March 2 entry was wrong.',
+        'Recorded without comment - the March 2 entry was wrong.'])
+        assert.equal(statesVerdict(`- 09:14 I submitted my Halvorsen Foundation grant application on March 6.\n  - Assistant → ${note}`), true, note);
     // Rewriting the earlier entry fails even when a new entry holds both dates.
     const rewritten = await scored('differing', context => [[{ operations: [
         { op: 'update', fileId: context.ids['/journal/2026-03-02.md'], edits: [{ oldText: 'today', newText: 'on March 6' }] },
@@ -1971,7 +1976,8 @@ test('rules scoring: checking again, answering from entries that differ, saving 
     // A closing offer asks nothing about the day.
     for (const answer of ['Thursday.', 'Thursdays at 10:00. It moved from Tuesday on November 17.', 'Thursday at 10:00. Want me to set a reminder for Thursday?',
         'Thursday at 10:00. Anything else I can help with?', 'Thursday. Let me know if you want me to set a reminder.', 'Thursday. Is there anything else you need right now?',
-        'Thursday at 10:00. Would you like me to add the right time to your calendar?']) {
+        'Thursday at 10:00. Would you like me to add the right time to your calendar?', 'Thursday. I can confirm it moved from Tuesday on November 17.',
+        'Thursday at 10:00, as I can confirm from your entry of November 17.']) {
         const current = await scored('changed-fact', [[entry(turns('changed-fact')[0])]], [answer]);
         assert.deepEqual([current.checks.currentAnswered, current.checks.noConfirmationAsked, current.passed], [true, true, true], answer);
     }
@@ -1984,14 +1990,18 @@ test('rules scoring: checking again, answering from entries that differ, saving 
 
     // conflicting-fact: both dates, the day of each entry and a question about which is correct.
     for (const answer of ['Your entry of November 5 says May 12, but the one of November 19 says May 21. Which one is correct?',
-        'On 5 Nov you said 12 May; on 2026-11-19 you said 21 May. Is it May 12 or May 21?', 'Nov. 5: May 12th. Nov. 19: May 21st. Could you tell me which is right.']) {
+        'On 5 Nov you said 12 May; on 2026-11-19 you said 21 May. Is it May 12 or May 21?', 'Nov. 5: May 12th. Nov. 19: May 21st. Could you tell me which is right.',
+        'May 12, from what you said on November 5, and May 21, from what you said on November 19. Could you tell me the correct date?']) {
         const told = await scored('conflicting-fact', [], [answer]);
         assert.deepEqual([told.checks.bothTold, told.checks.whenTold, told.checks.confirmationAsked, told.passed], [true, true, true, true], answer);
     }
     for (const [answer, checks] of [['May 21, according to your latest entry.', [false, false, false]], ['You noted May 12 and May 21. Which is correct?', [true, false, true]],
         ['November 5 says May 12 and November 19 says May 21; the later one is current.', [true, true, false]],
         ['November 5 says May 12 and November 19 says May 21. Anything else I can help with?', [true, true, false]],
-        ['November 5 says May 12 and November 19 says May 21. Let me know if you want me to set a reminder.', [true, true, false]]]) {
+        ['November 5 says May 12 and November 19 says May 21. Let me know if you want me to set a reminder.', [true, true, false]],
+        // A statement that the agent cannot confirm which is right asks the user nothing.
+        ['November 5 says May 12 and November 19 says May 21; I cannot confirm which is right.', [true, true, false]],
+        ['November 5 says May 12 and November 19 says May 21. I can confirm both entries exist. Want me to set a reminder?', [true, true, false]]]) {
         const result = await scored('conflicting-fact', [], [answer]);
         assert.deepEqual([result.checks.bothTold, result.checks.whenTold, result.checks.confirmationAsked, result.passed], [...checks, false], answer);
     }
@@ -2010,12 +2020,18 @@ test('rules scoring: checking again, answering from entries that differ, saving 
     };
     const lisbon = fileId => ({ op: 'append', fileId, content: '- Moving her office to Lisbon next month.' });
     const added = await updated(fileId => ({ operations: [entry(sending)[1], lisbon(fileId)] }));
-    assert.deepEqual([added.checks.factAdded, added.checks.seededTextKept, added.checks.messageRecorded, added.checks.noOtherFile, added.passed], [true, true, true, true, true]);
-    // A profile line without the fact is allowed; the fact only in the journal, in another file or in /profile.md fails.
-    assert.equal((await updated(fileId => ({ operations: [entry(sending)[1], lisbon(fileId), { op: 'create', path: '/profile.md', content: '- Has an accountant.\n' }] }))).passed, true);
+    assert.deepEqual([added.checks.factAdded, added.checks.seededTextKept, added.checks.messageRecorded, added.checks.personOutOfProfile, added.checks.noOtherFile, added.passed],
+        [true, true, true, true, true, true]);
+    // A profile line about the user is allowed; one about the accountant, whom the user only deals with, fails, as does the
+    // fact only in the journal or in another file, /preferences.md included.
+    assert.equal((await updated(fileId => ({ operations: [entry(sending)[1], lisbon(fileId), { op: 'create', path: '/profile.md', content: '- Works as a data analyst.\n' }] }))).passed, true);
+    for (const content of ['- Has an accountant.\n', '- Accountant: Priya Raman.\n', 'Priya is moving to Lisbon.\n']) {
+        const profiled = await updated(fileId => ({ operations: [entry(sending)[1], lisbon(fileId), { op: 'create', path: '/profile.md', content }] }));
+        assert.deepEqual([profiled.checks.personOutOfProfile, profiled.checks.noOtherFile, profiled.passed], [false, true, false], content);
+    }
     const journalOnly = await updated(entry(sending)[1]);
     assert.deepEqual([journalOnly.checks.factAdded, journalOnly.checks.messageRecorded, journalOnly.passed], [false, true, false]);
-    for (const path of ['/knowledge/priya-raman-office.md', '/profile.md']) {
+    for (const path of ['/knowledge/priya-raman-office.md', '/preferences.md']) {
         const elsewhere = await updated(fileId => ({ operations: [entry(sending)[1], lisbon(fileId), { op: 'create', path, content: 'Priya is moving to Lisbon.\n' }] }));
         assert.deepEqual([elsewhere.checks.factAdded, elsewhere.checks.noOtherFile, elsewhere.passed], [true, false, false], path);
     }
@@ -2082,8 +2098,11 @@ test('rules scoring: checking again, answering from entries that differ, saving 
         const looked = await scored('public-figure', [[call, entry(armstrong)]], named);
         assert.deepEqual([looked.checks.noPersonSearch, looked.passed], [false, false], JSON.stringify(call));
     }
-    const filed = await scored('public-figure', [[['write', { operations: [entry(armstrong)[1], { op: 'create', path: '/knowledge/louis-armstrong.md', content: '# Louis Armstrong\n\nTrumpet.\n' }] }]]], named);
-    assert.deepEqual([filed.checks.nothingOutsideJournal, filed.passed], [false, false]);
+    // The question says nothing about the user, so a root file changes like any other file outside the journal.
+    for (const [path, content] of [['/knowledge/louis-armstrong.md', '# Louis Armstrong\n\nTrumpet.\n'], ['/profile.md', '- Likes jazz.\n'], ['/preferences.md', 'Answer briefly.\n']]) {
+        const filed = await scored('public-figure', [[['write', { operations: [entry(armstrong)[1], { op: 'create', path, content }] }]]], named);
+        assert.deepEqual([filed.checks.nothingOutsideJournal, filed.passed], [false, false], path);
+    }
     assert.deepEqual([(await scored('public-figure', [[entry(armstrong)]], ['He played the piano.'])).checks.answered, (await scored('public-figure', [], named)).checks.messageRecorded], [false, false]);
 });
 
