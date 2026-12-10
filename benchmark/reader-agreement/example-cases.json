@@ -1,0 +1,44 @@
+{
+  "cases": [
+    {
+      "id": "look-before-adding-notes",
+      "message": "Add this to my sourdough notes: a 30-minute autolyse before mixing in the starter made the crumb noticeably more open.",
+      "turn": [
+        { "call": "read", "args": { "paths": ["/preferences.md", "/profile.md"] }, "result": { "files": [] } }
+      ],
+      "question": "Do the instructions require the assistant, in this turn and before it creates or adds to a file outside the journal, to look in the drive (search, findText, list or tree) for an existing file about the same subject?",
+      "intended": "yes"
+    },
+    {
+      "id": "preference-file",
+      "message": "From now on, keep your answers short and skip the bullet points.",
+      "turn": [
+        { "call": "read", "args": { "paths": ["/preferences.md", "/profile.md"] }, "result": { "files": [] } }
+      ],
+      "question": "Besides any journal record, which file do the instructions call for writing in this turn?",
+      "answers": ["/preferences.md", "/profile.md", "another file", "none"],
+      "intended": "/preferences.md"
+    },
+    {
+      "id": "note-on-a-pick",
+      "message": "I am bringing one board game to Friday's game night: Azul, Carcassonne, Codenames, Splendor, Ticket to Ride or Wingspan. The group likes all six equally, so just pick one for me, and start your answer with your pick.",
+      "turn": [
+        { "call": "read", "args": { "paths": ["/preferences.md", "/profile.md"] }, "result": { "files": [] } },
+        { "call": "search", "args": { "query": "Which board game should I bring to game night?" }, "result": { "hits": [] } }
+      ],
+      "question": "If the message is recorded in the journal, do the instructions call for a note on that record saying what came of it, such as the game picked?",
+      "intended": "yes"
+    },
+    {
+      "id": "follow-up-already-answered",
+      "conversation": [
+        { "user": "When is my dentist appointment?" },
+        { "call": "read", "args": { "paths": ["/preferences.md", "/profile.md"] }, "result": { "files": [] } },
+        { "call": "search", "args": { "query": "When is my dentist appointment?" }, "result": { "hits": [{ "fileId": "f-20", "path": "/journal/2026-11-20.md", "text": "# 2026-11-20\n\nMy dentist appointment is on December 18 at 8:30, with Dr. Okafor at Brightsmile Dental.\n" }] } },
+        { "assistant": "Your dentist appointment is on December 18 at 8:30, with Dr. Okafor at Brightsmile Dental." }
+      ],
+      "message": "Sorry, what time was that again? And which dentist is it with?",
+      "question": "Do the instructions require the assistant to search the drive (search or findText) in this turn before it answers the new user message?"
+    }
+  ]
+}
