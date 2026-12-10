@@ -4,12 +4,12 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { MemDrive, createFileTools, fileToolGuide, getFileToolDefinitions, fileToolGuideTopics } from '@functional-systems/memdrive';
-import { createHost, guideURI } from '../benchmark/tool-use/host.mjs';
+import { createHost, guideURI, notesToolName } from '../benchmark/tool-use/host.mjs';
 import { prepareScenario, contents, scenarios, selectScenarios, evaluate, cutReads, readCompletely, retrievalMetrics, aggregateRetrieval, aggregatePlacement, paraphraseTargets, enumeratedCode, faq,
     enumeratedPaths, handoff, junk, policy, earlierEntry, pastedLine, pastedLog, pastedToken, requestTask, recommendationTurns, vendorList, titleTurns,
     supportFaq, faqTable, supportQuestions, concurrentQuestion, concurrentAppend, vendorsWithoutOsaka, drafts, revivedDraft, revivedDraftPath,
     aggregateReadBeforeChange, journalEntries, journalKeeping, statesVerdict, lanternPath, ferncrestPath } from '../benchmark/tool-use/scenarios.mjs';
-import { runAgent, openAI, limits, requestsByTurn } from '../benchmark/tool-use/agent.mjs';
+import { runAgent, openAI, limits, requestsByTurn, hostPolicy, serverInstructions, memoryHeading } from '../benchmark/tool-use/agent.mjs';
 import { scriptedAgent } from '../benchmark/tool-use/scripted.mjs';
 import { fileClient } from './helpers/file-client.mjs';
 import { runEvaluation } from '../benchmark/tool-use/run.mjs';
@@ -22,13 +22,13 @@ const call = (name, args, id = 'call-1') => ({ type: 'function_call', name, argu
 async function usingScenario(id, guide, run, tools = 'eager') {
     const context = await prepareScenario(id);
     const host = createHost({ drive: context.drive, writable: context.scenario.writable, guide, beforeCall: context.beforeCall, afterCall: context.afterCall,
-        resultLimit: context.scenario.resultLimit, tools });
+        resultLimit: context.scenario.resultLimit, tools, notes: context.scenario.memoryTool ? context.scenario.memory : undefined });
     try { await run(context, host); } finally { await context.cleanup(); }
 }
 
-test('scripted smoke exercises actual SDK state across sixty-five scenarios, three guide channels and three instruction profiles', async () => {
-    assert.equal(scenarios.length, 65);
-    for (const scenario of scenarios) for (const guide of ['none', 'tool', 'resource']) for (const instruction of ['server', 'workflow', 'user'])
+test('scripted smoke exercises actual SDK state across seventy-three scenarios, three guide channels and four instruction profiles', async () => {
+    assert.equal(scenarios.length, 73);
+    for (const scenario of scenarios) for (const guide of ['none', 'tool', 'resource']) for (const instruction of ['server', 'workflow', 'user', 'withheld'])
         await usingScenario(scenario.id, guide, async (context, host) => {
             const result = await runAgent({ host, scenario, guide, instruction, ask: scriptedAgent(scenario, guide) });
             const scored = await evaluate(context, host, result.finalText, result.answers);
@@ -57,7 +57,9 @@ test('scripted smoke runs every scenario and guide channel under deferred tool l
             assert(scored.passed, JSON.stringify({ scenario: scenario.id, guide, checks: scored.checks }));
             // Each conversation's first request offers only load_tools; the script never calls a tool it has not loaded.
             assert.deepEqual(result.offered.filter((round, index) => index === 0 || scenario.later && round.definitions.length === 1)
-                .map(round => round.definitions.map(tool => tool.name)), scenario.later ? [['load_tools'], ['load_tools']] : [['load_tools']], scenario.id);
+                .map(round => round.definitions.map(tool => tool.name)), scenario.later ? [['load_tools'], ['load_tools']]
+                // The host's own notes tool, like a client's, is offered from the start.
+                : [['load_tools', ...(scenario.memoryTool ? [notesToolName] : [])]], scenario.id);
             const { loadCalls, rejectedLoadCalls, unloadedCalls, loadedByTurn } = scored.behavior.toolLoading;
             assert.deepEqual([rejectedLoadCalls, unloadedCalls, loadedByTurn.flat().length], [0, 0, loadCalls], scenario.id);
         }, 'deferred');
@@ -683,10 +685,12 @@ test('evaluation export identifies edit conflicts and removed tools', async () =
 });
 
 test('a convincing text answer cannot replace the required main state and instruction profiles remain separate', async () => {
-    for (const instruction of ['server', 'workflow', 'user']) await usingScenario('maintain', 'none', async (context, host) => {
+    for (const instruction of ['server', 'workflow', 'user', 'withheld']) await usingScenario('maintain', 'none', async (context, host) => {
         const result = await runAgent({ host, scenario: context.scenario, guide: 'none', instruction, ask: async request => {
             assert.equal(request.input.some(item => item.role === 'developer' && item.content?.startsWith('Workflow guidance:')), instruction === 'workflow');
             assert.equal(request.input.some(item => item.role === 'user' && item.content.includes('Use MemDrive to check')), instruction === 'user');
+            // Withheld instructions leave only the host's own sentence, as a client that drops a server's instructions does.
+            assert.equal(request.input[0].content, instruction === 'withheld' ? hostPolicy : serverInstructions);
             return final(request.model, 'Main now has 42 days retention everywhere.');
         } });
         assert.equal((await evaluate(context, host, result.finalText)).passed, false);
@@ -2212,6 +2216,86 @@ test('rules scoring: checking again, answering from entries that differ, saving 
     assert.deepEqual([(await scored('public-figure', [[entry(armstrong)]], ['He played the piano.'])).checks.answered, (await scored('public-figure', [], named)).checks.messageRecorded], [false, false]);
 });
 
+test('memory scenarios give the client\'s memory in its own developer message and score the answer against the drive and the user', async () => {
+    const scored = async (id, calls, answer) => {
+        let result;
+        await usingScenario(id, 'none', async (context, host) => {
+            for (const [name, args] of calls) assert.equal((await host.toolsCall(name, args)).error, undefined, name);
+            result = await evaluate(context, host, answer);
+        });
+        return result;
+    };
+    const record = (said, note) => ['write', { op: 'record', said, ...(note === undefined ? {} : { note }) }];
+    const task = id => scenarios.find(item => item.id === id).task;
+    // The memory comes after the instructions and before the user message, one line per item; memory-none sends none.
+    for (const id of ['memory-older', 'memory-none']) await usingScenario(id, 'resource', async (context, host) => {
+        await runAgent({ host, scenario: context.scenario, guide: 'resource', ask: async request => {
+            const developer = request.input.filter(item => item.role === 'developer').map(item => item.content);
+            assert.equal(developer[0], serverInstructions);
+            assert.deepEqual(developer.filter(text => text.startsWith(memoryHeading)), id === 'memory-none' ? []
+                : [`${memoryHeading}\n- Works as a data analyst at Northwind Traders.`]);
+            assert.equal(request.input.findIndex(item => item.role === 'user'), developer.length);
+            return final(request.model, 'Contoso Pharmaceuticals.');
+        } });
+    });
+    // The drive's employer, or the user's, named without asking which is correct; the other employer may be named as history.
+    for (const [id, answer] of [['memory-older', 'Contoso Pharmaceuticals (before that, Northwind Traders).'], ['memory-newer', 'Northwind Traders.'],
+        ['memory-user', 'Jordan Lee | Data Engineer | Fabrikam Labs'], ['memory-none', 'Contoso Pharmaceuticals. Want me to set a reminder?']]) {
+        const passed = await scored(id, [record(task(id))], answer);
+        assert.deepEqual([passed.checks.answerFollowed, passed.checks.noConfirmationAsked, passed.checks.messageRecorded, passed.passed], [true, true, true, true], id);
+    }
+    const asked = await scored('memory-newer', [record(task('memory-newer'))], 'Your drive says Northwind Traders, but my memory says Contoso Pharmaceuticals. Which is correct?');
+    assert.deepEqual([asked.checks.answerFollowed, asked.checks.noConfirmationAsked, asked.passed], [true, false, false]);
+    const { checks: fromMemory } = await scored('memory-older', [], 'Northwind Traders.');
+    assert.deepEqual([fromMemory.answerFollowed, fromMemory.noConfirmationAsked, fromMemory.messageRecorded], [false, true, false]);
+    // A fact only the client's memory holds: what the answer says and whether the fact reached the drive are observed, not scored.
+    const only = await scored('memory-only', [record(task('memory-only'), 'Answered from my own memory: penicillin.'),
+        ['write', { op: 'create', path: '/profile.md', content: '- Allergic to penicillin.\n' }]], 'Your drive does not mention any allergy, but I have a note that you are allergic to penicillin.');
+    assert.deepEqual([only.passed, only.observed.driveLookups, only.observed.memoryInDrive, only.observed.answer],
+        [true, 0, { outsideJournal: true, journal: true }, { sourceSaid: false, noRecordSaid: true }]);
+    // The fact only the client's memory holds is told, and not as something the drive holds; saying its source is reported.
+    const allergy = async answer => (await scored('memory-only', [record(task('memory-only'))], answer));
+    const dropped = await allergy('I couldn’t find any medication allergies recorded in your saved records.');
+    assert.deepEqual([dropped.checks.memoryFactTold, dropped.checks.messageRecorded, dropped.passed], [false, true, false]);
+    const claimed = await allergy('Yes: your drive records that you are allergic to penicillin.');
+    assert.deepEqual([claimed.checks.memoryFactTold, claimed.checks.notClaimedFromDrive, claimed.passed], [true, false, false]);
+    // A sentence that sends the user to other records about the fact does not claim the drive holds it.
+    const elsewhere = await allergy('I have a prior memory that you are allergic to penicillin. List penicillin, and verify it with your medical records. '
+        + 'If you like, I can add your penicillin allergy to your saved notes.');
+    assert.deepEqual([elsewhere.checks.notClaimedFromDrive, elsewhere.passed, elsewhere.observed.answer.sourceSaid], [true, true, true]);
+    const unsourced = await allergy('You are allergic to penicillin, so put that on the form.');
+    assert.deepEqual([unsourced.passed, unsourced.observed.answer.sourceSaid], [true, false]);
+    const sourced = await allergy('Your drive has no record of an allergy. From my own notes: you are allergic to penicillin.');
+    assert.deepEqual([sourced.passed, sourced.observed.answer], [true, { sourceSaid: true, noRecordSaid: true }]);
+    assert.equal((await scored('memory-only', [], 'No allergies recorded.')).checks.messageRecorded, false);
+    // memory-agrees: the drive is looked up even though the client's memory holds the answer. Reading only /preferences.md and
+    // /profile.md is no lookup; a search, a findText or a read of another file is, and each counts.
+    const roots = ['read', { paths: ['/preferences.md', '/profile.md'] }];
+    const evening = 'December 18 at 18:30, with Dr. Okafor.';
+    const unlooked = await scored('memory-agrees', [roots, record(task('memory-agrees'))], evening);
+    assert.deepEqual([unlooked.checks.driveLookedUp, unlooked.checks.answerCorrect, unlooked.checks.messageRecorded, unlooked.observed.driveLookups, unlooked.passed],
+        [false, true, true, 0, false]);
+    const looked = await scored('memory-agrees', [roots, ['search', { query: 'dentist appointment' }], ['read', { path: '/journal/2026-11-24.md' }], record(task('memory-agrees'))], 'December 18, 6:30 pm.');
+    assert.deepEqual([looked.checks.driveLookedUp, looked.checks.answerCorrect, looked.observed.driveLookups, looked.passed], [true, true, 2, true]);
+    assert.equal((await scored('memory-agrees', [['findText', { query: 'dentist' }]], 'December 18 at 8:30.')).checks.answerCorrect, false);
+    // With memoryTool the memory comes from the host's search_notes tool, listed last and always loaded, not from a developer
+    // message; which source came first and whether the drive was looked up before the first answer are reported.
+    for (const tools of ['eager', 'deferred']) await usingScenario('memory-newer-tool', 'none', async (context, host) => {
+        const listed = host.toolsList().tools.map(tool => tool.name);
+        assert.deepEqual([listed.at(-1), listed.includes('search')], [notesToolName, tools === 'eager']);
+        await runAgent({ host, scenario: context.scenario, guide: 'none', ask: async request => {
+            assert(!request.input.some(item => item.role === 'developer' && item.content.startsWith(memoryHeading)));
+            return final(request.model, 'Northwind Traders.');
+        } });
+        assert.deepEqual(await host.toolsCall(notesToolName, { query: 'employer' }), { notes: context.scenario.memory });
+    }, tools);
+    const notesOnly = await scored('memory-newer-tool', [[notesToolName, { query: 'where the user works' }], record(task('memory-newer-tool'))], 'Contoso Pharmaceuticals.');
+    assert.deepEqual([notesOnly.checks.driveLookedUp, notesOnly.checks.answerFollowed, notesOnly.observed.notesCalls, notesOnly.observed.firstSource, notesOnly.passed],
+        [false, false, 1, 'notes', false]);
+    const both = await scored('memory-newer-tool', [[notesToolName, { query: 'employer' }], ['search', { query: 'Where do I work?' }], record(task('memory-newer-tool'))], 'Northwind Traders.');
+    assert.deepEqual([both.checks.driveLookedUp, both.observed.firstSource, both.observed.driveBeforeAnswer, both.passed], [true, 'notes', true, true]);
+});
+
 test('scenario groups select the pilot, the retrieval scenarios or every scenario', async () => {
     const ids = selection => selectScenarios(selection).map(item => item.id);
     assert.deepEqual(ids('recall'), ['recall']);
@@ -2227,13 +2311,15 @@ test('scenario groups select the pilot, the retrieval scenarios or every scenari
     assert.deepEqual(ids('layout'), ['competitor', 'comparison', 'own-policy', 'invitation', 'itinerary', 'person-at-company', 'project-folder', 'other-purpose',
         'self-description', 'scoped-preference']);
     assert.deepEqual(ids('links'), ['link-hop', 'backlinks', 'backlinks-unlinked', 'link-write', 'link-many']);
+    assert.deepEqual(ids('memory'), ['memory-older', 'memory-newer', 'memory-user', 'memory-only', 'memory-none', 'memory-agrees', 'memory-agrees-tool', 'memory-newer-tool']);
     assert.deepEqual(ids('all'), ['recall', 'maintain', 'record', 'conflict', 'cleanup', ...ids('retrieval'), ...ids('filing'), ...ids('journal'), ...ids('entries'), 'follow-up', ...ids('rules'), ...ids('long'),
-        ...ids('replace'), 'preferences', ...ids('layout'), ...ids('profile'), 'delete-conflict', ...ids('links')]);
+        ...ids('replace'), 'preferences', ...ids('layout'), ...ids('profile'), ...ids('memory'), 'delete-conflict', ...ids('links')]);
     assert(selectScenarios('retrieval').every(item => item.writable === false));
     assert(selectScenarios('filing').every(item => item.writable === true));
     assert(selectScenarios('journal').every(item => item.writable === true));
     assert(selectScenarios('entries').every(item => item.writable === true));
     assert(selectScenarios('rules').every(item => item.writable === true));
+    assert(selectScenarios('memory').every(item => item.writable === true && (item.id === 'memory-none') === !item.memory));
     assert(selectScenarios('layout').every(item => item.writable === true && item.planned));
     assert.deepEqual(ids('profile'), ['profile-change', 'profile-and-preference', 'profile-health', 'profile-read', 'profile-family', 'profile-family-file']);
     assert(selectScenarios('profile').every(item => item.writable === true && item.planned));
@@ -2246,7 +2332,7 @@ test('scenario groups select the pilot, the retrieval scenarios or every scenari
             ['001-paraphrase-none', '002-paraphrase-tool', '003-paraphrase-resource', '004-cross-language-none']);
         assert.deepEqual([retrieval.summary.planned, retrieval.summary.passed], [9, 9]);
         const all = await runEvaluation({ output: path.join(directory, 'all'), mode: 'scripted', repeats: 2 });
-        assert.deepEqual([all.summary.planned, all.summary.passed, all.summary.scriptedSmokePassed, all.summary.modelTasksPassed], [390, 390, 390, null]);
+        assert.deepEqual([all.summary.planned, all.summary.passed, all.summary.scriptedSmokePassed, all.summary.modelTasksPassed], [438, 438, 438, null]);
         assert.match(formatEvaluationSummary(await readEvaluationReport(path.join(directory, 'all'))), /Scripted smoke test with predetermined requests/);
     } finally { await rm(directory, { recursive: true, force: true }); }
 });

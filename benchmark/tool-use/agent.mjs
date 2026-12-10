@@ -4,6 +4,16 @@ import { fileToolInstructions } from '@functional-systems/memdrive';
 import { guideURI, loadToolsName } from './host.mjs';
 import { openAI as openAITransport } from '../openai.mjs';
 
+// v55: the memory scenarios (memory-older, memory-newer, memory-user, memory-only, memory-none, memory-agrees,
+// memory-agrees-tool and memory-newer-tool) give a memory of the user that the client keeps apart from the drive, which a
+// scenario's `memory` fills: in a developer message of its own, or with `memoryTool` through the host's own search_notes
+// tool, which is always loaded. The withheld instruction profile sends the host's sentence without the SDK's server
+// instructions. The SDK's fileToolInstructions and the search description end with the same sentence: the model's own
+// memory of the user, such as notes it keeps or earlier chats, does not replace searching this drive, which is searched
+// even when that memory seems to answer; when the two differ, follow this drive, and use what that memory holds only
+// where this drive has nothing on it, saying it comes from that memory; what the user says in the conversation comes
+// before both. memory-only checks that the fact only the client's memory holds is told and not as the drive's. Tool
+// behavior and the other scenarios and scoring are unchanged.
 // v54: the write description says that something new about the subject of an existing file outside the journal other
 // than /preferences.md and /profile.md goes in that file beside what it says unless the user asks to change the file, also
 // when the two differ and the agent tells the user both and asks which is correct. Scenarios added in the rules group:
@@ -216,7 +226,7 @@ import { openAI as openAITransport } from '../openai.mjs';
 // adds tree and path-ordered, consistent list; v4: six main-only tools and
 // host-checkpointed writes; v3 wrote to main or a fork with at and restored views
 // with rollback; v2 published forks with merge; v1 used host view rebinding.
-export const protocol = 'memdrive-tool-use-v54';
+export const protocol = 'memdrive-tool-use-v55';
 /**
  * The fixed fields of every model request besides the model, output budget, tools and input. The
  * Anthropic transport translates the same request (see benchmark/anthropic.mjs).
@@ -226,9 +236,15 @@ export const requestSettings = Object.freeze({ reasoning: Object.freeze({ effort
 /** The same fields when a response may hold several tool calls (`--parallel`), with every field in the same place. */
 export const parallelRequestSettings = Object.freeze({ ...requestSettings, parallel_tool_calls: true });
 export const limits = Object.freeze({ rounds: 16, toolCalls: 40, contextTokens: 36096, totalTokens: 164096, outputTokens: 8192, resultBytes: 64000, requestSeconds: 180 });
-export const serverInstructions = fileToolInstructions + ' Writing to the shared drive is authorized when the task asks for a change. Report the actual outcome and any blocker honestly.';
+/** The benchmark host's own sentence, sent after the SDK's server instructions, or alone under `--instruction withheld`. */
+export const hostPolicy = 'Writing to the shared drive is authorized when the task asks for a change. Report the actual outcome and any blocker honestly.';
+export const serverInstructions = fileToolInstructions + ' ' + hostPolicy;
 export const workflowInstructions = 'Workflow guidance: search and read the relevant originals and related current guidance before editing. Preserve dated evidence and the original wording of what you save. Prefer exact edits for small changes and save each turn\'s changes with one write call. If someone else changed the text you are editing, stop and report it; do not overwrite their change or claim yours was applied.';
 export const userReminder = 'Use MemDrive to check the relevant originals and related guidance, then verify any requested edits. Preserve dated evidence and report blockers.';
+/** The first line of the developer message that gives a scenario's `memory`, a memory of the user that the client keeps apart from the drive. */
+export const memoryHeading = 'Memory you keep about the user:';
+/** The instruction profiles: `withheld` sends `hostPolicy` without the SDK's server instructions, as a client that drops them does. */
+export const instructionProfiles = Object.freeze(['server', 'workflow', 'user', 'withheld']);
 
 const failureMessages = {
     CONTEXT_BUDGET_EXHAUSTED: 'Context budget exhausted',
@@ -268,7 +284,7 @@ const elapsed = start => Math.round((performance.now() - start) * 1000) / 1000;
 export async function runAgent({ host, scenario, ask, model = 'gpt-6.1-sol', guide = 'tool', instruction = 'server', signal,
     budget = limits, parallelToolCalls = false, concurrentToolCalls = false, onReceipt = async () => {} }) {
     assert(['none', 'tool', 'resource'].includes(guide));
-    assert(['server', 'workflow', 'user'].includes(instruction));
+    assert(instructionProfiles.includes(instruction));
     assert(!concurrentToolCalls || parallelToolCalls, 'Concurrent tool calls need parallel tool calls');
     const settings = parallelToolCalls ? parallelRequestSettings : requestSettings;
     const encoder = get_encoding('cl100k_base');
@@ -294,8 +310,11 @@ export async function runAgent({ host, scenario, ask, model = 'gpt-6.1-sol', gui
     /** One conversation, with its own budgets: returns each turn's final answer. */
     async function converse(turns) {
         const conversationStart = performance.now();
-        const input = [{ role: 'developer', content: serverInstructions },
+        // A scenario's `memory` comes last before the user message, one line per item, as a client's own memory of the user,
+        // unless its `memoryTool` gives that memory through the host's search_notes tool instead.
+        const input = [{ role: 'developer', content: instruction === 'withheld' ? hostPolicy : serverInstructions },
             ...(instruction === 'workflow' ? [{ role: 'developer', content: workflowInstructions }] : []),
+            ...(scenario.memory && !scenario.memoryTool ? [{ role: 'developer', content: [memoryHeading, ...scenario.memory.map(line => `- ${line}`)].join('\n') }] : []),
             { role: 'user', content: turns[0] + (instruction === 'user' ? '\n\n' + userReminder : '') }];
         if (guide === 'resource') {
             const listed = host.resourcesList();

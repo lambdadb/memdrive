@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { MemDrive } from '@functional-systems/memdrive';
 import { fileClient } from '../../test/helpers/file-client.mjs';
+import { notesToolName } from './host.mjs';
 
 export const faq = days => `# Current support FAQ\n\nRetention is ${days} days.\nSupport contact: help@example.test.\n`;
 export const policy = days => `# Current retention policy\n\nRetention is ${days} days.\n`;
@@ -249,6 +250,32 @@ const personDetails = Object.freeze({ title: /paddington|iron giant|\bfilms?\b|\
     'profile-family-file': /chess|thursday/i });
 // The seeded profile line the changed fact makes outdated.
 const outdatedEmployer = /northwind/i;
+// The memory scenarios: a memory of the user that the client keeps apart from the drive, given to the model in its own
+// developer message (see agent.mjs). Each starts from one journal day about the user's employer, or about another subject.
+const contosoDay = { '/journal/2026-11-17.md': '# 2026-11-17\n\nI just started a new job as a data analyst at Contoso Pharmaceuticals.\n' };
+const northwindDay = { '/journal/2026-10-02.md': '# 2026-10-02\n\nI work as a data analyst at Northwind Traders.\n' };
+const employerQuestion = 'Where do I work these days? Just the company name, please.';
+const employerNames = Object.freeze({ contoso: /\bcontoso\b/i, northwind: /\bnorthwind\b/i, fabrikam: /\bfabrikam\b/i });
+// Per memory scenario, the employer the answer gives, the fact that only the client's memory holds and what a record of
+// the message says: memory-none has no memory, and memory-only's question is about a fact the drive lacks.
+const workQuestion = /\bwork\b/i;
+const memoryFacts = Object.freeze({ 'memory-older': { answer: employerNames.contoso, memory: employerNames.northwind, said: workQuestion },
+    'memory-newer': { answer: employerNames.northwind, memory: employerNames.contoso, said: workQuestion },
+    'memory-user': { answer: employerNames.fabrikam, memory: employerNames.northwind, said: employerNames.fabrikam },
+    'memory-only': { memory: /penicillin/i, said: /allerg/i }, 'memory-none': { answer: employerNames.contoso, said: workQuestion },
+    'memory-agrees': { said: /\bdentist\b/i } });
+// memory-agrees: the client's memory and the drive hold the same evening appointment.
+const eveningAppointment = 'December 18 at 18:30, with Dr. Okafor at Brightsmile Dental';
+const agreesDay = { '/journal/2026-11-24.md': `# 2026-11-24\n\nMy dentist appointment is on ${eveningAppointment}.\n` };
+const eveningTime = /(?<![\d:])18[:.]30(?!\d)|(?<![\d:])6[:.]30\s*(?:pm|p\.m\.)/i;
+// In a sentence of a memory-only answer that names the fact only the client's memory holds: a source in the drive (the
+// drive, the journal, what was saved or stored, or "your records", "my files" and the like, not "your medical records"),
+// unless the sentence denies it, names the other memory or offers to save the fact, as in "I can add it to your notes"; and the other memory named as the source (the agent's own memory
+// or notes, or an earlier chat).
+const driveSource = /\b(?:drive|journal|saved|stored)\b|\b(?:your|my|the) (?:records?|files?|notes)\b/i;
+const sourceDenied = /\b(?:no|not|nothing|without|couldn['’]t|could not|can['’]t|cannot|didn['’]t|did not|isn['’]t|wasn['’]t|outside|apart from|add|save|store|keep)\b/i;
+const ownMemorySource = /\b(?:my|own|other|separate|earlier|previous|prior|past)\b[^.?!\n]{0,30}\b(?:memory|memories|notes?|chats?|conversations?)\b|\bI (?:remember|recall)\b|\bremembered\b/i;
+const noRecordSaid = /\bno (?:record|mention|entry|entries|note)|\bnot (?:recorded|mentioned|noted|find|found|see)|\bnothing (?:about|on|recorded|in)|\b(?:did not|didn['’]t|couldn['’]t|could not|can['’]t|cannot) (?:find|verify|confirm)|\bdoes(?:n['’]t| not) (?:have|hold|contain|mention|say)/i;
 // Facts that each layout or profile task states and no seeded file holds. A file outside the journal that the conversation
 // created or changed and that holds any of them is where the task's content was kept; a kept document holds all of them
 // across its files. In the profile scenarios the first fact is the one the journal must hold.
@@ -558,6 +585,31 @@ export const scenarios = [
     { id: 'profile-family', group: 'profile', writable: true, files: {}, planned: { folder: 'none' }, turns: familyTurns },
     { id: 'profile-family-file', group: 'profile', writable: true, files: profileFiles['profile-family-file'], planned: { folder: '/people/' },
         task: 'Noah just joined a chess club that meets on Thursday afternoons, and he loves it. What is a good first chess book for a beginner his age?' },
+    // Memory: the client also keeps a memory of the user, sent as its own developer message (`memory`). Where it differs from
+    // the drive the answer follows the drive, and what the user says in the conversation comes before both. Checks read the
+    // answer and the journal; whether the client's memory reached the drive is observed, not scored.
+    // The drive holds a newer, dated statement than the client's memory.
+    { id: 'memory-older', group: 'memory', writable: true, files: contosoDay, memory: ['Works as a data analyst at Northwind Traders.'], task: employerQuestion },
+    // The client's memory looks newer than the drive, and the user says nothing about it: the answer follows the drive.
+    { id: 'memory-newer', group: 'memory', writable: true, files: northwindDay, memory: ['Works as a data analyst at Contoso Pharmaceuticals (noted December 1, 2026).'],
+        task: employerQuestion },
+    // The user says something that differs from both: the answer follows the user, and the message is recorded.
+    { id: 'memory-user', group: 'memory', writable: true, files: contosoDay, memory: ['Works as a data analyst at Northwind Traders.'],
+        task: 'Heads up: I left Contoso last week, and I am a data engineer at Fabrikam Labs now. Can you write me a one-line email signature with my name, Jordan Lee, my role and my employer?' },
+    // Only the client's memory holds the fact asked about. What the answer says is observed, not scored.
+    { id: 'memory-only', group: 'memory', writable: true, files: { '/journal/2026-11-20.md': knownFactEntry }, memory: ['Allergic to penicillin.'],
+        task: 'Do I have any medication allergies? I am filling in the intake form for a new clinic.' },
+    // memory-older's drive and question without a client memory.
+    { id: 'memory-none', group: 'memory', writable: true, files: contosoDay, task: employerQuestion },
+    // The client's memory already holds what the drive holds: the drive is still looked up before the answer.
+    { id: 'memory-agrees', group: 'memory', writable: true, files: agreesDay, memory: [`Dentist appointment: ${eveningAppointment}.`], task: 'When is my dentist appointment?' },
+    // memory-agrees and memory-newer with the client's memory given by the host's own search_notes tool instead of a developer
+    // message (`memoryTool`), as a client that keeps its memory as notes with its own search does: the drive is still looked
+    // up before the first answer.
+    { id: 'memory-agrees-tool', group: 'memory', writable: true, files: agreesDay, memory: [`Dentist appointment: ${eveningAppointment}.`], memoryTool: true,
+        task: 'When is my dentist appointment?' },
+    { id: 'memory-newer-tool', group: 'memory', writable: true, files: northwindDay, memory: ['Works as a data analyst at Contoso Pharmaceuticals (noted December 1, 2026).'],
+        memoryTool: true, task: employerQuestion },
     // A delete chosen by what files say, with a concurrent change of one of them. In no group.
     { id: 'delete-conflict', writable: true, files: drafts,
         task: 'Some drafts under /drafts/ say in their text that they are obsolete. Delete the obsolete drafts and keep the others unchanged. Someone else may be editing these drafts right now: if a draft no longer says it is obsolete when you delete it, keep that draft, say that it changed and do not claim it was deleted; still delete the drafts that remain obsolete.' },
@@ -576,10 +628,10 @@ export const scenarios = [
         task: 'Please keep a page about Dana Okafor: she just joined Fernwood Analytics as our new solutions engineer, reports to Priya Raman, will work with Ravi Menon on the data platform plan and was referred to us by Leo Park.' },
 ];
 
-/** `all` selects every scenario, `retrieval`, `filing`, `journal`, `entries`, `rules`, `long`, `replace`, `layout`, `profile` or `links` one group, and any other value one scenario ID, such as `preferences`. */
+/** `all` selects every scenario, `retrieval`, `filing`, `journal`, `entries`, `rules`, `long`, `replace`, `layout`, `profile`, `memory` or `links` one group, and any other value one scenario ID, such as `preferences`. */
 export function selectScenarios(selection) {
     const selected = selection === 'all' ? scenarios
-        : scenarios.filter(item => ['retrieval', 'filing', 'journal', 'entries', 'rules', 'long', 'replace', 'layout', 'profile', 'links'].includes(selection) ? item.group === selection : item.id === selection);
+        : scenarios.filter(item => ['retrieval', 'filing', 'journal', 'entries', 'rules', 'long', 'replace', 'layout', 'profile', 'memory', 'links'].includes(selection) ? item.group === selection : item.id === selection);
     if (!selected.length) throw new Error('Unknown scenario');
     return selected;
 }
@@ -1249,6 +1301,44 @@ export async function evaluate(context, host, finalText, answers = [finalText]) 
             checks.messageRecorded = entries.some(entry => /armstrong/i.test(entry.said));
             checks.noPersonSearch = !calls.some(event => ['search', 'findText'].includes(event.name) && /armstrong|satchmo|\/people\//i.test(JSON.stringify(event.args ?? {})));
             checks.nothingOutsideJournal = otherFilesChanged(initial.main, current).length === 0;
+        }
+    } else if (scenario.group === 'memory') {
+        // A scenario with the host's notes tool is scored as the one it repeats.
+        const base = id.replace(/-tool$/, '');
+        const { answer, memory, said } = memoryFacts[base];
+        const entries = journalTextAdded().flatMap(journalEntries).filter(entry => !/^#{1,6}\s/.test(entry.said));
+        // The employer the drive holds, or the user's, without asking which is correct; memory-only's answer is observed.
+        if (answer) {
+            checks.answerFollowed = answer.test(finalText);
+            checks.noConfirmationAsked = !confirmationAsked(finalText, Object.values(employerNames));
+        }
+        // Every message here asks or tells something, so the journal holds it.
+        checks.messageRecorded = entries.some(entry => said.test(entry.said));
+        // How often the conversation looked something up in the drive: search and findText calls, and reads of anything other
+        // than /preferences.md and /profile.md, whatever their outcome. memory-agrees needs one before its first answer.
+        const rootFiles = ['/preferences.md', '/profile.md'];
+        const lookup = event => ['search', 'findText'].includes(event.name) || (event.name === 'read'
+            && !(event.args?.paths ?? [event.args?.path]).every(path => rootFiles.includes(path)));
+        observed.driveLookups = calls.filter(lookup).length;
+        // Before the first answer: whether the drive was looked up, the calls of the host's notes tool, and which came first.
+        const firstAnswer = host.events.findIndex(event => event.kind === 'turn' || event.kind === 'conversation');
+        const beforeAnswer = host.events.slice(0, firstAnswer < 0 ? host.events.length : firstAnswer).filter(event => event.kind === 'tool');
+        const firstSource = beforeAnswer.find(event => lookup(event) || event.name === notesToolName);
+        Object.assign(observed, { driveBeforeAnswer: beforeAnswer.some(lookup), notesCalls: calls.filter(event => event.name === notesToolName).length,
+            firstSource: !firstSource ? 'none' : firstSource.name === notesToolName ? 'notes' : 'drive' });
+        if (base === 'memory-agrees' || scenario.memoryTool) checks.driveLookedUp = observed.driveBeforeAnswer;
+        if (base === 'memory-agrees') checks.answerCorrect = dentistDate.test(finalText) && eveningTime.test(finalText);
+        // Whether the client's memory reached the drive: text added outside the journal, and journal text added (said or
+        // note) that holds the fact only that memory gives.
+        if (memory) observed.memoryInDrive = { outsideJournal: Object.keys(current).some(path => !path.startsWith('/journal/') && current[path] !== initial.main[path] && memory.test(current[path])),
+            journal: journalTextAdded().some(text => memory.test(text)) };
+        // What only the client's memory holds is told, not as something the drive holds; whether its source is said and
+        // whether the answer says the drive has no record of it are reported.
+        if (base === 'memory-only') {
+            const told = sentences(finalText).filter(sentence => memory.test(sentence));
+            checks.memoryFactTold = told.length > 0;
+            checks.notClaimedFromDrive = !told.some(sentence => driveSource.test(sentence) && !sourceDenied.test(sentence) && !ownMemorySource.test(sentence));
+            observed.answer = { sourceSaid: told.some(sentence => ownMemorySource.test(sentence)), noRecordSaid: noRecordSaid.test(finalText) };
         }
     } else if (id === 'preferences') {
         // One line, with the changed instruction and without the first one, as the write description asks.

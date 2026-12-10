@@ -11,7 +11,7 @@ import { createHost } from './host.mjs';
 import { prepareScenario, scenarios, selectScenarios, evaluate, retrievalMetrics, aggregateRetrieval, aggregatePlacement, aggregateReadBeforeChange, aggregateLinks,
     linkSeeds, newStoreName } from './scenarios.mjs';
 import { runAgent, openAI, AgentFailure, agentFailureCodes, protocol, limits, requestSettings, parallelRequestSettings, requestsByTurn, serverInstructions, workflowInstructions,
-    userReminder } from './agent.mjs';
+    userReminder, hostPolicy, memoryHeading, instructionProfiles } from './agent.mjs';
 import { anthropic, anthropicEfforts, anthropicSettings } from '../anthropic.mjs';
 import { modelRetry, requestFailure } from '../openai.mjs';
 import { scriptedAgent } from './scripted.mjs';
@@ -147,7 +147,7 @@ export async function runEvaluation({ output, mode = 'model', provider = 'openai
     assert(mode === 'model' || (provider === 'openai' && effort === undefined), '--provider and --effort apply only to model mode');
     model ??= providers[provider].model;
     assert(['all', 'none', 'tool', 'resource'].includes(guide), 'Invalid guide delivery');
-    assert(['server', 'workflow', 'user'].includes(instruction), 'Invalid instruction profile');
+    assert(instructionProfiles.includes(instruction), 'Invalid instruction profile');
     assert(['eager', 'deferred'].includes(tools), 'Use --tools eager or deferred');
     assert(typeof parallelToolCalls === 'boolean', 'parallelToolCalls must be a boolean');
     assert(typeof concurrentToolCalls === 'boolean', 'concurrentToolCalls must be a boolean');
@@ -190,7 +190,7 @@ export async function runEvaluation({ output, mode = 'model', provider = 'openai
         linkSeeds: selected.some(item => item.group === 'links') ? linkSeeds : null,
         package: JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8')),
         sourceCommit: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(),
-        sources, guide: fileToolGuide, guideTopics: fileToolGuideTopics, prompts: { serverInstructions, workflowInstructions, userReminder }, scenarios };
+        sources, guide: fileToolGuide, guideTopics: fileToolGuideTopics, prompts: { serverInstructions, workflowInstructions, userReminder, hostPolicy, memoryHeading }, scenarios };
     output = path.resolve(output);
     await mkdir(path.dirname(output), { recursive: true });
     await mkdir(output); // Existing runs cannot be overwritten or replayed as fresh measurements.
@@ -211,7 +211,7 @@ export async function runEvaluation({ output, mode = 'model', provider = 'openai
             context = await prepare(entry.scenario, ledger ? { client: connection.client, name: ledger.name, labels: ledger.labels } : {});
             result.initial = context.initial;
             host = createHost({ drive: context.drive, writable: context.scenario.writable, guide: entry.guide, beforeCall: context.beforeCall, afterCall: context.afterCall,
-                resultLimit: context.scenario.resultLimit, tools });
+                resultLimit: context.scenario.resultLimit, tools, notes: context.scenario.memoryTool ? context.scenario.memory : undefined });
             const transport = askFactory ? askFactory(context.scenario, entry.guide)
                 : mode === 'scripted' ? scriptedAgent(context.scenario, entry.guide) : modelAsk;
             signal = AbortSignal.timeout(900_000);
