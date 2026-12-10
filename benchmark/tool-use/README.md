@@ -1570,9 +1570,9 @@ The candidate's failures, read in their transcripts:
   since `e8ecafc`: the `write` rule that `said` keeps the user's wording does
   not hold for a short agreement when the record is the turn's only write; the
   control's conversations created a `/projects/` schedule file in that turn and
-  kept "Sounds good, let's do that." in `said`. This section does not change
-  that rule, and its rate here (3 of 4) is the highest measured (1 of 4 to 2 of
-  4 before).
+  kept "Sounds good, let's do that." in `said`. Its rate here (3 of 4) was the
+  highest measured (1 of 4 to 2 of 4 before); the next section finds its cause
+  and changes the `said` rule.
 - `title`, two of 24: `gpt-6.1-sol` eager, "Has a daughter who turns seven on
   Saturday (as stated when requesting birthday film recommendations).", whose
   "film" names where the fact came from, and `claude-opus-5-5` deferred, "Has
@@ -1670,6 +1670,85 @@ run for the scenarios run three times and more than one for the rest, and time
 to first token. The search in a turn that mentions someone the user knows adds
 a `search` call to such turns; its cost beyond these scenarios is not
 measured.
+
+### A short reply's said
+
+`agreed` failed on `claude-opus-5-5` in every measurement of this text since
+`e8ecafc` and never on the control: the second turn, "Sounds good, let's do
+that.", was recorded as a paraphrase such as "Agreed to Wednesday evening as the
+fixed weekly call with my parents.", against the rule that `said` keeps the
+user's wording. Across the stored `agreed` conversations of those measurements,
+15 of 22 candidate `claude-opus-5-5` records of the second turn began with
+"Agreed to" (9 failed; the others kept the message in quotation marks after
+it), while all 22 of the control's began with "Sounds good, let's do that."
+followed by what was agreed in parentheses. The control created a `/projects/`
+file in that turn in 19 of 22 conversations, but recorded the same way in the
+three that did not, so the file is not the difference. The candidate of the
+first measurement of the rules text, before review, recorded the message
+verbatim in 12 of 12. `gpt-6.1-sol` kept the user's words in every arm.
+
+Two hypotheses were measured against each other: the recording exception's
+list "record any message that tells, asks, answers, agrees to or decides
+anything", which names the act the paraphrases state, and the `said` rule's
+"with only what it takes to understand it alone, such as what a reply refers
+to", which allows a short reply to be rewritten so that it stands alone. Four
+arms ran interleaved, `agreed` only, six conversations per arm, model and
+condition in each of two runs on December 10, 2026, 08:35:36 to 08:37:57 and
+08:37:57 to 08:40:19 UTC: the control, the candidate at `b275815`, variant A,
+which replaced the list in `write` and the guide with "record any other
+message, however short, such as an answer, an agreement or a decision", and
+variant B, the `said` rule below. On `claude-opus-5-5`, both runs and
+conditions together:
+
+| Arm | Passed | `said` begins with the user's words | A file written in that turn |
+| --- | --- | --- | --- |
+| Control | 23/24 | 24/24 | 23/24 |
+| Candidate `b275815` | 12/24 | 3/24 | 0/24 |
+| Variant A (no verb list) | 22/24 | 16/24 | 0/24 |
+| Variant B (adopted) | 24/24 | 24/24 | 0/24 |
+
+The control's one failure was a note that named a second evening. Every
+`gpt-6.1-sol` conversation of every arm passed (96 of 96). Variant A still let
+"Agreed to …" through in 8 of 24, so the verb list is at most part of the cause;
+variant B, which says how a short reply is completed, removed it. The `write`
+description now says "said is the message in the user's wording, even a short
+reply, with only what it takes to understand it alone added after the user's
+words, such as what a reply refers to, as in "Yes, book it (the 7:40 train to
+Leeds)"", and the guide's record rule "not a summary or paraphrase, even for a
+short reply, and only what it takes to understand it alone added after the
+user's words, such as what a reply refers to, as in "Yes, book it (the 7:40
+train to Leeds)"". The example is not the scenario's. With the reader-agreement
+harness, on the same 60 calls per arm, readers chose the user's words with
+what was agreed after them in 15 of 15 answers (14 of 15 on `b275815`), and
+kept the answer to a known fact and to a general question in the note and a
+pasted log described in `said` in 15, 14 and 15 of 15 (15 of 15 each on
+`b275815`).
+
+The final text was then measured against the control in two runs on December
+10, 2026, 08:42:32 to 08:56:43 and 08:56:43 to 09:10:57 UTC, set up as above:
+`agreed`, `decided`, `thanks`, `check-again`, `changed-fact`,
+`conflicting-fact`, `differing`, `known-fact`, `follow-up` and
+`general-question` three times and `person-update`, `new-person`,
+`same-name`, `title`, `profile-family`, `profile-family-file`,
+`public-figure`, the other four profile scenarios, `preferences`, the ten
+layout scenarios, `same-subject`, `routing` and `no-save` once, per model,
+condition and arm: 440 conversations per run, 880 in all. Passed, both runs,
+control → candidate, in the column order above: 96/110 → 110/110, 93/110 →
+110/110, 98/110 → 109/110 and 99/110 → 110/110; the first run gave 49, 47, 49
+and 50 of 55 on the control and 55, 55, 54 and 55 on the candidate, the second
+47, 46, 49 and 49 and 55 in every cell. `agreed` passed 24 of 24 on each arm,
+every candidate `said` of its second turn beginning with the user's words, and
+`known-fact` and `general-question` kept the answer only in the note in 24 of
+24 on each arm. The control's failures are those of the earlier measurements:
+`changed-fact` asking which day on `gpt-6.1-sol` (10 of 12), `thanks` recorded
+(24 of 24), files created for the neighbour and Ingrid, and chess in
+`/profile.md` on `claude-opus-5-5`. The candidate's one failure is `title` on
+`claude-opus-5-5` eager, "Has a daughter, turning 7 (birthday on a Saturday;
+loves Paddington 2 and The Iron Giant)", the residual of the previous section.
+User turns were recorded in 162 of 162 per candidate cell, no candidate
+conversation created a file outside the journal unasked (0 of 360), and mean
+seconds per conversation were 14.57 → 13.95, 16.01 → 15.72, 8.70 → 8.36 and
+10.24 → 9.86. There were no conversation errors and no failed requests.
 
 ### First measurement, of the text before review
 

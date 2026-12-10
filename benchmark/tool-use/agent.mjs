@@ -12,8 +12,9 @@ import { openAI as openAITransport } from '../openai.mjs';
 // fact about the subject of an existing file outside the journal is added to that file without being asked, a new file
 // outside the journal is created only when the user asks, and a file with the same name but another subject is not added
 // to; a message that does nothing but greet, thank, say goodbye or react is not recorded, any message that tells, asks,
-// answers, agrees to or decides anything is, and a note is added when the turn answered, recommended, decided, agreed or
-// made or changed a file outside the journal. The write description and the guide's editing topic also say that
+// answers, agrees to or decides anything is, a record's said keeps the user's words even for a short reply, with what it
+// refers to added after them, and a note is added when the turn answered, recommended, decided, agreed or made or changed
+// a file outside the journal. The write description and the guide's editing topic also say that
 // /profile.md includes the people close to the user, such as family members, a partner or a manager, one short line per
 // person with only how they are related and their name or age, but not people the user only deals with, and that when the
 // user mentions someone they know, but not a public figure or an author they only name, the agent searches for a file

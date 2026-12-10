@@ -1408,8 +1408,9 @@ paragraph at the end of a file without reading it, says that replacing a file's 
 the version from a read that returned all of it and to reread on
 `FILE_CHANGED`, says its results identify files without their
 content, and says to record each user message with `record`: `said` is the
-message in the user's wording, with only what it takes to understand it alone,
-such as what a reply refers to, and long pasted material such as code, a log or
+message in the user's wording, even a short reply, with only what it takes to
+understand it alone added after the user's words, such as what a reply refers
+to, and long pasted material such as code, a log or
 a document is described in it instead of copied. A message that does nothing
 but greet, thank, say goodbye or react without telling anything is not
 recorded; any message that tells, asks, answers, agrees to or decides anything

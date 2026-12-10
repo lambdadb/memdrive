@@ -128,7 +128,7 @@ test('write records each user message with record, keeps documents under /people
         + 'the write then fails with FILE_CHANGED if the file changed since.';
     const append = 'Append adds content as a new paragraph at the end of a file by path or fileId without reading it, and creates the file when the path has none.';
     const entries = 'Record each user message with op record: said is the message in the user\'s wording, '
-        + 'with only what it takes to understand it alone, such as what a reply refers to; for long pasted material such as code, a log or a document, say in said what it is instead of copying it. '
+        + 'even a short reply, with only what it takes to understand it alone added after the user\'s words, such as what a reply refers to, as in "Yes, book it (the 7:40 train to Leeds)"; for long pasted material such as code, a log or a document, say in said what it is instead of copying it. '
         + 'Do not record a message that does nothing but greet, thank, say goodbye or react without telling anything; record any message that tells, asks, answers, agrees to or decides anything, however short. '
         + 'When in that turn you answered a question or recommended something, the user decided or agreed to something, or you made or changed a file outside the journal, add note: '
         + 'one short sentence of your own saying what came of it, whatever kind of message it was; recording the message itself does not count. '
@@ -639,7 +639,7 @@ test('guide index and both topics share immutable content without accessing the 
     // A record's said keeps the user's wording with only what makes it understandable alone, and its note is the agent's
     // one sentence; requested documents are the agent's text.
     for (const substance of [/do not record a message that does nothing but greet, thank, say goodbye or react without telling anything; record any message that tells, asks, answers, agrees to or decides anything, however short\./,
-        /A record's said is the user's message in their wording, with its examples, qualifications and corrections, not a summary or paraphrase, and only what it takes to understand it alone, such as what a reply refers to;/,
+        /A record's said is the user's message in their wording, with its examples, qualifications and corrections, not a summary or paraphrase, even for a short reply, and only what it takes to understand it alone added after the user's words, such as what a reply refers to, as in "Yes, book it \(the 7:40 train to Leeds\)";/,
         /for long pasted material such as code, a log or a document, say what it is instead of copying it\./,
         /When in that turn you answered a question or recommended something, the user decided or agreed to something, or you made or changed a file outside the journal, its note is one short sentence of your own saying what came of it, such as what you answered, recommended or decided, or the file you made, whatever kind of message it was; recording the message itself does not count\. For a statement that differs from an earlier entry, the note says what the earlier entry said and when\. A record has one note: when both apply, it says what came of the turn and what the earlier entry said and when\./,
         /on its own\. Journal entries follow the entry rules: do not record a message/,
