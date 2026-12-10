@@ -627,8 +627,8 @@ descriptions and guide topics name the drive rather than LambdaDB, say files and
 text rather than originals, and no longer mention the ranges of `search` hits;
 `list` and `findText` each describe their own `cursor`, the `update` operation's
 `version` says where it comes from as the single operation's does, every `fileId`
-says it comes from an earlier tool result, and the `guide` description ends with
-its topics. Runs of
+says it comes from an earlier tool result, and the `guide` description no longer
+ends with "Omit topic for the index. Reads and creates no drive files.". Runs of
 `memdrive-beam-session-replay-v35` offered the earlier text of those sentences; they are otherwise the same, with the same
 tools and store layout. Since v35, the instructions, the
 `write` and `search` descriptions and the guide's `editing` topic say that a
@@ -1014,16 +1014,18 @@ unjudged (failed or with a failed judge request). Compare classes separately.
 Injected test transports report `measured: false`. With `--amendments on`
 (default) the stage also judges amended rubric items and reports
 `amendedScores` beside `scores`; see [amendments](#amendments). The stage
-protocol is `memdrive-beam-replay-questions-v29`: the instructions and the `search` and `write` descriptions name the files that searching
-before a write and naming a file for its subject leave out as "outside the journal other than
-`/preferences.md` and `/profile.md`"; and the tool descriptions, schema field
-descriptions and guide topics name the drive rather than LambdaDB, say files and their
-text rather than originals, and no longer mention the ranges of `search` hits;
-`list` and `findText` each describe their own `cursor`, the `update` operation's
-`version` says where it comes from as the single operation's does, every `fileId`
-says it comes from an earlier tool result, and the `guide` description ends with
-its topics; `-v28` was the same stage with the earlier
-text. Since v28, the `search` description and
+protocol is `memdrive-beam-replay-questions-v29`. Of what the stage sends with its
+`guide`, `read`, `tree`, `list`, `search` and `findText` tools, these changed: the
+instructions and the `search` description name the files that searching before a
+write leaves out as "outside the journal other than `/preferences.md` and
+`/profile.md`"; the `read`, `tree` and `findText` descriptions, the `read` and
+`findText` field descriptions and the guide's `retrieval` and `editing` topics
+name the drive rather than LambdaDB and say files and their text rather than
+originals; the `search` description no longer mentions the ranges of its hits;
+`list` and `findText` each describe their own `cursor`; `read`'s `fileId` says it
+comes from an earlier tool result; and the `guide` description no longer ends
+with "Omit topic for the index. Reads and creates no drive files.". `-v28` was the
+same stage with the earlier text. Since v28, the `search` description and
 the guide's `editing` topic say that of differing entries the later one is
 current when the user said it changed or corrected it, and otherwise to tell
 both and ask which is correct; the instructions and the `search` description say

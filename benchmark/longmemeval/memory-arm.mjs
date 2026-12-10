@@ -26,13 +26,14 @@ import { answerRules, developerText, referenceFrames, sessionBlock, turnText, wi
 import { assertOwner, findStore, lambdadbConnection } from '../beam/replay-store.mjs';
 import { modelRetry, requestFailure } from '../openai.mjs';
 
-// v19: the instructions and the search and write descriptions name the files that searching before a write and naming a
-// file for its subject leave out as "outside the journal other than /preferences.md and /profile.md"; the tool descriptions, schema
-// field descriptions and guide topics name the drive rather than LambdaDB, say files and their text rather than originals and
-// no longer mention the ranges of search hits; list and findText each describe their own cursor; the update operation's
-// version says where it comes from as the single operation's does; every fileId says it comes from an earlier tool result;
-// and the guide description ends with its topics. Tool behavior and the reference arms' answer rules are
-// unchanged, so the reference arms also continue runs of v18.
+// v19: the memory arm offers guide, read, tree, list, search and findText, and of what it sends these changed: the
+// instructions and the search description name the files that searching before a write leaves out as "outside the
+// journal other than /preferences.md and /profile.md"; the read, tree and findText descriptions, the read and findText
+// field descriptions and the guide's retrieval and editing topics name the drive rather than LambdaDB and say files and
+// their text rather than originals; the search description no longer mentions the ranges of its hits; list and findText
+// each describe their own cursor; read's fileId says it comes from an earlier tool result; and the guide description no
+// longer ends with "Omit topic for the index. Reads and creates no drive files.". Tool behavior and the reference arms'
+// answer rules are unchanged, so the reference arms also continue runs of v18.
 // v18: the search description and the guide's editing topic say that of differing entries the later one is current when
 // the user said it changed or corrected it, and otherwise to tell both and ask; the memory arm's developer message, the
 // SDK's fileToolInstructions, and the search description say that results found earlier in the conversation answer a

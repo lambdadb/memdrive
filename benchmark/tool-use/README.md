@@ -3062,8 +3062,11 @@ the model cannot see or use, without changing a rule:
   operation's does, and `delete`'s says the same source.
 - Every `fileId` field says "A stable fileId from an earlier tool result."
   instead of "returned by MemDrive".
-- The `guide` description ends with its topics: the `topic` field says to omit
-  it for the index, and `readOnly` says the tool changes nothing.
+- The `guide` description ends with its topics, without "Omit topic for the
+  index. Reads and creates no drive files.": the `topic` field already says to
+  omit it for the index, and that the tool changes nothing is not restated (no
+  harness here passes the definition's `readOnly` to the model). Guide calls
+  did not change (below).
 
 The `write` sentence "Keep the user's wording for what they said." stays,
 although the `said` rule repeats it for journal entries: removing it changed
@@ -3128,8 +3131,9 @@ against 0.15; and the first `load_tools` of a deferred conversation named
 `write` in 190 of 210 conversations of each arm for each model.
 
 Guide calls were counted in a separate pair of runs of every scenario once
-with `--guide tool --tools eager` in each window, on the candidate before the
-revision below, whose `guide` description is the committed one: `gpt-6.1-sol`
+with `--guide tool --tools eager` in each window, on the first of the two
+rejected candidates described next, whose `guide` description is the committed
+one: `gpt-6.1-sol`
 called `guide` in 5 and 4 of 110 conversations (control, candidate), always
 with a topic (`editing` in `cleanup` and `delete-conflict`, `retrieval` once in
 `replace-long`), and `claude-opus-5-5` in none of 110 in either arm. Neither
@@ -3171,6 +3175,16 @@ Two candidates were measured first and rejected:
 
 What these runs do not cover: other models and efforts, the `tool` and
 `resource` guide channels beyond the guide-call count, and live LambdaDB.
+
+Not covered by this change, as follow-ups: error messages the model sees still
+use the old terms, "LambdaDB rejected the drive tree request…" from `tree` and
+"Each oldText must match exactly once in the original file." and "Exact edits
+overlap in the original file." from `write`; error text is model-read and would
+need its own measurement. The benchmark's `--instruction workflow` and
+`--instruction user` texts (`workflowInstructions` and `userReminder` in
+[agent.mjs](agent.mjs)) still say "the relevant originals"; they are harness
+text outside the SDK and were left unchanged so that this protocol changes no
+harness text.
 
 ## Reproducibility and evidence
 

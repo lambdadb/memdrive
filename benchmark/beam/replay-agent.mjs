@@ -10,11 +10,12 @@ import { createFileTools, fileToolError, getFileToolDefinitions } from '@functio
 import { openAI as openAITransport, requestFailure } from '../openai.mjs';
 
 // v36: the instructions and the search and write descriptions name the files that searching before a write and naming a
-// file for its subject leave out as "outside the journal other than /preferences.md and /profile.md"; the tool descriptions, schema
-// field descriptions and guide topics name the drive rather than LambdaDB, say files and their text rather than originals and
-// no longer mention the ranges of search hits; list and findText each describe their own cursor; the update operation's
-// version says where it comes from as the single operation's does; every fileId says it comes from an earlier tool result;
-// and the guide description ends with its topics. Tool behavior and the store layout are unchanged.
+// file for its subject leave out as "outside the journal other than /preferences.md and /profile.md"; the tool
+// descriptions, schema field descriptions and guide topics name the drive rather than LambdaDB, say files and their
+// text rather than originals and no longer mention the ranges of search hits; list and findText each describe their own
+// cursor; the update operation's version says where it comes from as the single operation's does; every fileId says it
+// comes from an earlier tool result; and the guide description no longer ends with "Omit topic for the index. Reads and
+// creates no drive files.". Tool behavior and the store layout are unchanged.
 // v35: the instructions, the write and search descriptions and the guide's editing topic change what is recorded and
 // searched: a message that does nothing but greet, thank, say goodbye or react is not recorded; a note is added when the
 // turn answered, recommended, decided, agreed or changed a file outside the journal; a new fact about the subject of an

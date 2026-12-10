@@ -310,15 +310,18 @@ answers the memory arm and `full-user` on a stratified subset. Both commands
 skip recorded work and resume after an interruption; a recorded failure (an
 answer or judgment that failed, or a question whose store failed to build twice)
 stays recorded, so delete its directory or `memory.json` to ask it again.
-The run protocol is `memdrive-longmemeval-memory-arm-v19`, whose instructions
-and `search` and `write` descriptions name the files that searching before a
-write and naming a file for its subject leave out as "outside the journal other than
-`/preferences.md` and `/profile.md`", whose tool descriptions,
-schema field descriptions and guide topics name the drive rather than LambdaDB,
-say files and their text rather than originals and no longer mention the ranges
-of `search` hits, whose `list` and `findText` each describe their own `cursor`,
-whose `fileId` fields say they come from an earlier tool result and whose `guide`
-description ends with its topics, whose `search`
+The run protocol is `memdrive-longmemeval-memory-arm-v19`. Of what the memory
+arm sends with its `guide`, `read`, `tree`, `list`, `search` and `findText`
+tools, these changed: its instructions and `search` description name the files
+that searching before a write leaves out as "outside the journal other than
+`/preferences.md` and `/profile.md`"; its `read`, `tree` and `findText`
+descriptions, `read` and `findText` field descriptions and guide `retrieval` and
+`editing` topics name the drive rather than LambdaDB and say files and their text
+rather than originals; its `search` description no longer mentions the ranges of
+its hits; `list` and `findText` each describe their own `cursor`; `read`'s
+`fileId` says it comes from an earlier tool result; and the `guide` description
+no longer ends with "Omit topic for the index. Reads and creates no drive
+files.". It is also the protocol whose `search`
 description and guide `editing` topic say that of differing entries the later
 one is current when the user said it changed or corrected it and otherwise to
 tell both and ask, whose `fileToolInstructions` and `search` description say
