@@ -321,7 +321,9 @@ rather than originals; its `search` description no longer mentions the ranges of
 its hits; `list` and `findText` each describe their own `cursor`; `read`'s
 `fileId` says it comes from an earlier tool result; and the `guide` description
 no longer ends with "Omit topic for the index. Reads and creates no drive
-files.". It is also the protocol whose `search`
+files."; and the error messages of `read`, `tree` and `findText` say the drive or
+files instead of LambdaDB and originals, with the same codes and details. It is
+also the protocol whose `search`
 description and guide `editing` topic say that of differing entries the later
 one is current when the user said it changed or corrected it and otherwise to
 tell both and ask, whose `fileToolInstructions` and `search` description say

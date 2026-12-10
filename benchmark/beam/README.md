@@ -628,7 +628,9 @@ text rather than originals, and no longer mention the ranges of `search` hits;
 `list` and `findText` each describe their own `cursor`, the `update` operation's
 `version` says where it comes from as the single operation's does, every `fileId`
 says it comes from an earlier tool result, and the `guide` description no longer
-ends with "Omit topic for the index. Reads and creates no drive files.". Runs of
+ends with "Omit topic for the index. Reads and creates no drive files.". Error
+messages the tools can return say the drive, files or the file's current text
+instead of LambdaDB and originals, with the same codes and details. Runs of
 `memdrive-beam-session-replay-v35` offered the earlier text of those sentences; they are otherwise the same, with the same
 tools and store layout. Since v35, the instructions, the
 `write` and `search` descriptions and the guide's `editing` topic say that a
@@ -1024,8 +1026,10 @@ name the drive rather than LambdaDB and say files and their text rather than
 originals; the `search` description no longer mentions the ranges of its hits;
 `list` and `findText` each describe their own `cursor`; `read`'s `fileId` says it
 comes from an earlier tool result; and the `guide` description no longer ends
-with "Omit topic for the index. Reads and creates no drive files.". `-v28` was the
-same stage with the earlier text. Since v28, the `search` description and
+with "Omit topic for the index. Reads and creates no drive files."; and the error
+messages of `read`, `tree` and `findText` say the drive or files instead of
+LambdaDB and originals, with the same codes and details. `-v28` was the same
+stage with the earlier text. Since v28, the `search` description and
 the guide's `editing` topic say that of differing entries the later one is
 current when the user said it changed or corrected it, and otherwise to tell
 both and ask which is correct; the instructions and the `search` description say

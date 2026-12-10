@@ -10,7 +10,9 @@ import { openAI as openAITransport } from '../openai.mjs';
 // text rather than originals and no longer mention the ranges of search hits; list and findText each describe their own
 // cursor; the update operation's version says where it comes from as the single operation's does; every fileId says it
 // comes from an earlier tool result; and the guide description no longer ends with "Omit topic for the index. Reads and
-// creates no drive files.". Tool behavior, the guide topics' rules, scenarios and scoring are unchanged.
+// creates no drive files.". Error messages the tools can return say the drive, files or the file's current text instead
+// of LambdaDB and originals, with the same codes and details. Tool behavior, the guide topics' rules, scenarios and
+// scoring are unchanged.
 // v52: the instructions, the write and search descriptions and the guide's editing topic state four rules: results already
 // found in the conversation answer a follow-up unless the user said it changed or asked to check again, and search before
 // writing concerns files outside the journal, /preferences.md and /profile.md; of differing entries the later one is

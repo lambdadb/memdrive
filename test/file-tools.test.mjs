@@ -404,8 +404,11 @@ test('tools work on main only: inputs with at are rejected before storage and re
     assert.equal((await tools.execute('findText', { query: 'monday' })).hits[0].fileId, file.fileId);
     await tools.execute('write', { op: 'update', fileId: file.fileId, edits: [{ oldText: 'Monday', newText: 'Tuesday' }] });
     assert.equal((await drive.read({ fileId: file.fileId })).content, 'Meet on Tuesday.');
+    // The message the model reads names the file's current text, not the stored original.
     await assert.rejects(tools.execute('write', { op: 'update', fileId: file.fileId, edits: [{ oldText: 'Monday', newText: 'Wednesday' }] }),
-        { code: 'EDIT_CONFLICT' });
+        { code: 'EDIT_CONFLICT', message: 'Each oldText must match exactly once in the file\'s current text.' });
+    await assert.rejects(tools.execute('write', { op: 'update', fileId: file.fileId, edits: [{ oldText: 'Meet on', newText: 'A' }, { oldText: 'on Tuesday', newText: 'B' }] }),
+        { code: 'EDIT_CONFLICT', message: 'Exact edits overlap in the file\'s current text.' });
     for (const path of ['/a.txt', '/b.txt']) await tools.execute('write', { op: 'create', path, content: 'needle' });
     assert.deepEqual(await tools.execute('tree', {}), { fileCount: 3, folders: [{ path: '/notes/', fileCount: 1 }], truncated: false });
     assert.deepEqual(await tools.execute('tree', { prefix: '/notes/' }), { fileCount: 1, folders: [], truncated: false });

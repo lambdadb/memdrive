@@ -1117,7 +1117,7 @@ test('tree reports truncation at the bucket limit, reads checkpoints, and passes
     fixture.facetBudget = { buckets: 2 };
     const error = await small.tree().catch(cause => cause);
     assert.deepEqual([error.code, error.status], ['DATABASE_ERROR', 400]);
-    assert.match(fileToolError(error).error.message, /^LambdaDB rejected the drive tree request\. If the drive has very many or very deep folders, pass a narrower prefix; folders of search hit paths are candidates\.$/);
+    assert.match(fileToolError(error).error.message, /^The drive rejected the tree request\. If the drive has very many or very deep folders, pass a narrower prefix; folders of search hit paths are candidates\.$/);
     // List counts with a single kind bucket, so the folder budget does not affect it.
     assert.equal((await small.list()).files.length, 3);
     fixture.facetBudget = undefined;

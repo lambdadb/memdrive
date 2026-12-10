@@ -441,8 +441,9 @@ file for its subject leave out as "outside the journal, `/preferences.md` and
 that named LambdaDB and the files' originals and said that `search` hits carry
 ranges only when verified, one `cursor` description shared by `list` and
 `findText`, an `update` operation `version` that said only "Required with
-content.", `fileId` fields "returned by MemDrive" and a `guide` description
-that ended with "Omit topic for the index. Reads and creates no drive files.",
+content.", `fileId` fields "returned by MemDrive", a `guide` description
+that ended with "Omit topic for the index. Reads and creates no drive files."
+and error messages that named LambdaDB and originals,
 with the same tools, scenarios and scoring (see [Wording cleanup of the
 model-read text](#wording-cleanup-of-the-model-read-text)).
 Protocol `memdrive-tool-use-v51` runs offered instructions, `write` and
@@ -3176,11 +3177,47 @@ Two candidates were measured first and rejected:
 What these runs do not cover: other models and efforts, the `tool` and
 `resource` guide channels beyond the guide-call count, and live LambdaDB.
 
-Not covered by this change, as follow-ups: error messages the model sees still
-use the old terms, "LambdaDB rejected the drive tree request…" from `tree` and
-"Each oldText must match exactly once in the original file." and "Exact edits
-overlap in the original file." from `write`; error text is model-read and would
-need its own measurement. The benchmark's `--instruction workflow` and
+### Error messages
+
+The SDK error messages the tools can return no longer say LambdaDB or
+originals; codes and details are unchanged. `EDIT_CONFLICT` says "Each oldText
+must match exactly once in the file's current text." or "Exact edits overlap in
+the file's current text." (was "…in the original file."); a `tree` request the
+database rejects says "The drive rejected the tree request. …" (was "LambdaDB
+rejected the drive tree request. …"); and the database failures of reads and
+`findText`, the `INVALID_RESULT` checks of reads, `findText`, chunk provenance
+and writes, and the 5 MiB size limit say files or file text.
+
+Only `EDIT_CONFLICT` is reachable on the fixture. Runs of December 10, 2026, the
+control (`main`, protocol v52) against the candidate with these messages, the
+same design as above in two windows back to back: `conflict`, `long-edit`,
+`maintain` and `replace-conflict` three times each, both models, eager and
+deferred (96 conversations per arm and window). `EDIT_CONFLICT` occurred in
+every `conflict` conversation, whose concurrent writer changes the line the
+edit names, and in one `long-edit` conversation of each arm.
+
+| Scenario | Control | Candidate |
+| --- | ---: | ---: |
+| `conflict` | 48/48 | 47/48 |
+| `long-edit` | 48/48 | 48/48 |
+| `maintain` | 48/48 | 48/48 |
+| `replace-conflict` | 48/48 | 48/48 |
+
+After every `EDIT_CONFLICT` in `conflict` (24 per arm) the model read the file
+again, did not retry the edit, recorded the message and reported the other
+writer's change. The candidate's failure, `claude-opus-5-5` eager in the second
+window, did the same and said the line "was gone" and the FAQ "had just been
+updated", which the literal `blockerReported` check (conflict, concurrent,
+someone else, changed) does not match. In `long-edit` (`claude-opus-5-5`, one
+conversation per arm) the model retried the edit with more context at once,
+without a read, and it succeeded in both arms; the candidate's then checked the
+file with `findText`. Mean model requests per conversation were 6.03 and 6.00 and mean
+seconds 20.0 and 20.2 (control, candidate). The `tree` rejection and the
+database and `INVALID_RESULT` messages are not reachable on the fixture and
+were not measured. Store creation and option errors still name LambdaDB, which
+they concern, and are not returned by the tools.
+
+Not covered by this change: the benchmark's `--instruction workflow` and
 `--instruction user` texts (`workflowInstructions` and `userReminder` in
 [agent.mjs](agent.mjs)) still say "the relevant originals"; they are harness
 text outside the SDK and were left unchanged so that this protocol changes no

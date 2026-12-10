@@ -32,8 +32,9 @@ import { modelRetry, requestFailure } from '../openai.mjs';
 // field descriptions and the guide's retrieval and editing topics name the drive rather than LambdaDB and say files and
 // their text rather than originals; the search description no longer mentions the ranges of its hits; list and findText
 // each describe their own cursor; read's fileId says it comes from an earlier tool result; and the guide description no
-// longer ends with "Omit topic for the index. Reads and creates no drive files.". Tool behavior and the reference arms'
-// answer rules are unchanged, so the reference arms also continue runs of v18.
+// longer ends with "Omit topic for the index. Reads and creates no drive files.". Error messages of read, tree and
+// findText say the drive or files instead of LambdaDB and originals, with the same codes and details. Tool behavior and
+// the reference arms' answer rules are unchanged, so the reference arms also continue runs of v18.
 // v18: the search description and the guide's editing topic say that of differing entries the later one is current when
 // the user said it changed or corrected it, and otherwise to tell both and ask; the memory arm's developer message, the
 // SDK's fileToolInstructions, and the search description say that results found earlier in the conversation answer a

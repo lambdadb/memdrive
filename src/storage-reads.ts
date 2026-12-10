@@ -72,18 +72,18 @@ export async function fetchOriginals(handle: Handle, name: string, ref: ViewRef,
     try {
         response = await nativeRequest(() => handle.docs.fetch({ ids: fileIds.map(originalId), ...viewRead(ref) }, nativeOptions(signal)), signal);
     } catch (cause) {
-        throw databaseError(cause, 'Could not read file originals.');
+        throw databaseError(cause, 'Could not read files.');
     }
     checkAbort(signal);
     const originals = new Map<string, Record<string, unknown>>();
     const expected = new Set(fileIds);
     const docs = resultDocs(response, name, fileIds.length);
     if (response.isDocsInline !== true || response.total !== docs.length)
-        throw new MemDriveError('INVALID_RESULT', 'Read did not confirm the original document count.');
+        throw new MemDriveError('INVALID_RESULT', 'Read did not confirm the number of files.');
     for (const doc of docs) {
         if (!validFileId(doc.fileId) || doc.id !== originalId(doc.fileId) || doc.kind !== 'file'
             || !validPath(doc.path) || !expected.has(doc.fileId) || originals.has(doc.fileId))
-            throw new MemDriveError('INVALID_RESULT', 'Read returned unexpected or duplicate file originals.');
+            throw new MemDriveError('INVALID_RESULT', 'Read returned unexpected or duplicate files.');
         originals.set(doc.fileId, doc);
     }
     return originals;

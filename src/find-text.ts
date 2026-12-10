@@ -152,7 +152,7 @@ export function fileTextFinder(handle: Handle, name: string, schema: MetadataSch
             fields: { include: upperBound ? fileEntryFields : [...fileEntryFields, 'body'] },
             query: { bool },
         }, nativeOptions(signal)), signal);
-        const failed = (cause: unknown) => databaseError(cause, 'Could not read file originals for text matching.');
+        const failed = (cause: unknown) => databaseError(cause, 'Could not read files for text matching.');
         let response;
         try {
             response = await send(literal === undefined ? clauses
@@ -221,7 +221,7 @@ export function fileTextFinder(handle: Handle, name: string, schema: MetadataSch
             if (!doc) throw unavailable();
             const file = decodeFile(doc, schema);
             if (originalId(file.fileId) !== resume.id)
-                throw new MemDriveError('INVALID_RESULT', 'Text matching returned an unexpected file original.');
+                throw new MemDriveError('INVALID_RESULT', 'Text matching returned an unexpected file.');
             if (resume.fingerprint !== undefined && resume.fingerprint !== await fingerprintOf(file))
                 throw unavailable();
             if (resume.offset > file.content.length || insidePair(file.content, resume.offset))
@@ -246,7 +246,7 @@ export function fileTextFinder(handle: Handle, name: string, schema: MetadataSch
             const id = originalId(file.fileId);
             // Strictly ascending IDs after the cursor also exclude duplicates.
             if (after !== undefined && id <= after)
-                throw new MemDriveError('INVALID_RESULT', 'Text matching returned an unexpected file original.');
+                throw new MemDriveError('INVALID_RESULT', 'Text matching returned an unexpected file.');
             if (upper !== undefined && id > upper) return { result };
             const stopped = await examine(file, id, 0);
             if (stopped) return stopped;
