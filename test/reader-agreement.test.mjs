@@ -65,6 +65,7 @@ test('cases take defaults, keep their steps in order and refuse invalid or missp
 test('a reply counts only when its answer is one of the case\'s answers', () => {
     assert.deepEqual(parseReply(reply(' Yes '), ['yes', 'no']), { message: JSON.stringify({ reason: 'The write description says so.', answer: ' Yes ' }), answer: 'yes', reason: 'The write description says so.' });
     assert.equal(parseReply([{ type: 'message', content: [{ text: 'Here it is:\n```json\n{"reason": "r", "answer": "/Preferences.md"}\n```' }] }], ['/preferences.md', 'none']).answer, '/preferences.md');
+    assert.equal(parseReply(reply('yes'), [' Yes ', 'no']).answer, ' Yes ');
     assert.equal(parseReply(reply('maybe'), ['yes', 'no']).answer, null);
     assert.equal(parseReply([{ type: 'message', content: [{ text: 'yes' }] }], ['yes', 'no']).answer, null);
     assert.equal(parseReply([{ type: 'reasoning' }], ['yes', 'no']).answer, null);

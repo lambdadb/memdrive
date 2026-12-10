@@ -5,6 +5,8 @@ import assert from 'node:assert/strict';
 
 const caseKeys = new Set(['id', 'conversation', 'message', 'turn', 'question', 'answers', 'intended']);
 const isText = value => typeof value === 'string' && value.trim() !== '';
+/** How a reply's answer and a case's answers are compared: ignoring case and surrounding space. */
+const normal = text => text.trim().toLowerCase();
 
 /** Whether `step` is a user message, an assistant answer or a tool call with its arguments and result. */
 function isStep(step) {
@@ -36,7 +38,7 @@ export function parseCases(value) {
             `${id}: conversation and turn steps are { user }, { assistant } or { call, args, result }`);
         assert(isText(message) && isText(question), `${id}: message and question are required`);
         assert(Array.isArray(answers) && answers.length >= 2 && answers.every(isText)
-            && new Set(answers.map(answer => answer.trim().toLowerCase())).size === answers.length,
+            && new Set(answers.map(normal)).size === answers.length,
             `${id}: answers are at least two strings that differ other than in case and surrounding space, as replies are matched`);
         assert(intended === undefined || answers.includes(intended), `${id}: intended must be one of the answers`);
         return { id, conversation, message, turn, question, answers, ...(intended === undefined ? {} : { intended }) };
@@ -67,7 +69,7 @@ export function parseReply(output, answers) {
     const start = message.indexOf('{'), end = message.lastIndexOf('}');
     let parsed;
     try { parsed = start === -1 ? undefined : JSON.parse(message.slice(start, end + 1)); } catch { parsed = undefined; }
-    const given = typeof parsed?.answer === 'string' ? parsed.answer.trim().toLowerCase() : null;
-    const answer = answers.find(item => item.toLowerCase() === given) ?? null;
+    const given = typeof parsed?.answer === 'string' ? normal(parsed.answer) : null;
+    const answer = answers.find(item => normal(item) === given) ?? null;
     return { message, answer, reason: typeof parsed?.reason === 'string' ? parsed.reason : null };
 }
