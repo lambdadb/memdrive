@@ -1568,6 +1568,14 @@ extends its own instructions should name only the tools it offers. `guide()` ret
 index of topics, and `guide({ topic })` returns the selected topic. Both return
 the exported versioned text without reading drive files.
 
+Some clients store the server's instructions and the tool descriptions and
+schemas when they first connect, and show a model that copy in later
+conversations. A model there reads the text from the time of connection, not
+the current text, until the user reconnects the connector; after an update that
+changes the instructions, descriptions or schemas, reconnect it in such a
+client. What the tools return, including errors, notices and `guide` topics,
+comes from the server on every call, so it is current in every client.
+
 Other clients that load a connector's tools on demand give a model only the
 tool names at the start of a conversation: the server's instructions and the
 tool descriptions reach the model when it looks the tools up, not before. In
