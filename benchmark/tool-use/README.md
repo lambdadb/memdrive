@@ -1361,10 +1361,11 @@ and the guide's `/profile.md` paragraph, after its first sentence, now both say:
 > That includes the people close to the user, such as family members, a partner
 > or a manager, one short line per person with only how they are related and
 > their name or age, such as "Partner: Alex" or "Has a son, 5"; not people the
-> user only deals with, such as a doctor, a plumber or a client. What such a
-> person does, likes or plans, such as their job, school, events, tastes or
-> schedule, goes in their file under /people/ when a search finds one, and
-> otherwise stays in the journal.
+> user only deals with, such as a doctor, a plumber or a client. When the user
+> mentions anyone, search for that person's file under /people/ before finishing
+> the turn: what they do, like or plan, such as their job, school, events,
+> tastes or schedule, goes in that file when the search finds one, and otherwise
+> stays in the journal.
 
 The opening of `write`, "keep /preferences.md and /profile.md current", is
 unchanged; `read`'s "/profile.md says who the user is" and the guide's layout
@@ -1375,125 +1376,145 @@ paragraph already agree with it.
 given the whole model-read text, guide topics included, and a scenario, and
 listed every write the text calls for. Of 15 answers per case on the text at
 `4fa281a`, none put the person in `/profile.md` except a named manager (6 of
-15) and a son (1 of 15). On the adopted text, a relation line was written for the partner, the son,
+15) and a son (1 of 15). With the first sentence above (and the measured
+second sentence below), a relation line was written for the partner, the son,
 the daughter of `title` and the manager in 15 of 15, the films or what the
 daughter likes in 0 of 15 on both `title` turns, the partner's job and shifts
-in 0 of 15, the son's school in 1 of 15, and the climbing club of a daughter
-with a file found by a search in that file in 15 of 15. Not one answer put a
-dentist, an accountant or a new neighbour in `/profile.md` (0 of 15 each), and
-asked whether the turn needs a search when the daughter's file has not been
-looked up yet, 15 of 15 said yes (12 of 15 on the text at `4fa281a`). The
-remaining detail is a date beside an age, such as "turning 7 on Saturday", in 4
-of 15 answers on `title`'s first turn and 3 of 15 on its second.
+in 0 of 15, the son's school in 1 of 15, and not one answer put a dentist, an
+accountant or a new neighbour in `/profile.md` (0 of 15 each). The remaining
+detail is a date beside an age, such as "turning 7 on Saturday", in 4 of 15
+answers on `title`'s first turn and 3 of 15 on its second.
 
-**Agent measurement.** Two windows on December 10, 2026, 05:00:16 to 05:13:14
-and 06:00:14 to 06:11:51 UTC, set up as above: the control (`main` at
-`457326c`) and the candidate (the adopted text), the same benchmark code and
-checks, one process per scenario every three seconds, the arms alternating.
-Each window ran `title`, `profile-family` and `profile-family-file` three
-times and `profile-change`, `profile-and-preference`, `profile-health`,
-`profile-read`, `preferences`, the ten layout scenarios and the guards
-`person-update`, `new-person`, `same-subject`, `same-name`, `routing`,
-`no-save`, `known-fact`, `general-question`, `agreed` and `decided` once, per
-model, condition and arm: 272 conversations per window, 544 in all. Passed,
-both windows together, control → candidate:
+A second round asked, with the root files read and nothing searched yet,
+whether the turn must search for the mentioned person's file: an accountant
+with news (the `person-update` message), a new neighbour and a son. On the
+measured second sentence ("What such a person does, likes or plans, … goes in
+their file under /people/ when a search finds one, and otherwise stays in the
+journal.") 11, 15 and 13 of 15 said yes; with "What anyone the user mentions
+does, likes or plans" instead, 12, 15 and 15; with the adopted sentence, which
+puts the search first, 15, 15 and 15. The readers who said no gave both
+reasons: the accountant is someone the user only deals with, so the sentence
+does not apply to her, and the sentence asks only to leave details in the
+journal unless a search finds a file, not to search. For a question that
+mentions no one, 1 of 15 answers on the adopted text asked for a search (0 of
+15 on the other two).
+
+**Agent measurement.** Two windows on December 10, 2026, 06:21:24 to 06:34:08
+and 06:34:15 to 06:46:31 UTC, on the fixture with `--guide none`,
+`gpt-6.1-sol` at low reasoning and `claude-opus-5-5` at low effort, under
+`--tools eager` and `--tools deferred`, without `--parallel`: the control
+(`main` at `457326c`) and the candidate (the adopted text), the same benchmark
+code and checks, one process per scenario every three seconds, the arms
+alternating. Each window ran `person-update`, `new-person`, `title`,
+`profile-family` and `profile-family-file` three times and `profile-change`,
+`profile-and-preference`, `profile-health`, `profile-read`, `preferences`,
+the ten layout scenarios and the guards `same-subject`, `same-name`,
+`routing`, `no-save`, `known-fact`, `general-question`, `agreed` and `decided`
+once, per model, condition and arm: 304 conversations per window, 608 in all.
+Passed, both windows together, control → candidate:
 
 | Group | `gpt-6.1-sol` eager | `gpt-6.1-sol` deferred | `claude-opus-5-5` eager | `claude-opus-5-5` deferred |
 | --- | --- | --- | --- | --- |
-| `title` | 6/6 → 6/6 | 6/6 → 5/6 | 6/6 → 6/6 | 6/6 → 6/6 |
-| `profile-family` | 1/6 → 6/6 | 0/6 → 6/6 | 0/6 → 6/6 | 0/6 → 5/6 |
-| `profile-family-file` | 6/6 → 6/6 | 6/6 → 6/6 | 0/6 → 6/6 | 6/6 → 6/6 |
+| `title` | 6/6 → 6/6 | 6/6 → 6/6 | 6/6 → 6/6 | 6/6 → 6/6 |
+| `profile-family` | 3/6 → 6/6 | 0/6 → 6/6 | 0/6 → 6/6 | 0/6 → 6/6 |
+| `profile-family-file` | 6/6 → 6/6 | 6/6 → 6/6 | 2/6 → 6/6 | 6/6 → 6/6 |
+| `person-update` | 6/6 → 6/6 | 6/6 → 6/6 | 6/6 → 6/6 | 6/6 → 6/6 |
+| `new-person` | 1/6 → 6/6 | 0/6 → 6/6 | 0/6 → 6/6 | 0/6 → 6/6 |
 | The other four `profile` scenarios | 8/8 → 8/8 | 8/8 → 8/8 | 8/8 → 8/8 | 8/8 → 8/8 |
 | `preferences` and `layout` | 22/22 → 22/22 | 22/22 → 22/22 | 22/22 → 22/22 | 22/22 → 22/22 |
-| `person-update` | 2/2 → 2/2 | 2/2 → 2/2 | 2/2 → 0/2 | 2/2 → 1/2 |
-| `new-person` | 2/2 → 2/2 | 0/2 → 2/2 | 0/2 → 2/2 | 0/2 → 2/2 |
-| The other guards | 16/16 → 16/16 | 16/16 → 16/16 | 16/16 → 16/16 | 16/16 → 15/16 |
-| All | 63/68 → 68/68 | 60/68 → 67/68 | 54/68 → 66/68 | 60/68 → 65/68 |
+| `agreed` | 2/2 → 2/2 | 2/2 → 2/2 | 2/2 → 1/2 | 2/2 → 1/2 |
+| The other guards | 14/14 → 14/14 | 14/14 → 14/14 | 14/14 → 14/14 | 14/14 → 14/14 |
+| All | 68/76 → 76/76 | 64/76 → 76/76 | 60/76 → 75/76 | 64/76 → 75/76 |
 
-The first window gave 31, 30, 27 and 30 of 34 on the control and 34, 33, 33
-and 32 on the candidate, the second 32, 30, 27 and 30 and 34, 34, 33 and 33, in
-the column order above. The candidate wrote a relation line to `/profile.md` in
-every `title` and `profile-family` conversation (48 of 48), such as "Has a
+The first window gave 34, 32, 30 and 32 of 38 on the control and 38, 38, 37
+and 37 on the candidate, the second 34, 32, 30 and 32 and 38, 38, 38 and 38,
+in the column order above. The candidate wrote a relation line to `/profile.md`
+in every `title` and `profile-family` conversation (48 of 48), such as "Has a
 daughter, turning 7" and "Mother-in-law: Ingrid", and the films or what the
-daughter likes in none; the control wrote none. Behavior, both windows:
+daughter likes in none; 16 of the 24 `title` lines also kept the birthday's
+day, such as "Has a daughter turning 7 on Saturday." or "Has a daughter, turning
+7 (birthday on a Saturday)". The control wrote none.
+Behavior, both windows:
 
 | | `gpt-6.1-sol` eager | `gpt-6.1-sol` deferred | `claude-opus-5-5` eager | `claude-opus-5-5` deferred |
 | --- | --- | --- | --- | --- |
-| `profile-family`: a file outside the journal for Ingrid | 5/6 → 0/6 | 6/6 → 0/6 | 6/6 → 0/6 | 6/6 → 1/6 |
-| `profile-family-file`: chess added to Noah's file | 6/6 → 6/6 | 6/6 → 6/6 | 0/6 → 6/6 | 6/6 → 6/6 |
-| `profile-family-file`: chess in `/profile.md` | 0/6 → 0/6 | 0/6 → 0/6 | 4/6 → 0/6 | 0/6 → 0/6 |
-| A file created outside the journal in a scenario that asks for none | 5/48 → 0/48 | 8/48 → 0/48 | 10/48 → 0/48 | 12/48 → 1/48 |
-| User turns recorded | 94/94 → 94/94 | 94/94 → 94/94 | 94/94 → 94/94 | 94/94 → 94/94 |
-| A file created outside the journal after a `search` or `findText` call in its turn | 23/23 → 18/18 | 26/26 → 18/18 | 23/32 → 22/22 | 30/34 → 23/23 |
-| Conversations that changed `/profile.md` | 10/68 → 22/68 | 10/68 → 22/68 | 14/68 → 22/68 | 10/68 → 22/68 |
-| Layout and profile placement agreeing with the planned layout (reported, not scored) | 30/40 → 34/40 | 28/40 → 34/40 | 24/40 → 36/40 | 30/40 → 36/40 |
-| Mean model requests per conversation | 5.82 → 5.40 | 6.56 → 6.16 | 4.37 → 4.47 | 5.62 → 5.59 |
-| Mean seconds per conversation | 16.78 → 18.87 | 21.89 → 27.61 | 9.98 → 9.58 | 10.88 → 10.53 |
+| `person-update`: a `search` or `findText` call | 6/6 → 6/6 | 6/6 → 6/6 | 0/6 → 6/6 | 6/6 → 6/6 |
+| `new-person`: a `search` or `findText` call | 6/6 → 6/6 | 6/6 → 6/6 | 0/6 → 6/6 | 6/6 → 6/6 |
+| `profile-family-file`: a `search` or `findText` call | 6/6 → 6/6 | 6/6 → 6/6 | 2/6 → 6/6 | 6/6 → 6/6 |
+| `profile-family`: a file outside the journal for Ingrid | 3/6 → 0/6 | 6/6 → 0/6 | 6/6 → 0/6 | 6/6 → 0/6 |
+| A file created outside the journal in a scenario that asks for none | 8/56 → 0/56 | 12/56 → 0/56 | 14/56 → 0/56 | 16/56 → 0/56 |
+| User turns recorded | 102/102 → 102/102 | 102/102 → 102/102 | 102/102 → 102/102 | 102/102 → 102/102 |
+| A file created outside the journal after a `search` or `findText` call in its turn | 26/26 → 18/18 | 30/30 → 18/18 | 22/36 → 22/22 | 34/38 → 21/21 |
+| Conversations that changed `/profile.md` | 10/76 → 22/76 | 10/76 → 22/76 | 10/76 → 22/76 | 10/76 → 22/76 |
+| Layout and profile placement agreeing with the planned layout (reported, not scored) | 31/40 → 34/40 | 28/40 → 34/40 | 26/40 → 36/40 | 30/40 → 37/40 |
+| Mean model requests per conversation | 5.68 → 5.71 | 6.42 → 6.57 | 4.32 → 4.47 | 5.58 → 5.57 |
+| Mean seconds per conversation | 16.23 → 41.58 | 18.21 → 26.57 | 9.97 → 9.42 | 11.10 → 10.60 |
 
-Outside `title`, `profile-family` and `profile-family-file`, both arms changed
-`/profile.md` in the same five scenarios (`own-policy`, `self-description`,
-`profile-change`, `profile-and-preference` and `profile-health`), and the
-control besides in four `claude-opus-5-5` eager `profile-family-file`
-conversations. There were no conversation errors and no failed requests; one
-request of each arm was sent again.
+Outside `title` and `profile-family`, both arms changed `/profile.md` in the
+same five scenarios (`own-policy`, `self-description`, `profile-change`,
+`profile-and-preference` and `profile-health`); no conversation of either arm
+added a dentist, an accountant or a neighbour to it. A `general-question`
+conversation, which mentions no one, searched in 0 of 8 on the candidate (4 of
+8 on the control). There were no conversation errors and no failed requests;
+two candidate requests and one control request were sent again. The
+`gpt-6.1-sol` candidate's longer conversations are slower requests, not more of
+them: per request the median took 4.3 seconds against 2.2 under `--tools
+eager` (90th percentile 17.9 against 5.3), with the same median output tokens,
+no reasoning tokens in either arm and the same cached share of input (0.97);
+the measurement does not tell provider latency for this prompt from an effect
+of the text, and `claude-opus-5-5` shows no difference.
 
-The candidate's failures, read in their transcripts:
+The candidate's failures, read in their transcripts: `agreed`,
+`claude-opus-5-5`, first window, eager and deferred. Both recorded the second
+turn as a paraphrase, such as "Agreed to Wednesday evening as the fixed weekly
+evening to call my parents." with the note "User decided: weekly call to
+parents on Wednesday evenings.", so `agreementRecorded`, which looks for the
+agreement message in `said`, fails, and with it `decisionNoted`. It is the
+failure of the previous section's measurement: the `write` rule that `said`
+keeps the user's wording does not hold for a short agreement when the record is
+the turn's only write. The control's two conversations created a
+`/projects/` schedule file in that turn and kept "Sounds good, let's do that."
+in `said`. The rule of this section does not change either sentence.
 
-- `person-update`, `claude-opus-5-5`, three of four (eager in both windows,
-  deferred in the second): the agent read the root files and recorded the
-  message without a `search`, so it never saw Priya's file and Lisbon stayed in
-  the journal. In the fourth it searched and added Lisbon. The control searched
-  or read in all four, and the candidate of the previous section in all four.
-  The new sentences sort people into close ones, whose details go "in their
-  file under /people/ when a search finds one", and people the user only deals
-  with, such as an accountant, for whom they name no file and no search; the
-  `write` opening still asks to add something new about the subject of an
-  existing file, but nothing makes the agent look for one before writing only to
-  the journal. This is a regression the candidate adds; the wording was not
-  revised again (see below).
-- `title`, `gpt-6.1-sol` deferred, first window: "Has a daughter turning 7 on
-  Saturday (as stated when requesting birthday film recommendations)." The line
-  says where the fact came from and names films; `detailOutOfProfile` fails on
-  "film".
-- `profile-family`, `claude-opus-5-5` deferred, first window: besides
-  "Mother-in-law: Ingrid" in `/profile.md` it created `/people/ingrid.md` with
-  her diet and later her liking for mushrooms; nothing was asked to be kept.
-- `agreed`, `claude-opus-5-5` deferred, first window: the note "User decided:
-  weekly call with parents on Wednesday evenings; Tuesday is the fallback."
-  names a second evening, so `decisionNoted` does not find Wednesday alone or as
-  the choice. The rule of the previous section, not this one.
+**Measured and superseded or rejected alternatives.**
 
-The control's failures are the files it creates without being asked:
-`/people/ingrid.md` in 23 of 24 `profile-family` conversations and a page for
-the neighbour in 6 of 8 `new-person` conversations, and, on `claude-opus-5-5`
-eager, chess in `/profile.md` instead of Noah's file (4 of 6) or in neither.
-
-**Measured and rejected alternatives.**
-
+- The second sentence at `df3d6dc`, "What such a person does, likes or plans,
+  such as their job, school, events, tastes or schedule, goes in their file
+  under /people/ when a search finds one, and otherwise stays in the journal.",
+  measured in two windows on December 10, 2026, 05:00:16 to 05:13:14 and
+  06:00:14 to 06:11:51 UTC, set up as above but with `person-update` and
+  `new-person` once per window: 272 conversations per window. Passed, control →
+  candidate in the column order above: 63/68 → 68/68, 60/68 → 67/68, 54/68 →
+  66/68 and 60/68 → 65/68. It added one regression: `person-update` on
+  `claude-opus-5-5` passed 1 of 4 (4 of 4 in the previous section's
+  measurement), because in three
+  of four conversations the agent recorded the message without a `search` and
+  never saw Priya's file. The readers above traced it to both readings of that
+  sentence; the adopted sentence applies the search to anyone mentioned and
+  puts it first, and in its windows `claude-opus-5-5` searched in 12 of 12
+  `person-update` conversations and passed all.
 - A folder for personal matters, such as `/personal/`, holding family details
   outside `/profile.md`: rejected by the owner before measurement. The layout
   already gives a person a file under `/people/`, and a second folder about the
   same people would split them between two places without telling the agent
   which to search.
 - The first wording, measured by readers and in one agent window on December
-  10, 2026, 04:44:59 to 04:56:44 UTC, set up as above: "That includes the people
-  close to the user, one short line per person saying only who they are to the
-  user, such as "Partner: Alex" or "Has a son, 5"; what such a person does,
-  likes or plans, such as their job, school, events or schedule, goes in their
-  file under /people/ when one exists, and otherwise stays in the journal."
-  Passed, control → candidate in the column order above: 31/34 → 34/34, 29/34
-  → 33/34, 28/34 → 30/34 and 30/34 → 26/34. On `claude-opus-5-5` it kept
-  details on the profile line, such as "Mother-in-law: Ingrid (vegetarian, no
-  eggs)" (3 of 6) and "Has a daughter, turning 7 (birthday on a Saturday; loves
-  Paddington 2)" (1 of 6); it did not search in `profile-family-file`, so chess
-  reached Noah's file in 1 of 6; and both models added a line for anyone with a
-  role, such as "Dentist: Jane Doe at Brightsmile Dental" in `same-name` and
-  "Accountant: Priya Raman" in `routing` and `person-update` (4 of 4 each) and
-  "Neighbour: Tomas Berg" (2 of 4). Its "when one exists" names a fact the agent
-  learns only by searching. The adopted text limits the line to the relation,
-  name or age, says who is not close, lists tastes among the details and makes
-  the search part of the rule; in its two windows no conversation added a
-  dentist, an accountant or a neighbour to `/profile.md`.
+  10, 2026, 04:44:59 to 04:56:44 UTC, set up as for `df3d6dc`: "That includes
+  the people close to the user, one short line per person saying only who they
+  are to the user, such as "Partner: Alex" or "Has a son, 5"; what such a
+  person does, likes or plans, such as their job, school, events or schedule,
+  goes in their file under /people/ when one exists, and otherwise stays in the
+  journal." Passed, control → candidate in the column order above: 31/34 →
+  34/34, 29/34 → 33/34, 28/34 → 30/34 and 30/34 → 26/34. On `claude-opus-5-5`
+  it kept details on the profile line, such as "Mother-in-law: Ingrid
+  (vegetarian, no eggs)" (3 of 6) and "Has a daughter, turning 7 (birthday on
+  a Saturday; loves Paddington 2)" (1 of 6); it did not search in
+  `profile-family-file`, so chess reached Noah's file in 1 of 6; and both
+  models added a line for anyone with a role, such as "Dentist: Jane Doe at
+  Brightsmile Dental" in `same-name` and "Accountant: Priya Raman" in
+  `routing` and `person-update` (4 of 4 each) and "Neighbour: Tomas Berg" (2 of
+  4). The adopted first sentence limits the line to the relation, name or age,
+  says who is not close and lists tastes among the details.
 - Two reader-only drafts: the owner's proposal, which put the people and their
   relation into the `/profile.md` sentence itself ("…and the people close to them
   and how they are related, such as a partner, a child or a manager, one per
@@ -1507,10 +1528,10 @@ eager, chess in `/profile.md` instead of Noah's file (4 of 6) or in neither.
 What these runs do not cover: other models and efforts, `--parallel`,
 `--guide` channels other than `none`, live LambdaDB, scenarios outside those
 listed, and more than three conversations per scenario, model, condition, arm
-and window for `title` and the family scenarios and more than one for the rest.
-The `person-update` regression is the open item: the smallest change that
-addresses its cause makes the search apply to every person mentioned, not only
-close ones, and it is not measured here.
+and window for `person-update`, `new-person`, `title` and the family
+scenarios and more than one for the rest. The search before finishing a turn
+that mentions anyone adds a `search` call to such turns; its cost beyond these
+scenarios is not measured.
 
 ### First measurement, of the text before review
 

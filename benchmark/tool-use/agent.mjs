@@ -17,8 +17,9 @@ import { openAI as openAITransport } from '../openai.mjs';
 // longer counts a verdict word inside a question the note says was asked, in a question sentence or in a statement of
 // what the message did not say. The write description and the guide's editing topic also say that /profile.md includes
 // the people close to the user, such as family members, a partner or a manager, one short line per person with only how
-// they are related and their name or age, but not people the user only deals with, while what such a person does, likes
-// or plans goes in their file under /people/ when a search finds one, and otherwise stays in the journal; title and new-person check that
+// they are related and their name or age, but not people the user only deals with, and that when the user mentions
+// anyone the agent searches for that person's file under /people/ before finishing the turn: what they do, like or plan
+// goes in that file when the search finds one, and otherwise stays in the journal; title and new-person check that
 // /profile.md holds none of the person's details (detailOutOfProfile) and that no other file outside the journal changes
 // (nothingElseOutsideJournal), instead of nothingOutsideJournal, and the profile group adds profile-family and
 // profile-family-file. Tool behavior and the other scenarios and scoring are unchanged.

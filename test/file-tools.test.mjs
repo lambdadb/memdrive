@@ -87,10 +87,12 @@ test('write keeps standing instructions and stated preferences in /preferences.m
         + 'in /preferences.md, one per line, replacing the line when the user changes one, and nothing else in that file.';
     const profile = 'Save what the user says about who they are, such as their work, what they know well and what they are working toward, '
         + 'in /profile.md, one per line, replacing the line when one changes, and nothing else in that file.';
-    // The people close to the user are part of who they are; what they do, like or plan is kept elsewhere.
+    // The people close to the user are part of who they are; what anyone mentioned does, like or plan is kept elsewhere,
+    // after a search for their file.
     const people = 'That includes the people close to the user, such as family members, a partner or a manager, one short line per person with only how they are related '
         + 'and their name or age, such as "Partner: Alex" or "Has a son, 5"; not people the user only deals with, such as a doctor, a plumber or a client. '
-        + 'What such a person does, likes or plans, such as their job, school, events, tastes or schedule, goes in their file under /people/ when a search finds one, and otherwise stays in the journal.';
+        + 'When the user mentions anyone, search for that person\'s file under /people/ before finishing the turn: what they do, like or plan, such as their job, school, events, '
+        + 'tastes or schedule, goes in that file when the search finds one, and otherwise stays in the journal.';
     assert.equal(write.description.split(save).length, 2, 'the write sentence appears once');
     assert(write.description.includes(`${save} ${profile} ${people} Record each user message`), 'the /profile.md sentences directly follow the /preferences.md sentence');
     // What goes in /profile.md follows from its definition alone; no text lists kinds of details to leave out.
