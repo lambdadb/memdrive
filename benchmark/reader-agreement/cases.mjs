@@ -18,7 +18,8 @@ function isStep(step) {
  * Validate a cases file's content, `{ cases: [...] }`, and return its cases with defaults filled in: each
  * case has a unique `id`, the `conversation` before the new user `message` (steps: `{ user }`,
  * `{ assistant }` or `{ call, args, result }`), the steps already taken in the current `turn` (default
- * none), a `question`, its `answers` (at least two distinct strings, default yes and no) and an optional
+ * none), a `question`, its `answers` (at least two strings that differ other than in case and surrounding
+ * space, since `parseReply` ignores both; default yes and no) and an optional
  * `intended` answer, which must be one of them. Unknown keys are refused so that a misspelled field fails.
  */
 export function parseCases(value) {
@@ -34,8 +35,9 @@ export function parseCases(value) {
         assert(Array.isArray(conversation) && conversation.every(isStep) && Array.isArray(turn) && turn.every(isStep),
             `${id}: conversation and turn steps are { user }, { assistant } or { call, args, result }`);
         assert(isText(message) && isText(question), `${id}: message and question are required`);
-        assert(Array.isArray(answers) && answers.length >= 2 && answers.every(isText) && new Set(answers).size === answers.length,
-            `${id}: answers are at least two distinct strings`);
+        assert(Array.isArray(answers) && answers.length >= 2 && answers.every(isText)
+            && new Set(answers.map(answer => answer.trim().toLowerCase())).size === answers.length,
+            `${id}: answers are at least two strings that differ other than in case and surrounding space, as replies are matched`);
         assert(intended === undefined || answers.includes(intended), `${id}: intended must be one of the answers`);
         return { id, conversation, message, turn, question, answers, ...(intended === undefined ? {} : { intended }) };
     });

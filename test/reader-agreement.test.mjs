@@ -56,7 +56,8 @@ test('cases take defaults, keep their steps in order and refuse invalid or missp
     assert.throws(() => parseCases({ cases: [one, one] }), /unique id/);
     assert.throws(() => parseCases({ cases: [{ ...one, intended: 'maybe' }] }), /intended must be one of the answers/);
     assert.throws(() => parseCases({ cases: [{ ...one, answer: 'yes' }] }), /has only id/);
-    assert.throws(() => parseCases({ cases: [{ ...one, answers: ['yes', 'yes'] }] }), /two distinct strings/);
+    assert.throws(() => parseCases({ cases: [{ ...one, answers: ['yes', 'yes'] }] }), /differ other than in case/);
+    assert.throws(() => parseCases({ cases: [{ ...one, answers: ['/notes.md', '/Notes.md'] }] }), /differ other than in case/);
     assert.throws(() => parseCases({ cases: [{ ...one, conversation: [{ user: 'Hi', assistant: 'Hello' }] }] }), /steps are/);
     assert.throws(() => parseCases({ cases: [{ ...one, turn: [{ call: 'search', args: {} }] }] }), /steps are/);
 });

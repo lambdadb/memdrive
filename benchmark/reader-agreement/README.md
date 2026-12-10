@@ -75,7 +75,9 @@ A cases file is `{ "cases": [...] }`. Each case has:
 - `message`: the new user message.
 - `turn`: the steps already taken in the current turn (default none).
 - `question`: one question about what the text requires next.
-- `answers`: the answers a reader chooses from (default `["yes", "no"]`).
+- `answers`: the answers a reader chooses from (default `["yes", "no"]`). Replies
+  are matched ignoring case and surrounding space, so no two answers may differ
+  only in those.
 - `intended`: optional, the answer the product rule intends; it must be one of
   `answers`. Without it a case reports agreement only.
 
