@@ -71,14 +71,6 @@ archive.
 
 Add focused tests for distinct correctness risks. Public API changes need type-consumer coverage in addition to runtime checks. Avoid broad captured fixtures, private paths and credentials. Keep experiment outputs under ignored `artifacts/` and describe any live coverage separately.
 
-Decide text that a model reads by measurement, not by how it reads: tool
-descriptions, schema field descriptions, error messages, result notices and the
-shape of tool results. Compare a change with a control run at the same time on
-the same harness, count behavior with denominators, and judge a smaller model
-only over several runs, because its behavior varies widely between runs. Apply a
-wording suggestion from review only after measuring it, and record measured and
-rejected alternatives in the pull request.
-
 The test fixture must reject what LambdaDB rejects. When a change relies on
 service behavior, including a part added after review or after the
 measurements, run it against the service before merging; when a test waits for
@@ -135,6 +127,39 @@ passes the repository secret to the model step. Follow the benchmark run
 instructions for pilot and full dispatches. Use the Actions summary and
 short-lived JSON artifact for scoring and request diagnostics. Keep raw receipts
 in the local workspace or on the ephemeral runner.
+
+### Text that a model reads
+
+Decide text that a model reads by measurement, not by how it reads: server
+instructions, guide topics, tool descriptions, schema field descriptions, error
+messages, result notices and the shape of tool results. Compare a change with a
+control run at the same time on the same harness, count behavior with
+denominators, and repeat the comparison in a second, separate run to check that
+the difference recurs, because the same condition varies between runs; judge a
+smaller model only over several runs, because its behavior varies most. Apply a
+wording suggestion from review only after measuring it, and record measured and
+rejected alternatives in the pull request.
+
+Write its rules so that they read one way:
+
+- State each rule in one place per surface, in the same terms on every surface
+  that must carry it (instructions, tool description, guide), and let no
+  surface contradict another.
+- Make its criteria ones the model can observe when it decides, such as what
+  the user said in this conversation or what a tool returned, not intentions or
+  later outcomes.
+- When a rule names a category, say what falls inside and outside it, with
+  examples on both sides where the boundary is contested.
+- Refer to nothing the model cannot see, such as other sessions, internal
+  stages, benchmark names or decision labels.
+- When two rules can apply to the same situation, say which wins.
+
+Before measuring, audit the rules a change touches for conflicts with each
+other and with the rules around them, and check each candidate with the
+[reader-agreement harness](benchmark/reader-agreement/README.md). It is a cheap
+pre-check: it shows whether readers read the text one way, not whether rules
+conflict when an agent acts, and it does not replace the side-by-side
+measurement above, which decides.
 
 ## Versions and releases
 

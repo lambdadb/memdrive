@@ -37,7 +37,8 @@
     "test:live": "npm run build && MEMDRIVE_RUN_LIVE_TESTS=1 node --env-file-if-exists=.env.local --test --test-concurrency=1 test/integration/*-live.test.mjs",
     "benchmark:longmemeval": "npm run build && node benchmark/longmemeval/run.mjs",
     "benchmark:tools": "npm run build && node benchmark/tool-use/run.mjs",
-    "benchmark:beam-replay": "npm run build && node benchmark/beam/replay.mjs"
+    "benchmark:beam-replay": "npm run build && node benchmark/beam/replay.mjs",
+    "benchmark:reader-agreement": "npm run build && node benchmark/reader-agreement/run.mjs"
   },
   "dependencies": {
     "@functional-systems/lambdadb": "0.16.0"
