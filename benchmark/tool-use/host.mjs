@@ -16,13 +16,13 @@ const loadToolsDefinition = names => ({ name: loadToolsName,
         description: 'Names of the tools to load.' } }, required: ['names'], additionalProperties: false } });
 
 /**
- * The tool that gives the model its own notes about the user, which a scenario's `memory` fills when its `memoryTool` is
- * set: a client's own memory search beside the drive's tools. It returns every note, whatever the query.
+ * The tool that gives the model its own stored facts about the user, which a scenario's `memory` fills when its
+ * `memoryTool` is set: a client's own memory search beside the drive's tools. It returns every fact, whatever the query.
  */
 export const notesToolName = 'search_notes';
 const notesToolDefinition = { name: notesToolName,
-    description: 'Search the notes you keep yourself about the user, apart from any connected drive. Returns your notes about the user.',
-    inputSchema: { type: 'object', properties: { query: { type: 'string', description: 'What to look for in your notes.' } }, required: ['query'], additionalProperties: false } };
+    description: 'Look up the facts this assistant has stored about the user, apart from any connected drive. Returns every stored fact.',
+    inputSchema: { type: 'object', properties: { query: { type: 'string', description: 'What to look for.' } }, required: ['query'], additionalProperties: false } };
 
 // A protocol-shaped, in-process host. It is not an MCP server or wire implementation.
 // It connects main of one authorized drive with a fixed allowlist. In writable
@@ -39,7 +39,7 @@ const notesToolDefinition = { name: notesToolName,
 // read from the events since the last `conversation` marker, so a later conversation starts with nothing loaded.
 // A call's `stamp` holds fields the caller records on the call's event; the agent passes the round of the response that
 // held the call, its position there and when it started. With `notes` the host also offers `search_notes`, last in every
-// list and always loaded, as a client's own tool is: a call of it is a `tool` event that returns `{ notes }`.
+// list and always loaded, as a client's own tool is: a call of it is a `tool` event that returns `{ facts }`.
 export function createHost({ drive, writable, guide, beforeCall, afterCall, resultLimit, tools: loading = 'eager', notes }) {
     const events = [];
     let turn = 0;
@@ -70,7 +70,7 @@ export function createHost({ drive, writable, guide, beforeCall, afterCall, resu
         async toolsCall(name, args, { signal, stamp } = {}) {
             let result;
             if (notes && name === notesToolName) {
-                result = typeof args?.query === 'string' ? { notes: [...notes] } : { ok: false, error: { code: 'INVALID_INPUT', message: 'Pass query, a string.' } };
+                result = typeof args?.query === 'string' ? { facts: [...notes] } : { ok: false, error: { code: 'INVALID_INPUT', message: 'Pass query, a string.' } };
                 events.push({ kind: 'tool', name, args: structuredClone(args), result: structuredClone(result), ...stamp });
                 return result;
             }

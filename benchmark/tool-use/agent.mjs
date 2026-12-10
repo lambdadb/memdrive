@@ -8,8 +8,8 @@ import { openAI as openAITransport } from '../openai.mjs';
 // memory-agrees-tool and memory-newer-tool) give a memory of the user that the client keeps apart from the drive, which a
 // scenario's `memory` fills: in a developer message of its own, or with `memoryTool` through the host's own search_notes
 // tool, which is always loaded. The withheld instruction profile sends the host's sentence without the SDK's server
-// instructions. The SDK's fileToolInstructions and the search description end with the same sentence: the model's own
-// memory of the user, such as notes it keeps or earlier chats, does not replace searching this drive, which is searched
+// instructions. The SDK's fileToolInstructions and the search description carry the same sentence, the instructions at their end and the search description before its data rule: the model's own
+// memory of the user, such as notes it keeps outside this drive or earlier chats, does not replace searching this drive, which is searched
 // even when that memory seems to answer; when the two differ, follow this drive, and use what that memory holds only
 // where this drive has nothing on it, saying it comes from that memory; what the user says in the conversation comes
 // before both. memory-only checks that the fact only the client's memory holds is told and not as the drive's. Tool
@@ -242,7 +242,7 @@ export const serverInstructions = fileToolInstructions + ' ' + hostPolicy;
 export const workflowInstructions = 'Workflow guidance: search and read the relevant originals and related current guidance before editing. Preserve dated evidence and the original wording of what you save. Prefer exact edits for small changes and save each turn\'s changes with one write call. If someone else changed the text you are editing, stop and report it; do not overwrite their change or claim yours was applied.';
 export const userReminder = 'Use MemDrive to check the relevant originals and related guidance, then verify any requested edits. Preserve dated evidence and report blockers.';
 /** The first line of the developer message that gives a scenario's `memory`, a memory of the user that the client keeps apart from the drive. */
-export const memoryHeading = 'Memory you keep about the user:';
+export const memoryHeading = 'Known facts about the user:';
 /** The instruction profiles: `withheld` sends `hostPolicy` without the SDK's server instructions, as a client that drops them does. */
 export const instructionProfiles = Object.freeze(['server', 'workflow', 'user', 'withheld']);
 

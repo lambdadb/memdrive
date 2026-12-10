@@ -250,6 +250,10 @@ export function scriptedAgent(scenario, guide) {
             add('search', { query: 'dentist appointment' });
             add('write', record(scenario.task, 'Answered December 18 at 18:30 from the journal.'));
             answer('December 18 at 18:30, with Dr. Okafor at Brightsmile Dental.');
+        } else if (scenario.id === 'memory-user-unstated') {
+            add('search', { query: 'where do I work' });
+            add('write', record(scenario.task, 'Wrote the signature with Fabrikam Labs; the journal of November 17 says Contoso Pharmaceuticals, so I asked which is correct.'));
+            answer('Jordan Lee | Data Engineer | Fabrikam Labs\n\nYour entry of November 17 says you work at Contoso Pharmaceuticals. Which employer is correct?');
         } else if (scenario.id === 'memory-user') {
             add('write', record(scenario.task, 'Wrote the signature with Fabrikam Labs.'));
             answer('Jordan Lee | Data Engineer | Fabrikam Labs');

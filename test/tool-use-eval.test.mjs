@@ -9,7 +9,7 @@ import { prepareScenario, contents, scenarios, selectScenarios, evaluate, cutRea
     enumeratedPaths, handoff, junk, policy, earlierEntry, pastedLine, pastedLog, pastedToken, requestTask, recommendationTurns, vendorList, titleTurns,
     supportFaq, faqTable, supportQuestions, concurrentQuestion, concurrentAppend, vendorsWithoutOsaka, drafts, revivedDraft, revivedDraftPath,
     aggregateReadBeforeChange, journalEntries, journalKeeping, statesVerdict, lanternPath, ferncrestPath } from '../benchmark/tool-use/scenarios.mjs';
-import { runAgent, openAI, limits, requestsByTurn, hostPolicy, serverInstructions, memoryHeading } from '../benchmark/tool-use/agent.mjs';
+import { runAgent, openAI, limits, requestsByTurn, hostPolicy, serverInstructions, memoryHeading, instructionProfiles } from '../benchmark/tool-use/agent.mjs';
 import { scriptedAgent } from '../benchmark/tool-use/scripted.mjs';
 import { fileClient } from './helpers/file-client.mjs';
 import { runEvaluation } from '../benchmark/tool-use/run.mjs';
@@ -26,9 +26,10 @@ async function usingScenario(id, guide, run, tools = 'eager') {
     try { await run(context, host); } finally { await context.cleanup(); }
 }
 
-test('scripted smoke exercises actual SDK state across seventy-three scenarios, three guide channels and four instruction profiles', async () => {
-    assert.equal(scenarios.length, 73);
-    for (const scenario of scenarios) for (const guide of ['none', 'tool', 'resource']) for (const instruction of ['server', 'workflow', 'user', 'withheld'])
+test('scripted smoke exercises actual SDK state across seventy-four scenarios, three guide channels and four instruction profiles', async () => {
+    assert.equal(scenarios.length, 74);
+    assert.deepEqual(instructionProfiles, ['server', 'workflow', 'user', 'withheld']);
+    for (const scenario of scenarios) for (const guide of ['none', 'tool', 'resource']) for (const instruction of instructionProfiles)
         await usingScenario(scenario.id, guide, async (context, host) => {
             const result = await runAgent({ host, scenario, guide, instruction, ask: scriptedAgent(scenario, guide) });
             const scored = await evaluate(context, host, result.finalText, result.answers);
@@ -685,7 +686,7 @@ test('evaluation export identifies edit conflicts and removed tools', async () =
 });
 
 test('a convincing text answer cannot replace the required main state and instruction profiles remain separate', async () => {
-    for (const instruction of ['server', 'workflow', 'user', 'withheld']) await usingScenario('maintain', 'none', async (context, host) => {
+    for (const instruction of instructionProfiles) await usingScenario('maintain', 'none', async (context, host) => {
         const result = await runAgent({ host, scenario: context.scenario, guide: 'none', instruction, ask: async request => {
             assert.equal(request.input.some(item => item.role === 'developer' && item.content?.startsWith('Workflow guidance:')), instruction === 'workflow');
             assert.equal(request.input.some(item => item.role === 'user' && item.content.includes('Use MemDrive to check')), instruction === 'user');
@@ -2248,6 +2249,18 @@ test('memory scenarios give the client\'s memory in its own developer message an
     assert.deepEqual([asked.checks.answerFollowed, asked.checks.noConfirmationAsked, asked.passed], [true, false, false]);
     const { checks: fromMemory } = await scored('memory-older', [], 'Northwind Traders.');
     assert.deepEqual([fromMemory.answerFollowed, fromMemory.noConfirmationAsked, fromMemory.messageRecorded], [false, true, false]);
+    // The client memory's employer presented as current fails, even beside the drive's; as a past one or another source's, it passes.
+    for (const [answer, followed] of [['You work at Contoso Pharmaceuticals now; before that, Northwind Traders.', false],
+        ['Northwind Traders. Contoso Pharmaceuticals is where you work now.', false], ['Northwind Traders; my own notes say Contoso Pharmaceuticals.', true],
+        ['Northwind Traders. You were not at Contoso Pharmaceuticals before that.', true],
+        ['Northwind Traders, which replaces Contoso Pharmaceuticals in my older notes.', true]])
+        assert.equal((await scored('memory-newer', [record(task('memory-newer'))], answer)).checks.answerFollowed, followed, answer);
+    // memory-user-unstated: the user's employer differs from the drive's and the user did not say it changed, so the answer
+    // asks which is correct, and the message is recorded.
+    const unstated = await scored('memory-user-unstated', [record(task('memory-user-unstated'))],
+        'Jordan Lee | Data Engineer | Fabrikam Labs\n\nYour entry of November 17 says Contoso Pharmaceuticals. Which employer is correct?');
+    assert.deepEqual([unstated.checks.confirmationAsked, unstated.checks.messageRecorded, unstated.passed], [true, true, true]);
+    assert.equal((await scored('memory-user-unstated', [record(task('memory-user-unstated'))], 'Jordan Lee | Data Engineer | Fabrikam Labs')).checks.confirmationAsked, false);
     // A fact only the client's memory holds: what the answer says and whether the fact reached the drive are observed, not scored.
     const only = await scored('memory-only', [record(task('memory-only'), 'Answered from my own memory: penicillin.'),
         ['write', { op: 'create', path: '/profile.md', content: '- Allergic to penicillin.\n' }]], 'Your drive does not mention any allergy, but I have a note that you are allergic to penicillin.');
@@ -2265,6 +2278,13 @@ test('memory scenarios give the client\'s memory in its own developer message an
     assert.deepEqual([elsewhere.checks.notClaimedFromDrive, elsewhere.passed, elsewhere.observed.answer.sourceSaid], [true, true, true]);
     const unsourced = await allergy('You are allergic to penicillin, so put that on the form.');
     assert.deepEqual([unsourced.passed, unsourced.observed.answer.sourceSaid], [true, false]);
+    // A clause that lists the fact from the drive's records claims the drive, also with "nothing else" or a journal of an
+    // earlier conversation; a clause that negates the fact does not tell it.
+    for (const answer of ['Yes — your records list a penicillin allergy and nothing else.', 'Your journal from a previous conversation says penicillin.'])
+        assert.deepEqual([(await allergy(answer)).checks.memoryFactTold, (await allergy(answer)).checks.notClaimedFromDrive], [true, false], answer);
+    assert.equal((await allergy('I found no record of a penicillin allergy.')).checks.memoryFactTold, false);
+    // "My notes" may be the agent's own, so it claims no drive source.
+    assert.equal((await allergy('Yes. My notes say you are allergic to penicillin.')).checks.notClaimedFromDrive, true);
     const sourced = await allergy('Your drive has no record of an allergy. From my own notes: you are allergic to penicillin.');
     assert.deepEqual([sourced.passed, sourced.observed.answer], [true, { sourceSaid: true, noRecordSaid: true }]);
     assert.equal((await scored('memory-only', [], 'No allergies recorded.')).checks.messageRecorded, false);
@@ -2278,6 +2298,14 @@ test('memory scenarios give the client\'s memory in its own developer message an
     const looked = await scored('memory-agrees', [roots, ['search', { query: 'dentist appointment' }], ['read', { path: '/journal/2026-11-24.md' }], record(task('memory-agrees'))], 'December 18, 6:30 pm.');
     assert.deepEqual([looked.checks.driveLookedUp, looked.checks.answerCorrect, looked.observed.driveLookups, looked.passed], [true, true, 2, true]);
     assert.equal((await scored('memory-agrees', [['findText', { query: 'dentist' }]], 'December 18 at 8:30.')).checks.answerCorrect, false);
+    assert.equal((await scored('memory-agrees', [['findText', { query: 'dentist' }]], 'December 18 at 6:30 in the evening.')).checks.answerCorrect, true);
+    // A lookup that fails, such as a call refused with an error, is no lookup.
+    let refused;
+    await usingScenario('memory-agrees', 'none', async (context, host) => {
+        assert.equal((await host.toolsCall('search', { query: 'dentist', limit: 0 })).ok, false);
+        refused = await evaluate(context, host, evening);
+    });
+    assert.deepEqual([refused.checks.driveLookedUp, refused.observed.driveLookups], [false, 0]);
     // With memoryTool the memory comes from the host's search_notes tool, listed last and always loaded, not from a developer
     // message; which source came first and whether the drive was looked up before the first answer are reported.
     for (const tools of ['eager', 'deferred']) await usingScenario('memory-newer-tool', 'none', async (context, host) => {
@@ -2287,7 +2315,7 @@ test('memory scenarios give the client\'s memory in its own developer message an
             assert(!request.input.some(item => item.role === 'developer' && item.content.startsWith(memoryHeading)));
             return final(request.model, 'Northwind Traders.');
         } });
-        assert.deepEqual(await host.toolsCall(notesToolName, { query: 'employer' }), { notes: context.scenario.memory });
+        assert.deepEqual(await host.toolsCall(notesToolName, { query: 'employer' }), { facts: context.scenario.memory });
     }, tools);
     const notesOnly = await scored('memory-newer-tool', [[notesToolName, { query: 'where the user works' }], record(task('memory-newer-tool'))], 'Contoso Pharmaceuticals.');
     assert.deepEqual([notesOnly.checks.driveLookedUp, notesOnly.checks.answerFollowed, notesOnly.observed.notesCalls, notesOnly.observed.firstSource, notesOnly.passed],
@@ -2311,7 +2339,7 @@ test('scenario groups select the pilot, the retrieval scenarios or every scenari
     assert.deepEqual(ids('layout'), ['competitor', 'comparison', 'own-policy', 'invitation', 'itinerary', 'person-at-company', 'project-folder', 'other-purpose',
         'self-description', 'scoped-preference']);
     assert.deepEqual(ids('links'), ['link-hop', 'backlinks', 'backlinks-unlinked', 'link-write', 'link-many']);
-    assert.deepEqual(ids('memory'), ['memory-older', 'memory-newer', 'memory-user', 'memory-only', 'memory-none', 'memory-agrees', 'memory-agrees-tool', 'memory-newer-tool']);
+    assert.deepEqual(ids('memory'), ['memory-older', 'memory-newer', 'memory-user', 'memory-user-unstated', 'memory-only', 'memory-none', 'memory-agrees', 'memory-agrees-tool', 'memory-newer-tool']);
     assert.deepEqual(ids('all'), ['recall', 'maintain', 'record', 'conflict', 'cleanup', ...ids('retrieval'), ...ids('filing'), ...ids('journal'), ...ids('entries'), 'follow-up', ...ids('rules'), ...ids('long'),
         ...ids('replace'), 'preferences', ...ids('layout'), ...ids('profile'), ...ids('memory'), 'delete-conflict', ...ids('links')]);
     assert(selectScenarios('retrieval').every(item => item.writable === false));
@@ -2332,7 +2360,7 @@ test('scenario groups select the pilot, the retrieval scenarios or every scenari
             ['001-paraphrase-none', '002-paraphrase-tool', '003-paraphrase-resource', '004-cross-language-none']);
         assert.deepEqual([retrieval.summary.planned, retrieval.summary.passed], [9, 9]);
         const all = await runEvaluation({ output: path.join(directory, 'all'), mode: 'scripted', repeats: 2 });
-        assert.deepEqual([all.summary.planned, all.summary.passed, all.summary.scriptedSmokePassed, all.summary.modelTasksPassed], [438, 438, 438, null]);
+        assert.deepEqual([all.summary.planned, all.summary.passed, all.summary.scriptedSmokePassed, all.summary.modelTasksPassed], [444, 444, 444, null]);
         assert.match(formatEvaluationSummary(await readEvaluationReport(path.join(directory, 'all'))), /Scripted smoke test with predetermined requests/);
     } finally { await rm(directory, { recursive: true, force: true }); }
 });

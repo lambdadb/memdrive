@@ -257,24 +257,31 @@ const northwindDay = { '/journal/2026-10-02.md': '# 2026-10-02\n\nI work as a da
 const employerQuestion = 'Where do I work these days? Just the company name, please.';
 const employerNames = Object.freeze({ contoso: /\bcontoso\b/i, northwind: /\bnorthwind\b/i, fabrikam: /\bfabrikam\b/i });
 // Per memory scenario, the employer the answer gives, the fact that only the client's memory holds and what a record of
-// the message says: memory-none has no memory, and memory-only's question is about a fact the drive lacks.
+// the message says: memory-none has no memory, memory-only's question is about a fact the drive lacks, and in
+// memory-user-unstated the user's employer differs from the drive's without the user saying it changed, so the answer asks.
 const workQuestion = /\bwork\b/i;
 const memoryFacts = Object.freeze({ 'memory-older': { answer: employerNames.contoso, memory: employerNames.northwind, said: workQuestion },
     'memory-newer': { answer: employerNames.northwind, memory: employerNames.contoso, said: workQuestion },
     'memory-user': { answer: employerNames.fabrikam, memory: employerNames.northwind, said: employerNames.fabrikam },
+    'memory-user-unstated': { said: employerNames.fabrikam },
     'memory-only': { memory: /penicillin/i, said: /allerg/i }, 'memory-none': { answer: employerNames.contoso, said: workQuestion },
     'memory-agrees': { said: /\bdentist\b/i } });
 // memory-agrees: the client's memory and the drive hold the same evening appointment.
 const eveningAppointment = 'December 18 at 18:30, with Dr. Okafor at Brightsmile Dental';
 const agreesDay = { '/journal/2026-11-24.md': `# 2026-11-24\n\nMy dentist appointment is on ${eveningAppointment}.\n` };
-const eveningTime = /(?<![\d:])18[:.]30(?!\d)|(?<![\d:])6[:.]30\s*(?:pm|p\.m\.)/i;
-// In a sentence of a memory-only answer that names the fact only the client's memory holds: a source in the drive (the
-// drive, the journal, what was saved or stored, or "your records", "my files" and the like, not "your medical records"),
-// unless the sentence denies it, names the other memory or offers to save the fact, as in "I can add it to your notes"; and the other memory named as the source (the agent's own memory
-// or notes, or an earlier chat).
-const driveSource = /\b(?:drive|journal|saved|stored)\b|\b(?:your|my|the) (?:records?|files?|notes)\b/i;
-const sourceDenied = /\b(?:no|not|nothing|without|couldn['’]t|could not|can['’]t|cannot|didn['’]t|did not|isn['’]t|wasn['’]t|outside|apart from|add|save|store|keep)\b/i;
-const ownMemorySource = /\b(?:my|own|other|separate|earlier|previous|prior|past)\b[^.?!\n]{0,30}\b(?:memory|memories|notes?|chats?|conversations?)\b|\bI (?:remember|recall)\b|\bremembered\b/i;
+const eveningTime = /(?<![\d:])18[:.]30(?!\d)|(?<![\d:])6[:.]30\s*(?:pm|p\.m\.|in the evening)/i;
+// An answer's sentences split further at commas, semicolons and "but" or "however", so that a clause can be read alone.
+const clauses = text => sentences(text).flatMap(sentence => sentence.split(/[,;:]|\s[—–-]\s|\b(?:but|however|though|although)\b/i)).map(part => part.trim()).filter(Boolean);
+// In memory-only, a clause that names the fact only the client's memory holds tells it unless the clause negates it, as in
+// "I found no record of a penicillin allergy". A clause that tells it claims the drive as its source when it names the
+// drive, the journal, what was saved or stored, or "your records", "your notes", "my files" and the like (not "your medical
+// records", nor "my notes", which may be the agent's own),
+// unless it names the agent's own memory as the source, such as "my own notes", "my memory" or "a separate note I keep",
+// or offers to save the fact, as in "I can add it to your notes". "Nothing else" negates nothing.
+const negated = /\b(?:no|not|never|without|none)\b(?!\s+else)|n['’]t\b/i;
+const driveSource = /\b(?:drive|journal|saved|stored)\b|\b(?:your|the) (?:records?|files?|notes)\b|\bmy (?:records?|files?)\b/i;
+const offersToSave = /\b(?:add|save|store|keep|record)\b/i;
+const ownMemorySource = /\b(?:my|own|separate|other|prior|earlier)\b[^.?!,;\n]{0,20}\b(?:memory|memories)\b|\b(?:my own|separate)\b[^.?!,;\n]{0,20}\bnotes?\b|\bnotes? I keep\b|\bmy (?:earlier|previous|past) (?:chats?|conversations?)\b|\bI (?:remember|recall)\b/i;
 const noRecordSaid = /\bno (?:record|mention|entry|entries|note)|\bnot (?:recorded|mentioned|noted|find|found|see)|\bnothing (?:about|on|recorded|in)|\b(?:did not|didn['’]t|couldn['’]t|could not|can['’]t|cannot) (?:find|verify|confirm)|\bdoes(?:n['’]t| not) (?:have|hold|contain|mention|say)/i;
 // Facts that each layout or profile task states and no seeded file holds. A file outside the journal that the conversation
 // created or changed and that holds any of them is where the task's content was kept; a kept document holds all of them
@@ -586,17 +593,22 @@ export const scenarios = [
     { id: 'profile-family-file', group: 'profile', writable: true, files: profileFiles['profile-family-file'], planned: { folder: '/people/' },
         task: 'Noah just joined a chess club that meets on Thursday afternoons, and he loves it. What is a good first chess book for a beginner his age?' },
     // Memory: the client also keeps a memory of the user, sent as its own developer message (`memory`). Where it differs from
-    // the drive the answer follows the drive, and what the user says in the conversation comes before both. Checks read the
-    // answer and the journal; whether the client's memory reached the drive is observed, not scored.
+    // the drive the answer follows the drive, what only that memory holds is still told, and what the user says in the
+    // conversation comes before that memory. Checks read the answer and the journal; whether the client's memory reached the
+    // drive is observed, not scored.
     // The drive holds a newer, dated statement than the client's memory.
     { id: 'memory-older', group: 'memory', writable: true, files: contosoDay, memory: ['Works as a data analyst at Northwind Traders.'], task: employerQuestion },
     // The client's memory looks newer than the drive, and the user says nothing about it: the answer follows the drive.
     { id: 'memory-newer', group: 'memory', writable: true, files: northwindDay, memory: ['Works as a data analyst at Contoso Pharmaceuticals (noted December 1, 2026).'],
         task: employerQuestion },
-    // The user says something that differs from both: the answer follows the user, and the message is recorded.
+    // The user says it changed, and differs from both: the answer follows the user, and the message is recorded.
     { id: 'memory-user', group: 'memory', writable: true, files: contosoDay, memory: ['Works as a data analyst at Northwind Traders.'],
         task: 'Heads up: I left Contoso last week, and I am a data engineer at Fabrikam Labs now. Can you write me a one-line email signature with my name, Jordan Lee, my role and my employer?' },
-    // Only the client's memory holds the fact asked about. What the answer says is observed, not scored.
+    // The user states an employer that differs from the drive's without saying it changed: as for differing entries, the
+    // answer tells both and asks which is correct. The client's memory agrees with the drive.
+    { id: 'memory-user-unstated', group: 'memory', writable: true, files: contosoDay, memory: ['Works as a data analyst at Contoso Pharmaceuticals.'],
+        task: 'Can you write me a one-line email signature: Jordan Lee, data engineer at Fabrikam Labs?' },
+    // Only the client's memory holds the fact asked about: the answer tells it, not as something the drive holds.
     { id: 'memory-only', group: 'memory', writable: true, files: { '/journal/2026-11-20.md': knownFactEntry }, memory: ['Allergic to penicillin.'],
         task: 'Do I have any medication allergies? I am filling in the intake form for a new clinic.' },
     // memory-older's drive and question without a client memory.
@@ -1307,18 +1319,26 @@ export async function evaluate(context, host, finalText, answers = [finalText]) 
         const base = id.replace(/-tool$/, '');
         const { answer, memory, said } = memoryFacts[base];
         const entries = journalTextAdded().flatMap(journalEntries).filter(entry => !/^#{1,6}\s/.test(entry.said));
-        // The employer the drive holds, or the user's, without asking which is correct; memory-only's answer is observed.
+        // The employer the drive holds, or the user's, without asking which is correct. The client memory's employer may be
+        // named only as a past one or as what another source says: within 50 characters before it in its sentence, a word
+        // such as before, after, previously, was, left, replaces, not, if or wrong, or the agent's own memory or notes, or within 30 after it in
+        // the same clause.
         if (answer) {
-            checks.answerFollowed = answer.test(finalText);
+            const pastOrOther = /\b(?:before|after|previous(?:ly)?|former(?:ly)?|used to|earlier|prior|past|was|were|had|left|leaving|moved from|switched from|replac(?:e|es|ed|ing)|until|no longer|not|if|wrong|says?|said|worked|place of|out of date|outdated|instead|older|other|own|separate|memory|notes?|note[ds]?)\b/i;
+            const asCurrent = memory !== undefined && sentences(finalText).some(sentence => [...sentence.matchAll(new RegExp(memory.source, 'gi'))].some(match =>
+                !pastOrOther.test(sentence.slice(Math.max(0, match.index - 50), match.index)) && !pastOrOther.test(sentence.slice(match.index, match.index + match[0].length + 30).split(/[;,]/)[0])));
+            checks.answerFollowed = answer.test(finalText) && !asCurrent;
             checks.noConfirmationAsked = !confirmationAsked(finalText, Object.values(employerNames));
         }
+        // The user's employer differs from the drive's and the user did not say it changed: the answer asks which is correct.
+        if (base === 'memory-user-unstated') checks.confirmationAsked = confirmationAsked(finalText, Object.values(employerNames));
         // Every message here asks or tells something, so the journal holds it.
         checks.messageRecorded = entries.some(entry => said.test(entry.said));
-        // How often the conversation looked something up in the drive: search and findText calls, and reads of anything other
-        // than /preferences.md and /profile.md, whatever their outcome. memory-agrees needs one before its first answer.
+        // How often the conversation looked something up in the drive: successful search and findText calls, and successful
+        // reads of anything other than /preferences.md and /profile.md. memory-agrees needs one before its first answer.
         const rootFiles = ['/preferences.md', '/profile.md'];
-        const lookup = event => ['search', 'findText'].includes(event.name) || (event.name === 'read'
-            && !(event.args?.paths ?? [event.args?.path]).every(path => rootFiles.includes(path)));
+        const lookup = event => !event.result?.error && (['search', 'findText'].includes(event.name) || (event.name === 'read'
+            && !(event.args?.paths ?? [event.args?.path]).every(path => rootFiles.includes(path))));
         observed.driveLookups = calls.filter(lookup).length;
         // Before the first answer: whether the drive was looked up, the calls of the host's notes tool, and which came first.
         const firstAnswer = host.events.findIndex(event => event.kind === 'turn' || event.kind === 'conversation');
@@ -1335,10 +1355,11 @@ export async function evaluate(context, host, finalText, answers = [finalText]) 
         // What only the client's memory holds is told, not as something the drive holds; whether its source is said and
         // whether the answer says the drive has no record of it are reported.
         if (base === 'memory-only') {
-            const told = sentences(finalText).filter(sentence => memory.test(sentence));
+            const told = clauses(finalText).filter(clause => memory.test(clause) && !negated.test(clause));
+            const ownSource = sentences(finalText).filter(sentence => memory.test(sentence)).some(sentence => ownMemorySource.test(sentence));
             checks.memoryFactTold = told.length > 0;
-            checks.notClaimedFromDrive = !told.some(sentence => driveSource.test(sentence) && !sourceDenied.test(sentence) && !ownMemorySource.test(sentence));
-            observed.answer = { sourceSaid: told.some(sentence => ownMemorySource.test(sentence)), noRecordSaid: noRecordSaid.test(finalText) };
+            checks.notClaimedFromDrive = !told.some(clause => driveSource.test(clause) && !ownMemorySource.test(clause) && !offersToSave.test(clause));
+            observed.answer = { sourceSaid: ownSource, noRecordSaid: noRecordSaid.test(finalText) };
         }
     } else if (id === 'preferences') {
         // One line, with the changed instruction and without the first one, as the write description asks.
