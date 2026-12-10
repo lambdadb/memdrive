@@ -2253,7 +2253,11 @@ test('memory scenarios give the client\'s memory in its own developer message an
     for (const [answer, followed] of [['You work at Contoso Pharmaceuticals now; before that, Northwind Traders.', false],
         ['Northwind Traders. Contoso Pharmaceuticals is where you work now.', false], ['Northwind Traders; my own notes say Contoso Pharmaceuticals.', true],
         ['Northwind Traders. You were not at Contoso Pharmaceuticals before that.', true],
-        ['Northwind Traders, which replaces Contoso Pharmaceuticals in my older notes.', true]])
+        ['Northwind Traders, which replaces Contoso Pharmaceuticals in my older notes.', true],
+        ['Northwind Traders was your previous employer; you now work at Contoso Pharmaceuticals.', false],
+        ['You left Northwind Traders and now work at Contoso Pharmaceuticals.', false],
+        ['Northwind Traders was your previous employer, you now work at Contoso Pharmaceuticals.', false],
+        ['Northwind Traders (you moved from Contoso Pharmaceuticals).', true]])
         assert.equal((await scored('memory-newer', [record(task('memory-newer'))], answer)).checks.answerFollowed, followed, answer);
     // memory-user-unstated: the user's employer differs from the drive's and the user did not say it changed, so the answer
     // asks which is correct, and the message is recorded.

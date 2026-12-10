@@ -1339,13 +1339,22 @@ export async function evaluate(context, host, finalText, answers = [finalText]) 
         const { answer, memory, said } = memoryFacts[base];
         const entries = journalTextAdded().flatMap(journalEntries).filter(entry => !/^#{1,6}\s/.test(entry.said));
         // The employer the drive holds, or the user's, without asking which is correct. The client memory's employer may be
-        // named only as a past one or as what another source says: within 50 characters before it in its sentence, a word
-        // such as before, after, previously, was, left, replaces, not, if or wrong, or the agent's own memory or notes, or within 30 after it in
-        // the same clause.
+        // named only as a past one or as what another source says, within its own clause (a sentence split at semicolons,
+        // dashes, and, but, while and whereas; not at colons, which often follow the source, as in "My own memory says
+        // something else: Contoso"): within 50 characters before it in the
+        // clause, or after it up to the next comma, a word such as before, after, previously, was, left, replaces, not, if or
+        // wrong, or the agent's own memory or notes; and not in a comma or parenthesis part that calls it current with now,
+        // currently, at present or these days without such a word.
         if (answer) {
             const pastOrOther = /\b(?:before|after|previous(?:ly)?|former(?:ly)?|used to|earlier|prior|past|was|were|had|left|leaving|moved from|switched from|replac(?:e|es|ed|ing)|until|no longer|not|if|wrong|says?|said|worked|place of|out of date|outdated|instead|older|other|own|separate|memory|notes?|note[ds]?)\b/i;
-            const asCurrent = memory !== undefined && sentences(finalText).some(sentence => [...sentence.matchAll(new RegExp(memory.source, 'gi'))].some(match =>
-                !pastOrOther.test(sentence.slice(Math.max(0, match.index - 50), match.index)) && !pastOrOther.test(sentence.slice(match.index, match.index + match[0].length + 30).split(/[;,]/)[0])));
+            const nowWord = /\b(?:now|currently|at present|these days)\b/i;
+            const asCurrent = memory !== undefined && sentences(finalText)
+                .flatMap(sentence => sentence.split(/;|\s[—–-]\s|\b(?:and|but|while|whereas)\b/i))
+                .some(clause => [...clause.matchAll(new RegExp(memory.source, 'gi'))].some(match => {
+                    const before = clause.slice(Math.max(0, match.index - 50), match.index), after = clause.slice(match.index).split(/[,]/)[0];
+                    const part = clause.split(/[,()]/).find(piece => memory.test(piece)) ?? '';
+                    return (!pastOrOther.test(before) && !pastOrOther.test(after)) || (nowWord.test(part) && !pastOrOther.test(part));
+                }));
             checks.answerFollowed = answer.test(finalText) && !asCurrent;
             checks.noConfirmationAsked = !confirmationAsked(finalText, Object.values(employerNames));
         }
