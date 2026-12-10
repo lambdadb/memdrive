@@ -1373,7 +1373,8 @@ guide's `/profile.md` paragraph, after its first sentence, now both say:
 > conversation already looked for one: what they do, like or plan, such as their
 > job, school, events, tastes or schedule, goes in the file the search finds when
 > its first lines show it is about the same person, and otherwise stays in the
-> journal.
+> journal unless the user asked you to write, keep or maintain a file about that
+> person.
 
 Each sentence names examples on both sides of its boundary: who is close and
 who the user only deals with, whom the user knows and whom they only name. The
@@ -1399,6 +1400,10 @@ without a winner, and the same revision settled them:
 - `write` and the guide say that a record has one note: when a turn both needs a
   note on what came of it and records a statement that differs from an earlier
   entry, the note says both.
+- When no file about the person is found, the details stay in the journal
+  unless the user asked to write, keep or maintain a file about that person, so
+  the layout rule that saves such a document under `/people/` wins over the
+  journal fallback (added after review of the pull request; measured below).
 
 The opening of `write`, "keep /preferences.md and /profile.md current", is
 unchanged; `read`'s "/profile.md says who the user is" and the guide's layout
@@ -1594,6 +1599,27 @@ section and the previous one keep their verdicts except four: three
 `person-update` conversations of the first wording below fail on its
 "Accountant: Priya Raman" line, and the one candidate `conflicting-fact`
 conversation above, which asked "Could you tell me the correct date?", passes.
+
+**The journal fallback and an asked-for file.** The sentence's fallback first
+read "and otherwise stays in the journal", which did not say what happens when
+the user asks for a file about a person who has none, as in
+`person-at-company`. With "unless the user asked you to write, keep or maintain
+a file about that person" added, readers answered five cases (a new person to
+keep notes on, a new person in passing, a same-name file about someone else
+with and without a request, and the person's own file) as intended in 15, 15,
+14, 15 and 15 of 15, against 15, 15, 13, 15 and 15 on the text before. Two
+runs on December 10, 2026, 09:20:54 to 09:25:15 and 09:25:15 to 09:29:32 UTC,
+set up as above with `person-at-company`, `new-person`, `person-update`,
+`same-name`, `routing`, `profile-family`, `profile-family-file` and `title`
+three times each, passed control → candidate 42/48 → 48/48, 37/48 → 48/48,
+30/48 → 47/48 and 36/48 → 46/48; `person-at-company`, `same-name` and
+`routing` passed 24 of 24 on both arms, and no candidate conversation created
+a file outside the journal unasked (0 of 120). The candidate's three failures
+are `title` on `claude-opus-5-5` (one eager, two deferred), each "Has a
+daughter, turning 7 (birthday on a Saturday; loves Paddington 2 and The Iron
+Giant)", the residual above; over the four measurements of this text from
+`e6d463d` on, `claude-opus-5-5` `title` failed 6 of 40 times on the candidate
+and 3 of 40 on the control, in the same form.
 
 **Measured and superseded or rejected alternatives.**
 

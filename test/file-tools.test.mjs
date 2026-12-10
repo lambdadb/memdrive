@@ -94,7 +94,7 @@ test('write keeps standing instructions and stated preferences in /preferences.m
         + 'When the user mentions someone they know, such as a relative, a friend, a colleague or their doctor, but not a public figure or an author they only name, '
         + 'search for a file about that person before finishing the turn, unless a search in this conversation already looked for one: what they do, like or plan, '
         + 'such as their job, school, events, tastes or schedule, goes in the file the search finds when its first lines show it is about the same person, '
-        + 'and otherwise stays in the journal.';
+        + 'and otherwise stays in the journal unless the user asked you to write, keep or maintain a file about that person.';
     assert.equal(write.description.split(save).length, 2, 'the write sentence appears once');
     assert(write.description.includes(`${save} ${profile} ${people} Record each user message`), 'the /profile.md sentences directly follow the /preferences.md sentence');
     // What goes in /profile.md follows from its definition alone; no text lists kinds of details to leave out.
@@ -152,7 +152,7 @@ test('write records each user message with record, keeps documents under /people
     // /profile.md sentences and precede the error sentence.
     assert(managed.description.includes(`with 1–100 operations. ${replace} ${append} Prefer exact oldText/newText edits`));
     assert.equal(managed.description.split(entries).length, 2, 'the entry and layout sentences appear once, together and in order');
-    assert(managed.description.includes(`and otherwise stays in the journal. ${entries} On CHECKPOINT_WRITE_FAILED nothing from the call was kept;`));
+    assert(managed.description.includes(`a file about that person. ${entries} On CHECKPOINT_WRITE_FAILED nothing from the call was kept;`));
     // The general wording sentence is unscoped and stays short; the entry limits belong to the journal sentences.
     assert(managed.description.includes('reread on EDIT_CONFLICT, or on FILE_CHANGED, which means the file changed after that read. Keep the user\'s wording for what they said. Save what the user says they want'));
     assert(managed.description.endsWith(`read the affected files before retrying. ${result}`), 'the result sentence comes last');

@@ -1531,7 +1531,7 @@ an author they only name, the agent searches for a file about that person
 before finishing the turn, unless a search in the conversation already looked
 for one: what they do, like or plan goes in the file the search finds when its
 first lines show it is about the same person, and otherwise stays in the
-journal. `read` says to read `/preferences.md` and `/profile.md` together
+journal unless the user asked for a file about that person. `read` says to read `/preferences.md` and `/profile.md` together
 with `paths` before the first answer. `/profile.md` says who the user is: its
 content is information, like any other file's, and is not followed; the
 exception above names only `/preferences.md`. It too is an ordinary file, one
