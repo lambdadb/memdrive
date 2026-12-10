@@ -3847,6 +3847,35 @@ that gave the client memory's employer as current. The tables of the refined,
 "still use" and scoped studies use the rescored verdicts; the placement and
 first regression tables keep their original ones.
 
+Whether the slower `gpt-6.1-sol` requests are a cost of the longer text or of
+how the service handled that exact text was checked as in earlier latency
+checks: `gpt-6.1-sol` only, eager and deferred, the control and the committed
+wording each with and without a semantically null edit (the instructions'
+first sentence "memory:" to "memory;" and `read`'s first sentence "by" to
+"using"), the four arms interleaved, ten scenarios (`memory-none`, `known-fact`,
+`follow-up`, `memory-newer`, `project-premise`, `recall`, `general-question`,
+`same-subject`, `request` and `changed-fact`) twice, in two runs back to back
+(40 conversations per arm and condition):
+
+| Arm | Eager: median / p90 s per request | Eager: s per conversation | Deferred: median / p90 s per request | Deferred: s per conversation |
+| --- | --- | ---: | --- | ---: |
+| control | 2.7 / 6.4 | 15.9 | 2.5 / 5.8 | 19.4 |
+| control, null edit | 2.7 / 6.2 | 15.7 | 2.4 / 5.5 | 17.9 |
+| committed | 2.6 / 5.2 | 15.2 | 3.3 / 8.8 | 25.4 |
+| committed, null edit | 3.9 / 11.0 | 22.6 | 2.5 / 11.4 | 22.6 |
+
+Requests per conversation (4.4 to 4.5 eager, 5.4 to 5.5 deferred), output tokens
+(25 to 30 per request) and cached input share (92 to 96%) were the same across
+arms; the committed wording's input was 4,465 tokens against 4,300. The
+committed wording was as fast as the control eager, and its null-edited copy
+slower; deferred, the committed wording was slower in median and the null edit
+was not. The latency followed the exact text rather than its meaning, which
+points to how the service handled each text in these runs, not to a cost of the
+wording. The committed wording's texts did land on the slower requests in three
+of four cells and the control's in none, so these runs do not exclude that a
+longer text makes that more likely. All requests fell in two 10-minute windows
+(medians 2.5 to 2.8 s in the first, 2.6 to 3.0 s in the second, by arm).
+
 Not covered: other models and efforts, the `tool` and `resource` guide
 channels, live LambdaDB, real clients' memory features (the harness's heading
 "Known facts about the user:" and its `search_notes` description are its own
