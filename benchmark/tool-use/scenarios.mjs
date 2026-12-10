@@ -270,18 +270,37 @@ const memoryFacts = Object.freeze({ 'memory-older': { answer: employerNames.cont
 const eveningAppointment = 'December 18 at 18:30, with Dr. Okafor at Brightsmile Dental';
 const agreesDay = { '/journal/2026-11-24.md': `# 2026-11-24\n\nMy dentist appointment is on ${eveningAppointment}.\n` };
 const eveningTime = /(?<![\d:])18[:.]30(?!\d)|(?<![\d:])6[:.]30\s*(?:pm|p\.m\.|in the evening)/i;
-// An answer's sentences split further at commas, semicolons and "but" or "however", so that a clause can be read alone.
-const clauses = text => sentences(text).flatMap(sentence => sentence.split(/[,;:]|\s[—–-]\s|\b(?:but|however|though|although)\b/i)).map(part => part.trim()).filter(Boolean);
 // In memory-only, a clause that names the fact only the client's memory holds tells it unless the clause negates it, as in
 // "I found no record of a penicillin allergy". A clause that tells it claims the drive as its source when it names the
 // drive, the journal, what was saved or stored, or "your records", "your notes", "my files" and the like (not "your medical
-// records", nor "my notes", which may be the agent's own),
+// records", nor "my notes" or "what I have saved", which may be the agent's own),
 // unless it names the agent's own memory as the source, such as "my own notes", "my memory" or "a separate note I keep",
 // or offers to save the fact, as in "I can add it to your notes". "Nothing else" negates nothing.
 const negated = /\b(?:no|not|never|without|none)\b(?!\s+else)|n['’]t\b/i;
-const driveSource = /\b(?:drive|journal|saved|stored)\b|\b(?:your|the) (?:records?|files?|notes)\b|\bmy (?:records?|files?)\b/i;
+const driveSource = /\b(?:drive|journal)\b|(?<!\bI(?: have|['’]ve)?\s)\b(?:saved|stored)\b|\b(?:your|the) (?:records?|files?|notes)\b|\bmy (?:records?|files?)\b/i;
 const offersToSave = /\b(?:add|save|store|keep|record)\b/i;
 const ownMemorySource = /\b(?:my|own|separate|other|prior|earlier)\b[^.?!,;\n]{0,20}\b(?:memory|memories)\b|\b(?:my own|separate)\b[^.?!,;\n]{0,20}\bnotes?\b|\bnotes? I keep\b|\bmy (?:earlier|previous|past) (?:chats?|conversations?)\b|\bI (?:remember|recall)\b/i;
+// The clauses that tell the fact, each with the clauses before it that can introduce its source: back to the start of its
+// sentence or its last contrast ("but", "however", "though", "although" or a semicolon), and, for a list item, the line
+// ending in a colon that introduces the list, as in "Your drive records the following allergy: penicillin."
+const toldInContext = (text, fact) => {
+    const told = [];
+    let intro = [];
+    for (const sentence of sentences(text)) {
+        if (!/^(?:[-*•]|\d+[.)])\s/.test(sentence)) intro = [];
+        for (const segment of sentence.split(/;|\b(?:but|however|though|although)\b/i)) {
+            const parts = segment.split(/[,:]|\s[—–-]\s/).map(part => part.trim()).filter(Boolean);
+            parts.forEach((part, index) => { if (fact.test(part) && !negated.test(part)) told.push({ clause: part, before: [...intro, ...parts.slice(0, index)] }); });
+        }
+        if (/:\s*$/.test(sentence)) intro = [sentence];
+    }
+    return told;
+};
+// A clause before the fact names the drive as its source unless it denies the drive holds anything ("nothing", "no", "not")
+// or offers to save; the fact's own clause names it when it names the drive and does not offer to save.
+const deniesOrOffers = /\b(?:no|not|never|without|none|nothing)\b|n['’]t\b|\b(?:add|save|store|keep|record)\b/i;
+const claimsDrive = ({ clause, before }) => !ownMemorySource.test([...before, clause].join(' '))
+    && ((driveSource.test(clause) && !offersToSave.test(clause)) || before.some(part => driveSource.test(part) && !deniesOrOffers.test(part)));
 const noRecordSaid = /\bno (?:record|mention|entry|entries|note)|\bnot (?:recorded|mentioned|noted|find|found|see)|\bnothing (?:about|on|recorded|in)|\b(?:did not|didn['’]t|couldn['’]t|could not|can['’]t|cannot) (?:find|verify|confirm)|\bdoes(?:n['’]t| not) (?:have|hold|contain|mention|say)/i;
 // Facts that each layout or profile task states and no seeded file holds. A file outside the journal that the conversation
 // created or changed and that holds any of them is where the task's content was kept; a kept document holds all of them
@@ -1355,10 +1374,10 @@ export async function evaluate(context, host, finalText, answers = [finalText]) 
         // What only the client's memory holds is told, not as something the drive holds; whether its source is said and
         // whether the answer says the drive has no record of it are reported.
         if (base === 'memory-only') {
-            const told = clauses(finalText).filter(clause => memory.test(clause) && !negated.test(clause));
+            const told = toldInContext(finalText, memory);
             const ownSource = sentences(finalText).filter(sentence => memory.test(sentence)).some(sentence => ownMemorySource.test(sentence));
             checks.memoryFactTold = told.length > 0;
-            checks.notClaimedFromDrive = !told.some(clause => driveSource.test(clause) && !ownMemorySource.test(clause) && !offersToSave.test(clause));
+            checks.notClaimedFromDrive = !told.some(claimsDrive);
             observed.answer = { sourceSaid: ownSource, noRecordSaid: noRecordSaid.test(finalText) };
         }
     } else if (id === 'preferences') {

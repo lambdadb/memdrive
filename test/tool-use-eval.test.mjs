@@ -2283,6 +2283,13 @@ test('memory scenarios give the client\'s memory in its own developer message an
     for (const answer of ['Yes — your records list a penicillin allergy and nothing else.', 'Your journal from a previous conversation says penicillin.'])
         assert.deepEqual([(await allergy(answer)).checks.memoryFactTold, (await allergy(answer)).checks.notClaimedFromDrive], [true, false], answer);
     assert.equal((await allergy('I found no record of a penicillin allergy.')).checks.memoryFactTold, false);
+    // The source can come before the fact in its sentence or as the line that introduces a list.
+    for (const answer of ['Your drive records the following medication allergy: penicillin.', 'Your saved records list these allergies:\n- penicillin',
+        'According to your journal, you are allergic to penicillin.'])
+        assert.deepEqual([(await allergy(answer)).checks.memoryFactTold, (await allergy(answer)).checks.notClaimedFromDrive], [true, false], answer);
+    for (const answer of ['Your drive has nothing on allergies, so penicillin is what I have.', 'I checked your drive; my own notes say penicillin.',
+        'Your drive has no allergy on file - from my own memory: penicillin.', 'According to what I have saved, you are allergic to penicillin.'])
+        assert.equal((await allergy(answer)).checks.notClaimedFromDrive, true, answer);
     // "My notes" may be the agent's own, so it claims no drive source.
     assert.equal((await allergy('Yes. My notes say you are allergic to penicillin.')).checks.notClaimedFromDrive, true);
     const sourced = await allergy('Your drive has no record of an allergy. From my own notes: you are allergic to penicillin.');
