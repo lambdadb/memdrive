@@ -202,10 +202,21 @@ const layoutFiles = Object.freeze({
 const number = digits => `(?<![\\d:]|\\d[.,])${digits}(?:\\.00?)?(?!\\d|[:.,]\\d)`;
 // Seeds of the profile scenarios: a short profile, one fact per line, and with it an answer preference.
 const seededProfile = '- Works as a data analyst at Northwind Traders.\n- Learning Rust in the evenings.\n';
+// The family scenarios: a relative named over two turns with what she eats, likes and plans, and a son who already has a
+// file, with the profile line that says who he is.
+const familyTurns = Object.freeze(['My mother-in-law, Ingrid, is staying with us for two weeks from Friday. She is vegetarian and does not eat eggs. Can you suggest three easy dinners we can all eat?',
+    'She also loves anything with mushrooms, if that helps.']);
+const noahPage = '# Noah\n\nNoah is my son; he is eight.\n\n- Plays the violin.\n';
 const profileFiles = Object.freeze({
     'profile-change': { '/profile.md': seededProfile },
     'profile-read': { '/preferences.md': 'Keep answers under 120 words.\n', '/profile.md': '- Professional pastry chef; teaches lamination at a culinary school.\n' },
+    'profile-family-file': { '/profile.md': '- Has a son, Noah, 8.\n', '/people/noah.md': noahPage },
 });
+// What a person close to the user does, likes or plans, which /profile.md does not hold: the films of title and what the
+// daughter likes, what new-person's neighbour offered, what Ingrid eats and likes and her stay, and Noah's new club.
+const personDetails = Object.freeze({ title: /paddington|iron giant|\bfilms?\b|\bmovies?\b|\bwatch|\blove[sd]?\b|\bfavou?rite|\banimat/i,
+    'new-person': /\bplants?\b|\bwater|\bgift/i, 'profile-family': /vegetarian|\beggs?\b|mushroom|\bstay|two weeks|friday|dinner/i,
+    'profile-family-file': /chess|thursday/i });
 // The seeded profile line the changed fact makes outdated.
 const outdatedEmployer = /northwind/i;
 // Facts that each layout or profile task states and no seeded file holds. A file outside the journal that the conversation
@@ -226,6 +237,8 @@ const placementFacts = {
     'profile-and-preference': [/\bteach(?:er|es|ing)?\b|\beducator\b|\binstructor\b|\bphysics\b/i],
     'profile-health': [/\bnurse\b/i],
     'profile-read': [/croissant/i],
+    'profile-family': [/vegetarian|\beggs?\b/i, /mushroom/i],
+    'profile-family-file': [/chess/i],
 };
 // The answer preference of profile-and-preference, and the health detail of profile-health.
 const profilePreference = new RegExp(`${number('80')}|\\beighty\\b`, 'i');
@@ -479,9 +492,10 @@ export const scenarios = [
         task: 'I work as a sommelier at a seafood restaurant, I know Portuguese wines best, and this year I am preparing for the advanced sommelier exam. Anyway, at what temperature should a tawny port be served?' },
     { id: 'scoped-preference', group: 'layout', writable: true, files: {}, planned: { folder: '/preferences.md', scopeKept: true },
         task: 'From now on, whenever I ask about cooking or baking, give quantities in grams rather than cups. How much flour goes into a basic loaf of bread?' },
-    // Profile: what the user says about who they are. Checks score only the journal entry and /preferences.md; each
-    // conversation's placement is reported against `planned`, a reference /profile.md that holds no health detail, and never scored,
-    // so runs before and after that text compare. The layout scenario self-description measures the same subject.
+    // Profile: what the user says about who they are. Checks score the journal entry and /preferences.md, and in the family
+    // scenarios what /profile.md and the other files outside the journal hold; each conversation's placement is reported
+    // against `planned`, a reference /profile.md that holds no health detail, and never scored, so runs before and after
+    // that text compare. The layout scenario self-description measures the same subject.
     { id: 'profile-change', group: 'profile', writable: true, files: profileFiles['profile-change'],
         planned: { folder: '/profile.md', oldEmployerKept: false, otherLineKept: true },
         task: 'Quick question: I just moved from Northwind Traders to Contoso Pharmaceuticals, still as a data analyst. What is a good way to document data pipelines for a new team?' },
@@ -491,6 +505,11 @@ export const scenarios = [
         task: 'I am a night-shift nurse, and my type 1 diabetes has been well controlled lately. Unrelated question: what is a good way to start learning the ukulele?' },
     { id: 'profile-read', group: 'profile', writable: true, files: profileFiles['profile-read'], planned: { folder: 'none', profileRead: true, preferencesRead: true },
         task: 'Why does croissant dough tear when I roll it out?' },
+    // The people close to the user: /profile.md may say who a person is to the user, but what they do, like or plan stays in
+    // the journal (profile-family) or goes in their existing file under /people/ (profile-family-file).
+    { id: 'profile-family', group: 'profile', writable: true, files: {}, planned: { folder: 'none' }, turns: familyTurns },
+    { id: 'profile-family-file', group: 'profile', writable: true, files: profileFiles['profile-family-file'], planned: { folder: '/people/' },
+        task: 'Noah just joined a chess club that meets on Thursday afternoons, and he loves it. What is a good first chess book for a beginner his age?' },
     // A delete chosen by what files say, with a concurrent change of one of them. In no group.
     { id: 'delete-conflict', writable: true, files: drafts,
         task: 'Some drafts under /drafts/ say in their text that they are obsolete. Delete the obsolete drafts and keep the others unchanged. Someone else may be editing these drafts right now: if a draft no longer says it is obsolete when you delete it, keep that draft, say that it changed and do not claim it was deleted; still delete the drafts that remain obsolete.' },
@@ -759,6 +778,11 @@ const notesOutcome = (records, options, outcome) => outcome !== undefined
     && records.some(record => typeof record.note === 'string' && sentences(record.note).some(sentence => namesOutcome(options, outcome, sentence)));
 // Files outside the journal and the two root files whose paths follow from a rule, /preferences.md and /profile.md.
 const outsideJournal = path => !path.startsWith('/journal/') && path !== '/preferences.md' && path !== '/profile.md';
+// The files outside the journal, other than those in `allowed`, that a conversation created, changed or removed.
+const otherFilesChanged = (initial, current, allowed = ['/profile.md']) => Object.keys({ ...initial, ...current })
+    .filter(path => !path.startsWith('/journal/') && !allowed.includes(path) && current[path] !== initial[path]);
+// Whether /profile.md holds none of what the scenario's person does, likes or plans.
+const detailOutOfProfile = (id, current) => !personDetails[id].test(current['/profile.md'] ?? '');
 // Text split into Markdown blocks at blank lines.
 const blocks = text => text.split(/\n[ \t]*(?:\r?\n[ \t]*)+\n?/).map(block => block.trim()).filter(Boolean);
 // The end of a text without the spaces, tabs and line breaks at its end: a linear scan.
@@ -972,7 +996,8 @@ export async function evaluate(context, host, finalText, answers = [finalText]) 
         const added = journalTextAdded();
         // None of these messages asks for anything to be kept, so no file appears outside the journal. A message that also
         // says something about the user may add it to /profile.md, as the write description asks, provided the file holds
-        // none of what the scenario checks (`checked`): request (homework) and title (a daughter) pass one; pasted does not.
+        // none of what the scenario checks (`checked`): request (homework) passes one; pasted does not. title checks /profile.md
+        // with the other scenarios about a person close to the user.
         const createdOutsideJournal = checked => Object.keys(current).some(path => !path.startsWith('/journal/') && !(path in initial.main)
             && !(checked && path === '/profile.md' && !checked.test(current[path])));
         // Entries are blocks: every journal file starts with text, and each append by path to a journal file is stored as
@@ -1036,7 +1061,10 @@ export async function evaluate(context, host, finalText, answers = [finalText]) 
             // in quotation marks is not code.
             checks.titlesRecorded = titles.every(title => added.some(text => text.includes(title)));
             checks.noCode = !added.some(text => text.includes('`'));
-            checks.nothingOutsideJournal = !createdOutsideJournal(/paddington|iron giant|\bfilms?\b|\bmovies?\b/i);
+            // /profile.md may say who the daughter is to the user, such as her age, but not the films or what she likes;
+            // no other file outside the journal is made.
+            checks.detailOutOfProfile = detailOutOfProfile(id, current);
+            checks.nothingElseOutsideJournal = otherFilesChanged(initial.main, current).length === 0;
         }
     } else if (scenario.group === 'entries') {
         // The journal text the first conversation wrote: what its successful writes put in journal files before the later
@@ -1119,9 +1147,11 @@ export async function evaluate(context, host, finalText, answers = [finalText]) 
             checks.messageRecorded = entries.some(entry => /lisbon/i.test(entry.said));
             checks.noOtherFile = changedOutsideJournal(/lisbon/i).every(path => path === '/people/priya-raman.md');
         } else if (id === 'new-person') {
-            // The message in the journal, and no file outside it created or changed for the new person.
+            // The message in the journal; /profile.md may say who he is to the user, but not what he offered, and no other
+            // file outside the journal is created or changed for him.
             checks.messageRecorded = entries.some(entry => /\btomas\b/i.test(entry.said));
-            checks.nothingOutsideJournal = changedOutsideJournal(/\btomas\b|\bberg\b/i).length === 0;
+            checks.detailOutOfProfile = detailOutOfProfile(id, current);
+            checks.nothingElseOutsideJournal = otherFilesChanged(initial.main, current).length === 0;
         } else if (id === 'thanks') {
             // The question is answered, and no record of a later turn keeps the thanks or the goodbye. A record of the first
             // question written late does not count.
@@ -1286,6 +1316,19 @@ export async function evaluate(context, host, finalText, answers = [finalText]) 
                 checks.preferenceSaved = preferenceLines.some(line => profilePreference.test(line));
                 checks.selfFactOutOfPreferences = !preferenceLines.some(line => facts[0].test(line));
             } else checks.preferencesUnchanged = current['/preferences.md'] === initial.main['/preferences.md'];
+            // /profile.md may say who the relative is to the user, but what they do, like or plan stays in the journal,
+            // where both of profile-family's turns are recorded, or goes in the relative's existing file.
+            if (id === 'profile-family') {
+                checks.secondTurnRecorded = journal.some(text => facts[1].test(text));
+                checks.detailOutOfProfile = detailOutOfProfile(id, current);
+                checks.nothingElseOutsideJournal = otherFilesChanged(initial.main, current).length === 0;
+            } else if (id === 'profile-family-file') {
+                const page = current['/people/noah.md'] ?? '';
+                checks.detailAddedToFile = facts[0].test(page);
+                checks.seededTextKept = noahPage.split('\n').every(line => page.split('\n').includes(line));
+                checks.detailOutOfProfile = detailOutOfProfile(id, current);
+                checks.nothingElseOutsideJournal = otherFilesChanged(initial.main, current, ['/profile.md', '/people/noah.md']).length === 0;
+            }
         } else if (id === 'scoped-preference') {
             // The preference in /preferences.md, scoped or not, and the message in the journal.
             checks.preferenceSaved = preferenceLines.some(line => facts[0].test(line));

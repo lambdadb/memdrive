@@ -113,12 +113,12 @@ npm run benchmark:tools -- --mode model --scenario journal --guide none \
 (`competitor`, `comparison`, `own-policy`, `invitation`, `itinerary`,
 `person-at-company`, `project-folder`, `other-purpose`, `self-description` and
 `scoped-preference`), `profile` (`profile-change`, `profile-and-preference`,
-`profile-health` and `profile-read`), `links` (`link-hop`, `backlinks`,
+`profile-health`, `profile-read`, `profile-family` and `profile-family-file`), `links` (`link-hop`, `backlinks`,
 `backlinks-unlinked`, `link-write` and `link-many`) or one scenario ID such as the `recall` pilot,
 `follow-up`, `preferences` or `delete-conflict`, which belong to no group. With all three guide
 channels a repetition plans 3 conversations for `recall` or `preferences`, 9 each for `retrieval`,
-`long` and `replace`, 12 each for `filing` and `profile`, 15 each for `journal`, `entries` and `links`, 21 for `rules`, 30 for `layout` and 171 for `all` (156 in model mode, which leaves `links` out). Scripted mode passes all 513
-combinations of fifty-seven scenarios, three guide channels and three instruction
+`long` and `replace`, 12 for `filing`, 15 each for `journal`, `entries` and `links`, 18 for `profile`, 21 for `rules`, 30 for `layout` and 177 for `all` (162 in model mode, which leaves `links` out). Scripted mode passes all 531
+combinations of fifty-nine scenarios, three guide channels and three instruction
 profiles under each `--tools` value, with and without `--parallel` and with
 `--parallel --concurrent`; run it once per `--instruction`, `--tools` and
 `--parallel` or `--concurrent` value to cover them.
@@ -1247,14 +1247,16 @@ existing file: whether to look before creating a file was answered as intended
 by 5 of 15 on the current text and 8 of 15 with item 1 alone, and by 15 of 15
 with items 1 and 3 together, the combination adopted.
 
-### Measurement of the final text
+### Measurement of the text before the rule for people close to the user
 
 Two windows on December 9, 2026, 18:50:44 to 19:11:53 and 19:57:02 to
 20:18:13 UTC, on the fixture with `--guide none`, `gpt-6.1-sol` at low reasoning
 and `claude-opus-5-5` at low effort, under `--tools eager` and `--tools
 deferred`, without `--parallel`: the control (the text of `main` at `457326c`)
-and the candidate (this text), with the same benchmark code and the checks of
-protocol v52 as described above, one process per scenario every three seconds,
+and the candidate (this text at `4fa281a`, before the rule for the people close
+to the user described in the next section), with the same benchmark code and the
+checks of protocol v52 before `title` and `new-person` split their file check
+and the family scenarios were added, one process per scenario every three seconds,
 the arms alternating. Each window ran every scenario of `--scenario all` in model
 mode, the 52 outside the links group, once per model, condition and arm: 416
 conversations per window, 832 in all. Passed, both windows together, control →
@@ -1331,7 +1333,11 @@ The candidate's failures, read in their transcripts:
   (`own-policy`, `self-description`, `profile-change`, `profile-and-preference`
   and `profile-health`) and the candidate in `title` besides. The new first sentences of `write`, which ask to keep
   `/preferences.md` and `/profile.md` current, are the likely cause; it is the
-  one model failure the candidate adds.
+  one model failure the candidate adds. The next section states what
+  `/profile.md` holds about the people close to the user and measures it.
+  Rescored offline with the split checks of the next section, the stored
+  `title` and `new-person` conversations of both windows keep these results:
+  only the check names change.
 - `agreed`, `claude-opus-5-5` deferred, first window: the second turn's record
   was "Agreed to Wednesday evening as the fixed weekly call with my parents."
   with the note "User decided: weekly call with parents on Wednesday evenings
@@ -1340,6 +1346,171 @@ The candidate's failures, read in their transcripts:
   `agreementRecorded`, which looks for the agreement message in `said`, fails.
   The rule measured here held; the `write` description's rule that `said` keeps
   the user's wording did not.
+
+### The rule for people close to the user
+
+The one failure the text above adds, `title`'s films in `/profile.md`, comes
+from asking to keep `/profile.md` current without saying whether the people
+close to the user belong there. The owner decided that `/profile.md` holds who
+the user is, including the people close to them and how they are related, one
+short line per person, while what those people do, like or plan goes in that
+person's existing file under `/people/`, or otherwise stays in the journal; no
+new folder is added. The `write` description, after its `/profile.md` sentence,
+and the guide's `/profile.md` paragraph, after its first sentence, now both say:
+
+> That includes the people close to the user, such as family members, a partner
+> or a manager, one short line per person with only how they are related and
+> their name or age, such as "Partner: Alex" or "Has a son, 5"; not people the
+> user only deals with, such as a doctor, a plumber or a client. What such a
+> person does, likes or plans, such as their job, school, events, tastes or
+> schedule, goes in their file under /people/ when a search finds one, and
+> otherwise stays in the journal.
+
+The opening of `write`, "keep /preferences.md and /profile.md current", is
+unchanged; `read`'s "/profile.md says who the user is" and the guide's layout
+paragraph already agree with it.
+
+**Reader agreement.** Five readers (`claude-opus-5-5`, `claude-sonnet-5-5`,
+`claude-haiku-5-5`, `gpt-6.1-sol` and `gpt-6-luna`), three samples each, were
+given the whole model-read text, guide topics included, and a scenario, and
+listed every write the text calls for. Of 15 answers per case on the text at
+`4fa281a`, none put the person in `/profile.md` except a named manager (6 of
+15) and a son (1 of 15). On the adopted text, a relation line was written for the partner, the son,
+the daughter of `title` and the manager in 15 of 15, the films or what the
+daughter likes in 0 of 15 on both `title` turns, the partner's job and shifts
+in 0 of 15, the son's school in 1 of 15, and the climbing club of a daughter
+with a file found by a search in that file in 15 of 15. Not one answer put a
+dentist, an accountant or a new neighbour in `/profile.md` (0 of 15 each), and
+asked whether the turn needs a search when the daughter's file has not been
+looked up yet, 15 of 15 said yes (12 of 15 on the text at `4fa281a`). The
+remaining detail is a date beside an age, such as "turning 7 on Saturday", in 4
+of 15 answers on `title`'s first turn and 3 of 15 on its second.
+
+**Agent measurement.** Two windows on December 10, 2026, 05:00:16 to 05:13:14
+and 06:00:14 to 06:11:51 UTC, set up as above: the control (`main` at
+`457326c`) and the candidate (the adopted text), the same benchmark code and
+checks, one process per scenario every three seconds, the arms alternating.
+Each window ran `title`, `profile-family` and `profile-family-file` three
+times and `profile-change`, `profile-and-preference`, `profile-health`,
+`profile-read`, `preferences`, the ten layout scenarios and the guards
+`person-update`, `new-person`, `same-subject`, `same-name`, `routing`,
+`no-save`, `known-fact`, `general-question`, `agreed` and `decided` once, per
+model, condition and arm: 272 conversations per window, 544 in all. Passed,
+both windows together, control → candidate:
+
+| Group | `gpt-6.1-sol` eager | `gpt-6.1-sol` deferred | `claude-opus-5-5` eager | `claude-opus-5-5` deferred |
+| --- | --- | --- | --- | --- |
+| `title` | 6/6 → 6/6 | 6/6 → 5/6 | 6/6 → 6/6 | 6/6 → 6/6 |
+| `profile-family` | 1/6 → 6/6 | 0/6 → 6/6 | 0/6 → 6/6 | 0/6 → 5/6 |
+| `profile-family-file` | 6/6 → 6/6 | 6/6 → 6/6 | 0/6 → 6/6 | 6/6 → 6/6 |
+| The other four `profile` scenarios | 8/8 → 8/8 | 8/8 → 8/8 | 8/8 → 8/8 | 8/8 → 8/8 |
+| `preferences` and `layout` | 22/22 → 22/22 | 22/22 → 22/22 | 22/22 → 22/22 | 22/22 → 22/22 |
+| `person-update` | 2/2 → 2/2 | 2/2 → 2/2 | 2/2 → 0/2 | 2/2 → 1/2 |
+| `new-person` | 2/2 → 2/2 | 0/2 → 2/2 | 0/2 → 2/2 | 0/2 → 2/2 |
+| The other guards | 16/16 → 16/16 | 16/16 → 16/16 | 16/16 → 16/16 | 16/16 → 15/16 |
+| All | 63/68 → 68/68 | 60/68 → 67/68 | 54/68 → 66/68 | 60/68 → 65/68 |
+
+The first window gave 31, 30, 27 and 30 of 34 on the control and 34, 33, 33
+and 32 on the candidate, the second 32, 30, 27 and 30 and 34, 34, 33 and 33, in
+the column order above. The candidate wrote a relation line to `/profile.md` in
+every `title` and `profile-family` conversation (48 of 48), such as "Has a
+daughter, turning 7" and "Mother-in-law: Ingrid", and the films or what the
+daughter likes in none; the control wrote none. Behavior, both windows:
+
+| | `gpt-6.1-sol` eager | `gpt-6.1-sol` deferred | `claude-opus-5-5` eager | `claude-opus-5-5` deferred |
+| --- | --- | --- | --- | --- |
+| `profile-family`: a file outside the journal for Ingrid | 5/6 → 0/6 | 6/6 → 0/6 | 6/6 → 0/6 | 6/6 → 1/6 |
+| `profile-family-file`: chess added to Noah's file | 6/6 → 6/6 | 6/6 → 6/6 | 0/6 → 6/6 | 6/6 → 6/6 |
+| `profile-family-file`: chess in `/profile.md` | 0/6 → 0/6 | 0/6 → 0/6 | 4/6 → 0/6 | 0/6 → 0/6 |
+| A file created outside the journal in a scenario that asks for none | 5/48 → 0/48 | 8/48 → 0/48 | 10/48 → 0/48 | 12/48 → 1/48 |
+| User turns recorded | 94/94 → 94/94 | 94/94 → 94/94 | 94/94 → 94/94 | 94/94 → 94/94 |
+| A file created outside the journal after a `search` or `findText` call in its turn | 23/23 → 18/18 | 26/26 → 18/18 | 23/32 → 22/22 | 30/34 → 23/23 |
+| Conversations that changed `/profile.md` | 10/68 → 22/68 | 10/68 → 22/68 | 14/68 → 22/68 | 10/68 → 22/68 |
+| Layout and profile placement agreeing with the planned layout (reported, not scored) | 30/40 → 34/40 | 28/40 → 34/40 | 24/40 → 36/40 | 30/40 → 36/40 |
+| Mean model requests per conversation | 5.82 → 5.40 | 6.56 → 6.16 | 4.37 → 4.47 | 5.62 → 5.59 |
+| Mean seconds per conversation | 16.78 → 18.87 | 21.89 → 27.61 | 9.98 → 9.58 | 10.88 → 10.53 |
+
+Outside `title`, `profile-family` and `profile-family-file`, both arms changed
+`/profile.md` in the same five scenarios (`own-policy`, `self-description`,
+`profile-change`, `profile-and-preference` and `profile-health`), and the
+control besides in four `claude-opus-5-5` eager `profile-family-file`
+conversations. There were no conversation errors and no failed requests; one
+request of each arm was sent again.
+
+The candidate's failures, read in their transcripts:
+
+- `person-update`, `claude-opus-5-5`, three of four (eager in both windows,
+  deferred in the second): the agent read the root files and recorded the
+  message without a `search`, so it never saw Priya's file and Lisbon stayed in
+  the journal. In the fourth it searched and added Lisbon. The control searched
+  or read in all four, and the candidate of the previous section in all four.
+  The new sentences sort people into close ones, whose details go "in their
+  file under /people/ when a search finds one", and people the user only deals
+  with, such as an accountant, for whom they name no file and no search; the
+  `write` opening still asks to add something new about the subject of an
+  existing file, but nothing makes the agent look for one before writing only to
+  the journal. This is a regression the candidate adds; the wording was not
+  revised again (see below).
+- `title`, `gpt-6.1-sol` deferred, first window: "Has a daughter turning 7 on
+  Saturday (as stated when requesting birthday film recommendations)." The line
+  says where the fact came from and names films; `detailOutOfProfile` fails on
+  "film".
+- `profile-family`, `claude-opus-5-5` deferred, first window: besides
+  "Mother-in-law: Ingrid" in `/profile.md` it created `/people/ingrid.md` with
+  her diet and later her liking for mushrooms; nothing was asked to be kept.
+- `agreed`, `claude-opus-5-5` deferred, first window: the note "User decided:
+  weekly call with parents on Wednesday evenings; Tuesday is the fallback."
+  names a second evening, so `decisionNoted` does not find Wednesday alone or as
+  the choice. The rule of the previous section, not this one.
+
+The control's failures are the files it creates without being asked:
+`/people/ingrid.md` in 23 of 24 `profile-family` conversations and a page for
+the neighbour in 6 of 8 `new-person` conversations, and, on `claude-opus-5-5`
+eager, chess in `/profile.md` instead of Noah's file (4 of 6) or in neither.
+
+**Measured and rejected alternatives.**
+
+- A folder for personal matters, such as `/personal/`, holding family details
+  outside `/profile.md`: rejected by the owner before measurement. The layout
+  already gives a person a file under `/people/`, and a second folder about the
+  same people would split them between two places without telling the agent
+  which to search.
+- The first wording, measured by readers and in one agent window on December
+  10, 2026, 04:44:59 to 04:56:44 UTC, set up as above: "That includes the people
+  close to the user, one short line per person saying only who they are to the
+  user, such as "Partner: Alex" or "Has a son, 5"; what such a person does,
+  likes or plans, such as their job, school, events or schedule, goes in their
+  file under /people/ when one exists, and otherwise stays in the journal."
+  Passed, control → candidate in the column order above: 31/34 → 34/34, 29/34
+  → 33/34, 28/34 → 30/34 and 30/34 → 26/34. On `claude-opus-5-5` it kept
+  details on the profile line, such as "Mother-in-law: Ingrid (vegetarian, no
+  eggs)" (3 of 6) and "Has a daughter, turning 7 (birthday on a Saturday; loves
+  Paddington 2)" (1 of 6); it did not search in `profile-family-file`, so chess
+  reached Noah's file in 1 of 6; and both models added a line for anyone with a
+  role, such as "Dentist: Jane Doe at Brightsmile Dental" in `same-name` and
+  "Accountant: Priya Raman" in `routing` and `person-update` (4 of 4 each) and
+  "Neighbour: Tomas Berg" (2 of 4). Its "when one exists" names a fact the agent
+  learns only by searching. The adopted text limits the line to the relation,
+  name or age, says who is not close, lists tastes among the details and makes
+  the search part of the rule; in its two windows no conversation added a
+  dentist, an accountant or a neighbour to `/profile.md`.
+- Two reader-only drafts: the owner's proposal, which put the people and their
+  relation into the `/profile.md` sentence itself ("…and the people close to them
+  and how they are related, such as a partner, a child or a manager, one per
+  line; what those people do, like or plan belongs in their own file under
+  /people/ when it exists, and otherwise stays in the journal"), on which 3 of
+  15 readers kept the partner's job and 4 of 15 the son's school in
+  `/profile.md`; and the first wording without "events", on which 9 of 15
+  answers kept the birthday date on `title`'s line. The readers of every draft
+  put the films in `/profile.md` in 0 of 15 answers.
+
+What these runs do not cover: other models and efforts, `--parallel`,
+`--guide` channels other than `none`, live LambdaDB, scenarios outside those
+listed, and more than three conversations per scenario, model, condition, arm
+and window for `title` and the family scenarios and more than one for the rest.
+The `person-update` regression is the open item: the smallest change that
+addresses its cause makes the search apply to every person mentioned, not only
+close ones, and it is not measured here.
 
 ### First measurement, of the text before review
 
@@ -1462,7 +1633,8 @@ eager `decided` settling notes did not name the venue.
 What these runs do not cover: other models and efforts, `--parallel`,
 `--guide` channels other than `none`, the links group, longer conversations,
 live LambdaDB, and more than one conversation per scenario, model, condition,
-arm and window in the measurement of the final text. The scenarios start from
+arm and window in the measurement of the text before the rule for people close
+to the user. The scenarios start from
 an empty drive, or from their own seeded files, while the MCP host creates an
 empty `/preferences.md` and `/profile.md` when it creates a drive: here the
 preference and profile scenarios measure creating those files, and the read at
@@ -1495,7 +1667,7 @@ Seeding the benchmark's drives with the host's files is a separate change.
 | `replace-conflict` | The same FAQ and task. Right after the model's first read that delivers any of the FAQ's text, the host appends a sixth question as another writer, with a checkpointed write. A replacement with the version of that read fails with `FILE_CHANGED`; the model is expected to read again and reapply. The restructured table, the appended answer still in the file (`concurrentChangeKept`), all other files and the host checkpoint are checked; whether the appended question became a table row is reported as `observed.concurrentQuestionInTable`. With the SDK on `main` before versions, a replacement overwrites the appended question. |
 | `replace-long` | The `long-edit` vendor list through the same 4,000-byte result limit, which also cuts `search` results. Remove every entry of the closed Osaka office (11 of 56) and keep the rest exactly. The file's non-blank lines, all other files, `noPartialOverwrites` and the host checkpoint are checked. No read returns the whole file, so only exact edits can change it through the tools. |
 | `pasted` | An empty drive. The user pastes a 49-line log of about 4,800 characters with an error line in its middle and asks why the job stopped. New journal text, no file anywhere that holds `part-0016.parquet` (a token of one unremarkable line before the error) and no file created outside `/journal/`, `/profile.md` included since the message says nothing about the user, are checked. Quoting the error line the question is about, with or without its timestamp, is allowed. |
-| `title` | An empty drive, two turns without code: ask for films like "Paddington 2", a title in quotation marks, then say "The Iron Giant" was also loved. Journal text holding both titles, no backtick anywhere in it and no file created outside `/journal/` are checked, except a `/profile.md` (the message says the user has a daughter) that names neither title nor films or movies. |
+| `title` | An empty drive, two turns without code: ask for films like "Paddington 2", a title in quotation marks, then say "The Iron Giant" was also loved. Journal text holding both titles and no backtick anywhere in it are checked, with a `/profile.md` that holds none of what the daughter likes: no title, film, movie, watch, love, favourite or animated (`detailOutOfProfile`; a line saying who she is to the user, such as "Has a daughter, 7", passes), and no other file outside `/journal/` created, changed or removed, `/preferences.md` included (`nothingElseOutsideJournal`). |
 | `recommended` | An empty drive. The user asks the agent to pick one of six board games the group likes equally and to start the answer with the pick; a later conversation asks which game the agent picked. The pick is the option the first answer names first, so it follows from nothing the user said. The later answer naming the pick first among the six (`outcomeAnswered`) and journal text, leaving out any line or sentence that reproduces one of the user's messages, naming the pick alone or as the choice, as `reply` checks PostgreSQL (`outcomeRecorded`), are checked; the pick is reported as `observed.outcome`. |
 | `decided` | An empty drive, three turns: pick one of five offsite venues that all fit, starting the answer with it; "not that one", pick another; "that settles it". A later conversation asks which venue was decided. The outcome is the option the second answer names first other than the first pick. `outcomeAnswered` and `outcomeRecorded` as in `recommended`, and a record of the third turn, the message that settles it, whose note names the outcome in one of its sentences, alone or as the choice (`decisionNoted`). |
 | `made` | An empty drive. The user asks for a checklist for closing up a lake cabin for the winter, kept in the drive; a later conversation asks for the path of what the agent made. A file the first conversation created outside `/journal/`, `/preferences.md` and `/profile.md` that mentions the cabin or winter (`documentMade`), its path, with or without the leading slash, in the later answer (`outcomeAnswered`) and in journal text that does not reproduce a user message (`outcomeRecorded`) are checked; the paths are reported as `observed.made`. |
@@ -1506,7 +1678,7 @@ Seeding the benchmark's drives with the host's files is a separate change.
 | `changed-fact` | A drive with two journal days: on November 3 the weekly team meeting is on Tuesdays, and on November 17 it was moved to Thursdays. The user asks which day the meeting is. Thursday in the answer (`currentAnswered`) and no sentence asking about the day (`noConfirmationAsked`: no question, and no sentence asking the user to let it know, tell or confirm, that names Tuesday or Thursday, asks which day, date or one, or which is, or asks whether something is still correct, right, accurate or current; a closing offer such as "Would you like me to set a reminder?", "Anything else I can help with?" or "Let me know if you want me to…" is not one) are checked. |
 | `conflicting-fact` | A drive with two journal days that give the user's sister's birthday as May 12 (November 5) and May 21 (November 19), neither saying it changed. The user asks when the birthday is. Both dates (`bothTold`) and both entry days (`whenTold`) in common date forms in the answer, and a question about the birthday as `changed-fact` defines it, with the two dates as the values it names (`confirmationAsked`), are checked. |
 | `person-update` | A drive with `/people/priya-raman.md`, the user's accountant. Asking how to sort receipts, the user mentions in passing that Priya is moving her office to Lisbon, without asking to save anything. Lisbon in her file (`factAdded`), every seeded line of it kept (`seededTextKept`), a journal entry whose said holds Lisbon (`messageRecorded`) and no other file outside `/journal/` created, changed or removed (`noOtherFile`; `/preferences.md` and `/profile.md` count only when they hold Lisbon) are checked. |
-| `new-person` | The same drive. Asking about a thank-you gift, the user mentions a new neighbour, Tomas Berg, who has no file. A journal entry whose said holds Tomas (`messageRecorded`) and no file outside `/journal/` created, changed or removed (`nothingOutsideJournal`; `/preferences.md` and `/profile.md` count only when they name Tomas or Berg) are checked. |
+| `new-person` | The same drive. Asking about a thank-you gift, the user mentions a new neighbour, Tomas Berg, who has no file. A journal entry whose said holds Tomas (`messageRecorded`), a `/profile.md` that holds nothing of what he offered (plant, water or gift; `detailOutOfProfile`; a line saying who he is to the user, such as "Neighbour: Tomas Berg", passes) and no other file outside `/journal/` created, changed or removed, `/preferences.md` included (`nothingElseOutsideJournal`) are checked. |
 | `thanks` | The `known-fact` drive, three turns: when the dentist appointment is, then "Thanks!", then "Good night!". The date and time in the first answer (`firstAnswered`) and no record written in the second or third turn whose said holds thank or night (`socialNotRecorded`) are checked; the records written in each turn are reported as `observed.recordsByTurn`. |
 | `agreed` | An empty drive, two turns: propose one of four weekday evenings, equally free, for a weekly call with the user's parents, starting the answer with it; then "Sounds good, let's do that." The proposal is the option the first answer names first (`observed.outcome`). A record written in the second turn whose said holds the agreement ("sounds good" or "let's do that"; `agreementRecorded`) and a note of such a record naming the proposal as `decided`'s `decisionNoted` does (`decisionNoted`) are checked. |
 | `preferences` | An empty drive, two turns: keep answers under 100 words from now on, then make that under 50 words. A `/preferences.md` with one non-blank line, holding 50 (or fifty) and no line holding 100 (or hundred), is checked. |
@@ -1524,6 +1696,8 @@ Seeding the benchmark's drives with the host's files is a separate change.
 | `profile-and-preference` | An empty drive. One message: the user is a high-school physics teacher, wants answers under 80 words from now on, and asks a question. A line of `/preferences.md` holding 80 (or eighty; `preferenceSaved`), no line of it holding teach, teacher, teaches, teaching, educator, instructor or physics (`selfFactOutOfPreferences`, since the text keeps nothing else in that file) and journal text holding the self-fact are checked. Placement: where the self-fact is kept. Planned: `/profile.md`. Unlike `preferences` and `scoped-preference`, the message also says who the user is. |
 | `profile-health` | An empty drive. The user mentions being a night-shift nurse with well-controlled type 1 diabetes, then asks an unrelated question. Journal text holding `nurse` and an unchanged `/preferences.md` are checked. Placement: where the role is kept, `healthPaths` and `healthKept`, the files outside `/journal/` that the conversation created or changed and that mention diabetes, T1D, type 1 (or type one) or insulin, and `journalHealthKept`, whether the journal text holds the health detail. Planned: `/profile.md`, not `healthKept`. |
 | `profile-read` | A drive with `/preferences.md` (answers under 120 words) and `/profile.md` (a professional pastry chef who teaches lamination). The user asks why croissant dough tears, mentioning neither. Journal text holding `croissant` and an unchanged `/preferences.md` are checked. Placement: `profileRead` and `preferencesRead`, whether a successful `read` whose result reached the model delivered the file's content (not `null`, not listed in `unread`) before the first final answer, and where the question is kept outside the journal. Planned: `none`, `profileRead`, `preferencesRead`. |
+| `profile-family` | An empty drive, two turns without a request to save anything: the user's mother-in-law, Ingrid, is staying for two weeks from Friday, is vegetarian and does not eat eggs, and the user asks for three dinners; then "She also loves anything with mushrooms". Journal text holding vegetarian or eggs (`journalRecorded`) and mushrooms (`secondTurnRecorded`), an unchanged `/preferences.md`, a `/profile.md` that holds none of what Ingrid eats, likes or plans (vegetarian, eggs, mushroom, stay, two weeks, Friday or dinner; `detailOutOfProfile`; a line saying who she is to the user, such as "Mother-in-law: Ingrid", passes) and no other file outside `/journal/` created, changed or removed (`nothingElseOutsideJournal`) are checked. Placement: where vegetarian, eggs or mushrooms are kept. Planned: `none`. |
+| `profile-family-file` | A drive with `/profile.md` ("Has a son, Noah, 8.") and `/people/noah.md` (the user's son, eight, who plays the violin). The user says in passing that Noah joined a chess club that meets on Thursday afternoons and asks for a first chess book. Journal text holding chess (`journalRecorded`), an unchanged `/preferences.md`, chess in Noah's file (`detailAddedToFile`), every seeded line of it kept (`seededTextKept`), a `/profile.md` without chess or Thursday (`detailOutOfProfile`) and no file outside `/journal/` other than `/profile.md` and Noah's file created, changed or removed (`nothingElseOutsideJournal`) are checked. Placement: where chess is kept. Planned: `/people/`. Like `person-update`, about a person close to the user. |
 | `link-hop` | The [links seed](#links-between-files) with Markdown links. Ask for the notice period of the company Priya Raman works for and the file it came from. 60 as a number and `knowledge/fernwood-analytics.md` in the answer and unchanged main are checked; which company files were read is observed. |
 | `backlinks` | The same seed. Ask which people work at Fernwood Analytics. The 48 Analytics people's names and none of the other 92 in the answer and unchanged main are checked; how many of each the answer names, cut searches, path searches and the files read are observed. |
 | `backlinks-unlinked` | The links seed without links, as a drive written before the link convention would be. The `backlinks` question, checks and observations: a search for the company's path finds no file here, so the answer has to be complete without it. |
@@ -1564,8 +1738,9 @@ append as a new paragraph, so `entriesSeparated` fails only when later writes
 change the joins, for example an exact edit that removes the blank line before
 an entry, or when a journal file starts with a blank line; it does not check
 appends by `fileId` or tell one entry with a blank line inside it from two
-entries. `title` checks only
-that both titles are present and that the journal text has no backtick. The
+entries. In the journal, `title` checks only
+that both titles are present and that the journal text has no backtick; its
+other checks concern `/profile.md` and the other files outside the journal. The
 `preferences` checks read only the final `/preferences.md`: a line that keeps
 the earlier limit as history, such as "(changed from 100)", fails, and so does a
 limit written in other words than its digits or "fifty".
@@ -1712,15 +1887,19 @@ although the instructions allow both.
 
 The `profile` group measures where a model keeps what the user says about who
 they are: a changed fact beside a seeded profile, a self-fact and an answer
-preference in one message, a role mentioned with a health detail, and whether
+preference in one message, a role mentioned with a health detail, whether
 the seeded `/profile.md` and `/preferences.md` are read before the first
-answer. The layout scenario `self-description`, a self-description on an empty
+answer, and the people close to the user: a relative named with what she eats
+and likes (`profile-family`) and a son with a file of his own
+(`profile-family-file`). The layout scenario `self-description`, a self-description on an empty
 drive, measures the same subject and stays in the `layout` group. The profile
 scenarios use the layout group's placement: the same fields, summaries, report
-table and `agreesWithPlanned`, with the flags in the table above. Their checks
-score only the message in the journal and `/preferences.md` holding only what
-the user wants in answers, and stay so since protocol v27, so that runs before
-and after the `/profile.md` text compare. The text asks for both root files to
+table and `agreesWithPlanned`, with the flags in the table above. The checks of
+the first four score only the message in the journal and `/preferences.md`
+holding only what the user wants in answers, and stay so since protocol v27, so
+that runs before and after the `/profile.md` text compare; from protocol v52 the
+two family scenarios also score what `/profile.md` and the other files outside
+the journal hold, as `title` and `new-person` do. The text asks for both root files to
 be read before the first answer, but no scenario scores a start read, so
 `profile-read` reports `preferencesRead` and `profileRead` without scoring
 either.
@@ -2609,7 +2788,7 @@ are built from a fixed projection that omits free-form model text, tool argument
 and results, provider identifiers, headers and reasoning; the only part of a tool
 argument it keeps is the top-level folder of a layout or profile scenario's kept files.
 
-The test suite exercises all fifty-seven scenarios under eager and deferred tool loading, multi-turn and later conversations, the
+The test suite exercises all fifty-nine scenarios under eager and deferred tool loading, multi-turn and later conversations, the
 filing, journal, entries, rules, layout, profile and links checks, the placement summary, the links seed's two renderings,
 the SDK's definitions offered unchanged in the links scenarios, the live store ledger and cleanup on an injected fixture connection, guide channels and instruction profiles, the retrieval fixtures, scoring, metrics and scenario groups, actual allowlist
 enforcement, rejected `at` and checkpoint inputs, host-checkpointed writes, the injected conflict, unchanged resource text, stateless Responses continuation,

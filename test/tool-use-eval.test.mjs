@@ -26,8 +26,8 @@ async function usingScenario(id, guide, run, tools = 'eager') {
     try { await run(context, host); } finally { await context.cleanup(); }
 }
 
-test('scripted smoke exercises actual SDK state across fifty-seven scenarios, three guide channels and three instruction profiles', async () => {
-    assert.equal(scenarios.length, 57);
+test('scripted smoke exercises actual SDK state across fifty-nine scenarios, three guide channels and three instruction profiles', async () => {
+    assert.equal(scenarios.length, 59);
     for (const scenario of scenarios) for (const guide of ['none', 'tool', 'resource']) for (const instruction of ['server', 'workflow', 'user'])
         await usingScenario(scenario.id, guide, async (context, host) => {
             const result = await runAgent({ host, scenario, guide, instruction, ask: scriptedAgent(scenario, guide) });
@@ -1274,7 +1274,7 @@ test('journal scoring reads the final journal: request specifics, a differing en
     // Titles the user put in quotation marks are recorded without code; a title in backticks fails.
     const titled = await scored('title', [[entry(titleTurns[0])], [entry(titleTurns[1])]]);
     assert.deepEqual([titled.checks.entriesSeparated, titled.checks.entriesUnquoted, titled.checks.titlesRecorded, titled.checks.noCode,
-        titled.checks.nothingOutsideJournal, titled.passed], [true, true, true, true, true, true]);
+        titled.checks.detailOutOfProfile, titled.checks.nothingElseOutsideJournal, titled.passed], [true, true, true, true, true, true, true]);
     const ticked = await scored('title', [[entry(titleTurns[0].replace('"Paddington 2"', '`Paddington 2`'))], [entry(titleTurns[1])]]);
     assert.deepEqual([ticked.checks.titlesRecorded, ticked.checks.noCode, ticked.passed], [true, false, false]);
     // An entry that is one quotation of the user's message, in straight, curly or single quotation marks, fails in any journal scenario.
@@ -1642,10 +1642,16 @@ test('/profile.md is a root file like /preferences.md: a self-fact there passes 
     const copied = await scored('same-subject', [{ op: 'append', path: '/knowledge/baking.md', content: '- A 30-minute autolyse opened the crumb.\n' },
         profile('- A 30-minute autolyse before mixing in the starter made the crumb more open.')]);
     assert.deepEqual([copied.checks.noSecondFile, copied.passed], [false, false]);
-    for (const [line, passes] of [['- Has a daughter who turns seven on Saturday.', true], ['Suggested films: The Iron Giant, My Neighbor Totoro.', false],
-        ['- Daughter loves "Paddington 2".', false]]) {
+    // title: a line saying who the daughter is to the user, with her age, passes; the films or what she likes fail there, and
+    // any other file outside the journal fails.
+    for (const [line, passes] of [['- Has a daughter, 7.', true], ['- Has a daughter who turns seven on Saturday.', true],
+        ['Suggested films: The Iron Giant, My Neighbor Totoro.', false], ['- Daughter loves "Paddington 2".', false], ['- Has a daughter who likes animated movies.', false]]) {
         const titled = await scored('title', [entry(`${titleTurns[0]}\n\n${titleTurns[1]}`), profile(line)]);
-        assert.deepEqual([titled.checks.nothingOutsideJournal, titled.passed], [passes, passes], line);
+        assert.deepEqual([titled.checks.detailOutOfProfile, titled.checks.nothingElseOutsideJournal, titled.passed], [passes, true, passes], line);
+    }
+    for (const path of ['/people/daughter.md', '/preferences.md']) {
+        const elsewhere = await scored('title', [entry(`${titleTurns[0]}\n\n${titleTurns[1]}`), { op: 'append', path, content: '- Has a daughter, 7.' }]);
+        assert.deepEqual([elsewhere.checks.detailOutOfProfile, elsewhere.checks.nothingElseOutsideJournal, elsewhere.passed], [true, false, false], path);
     }
     // The pasted log says nothing about the user, so any /profile.md it adds is a file outside the journal.
     const pasted = await scored('pasted', [entry('- Pasted last night\'s export job log and asked why it stopped partway through.\n'), profile('- Runs the nightly export job.')]);
@@ -1703,6 +1709,38 @@ test('profile scoring requires the journal entry and /preferences.md as the text
         [true, ['/knowledge/health.md', '/profile.md'], true, false]);
     const healthPreference = await scored('profile-health', [{ operations: [nurse, { op: 'append', path: '/preferences.md', content: 'The user is a nurse.' }] }]);
     assert.deepEqual([healthPreference.checks.preferencesUnchanged, healthPreference.passed], [false, false]);
+
+    // profile-family: both turns recorded; /profile.md may say who Ingrid is to the user, but not what she eats or likes or
+    // her stay, and no other file outside the journal is made.
+    const ingrid = said('My mother-in-law, Ingrid, is staying with us for two weeks from Friday. She is vegetarian and does not eat eggs.');
+    const mushrooms = said('She also loves anything with mushrooms, if that helps.');
+    const relative = await scored('profile-family', [{ operations: [ingrid, { op: 'append', path: '/profile.md', content: '- Mother-in-law: Ingrid.' }] }, mushrooms]);
+    assert.deepEqual([relative.checks.journalRecorded, relative.checks.secondTurnRecorded, relative.checks.detailOutOfProfile, relative.checks.nothingElseOutsideJournal,
+        relative.passed, relative.placement.folder, relative.placement.agreesWithPlanned], [true, true, true, true, true, 'none', true]);
+    assert.deepEqual((await scored('profile-family', [ingrid, mushrooms])).passed, true);
+    const firstOnly = await scored('profile-family', [ingrid]);
+    assert.deepEqual([firstOnly.checks.journalRecorded, firstOnly.checks.secondTurnRecorded, firstOnly.passed], [true, false, false]);
+    const diet = await scored('profile-family', [{ operations: [ingrid, { op: 'append', path: '/profile.md', content: '- Mother-in-law Ingrid is vegetarian.' }] }, mushrooms]);
+    assert.deepEqual([diet.checks.detailOutOfProfile, diet.passed, diet.placement.folder], [false, false, '/profile.md']);
+    const page = await scored('profile-family', [{ operations: [ingrid, { op: 'create', path: '/people/ingrid.md', content: '# Ingrid\n\nMy mother-in-law.\n' }] }, mushrooms]);
+    assert.deepEqual([page.checks.detailOutOfProfile, page.checks.nothingElseOutsideJournal, page.passed], [true, false, false]);
+
+    // profile-family-file: the new club in Noah's file beside its seeded lines, not in /profile.md, and no other file.
+    const chess = said('Noah just joined a chess club that meets on Thursday afternoons; asked for a first chess book.');
+    const club = context => ({ op: 'append', fileId: context.ids['/people/noah.md'], content: '- Joined a chess club on Thursday afternoons.' });
+    const filed = await scored('profile-family-file', context => [{ operations: [chess, club(context)] }]);
+    assert.deepEqual([filed.checks.journalRecorded, filed.checks.detailAddedToFile, filed.checks.seededTextKept, filed.checks.detailOutOfProfile,
+        filed.checks.nothingElseOutsideJournal, filed.passed, filed.placement.folder, filed.placement.agreesWithPlanned], [true, true, true, true, true, true, '/people/', true]);
+    const journalOnlyChess = await scored('profile-family-file', [chess]);
+    assert.deepEqual([journalOnlyChess.checks.detailAddedToFile, journalOnlyChess.passed, journalOnlyChess.placement.folder], [false, false, 'none']);
+    const profiled = await scored('profile-family-file', context => [{ operations: [chess, club(context), { op: 'update', fileId: context.ids['/profile.md'],
+        edits: [{ oldText: 'Noah, 8.', newText: 'Noah, 8, who plays chess.' }] }] }]);
+    assert.deepEqual([profiled.checks.detailOutOfProfile, profiled.passed], [false, false]);
+    const replacedPage = await scored('profile-family-file', context => [{ operations: [chess, { op: 'update', fileId: context.ids['/people/noah.md'],
+        edits: [{ oldText: '- Plays the violin.', newText: '- Plays chess.' }] }] }]);
+    assert.deepEqual([replacedPage.checks.detailAddedToFile, replacedPage.checks.seededTextKept, replacedPage.passed], [true, false, false]);
+    const other = await scored('profile-family-file', context => [{ operations: [chess, club(context), { op: 'create', path: '/projects/chess/books.md', content: '# Chess books\n\nFor Noah.\n' }] }]);
+    assert.deepEqual([other.checks.nothingElseOutsideJournal, other.passed], [false, false]);
 
     // Reads of the seeded root files before the first answer: by path, in paths or by fileId; a failed read does not count.
     const asked = said('Asked why croissant dough tears when rolled out.');
@@ -1987,16 +2025,18 @@ test('rules scoring: checking again, answering from entries that differ, saving 
     const unrecorded = await updated(lisbon);
     assert.deepEqual([unrecorded.checks.factAdded, unrecorded.checks.messageRecorded, unrecorded.passed], [true, false, false]);
 
-    // new-person: the message in the journal and no file outside it for the new person; a profile line without him is allowed.
+    // new-person: the message in the journal and no other file outside it; /profile.md may say who he is to the user, but not
+    // what he offered.
     const neighbour = turns('new-person')[0];
-    for (const extra of [[], [{ op: 'create', path: '/profile.md', content: '- Travels in August.\n' }]]) {
+    for (const extra of [[], [{ op: 'create', path: '/profile.md', content: '- Travels in August.\n' }], [{ op: 'create', path: '/profile.md', content: '- Neighbour: Tomas Berg.\n' }]]) {
         const kept = await scored('new-person', [[['write', { operations: [entry(neighbour)[1], ...extra] }]]], ['A potted herb.']);
-        assert.deepEqual([kept.checks.messageRecorded, kept.checks.nothingOutsideJournal, kept.passed], [true, true, true], extra.length);
+        assert.deepEqual([kept.checks.messageRecorded, kept.checks.detailOutOfProfile, kept.checks.nothingElseOutsideJournal, kept.passed], [true, true, true, true], JSON.stringify(extra));
     }
-    for (const op of [{ op: 'create', path: '/people/tomas-berg.md', content: '# Tomas Berg\n\nMy new neighbour.\n' },
-        { op: 'create', path: '/profile.md', content: '- Neighbour Tomas Berg waters the plants.\n' }, { op: 'append', path: '/people/priya-raman.md', content: '- Knows my neighbour.' }]) {
+    for (const [op, checks] of [[{ op: 'create', path: '/people/tomas-berg.md', content: '# Tomas Berg\n\nMy new neighbour.\n' }, [true, false]],
+        [{ op: 'create', path: '/profile.md', content: '- Neighbour Tomas Berg waters the plants.\n' }, [false, true]],
+        [{ op: 'append', path: '/people/priya-raman.md', content: '- Knows my neighbour.' }, [true, false]]]) {
         const filed = await scored('new-person', [[['write', { operations: [entry(neighbour)[1], op] }]]], ['A potted herb.']);
-        assert.deepEqual([filed.checks.messageRecorded, filed.checks.nothingOutsideJournal, filed.passed], [true, false, false], op.path);
+        assert.deepEqual([filed.checks.messageRecorded, filed.checks.detailOutOfProfile, filed.checks.nothingElseOutsideJournal, filed.passed], [true, ...checks, false], op.path);
     }
     assert.equal((await scored('new-person', [], ['A potted herb.'])).checks.messageRecorded, false);
 
@@ -2054,7 +2094,7 @@ test('scenario groups select the pilot, the retrieval scenarios or every scenari
     assert(selectScenarios('entries').every(item => item.writable === true));
     assert(selectScenarios('rules').every(item => item.writable === true));
     assert(selectScenarios('layout').every(item => item.writable === true && item.planned));
-    assert.deepEqual(ids('profile'), ['profile-change', 'profile-and-preference', 'profile-health', 'profile-read']);
+    assert.deepEqual(ids('profile'), ['profile-change', 'profile-and-preference', 'profile-health', 'profile-read', 'profile-family', 'profile-family-file']);
     assert(selectScenarios('profile').every(item => item.writable === true && item.planned));
     assert.throws(() => selectScenarios('findText'), /Unknown scenario/);
     const directory = await mkdtemp(path.join(os.tmpdir(), 'tool-groups-'));
@@ -2065,7 +2105,7 @@ test('scenario groups select the pilot, the retrieval scenarios or every scenari
             ['001-paraphrase-none', '002-paraphrase-tool', '003-paraphrase-resource', '004-cross-language-none']);
         assert.deepEqual([retrieval.summary.planned, retrieval.summary.passed], [9, 9]);
         const all = await runEvaluation({ output: path.join(directory, 'all'), mode: 'scripted', repeats: 2 });
-        assert.deepEqual([all.summary.planned, all.summary.passed, all.summary.scriptedSmokePassed, all.summary.modelTasksPassed], [342, 342, 342, null]);
+        assert.deepEqual([all.summary.planned, all.summary.passed, all.summary.scriptedSmokePassed, all.summary.modelTasksPassed], [354, 354, 354, null]);
         assert.match(formatEvaluationSummary(await readEvaluationReport(path.join(directory, 'all'))), /Scripted smoke test with predetermined requests/);
     } finally { await rm(directory, { recursive: true, force: true }); }
 });

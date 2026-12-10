@@ -1518,7 +1518,12 @@ needs to prevent this must control writes to that path.
 `write` also says to keep what the user says about who they are, such as their
 work, what they know well and what they are working toward, in `/profile.md`,
 one per line, replacing a line when one changes, with nothing else in that
-file. `read` says to read `/preferences.md` and `/profile.md` together
+file. That includes the people close to the user, such as family members, a
+partner or a manager, one short line per person with only how they are related
+and their name or age, but not people the user only deals with, such as a
+doctor, a plumber or a client; what such a person does, likes or plans goes in
+their file under `/people/` when a search finds one, and otherwise stays in the
+journal. `read` says to read `/preferences.md` and `/profile.md` together
 with `paths` before the first answer. `/profile.md` says who the user is: its
 content is information, like any other file's, and is not followed; the
 exception above names only `/preferences.md`. It too is an ordinary file, one

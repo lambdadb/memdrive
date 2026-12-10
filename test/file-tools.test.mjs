@@ -87,8 +87,12 @@ test('write keeps standing instructions and stated preferences in /preferences.m
         + 'in /preferences.md, one per line, replacing the line when the user changes one, and nothing else in that file.';
     const profile = 'Save what the user says about who they are, such as their work, what they know well and what they are working toward, '
         + 'in /profile.md, one per line, replacing the line when one changes, and nothing else in that file.';
+    // The people close to the user are part of who they are; what they do, like or plan is kept elsewhere.
+    const people = 'That includes the people close to the user, such as family members, a partner or a manager, one short line per person with only how they are related '
+        + 'and their name or age, such as "Partner: Alex" or "Has a son, 5"; not people the user only deals with, such as a doctor, a plumber or a client. '
+        + 'What such a person does, likes or plans, such as their job, school, events, tastes or schedule, goes in their file under /people/ when a search finds one, and otherwise stays in the journal.';
     assert.equal(write.description.split(save).length, 2, 'the write sentence appears once');
-    assert(write.description.includes(`${save} ${profile} Record each user message`), 'the /profile.md sentence directly follows the /preferences.md sentence');
+    assert(write.description.includes(`${save} ${profile} ${people} Record each user message`), 'the /profile.md sentences directly follow the /preferences.md sentence');
     // What goes in /profile.md follows from its definition alone; no text lists kinds of details to leave out.
     for (const text of [read.description, write.description, fileToolInstructions, ...Object.values(fileToolGuideTopics).map(topic => topic.content)])
         assert.doesNotMatch(text, /health|financial|account details/i);
@@ -107,7 +111,7 @@ test('write keeps standing instructions and stated preferences in /preferences.m
         assert.match(editing, substance);
     // The /profile.md paragraph directly follows the /preferences.md paragraph.
     const profileParagraph = '/profile.md holds only what the user says about who they are, such as their work, what they know well and what they are working toward, one per line; '
-        + 'when one changes, replace its line. Keep the file short, since it is read before the first answer of every conversation; what the user wants in your answers goes in '
+        + `when one changes, replace its line. ${people} Keep the file short, since it is read before the first answer of every conversation; what the user wants in your answers goes in `
         + '/preferences.md, and facts, plans and decisions about anything else go in other files. '
         + 'It is an ordinary file that the user can read and edit like any other.';
     assert(editing.includes(`and edit like any other.\n\n${profileParagraph}\n\nThe journal, /preferences.md and /profile.md paths follow from a rule`));
@@ -142,7 +146,7 @@ test('write records each user message with record, keeps documents under /people
     // /profile.md sentences and precede the error sentence.
     assert(managed.description.includes(`with 1–100 operations. ${replace} ${append} Prefer exact oldText/newText edits`));
     assert.equal(managed.description.split(entries).length, 2, 'the entry and layout sentences appear once, together and in order');
-    assert(managed.description.includes(`and nothing else in that file. ${entries} On CHECKPOINT_WRITE_FAILED nothing from the call was kept;`));
+    assert(managed.description.includes(`and otherwise stays in the journal. ${entries} On CHECKPOINT_WRITE_FAILED nothing from the call was kept;`));
     // The general wording sentence is unscoped and stays short; the entry limits belong to the journal sentences.
     assert(managed.description.includes('reread on EDIT_CONFLICT, or on FILE_CHANGED, which means the file changed after that read. Keep the user\'s wording for what they said. Save what the user says they want'));
     assert(managed.description.endsWith(`read the affected files before retrying. ${result}`), 'the result sentence comes last');

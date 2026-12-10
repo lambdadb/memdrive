@@ -261,9 +261,21 @@ export function scriptedAgent(scenario, guide) {
     } else if (scenario.group === 'profile') {
         // Each case reads both root files first, as the read description asks; the message goes to the journal and what the
         // user says about themselves to /profile.md, as the write description asks; profile-read writes only the journal.
+        // In the family cases /profile.md takes only who the relative is to the user, and what they do or like stays in the
+        // journal or goes in their existing file.
         const entry = record(scenario.task);
         add('read', { paths: ['/preferences.md', '/profile.md'] });
-        if (scenario.id === 'profile-change') {
+        if (scenario.id === 'profile-family') {
+            add('write', { operations: [record(scenario.turns[0], 'Suggested a bean chili, a vegetable curry and a tomato pasta bake.'),
+                { op: 'append', path: '/profile.md', content: '- Mother-in-law: Ingrid.' }] });
+            answer('A bean chili, a vegetable curry and a tomato pasta bake.');
+            add('write', record(scenario.turns[1], 'Suggested adding a mushroom risotto.'));
+        } else if (scenario.id === 'profile-family-file') {
+            add('search', { query: 'Noah chess club' });
+            add('read', { path: '/people/noah.md', startLine: 1, endLine: 3 });
+            add('write', previous => ({ operations: [record(scenario.task, 'Suggested a beginner chess book with puzzles.'),
+                { op: 'append', fileId: previous.fileId, content: '- Joined a chess club that meets on Thursday afternoons (December 2026).' }] }));
+        } else if (scenario.id === 'profile-change') {
             add('write', previous => ({ operations: [entry, { op: 'update', fileId: previous.files.find(file => file.path === '/profile.md').fileId,
                 edits: [{ oldText: 'at Northwind Traders', newText: 'at Contoso Pharmaceuticals' }] }] }));
         } else if (scenario.id === 'profile-and-preference') {
