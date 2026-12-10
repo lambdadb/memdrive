@@ -161,6 +161,13 @@ pre-check: it shows whether readers read the text one way, not whether rules
 conflict when an agent acts, and it does not replace the side-by-side
 measurement above, which decides.
 
+A client can keep the instructions, descriptions and schemas from when it
+connected, so a model may still call a tool the way an earlier version
+described. When an input is removed or renamed, keep rejecting the old input
+with an error that says what to do instead, as `search` does for `mode` and
+`embeddingQuery`, rather than ignoring it or failing without a hint, and do not
+reuse an input's name for a different meaning.
+
 ## Versions and releases
 
 See [RELEASING.md](RELEASING.md). Main pushes never publish: they verify the derived dev version against dev when the committed version is tagged on origin, and otherwise verify the intended release against production. Authorized GitHub prereleases publish dev or RC versions, and authorized GitHub Releases publish stable versions. A local build or package check is not release authorization.
