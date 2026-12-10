@@ -47,7 +47,7 @@ export function fileTree(handle: Handle, name: string) {
             // LambdaDB answers 400 when the distinct folders exceed its facet budget; the
             // response does not identify that case reliably, so the message only suggests it.
             if (error.status === 400 && error.code === 'DATABASE_ERROR')
-                error.message = 'LambdaDB rejected the drive tree request. If the drive has very many or very deep folders, pass a narrower prefix; folders of search hit paths are candidates.';
+                error.message = 'The drive rejected the tree request. If the drive has very many or very deep folders, pass a narrower prefix; folders of search hit paths are candidates.';
             throw error;
         }
         checkAbort(signal);

@@ -12,25 +12,25 @@ const array = (items: Schema, maxItems?: number): Schema => ({ type: 'array', it
 const object = (properties: Record<string, Schema> = {}, required: string[] = []) =>
     ({ type: 'object' as const, properties, additionalProperties: false, required });
 const limit = (maximum: number) => ({ type: 'integer', minimum: 1, maximum });
-const cursorValue = described(string, 'Opaque cursor from the previous result\'s next. Forward next unchanged. A findText cursor becomes unavailable when the file it resumes inside changes or is deleted.');
+const cursorValue = 'Opaque cursor from the previous result\'s next. Forward next unchanged.';
 // A new request, or cursor alone to continue one. No input schema has a top-level oneOf, anyOf or allOf, which some
 // clients reject (the Claude Messages API) or rewrite: which properties go together, here cursor alone, and which ones
 // a request requires are left to the SDK, which rejects any other combination with INVALID_INPUT.
-const continuation = (properties: Record<string, Schema>) => object({ ...properties, cursor: cursorValue });
-const fileId = { type: 'string', description: 'A stable fileId returned by MemDrive.' };
+const continuation = (properties: Record<string, Schema>, cursor = cursorValue) => object({ ...properties, cursor: described(string, cursor) });
+const fileId = { type: 'string', description: 'A stable fileId from an earlier tool result.' };
 const path = { type: 'string', description: 'An absolute file path in the drive.', examples: ['/notes/decisions.md'] };
 
 /** Tool input schemas. Every tool works on the drive's main branch, so no schema has a view selector. */
 export function fileToolSchemas() {
-    const content = described(string, 'Original text to store. On update, replaces the full content; prefer exact edits for partial changes. On append, the text to add as a new paragraph at the end, after a blank line when the file has text.');
-    // Update and delete take a version in the tools. The top-level property list of a single operation says where it
-    // comes from; the update and delete operation schemas, referenced by the batch items, say only when it is used.
+    const content = described(string, 'Text to store. On update, replaces the full content; prefer exact edits for partial changes. On append, the text to add as a new paragraph at the end, after a blank line when the file has text.');
+    // Update and delete take a version in the tools. The top-level property list of a single operation describes both;
+    // the update and delete operation schemas, referenced by the batch items, say the same in the same terms for their own operation.
     const version = described(string, 'Update or delete: from a whole read or the result of your create or replacement. Required with content.');
-    const updateVersion = described(string, 'Required with content.');
-    const deleteVersion = described(string, 'Optional, from a whole read: the delete then fails with FILE_CHANGED if the file changed after it.');
+    const updateVersion = described(string, 'From a whole read or the result of your create or replacement. Required with content.');
+    const deleteVersion = described(string, 'Optional, from a whole read or the result of your create or replacement: the delete then fails with FILE_CHANGED if the file changed after it.');
     const create = object({ op: { type: 'string', const: 'create', description: 'Create a new file by path.' }, path, content }, ['op', 'path', 'content']);
     const updateProperties = { op: { type: 'string', const: 'update', description: 'Update, move or edit an existing file by stable fileId.' }, fileId, version: updateVersion, newPath: described(path, 'New absolute path for an existing file; its fileId remains stable.'), content,
-        edits: described(array(object({ oldText: { type: 'string', minLength: 1, description: 'Exact nonempty text that must occur once in the current original.' }, newText: described(string, 'Replacement text; use an empty string to remove the match.') }, ['oldText', 'newText'])), 'Exact nonoverlapping text replacements. Cannot accompany content; reread on EDIT_CONFLICT.') };
+        edits: described(array(object({ oldText: { type: 'string', minLength: 1, description: 'Exact nonempty text that must occur once in the file\'s current text.' }, newText: described(string, 'Replacement text; use an empty string to remove the match.') }, ['oldText', 'newText'])), 'Exact nonoverlapping text replacements. Cannot accompany content; reread on EDIT_CONFLICT.') };
     const update = { ...object(updateProperties, ['op', 'fileId']),
         anyOf: ['newPath', 'content', 'edits'].map(key => ({ required: [key] })),
         not: { required: ['content', 'edits'] } };
@@ -48,9 +48,9 @@ export function fileToolSchemas() {
     const operations = described(array(operation, 100), 'One to 100 write operations. Not transactional; a failure can leave partial work.');
     const ranges = { startLine: { type: 'integer', minimum: 1, description: 'First line to read, one-based and inclusive; defaults to the first line.' },
         endLine: { type: 'integer', minimum: 1, description: 'Last line to read, one-based and inclusive; defaults to the last line.' },
-        maxChars: { type: 'integer', minimum: 2, maximum: 64000, description: 'Maximum UTF-16 units per range page, 2–64000; defaults to 16000 for ranged reads. Omit all range options for a full original within the size limit.' },
+        maxChars: { type: 'integer', minimum: 2, maximum: 64000, description: 'Maximum UTF-16 units per range page, 2–64000; defaults to 16000 for ranged reads. Omit all range options for the whole file within the size limit.' },
         offset: { type: 'integer', minimum: 0, description: 'Continuation offset from read.next; forward next unchanged with its revision.' },
-        revision: { type: 'string', pattern: '^[0-9a-f]{64}$', description: 'Original revision from read.next. Restart without offset and revision on READ_VERSION_CHANGED.' } };
+        revision: { type: 'string', pattern: '^[0-9a-f]{64}$', description: 'Revision from read.next. Restart without offset and revision on READ_VERSION_CHANGED.' } };
     return {
         guide: object({ topic: { type: 'string', enum: Object.keys(fileToolGuideTopics), description: 'Detailed guide topic. Omit for the index.', examples: ['editing'] } }),
         // A paths batch takes no other property; exactly one of fileId, path or paths is left to the SDK.
@@ -62,8 +62,9 @@ export function fileToolSchemas() {
             description: 'What you need, as a sentence or question in your own words that includes any names, identifiers or terms you know. It is matched by meaning and by its terms together. Not query syntax, and not a whole conversation.' },
             limit: { ...limit(1000), default: 10, description: 'Maximum ranked hits, 1–1000; defaults to 10. Multiple text hits can refer to the same file.' },
             prefix: described(string, 'Absolute path prefix: search only files whose path starts with it. Defaults to /, the whole drive.', ['/notes/']) }, ['query']),
-        findText: continuation({ query: { type: 'string', minLength: 1, description: 'Nonempty literal string to find case-insensitively in originals.', examples: ['E-4172'] }, prefix: described(string, 'Absolute path prefix to narrow the literal scan.', ['/notes/']),
-            limit: { ...limit(100), description: 'Maximum literal matches per page, 1–100; defaults to 20. An empty page may still return next.' } }),
+        findText: continuation({ query: { type: 'string', minLength: 1, description: 'Nonempty literal string to find case-insensitively in each file\'s full text.', examples: ['E-4172'] }, prefix: described(string, 'Absolute path prefix to narrow the literal scan.', ['/notes/']),
+            limit: { ...limit(100), description: 'Maximum literal matches per page, 1–100; defaults to 20. An empty page may still return next.' } },
+            `${cursorValue} A findText cursor becomes unavailable when the file it resumes inside changes or is deleted.`),
         write: { ...object({ ...create.properties, ...updateProperties, version, said, note, op: { type: 'string', enum: ['create', 'update', 'append', 'delete', 'record'], description: 'Single write operation, with the fields of one operations item. Omit when using operations for a batch.' },
             fileId, operations }),
         $defs: operationDefs },

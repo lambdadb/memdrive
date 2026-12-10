@@ -59,13 +59,13 @@ function replaceExact(source: string, edits: TextEdit[]): string {
     const spans = edits.map(({ oldText, newText }, index) => {
         const start = source.indexOf(oldText);
         if (start < 0 || source.indexOf(oldText, start + 1) >= 0)
-            throw new MemDriveError('EDIT_CONFLICT', 'Each oldText must match exactly once in the original file.', { details: { editIndex: index } });
+            throw new MemDriveError('EDIT_CONFLICT', 'Each oldText must match exactly once in the file\'s current text.', { details: { editIndex: index } });
         return { start, end: start + oldText.length, newText };
     }).sort((a, b) => a.start - b.start);
     const text: string[] = [];
     let from = 0;
     for (const span of spans) {
-        if (span.start < from) throw new MemDriveError('EDIT_CONFLICT', 'Exact edits overlap in the original file.');
+        if (span.start < from) throw new MemDriveError('EDIT_CONFLICT', 'Exact edits overlap in the file\'s current text.');
         text.push(source.slice(from, span.start), span.newText);
         from = span.end;
     }

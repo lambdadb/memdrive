@@ -1490,13 +1490,15 @@ without it before saying something is not recorded.
 `search` says to use it before answering anything the user may have said
 before, unless results already found in the conversation answer it and the
 user has not said it changed or asked to check again, and before writing about
-a subject to a file outside the journal, `/preferences.md` and `/profile.md`. It says that when entries differ about
+a subject to a file outside the journal other than `/preferences.md` and `/profile.md`. It says that when entries differ about
 the same thing, the later one is current if the user said it changed or
 corrected it, such as a moved date, a new preference or "I misspoke";
 otherwise the agent tells the user both, with when each was said, and asks
-which is correct.
-`findText` says that its cost grows with the originals that contain the
-literal but can grow with all originals in scope, as for a one- or
+which is correct. It does not mention the UTF-16 `range` that a hit carries
+when its passage is verified against the file's text: `read` takes lines, not
+offsets.
+`findText` says that its cost grows with the files that contain the
+literal but can grow with all files in scope, as for a one- or
 two-character literal: LambdaDB can refuse its substring filter, and then every
 original in scope is read
 ([Find literal text in originals](#find-literal-text-in-originals)).
@@ -1547,7 +1549,7 @@ user may have said before, unless results already found in the conversation
 answer it and the user has not said it changed or asked to check again, record
 each user message with `write`, except one that does nothing but greet, thank,
 say goodbye or react without telling anything, and before writing about a
-subject to a file outside the journal, `/preferences.md` and `/profile.md`
+subject to a file outside the journal other than `/preferences.md` and `/profile.md`
 search for a file about it, updating the file it
 finds instead of creating a duplicate. It does not ask for a read before every write: the `write`
 description asks for one where a change depends on a file's text, such as a
@@ -1665,7 +1667,7 @@ said and when),
 how other saved content, such as documents the user asks for, keeps detailed
 passages and why they matter instead of generic summaries and distinguishes an
 added summary from quoted wording, what each write error means, moves and
-deletion caveats (`editing`). Long originals can be delivered through ranged reads without reducing their stored
+deletion caveats (`editing`). Long files can be delivered through ranged reads without reducing their stored
 detail. The guide `version` changes only in release pull requests.
 
 For a read-only connection, select only the needed query tools, for example

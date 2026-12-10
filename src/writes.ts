@@ -36,7 +36,7 @@ const entry = ({ content: _content, ...file }: DriveFile, original: NativeRecord
 function plannedContent(original: Record<string, unknown>, content = original.body): PlannedFileContent {
     const { revision } = original;
     if (typeof content !== 'string' || (revision !== undefined && !validFileId(revision)))
-        throw new MemDriveError('INVALID_RESULT', 'The write plan contains an invalid text original.');
+        throw new MemDriveError('INVALID_RESULT', 'The write plan contains an invalid file text.');
     return { content, version: revision ?? null };
 }
 
@@ -82,7 +82,7 @@ export function writeBatches(records: { docs: WriteRecord[] }[], branch: string)
  * so a new modifier is sent with both names, `null` for a missing one.
  */
 function moveRecords(original: ReturnType<typeof fileOriginal>, ids: string[], newModifier: boolean): { docs: WriteRecord[] } {
-    requireInput(bytes(original) <= 5 * 1024 * 1024, 'The file original exceeds the native 5 MiB document limit.');
+    requireInput(bytes(original) <= 5 * 1024 * 1024, 'The file exceeds the 5 MiB limit of a stored file, text and metadata included.');
     const { id, fileId, path, fileName, ancestorPaths, modifiedAt, modifiedBy, revision } = original;
     const shared = { fileId, path, fileName, ancestorPaths, modifiedAt, revision };
     const modifier = newModifier ? { modifiedBy: { user: modifiedBy?.user ?? null, agent: modifiedBy?.agent ?? null } } : {};

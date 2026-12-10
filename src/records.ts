@@ -99,7 +99,7 @@ export const fileEntryFields = ['id', 'kind', 'fileId', 'path', 'createdAt', 'cr
 export function decodeFileEntry(doc: Record<string, unknown>, schema: MetadataSchema): FileListEntry {
     if (doc.kind !== 'file' || !validFileId(doc.fileId) || doc.id !== originalId(doc.fileId)
         || !validPath(doc.path) || !validDate(doc.createdAt) || !validDate(doc.modifiedAt))
-        throw new MemDriveError('INVALID_RESULT', 'Read returned an invalid file original.');
+        throw new MemDriveError('INVALID_RESULT', 'Read returned an invalid file.');
     const createdBy = storedActor(doc.createdBy), modifiedBy = storedActor(doc.modifiedBy);
     try {
         const metadata = metadataValues(doc.metadata, schema);
@@ -112,7 +112,7 @@ export function decodeFileEntry(doc: Record<string, unknown>, schema: MetadataSc
 
 export function decodeFile(doc: Record<string, unknown>, schema: MetadataSchema): DriveFile {
     if (typeof doc.body !== 'string' || /\p{Surrogate}/u.test(doc.body))
-        throw new MemDriveError('INVALID_RESULT', 'Read returned an invalid file original.');
+        throw new MemDriveError('INVALID_RESULT', 'Read returned an invalid file.');
     const { metadata, ...entry } = decodeFileEntry(doc, schema);
     return { ...entry, content: doc.body, ...(metadata === undefined ? {} : { metadata }) };
 }
@@ -126,7 +126,7 @@ export const validText = (value: unknown): value is string => typeof value === '
 
 export async function createRecords(request: CreateFileRequest, change: WriteChange, schema: MetadataSchema, chunker: TextChunker, options?: { signal?: AbortSignal | undefined }) {
     requireInput(keysOnly(request, ['op', 'path', 'content', 'metadata']) && request.op === 'create',
-        'Create requires a path and original text.');
+        'Create requires a path and text.');
     const path = requirePath(request.path);
     requireInput(validText(request.content), 'File content must be UTF-8 text.');
     const metadata = metadataValues(request.metadata, schema);
@@ -173,7 +173,7 @@ export async function fileRecords(file: DriveFile, tracking: FileTracking | unde
     const { fileId } = file;
     const toRecord = (original: ReturnType<typeof fileOriginal>) => {
         const originalBytes = bytes(original);
-        requireInput(originalBytes <= 5 * 1024 * 1024, 'The file original exceeds the native 5 MiB document limit.');
+        requireInput(originalBytes <= 5 * 1024 * 1024, 'The file exceeds the 5 MiB limit of a stored file, text and metadata included.');
         return { doc: original, inputBytes: 0, wireBytes: originalBytes + 1 };
     };
     // Reject an oversized original before running the chunker.

@@ -12,7 +12,7 @@ export type TextChunker = (file: { path: string; content: string }, options?: Re
 export function resolvedChunking(value: unknown): ResolvedChunking {
     if (!keysOnly(value, ['strategy', 'version']) || typeof value.strategy !== 'string' || !['boundary', 'none', 'docling'].includes(value.strategy)
         || typeof value.version !== 'string' || !value.version || value.version.length > 200)
-        throw new MemDriveError('INVALID_RESULT', 'The original has invalid chunking provenance.');
+        throw new MemDriveError('INVALID_RESULT', 'The file has invalid chunking provenance.');
     return { strategy: value.strategy as ResolvedChunking['strategy'], version: value.version };
 }
 

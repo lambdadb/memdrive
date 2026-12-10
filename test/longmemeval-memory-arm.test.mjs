@@ -240,6 +240,12 @@ test('a run builds, answers, judges and deletes each question\'s store, and refe
         await assert.rejects(runMemoryArm({ run, connect, ask, judge, profile, ids: ['q1'] }), earlier);
         await assert.rejects(runReferenceArm({ run, arm, model: 'sol-x', ask, judge, profile }), earlier);
     }
+    // A v18 run, whose tool text named the files that searching before a write leaves out as "outside the journal", answers
+    // no memory arm; its reference arms continue, since their answer rules are unchanged.
+    await writeFile(manifestFile, JSON.stringify({ ...current, protocol: 'memdrive-longmemeval-memory-arm-v18' }));
+    await assert.rejects(runMemoryArm({ run, connect, ask, judge, profile, ids: ['q1'] }),
+        /made with memdrive-longmemeval-memory-arm-v18, an earlier protocol .* prepare a new run directory/);
+    await runReferenceArm({ run, arm: 'oracle-user', model: 'sol-x', ask: async () => assert.fail('asked again'), judge, profile });
 });
 
 test('database requests rejected with HTTP 429 are sent again with their body; other statuses pass through', async () => {

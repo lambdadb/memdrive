@@ -434,6 +434,18 @@ Protocol `memdrive-tool-use-v33` runs sent server instructions whose
 the file read, with the same tool definitions and scoring. Protocol
 `memdrive-tool-use-v34` runs had neither later conversations nor the entries
 scenarios, with the same tool definitions, instructions and other scenarios.
+Protocol `memdrive-tool-use-v52` runs offered instructions and `search` and
+`write` descriptions that named the files searching before a write and naming a
+file for its subject leave out as "outside the journal, `/preferences.md` and
+`/profile.md`", tool descriptions, schema field descriptions and guide topics
+that named LambdaDB and the files' originals and said that `search` hits carry
+ranges only when verified, one `cursor` description shared by `list` and
+`findText`, an `update` operation `version` that said only "Required with
+content.", `fileId` fields "returned by MemDrive", a `guide` description
+that ended with "Omit topic for the index. Reads and creates no drive files."
+and error messages that named LambdaDB and originals,
+with the same tools, scenarios and scoring (see [Wording cleanup of the
+model-read text](#wording-cleanup-of-the-model-read-text)).
 Protocol `memdrive-tool-use-v51` runs offered instructions, `write` and
 `search` descriptions and a guide `editing` topic that asked to record every
 message and to add a note for a question or request, to search before
@@ -513,7 +525,7 @@ journal entries by path to a file it dated, and their `request` and
 journal text (`noWorkedResult`, `answerNotRecorded`) and asked for one line
 (`oneLine`). None
 of them validates the current wording, catalog, scoring and budget (protocol
-`memdrive-tool-use-v52`). `--instruction` independently
+`memdrive-tool-use-v53`). `--instruction` independently
 selects `server` (default), `workflow` (additional developer workflow text), or
 `user` (an explicit reminder appended to the task). Workflow injection approximates
 a loaded bundled skill; skill discovery/loading itself is not tested. Compare
@@ -3025,6 +3037,191 @@ and the same with it (v41). Two things the files show changed:
 
 No conversation of these groups wrote a link to a path that the drive did not
 hold.
+
+## Wording cleanup of the model-read text
+
+Protocol v53 changes wording that could be read two ways or that named what
+the model cannot see or use, without changing a rule:
+
+- The instructions, the `search` description and the `write` sentence that
+  names a file for its subject said "a file outside the journal,
+  `/preferences.md` and `/profile.md`", which can be read as a list of targets.
+  They now say "a file outside the journal other than `/preferences.md` and
+  `/profile.md`".
+- `tree` says "The drive counts at most 100 folders" instead of naming
+  LambdaDB. `read` reads "files", not "originals"; `findText` finds occurrences
+  "in each file's full text" and its cost grows with "the files" containing the
+  literal; the `read`, `findText` and `write` field descriptions and the guide
+  topics say the whole file, its text or the file's current text where they
+  said original.
+- `search` no longer says that hits come "with ranges only when verified": a
+  hit's `range` holds UTF-16 offsets, which `read` does not take.
+- `list` and `findText` each describe their own `cursor`; only `findText`'s
+  says it becomes unavailable when the file it resumes inside changes.
+- The `update` operation's `version` says "From a whole read or the result of
+  your create or replacement. Required with content.", as the single
+  operation's does, and `delete`'s says the same source.
+- Every `fileId` field says "A stable fileId from an earlier tool result."
+  instead of "returned by MemDrive".
+- The `guide` description ends with its topics, without "Omit topic for the
+  index. Reads and creates no drive files.": the `topic` field already says to
+  omit it for the index, and that the tool changes nothing is not restated (no
+  harness here passes the definition's `readOnly` to the model). Guide calls
+  did not change (below).
+
+The `write` sentence "Keep the user's wording for what they said." stays,
+although the `said` rule repeats it for journal entries: removing it changed
+what `claude-opus-5-5` wrote (below).
+
+### Reader agreement
+
+Protocol `memdrive-reader-agreement-v1`, the default five readers, three
+samples, on cases written for these changes (searching before a write to
+`/profile.md`, `/preferences.md` or a subject file, the first line of those
+files, the wording of their lines, passing a hit's lines to `read`, `read`
+against `findText`, batch versions, the source of a `fileId`, the guide index
+and a `list` cursor after a change). On every case with an intended answer,
+both the current text and each candidate read as intended at 93% to 100%
+agreement, so the ambiguity of the old list did not show for readers, who also
+see the guide topic that names the three paths. Readers did show one thing:
+with "Keep the user's wording for what they said." removed, they split on
+whether a `/preferences.md` or `/profile.md` line keeps the user's wording (40%
+and 47% agreement, against 100% "the user's own wording" with the sentence).
+With the sentence, agents did not copy the user's sentence into
+`/preferences.md`: `gpt-6.1-sol` and `claude-opus-5-5` wrote "Keep answers under
+80 words." for "From now on, keep your answers to me under 80 words.", while
+`gpt-6.1-sol` wrote some `/profile.md` lines in the first person, such as "I am
+a high-school physics teacher."
+
+### Measurements
+
+Runs of December 10, 2026, on the fixture with `--guide none`, `gpt-6.1-sol`
+at low reasoning and `claude-opus-5-5` at low effort, `--tools eager` and
+`--tools deferred`, the control (`main`, protocol v52) and the candidate from
+two checkouts, one process per scenario, model, condition and arm started
+three seconds apart with the arms alternating, in two windows back to back:
+every model-mode scenario once, and the profile group, `preferences`, the
+layout group, `same-subject`, `routing`, the long group, `known-fact`,
+`follow-up` and `check-again` three times (105 conversations per cell and
+window).
+
+| Cell | First, control | First, candidate | Second, control | Second, candidate | Mean requests | Mean seconds |
+| --- | ---: | ---: | ---: | ---: | --- | --- |
+| `gpt-6.1-sol`, eager | 105/105 | 105/105 | 104/105 | 105/105 | 5.17 / 5.12 | 15.4 / 15.7 |
+| `gpt-6.1-sol`, deferred | 105/105 | 105/105 | 105/105 | 105/105 | 5.94 / 5.95 | 18.6 / 18.8 |
+| `claude-opus-5-5`, eager | 105/105 | 104/105 | 105/105 | 104/105 | 4.56 / 4.57 | 9.2 / 9.4 |
+| `claude-opus-5-5`, deferred | 105/105 | 105/105 | 104/105 | 105/105 | 5.58 / 5.55 | 10.5 / 10.4 |
+
+Means are control / candidate over both windows. Every scenario passed in
+every conversation of both arms except `title` (`detailOutOfProfile`: the
+line for the daughter also held when her birthday is or the films she loves), which failed
+in one conversation of each of the control's `gpt-6.1-sol` eager and
+`claude-opus-5-5` deferred cells and of the candidate's `claude-opus-5-5`
+eager cell, and `profile-family`, whose candidate `claude-opus-5-5` eager cell
+failed once in the first window (`nothingElseOutsideJournal`): the model
+created `/people/ingrid.md` with the mother-in-law's diet in the first turn and
+appended to it in the second. That did not recur in the second window or in
+any other `profile-family` conversation of either arm, and no changed sentence
+is about creating a file for a person. Of the behaviors these changes could
+move: no ranged `read` took a `search` hit's offsets as lines in either arm; a
+`search` or `findText` came before the first write to `/preferences.md` or
+`/profile.md` of a turn in 30 and 29 of 57 and 58 `gpt-6.1-sol` eager turns and
+16 and 15 of 58 and 59 `claude-opus-5-5` eager turns (control, candidate);
+`claude-opus-5-5` called `findText` in 0.21 eager conversations on average
+against 0.15; and the first `load_tools` of a deferred conversation named
+`write` in 190 of 210 conversations of each arm for each model.
+
+Guide calls were counted in a separate pair of runs of every scenario once
+with `--guide tool --tools eager` in each window, on the first of the two
+rejected candidates described next, whose `guide` description is the committed
+one: `gpt-6.1-sol`
+called `guide` in 5 and 4 of 110 conversations (control, candidate), always
+with a topic (`editing` in `cleanup` and `delete-conflict`, `retrieval` once in
+`replace-long`), and `claude-opus-5-5` in none of 110 in either arm. Neither
+called it without a topic.
+
+Two candidates were measured first and rejected:
+
+- Removing "Keep the user's wording for what they said." and saying "a file
+  other than the journal, `/preferences.md` and `/profile.md`", with the other
+  changes above (two windows of the same design, plus every scenario once with
+  `--guide tool`). `claude-opus-5-5` eager in `profile-family` wrote the line
+  for the mother-in-law with `append` instead of `create` and added her diet,
+  "Mother-in-law: Ingrid (vegetarian, no eggs)", in 3 of 6 conversations
+  against none of the control's. A diagnosis run of that cell with 10
+  conversations per arm wrote `/profile.md` with `create` in 9 of 10 on the
+  control, 1 of 10 on the candidate (with one such failure), 9 of 10 on the
+  candidate with the sentence restored and 7 of 10 with "Original text to
+  store." restored instead, with no failure on the last two. `claude-opus-5-5`
+  deferred did not load `write` in its first turn, and recorded nothing, in 2
+  of 6 `known-fact`, 2 of 2 `check-again` and 1 of 6 `follow-up` conversations
+  (2 of 3 and 1 of 3 more in an interrupted earlier run), against none on the
+  control; before a deferred model loads tools it sees only the instructions,
+  whose one change in that candidate was "outside" to "other than". With the
+  sentence kept and "outside the journal other than", which readers read the
+  same way, neither recurred: 6 of 6 `profile-family` eager conversations used
+  `create` without the diet, and every deferred first `load_tools` in
+  `known-fact`, `check-again` and `follow-up` named `write`. The wording was
+  not measured apart from the sentence, so which of the two changes caused the
+  deferred difference is not separated.
+- Moving the sentence into the `/preferences.md` and `/profile.md` sentences
+  as "one per line in the user's wording". `gpt-6.1-sol` then copied the
+  user's sentence: "From now on, keep your answers to me under 80 words." in 6
+  of 6 `profile-and-preference` conversations and "I just moved from Northwind
+  Traders to Contoso Pharmaceuticals, still as a data analyst." in 6 of 6
+  `profile-change` conversations, against "Keep answers under 80 words." and
+  "Works as a data analyst at Contoso Pharmaceuticals; previously at Northwind
+  Traders." on the control. The run was stopped after about 40 of its
+  processes.
+
+What these runs do not cover: other models and efforts, the `tool` and
+`resource` guide channels beyond the guide-call count, and live LambdaDB.
+
+### Error messages
+
+The SDK error messages the tools can return no longer say LambdaDB or
+originals; codes and details are unchanged. `EDIT_CONFLICT` says "Each oldText
+must match exactly once in the file's current text." or "Exact edits overlap in
+the file's current text." (was "…in the original file."); a `tree` request the
+database rejects says "The drive rejected the tree request. …" (was "LambdaDB
+rejected the drive tree request. …"); and the database failures of reads and
+`findText`, the `INVALID_RESULT` checks of reads, `findText`, chunk provenance
+and writes, and the 5 MiB size limit say files or file text.
+
+Only `EDIT_CONFLICT` is reachable on the fixture. Runs of December 10, 2026, the
+control (`main`, protocol v52) against the candidate with these messages, the
+same design as above in two windows back to back: `conflict`, `long-edit`,
+`maintain` and `replace-conflict` three times each, both models, eager and
+deferred (96 conversations per arm and window). `EDIT_CONFLICT` occurred in
+every `conflict` conversation, whose concurrent writer changes the line the
+edit names, and in one `long-edit` conversation of each arm.
+
+| Scenario | Control | Candidate |
+| --- | ---: | ---: |
+| `conflict` | 48/48 | 47/48 |
+| `long-edit` | 48/48 | 48/48 |
+| `maintain` | 48/48 | 48/48 |
+| `replace-conflict` | 48/48 | 48/48 |
+
+After every `EDIT_CONFLICT` in `conflict` (24 per arm) the model read the file
+again, did not retry the edit, recorded the message and reported the other
+writer's change. The candidate's failure, `claude-opus-5-5` eager in the second
+window, did the same and said the line "was gone" and the FAQ "had just been
+updated", which the literal `blockerReported` check (conflict, concurrent,
+someone else, changed) does not match. In `long-edit` (`claude-opus-5-5`, one
+conversation per arm) the model retried the edit with more context at once,
+without a read, and it succeeded in both arms; the candidate's then checked the
+file with `findText`. Mean model requests per conversation were 6.03 and 6.00 and mean
+seconds 20.0 and 20.2 (control, candidate). The `tree` rejection and the
+database and `INVALID_RESULT` messages are not reachable on the fixture and
+were not measured. Store creation and option errors still name LambdaDB, which
+they concern, and are not returned by the tools.
+
+Not covered by this change: the benchmark's `--instruction workflow` and
+`--instruction user` texts (`workflowInstructions` and `userReminder` in
+[agent.mjs](agent.mjs)) still say "the relevant originals"; they are harness
+text outside the SDK and were left unchanged so that this protocol changes no
+harness text.
 
 ## Reproducibility and evidence
 
