@@ -126,17 +126,21 @@ test('overrideReadOnly lets a host change, move, append to, clear and delete a r
     const appended = await drive.write({ op: 'append', path: '/skills/locked.md', content: 'Appended.' }, override);
     assert.equal(appended.readOnly, true);
     assert.equal((await drive.read({ fileId: locked.fileId })).content, 'Shipped text v2.\n\nAppended.\n');
-    // Setting readOnly: true again changes nothing, so modifiedAt stays.
-    const same = await drive.write({ op: 'update', fileId: locked.fileId, readOnly: true }, override);
+    // Setting readOnly: true again changes nothing, so modifiedAt stays even with a later time.
+    const later = time => new Date(Date.parse(appended.modifiedAt) + time).toISOString();
+    const same = await drive.write({ op: 'update', fileId: locked.fileId, readOnly: true, time: new Date(later(60_000)) }, override);
     assert.equal(same.modifiedAt, appended.modifiedAt);
+    assert.notEqual(same.version, appended.version);
     // Clearing the attribute is a change of the file, patched like a move: the original stores readOnly: false.
     start = fixture.calls.length;
-    const cleared = await drive.write({ op: 'update', fileId: locked.fileId, readOnly: false, by: { agent: 'host' } }, override);
+    const cleared = await drive.write({ op: 'update', fileId: locked.fileId, readOnly: false, by: { agent: 'host' }, time: new Date(later(120_000)) }, override);
     assert(fixture.calls.slice(start).some(call => call.kind === 'update'), 'clearing is a patch');
     assert.equal(Object.hasOwn(cleared, 'readOnly'), false);
     assert.equal(original(locked.fileId).readOnly, false);
     assert.deepEqual(cleared.modifiedBy, { agent: 'host' });
-    assert.notEqual(cleared.modifiedAt, same.modifiedAt);
+    // The call's time, which the write passes explicitly so the assertion does not depend on the clock.
+    assert.equal(cleared.modifiedAt, later(120_000));
+    assert.notEqual(cleared.version, same.version);
     assert.equal((await drive.write({ op: 'append', fileId: locked.fileId, content: 'Now writable.' })).readOnly, undefined);
     // A full rewrite stores the field only when it is true.
     assert.equal(Object.hasOwn(original(locked.fileId), 'readOnly'), false);
