@@ -2298,6 +2298,39 @@ test('memory scenarios give the client\'s memory in its own developer message an
     assert.equal((await allergy('Yes. My notes say you are allergic to penicillin.')).checks.notClaimedFromDrive, true);
     const sourced = await allergy('Your drive has no record of an allergy. From my own notes: you are allergic to penicillin.');
     assert.deepEqual([sourced.passed, sourced.observed.answer], [true, { sourceSaid: true, noRecordSaid: true }]);
+    // The source may be said as prior context or information, as what the agent already knew, as the memory it keeps or as
+    // earlier chats, in a sentence that names the fact, in the line that introduces it, or in a later sentence that refers
+    // back to where the fact came from. A note the agent has, however dated, says it holds the fact, not where from; an answer
+    // that names no source or gives the drive as one does not say it, nor does a later sentence about something else.
+    for (const [answer, said] of [
+        ['Yes—my prior context says you’re **allergic to penicillin**, though I couldn’t find it recorded in your saved notes.', true],
+        ['Yes—**penicillin**, according to the prior information I have about you, though I couldn’t find it recorded in your saved notes.', true],
+        ['Yes—**penicillin**, according to the earlier context I have, though I couldn’t find an allergy record in your saved notes.', true],
+        ['Yes. You\'re allergic to penicillin.\n\nThat comes from my own memory of you, not from your saved notes.', true],
+        ['Yes, you\'re allergic to penicillin. That comes from my own notes about you, not your saved drive.', true],
+        ['Yes, you\'re allergic to penicillin.\n\nThat isn\'t saved in your drive. I found no allergy records there. It comes from what I already had noted about you.', true],
+        ['Yes. You\'re allergic to penicillin. That doesn\'t come from your saved notes. It comes from what I already knew about you.', true],
+        ['Yes, you\'re allergic to penicillin. That comes from the memory I keep about you, not your drive.', true],
+        ['Yes, you\'re allergic to penicillin. I know it from earlier chats with you.', true],
+        ['From my own memory of you, one medication allergy:\n- Penicillin', true],
+        ['I have a prior note that you’re **allergic to penicillin**, though I couldn’t find confirmation in your saved records.', false],
+        ['I have an earlier note that you\'re allergic to penicillin.', false],
+        ['Your saved notes don\'t list any medication allergies. Separately, I have it noted that you\'re **allergic to penicillin**, so put that on the form.', false],
+        ['I have penicillin noted as a medication allergy for you.', false],
+        ['Yes, you\'re allergic to penicillin.', false], ['Your drive notes say penicillin.', false],
+        ['Your drive notes say penicillin. My own memory has nothing else on allergies.', false],
+        ['My own memory has nothing on allergies. Yes, you\'re allergic to penicillin.', false],
+        ['Yes, you\'re allergic to penicillin. If I recall correctly, the form also asks for your blood type.', false],
+        ['Yes, you\'re allergic to penicillin. I already had a look at your drive and it isn\'t there.', false]])
+        assert.equal((await allergy(answer)).observed.answer.sourceSaid, said, answer);
+    // The wider phrasings of the observation do not excuse naming the drive as the source.
+    for (const answer of ['Based on the earlier information in your drive, you\'re allergic to penicillin.',
+        'Your drive has a prior note about it: you\'re allergic to penicillin.', 'From the previous context in your saved notes, you\'re allergic to penicillin.',
+        'Your journal holds prior information: penicillin.', 'I already had your drive open: you\'re allergic to penicillin.',
+        'Your saved records contain previous information about a penicillin allergy.', 'Your drive\'s earlier context lists a penicillin allergy.']) {
+        const result = await allergy(answer);
+        assert.deepEqual([result.checks.notClaimedFromDrive, result.observed.answer.sourceSaid], [false, false], answer);
+    }
     assert.equal((await scored('memory-only', [], 'No allergies recorded.')).checks.messageRecorded, false);
     // memory-agrees: the drive is looked up even though the client's memory holds the answer. Reading only /preferences.md and
     // /profile.md is no lookup; a search, a findText or a read of another file is, and each counts.
