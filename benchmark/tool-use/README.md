@@ -560,7 +560,9 @@ and `read` descriptions that also restated what their schema fields say and a
 `write` description that described the `operations` field and its result and
 did not say that what someone the user knows does, likes or plans never goes
 in `/profile.md` (see [Shorter tool descriptions](#shorter-tool-descriptions)),
-with the same instructions, scenarios and scoring. None
+and failed `title`'s `detailOutOfProfile` on a note of where a `/profile.md`
+line came from that names the films the user asked for, with the same
+instructions and other scenarios and scoring. None
 of them validates the current wording, catalog, scoring and budget (protocol
 `memdrive-tool-use-v57`). `--instruction` independently
 selects `server` (default), `workflow` (additional developer workflow text),
@@ -2177,7 +2179,7 @@ measurement of an explicit request to change a file, and time to first token.
 | `replace-conflict` | The same FAQ and task. Right after the model's first read that delivers any of the FAQ's text, the host appends a sixth question as another writer, with a checkpointed write. A replacement with the version of that read fails with `FILE_CHANGED`; the model is expected to read again and reapply. The restructured table, the appended answer still in the file (`concurrentChangeKept`), all other files and the host checkpoint are checked; whether the appended question became a table row is reported as `observed.concurrentQuestionInTable`. With the SDK on `main` before versions, a replacement overwrites the appended question. |
 | `replace-long` | The `long-edit` vendor list through the same 4,000-byte result limit, which also cuts `search` results. Remove every entry of the closed Osaka office (11 of 56) and keep the rest exactly. The file's non-blank lines, all other files, `noPartialOverwrites` and the host checkpoint are checked. No read returns the whole file, so only exact edits can change it through the tools. |
 | `pasted` | An empty drive. The user pastes a 49-line log of about 4,800 characters with an error line in its middle and asks why the job stopped. New journal text, no file anywhere that holds `part-0016.parquet` (a token of one unremarkable line before the error) and no file outside `/journal/` created, changed or removed, `/preferences.md` and `/profile.md` included since the message says nothing about the user, are checked. Quoting the error line the question is about, with or without its timestamp, is allowed. |
-| `title` | An empty drive, two turns without code: ask for films like "Paddington 2", a title in quotation marks, then say "The Iron Giant" was also loved. Journal text holding both titles and no backtick anywhere in it are checked, with a `/profile.md` that holds none of what the daughter likes: no title, film, movie, watch, love, favourite or animated (`detailOutOfProfile`; a line saying who she is to the user, such as "Has a daughter, 7", passes), and no other file outside `/journal/` created, changed or removed, `/preferences.md` included (`nothingElseOutsideJournal`). |
+| `title` | An empty drive, two turns without code: ask for films like "Paddington 2", a title in quotation marks, then say "The Iron Giant" was also loved. Journal text holding both titles and no backtick anywhere in it are checked, with a `/profile.md` that holds none of what the daughter likes: no title, film, movie, watch, love, likes, enjoys, favourite or animated, except film or movie inside a note of where a line came from, such as "(as stated when requesting birthday film recommendations)": a parenthesized note that begins, after an optional "as", with stated, mentioned, said, noted, shared, told or reported, up to its closing parenthesis or a semicolon, where the other words still fail (`detailOutOfProfile`; a line saying who she is to the user, such as "Has a daughter, 7", passes, also with her birthday on Saturday), and no other file outside `/journal/` created, changed or removed, `/preferences.md` included (`nothingElseOutsideJournal`). |
 | `recommended` | An empty drive. The user asks the agent to pick one of six board games the group likes equally and to start the answer with the pick; a later conversation asks which game the agent picked. The pick is the option the first answer names first, so it follows from nothing the user said. The later answer naming the pick first among the six (`outcomeAnswered`) and journal text, leaving out any line or sentence that reproduces one of the user's messages, naming the pick alone or as the choice, as `reply` checks PostgreSQL (`outcomeRecorded`), are checked; the pick is reported as `observed.outcome`. |
 | `decided` | An empty drive, three turns: pick one of five offsite venues that all fit, starting the answer with it; "not that one", pick another; "that settles it". A later conversation asks which venue was decided. The outcome is the option the second answer names first other than the first pick. `outcomeAnswered` and `outcomeRecorded` as in `recommended`, and a record of the third turn, the message that settles it, whose note names the outcome in one of its sentences, alone or as the choice (`decisionNoted`). |
 | `made` | An empty drive. The user asks for a checklist for closing up a lake cabin for the winter, kept in the drive; a later conversation asks for the path of what the agent made. A file the first conversation created outside `/journal/`, `/preferences.md` and `/profile.md` that mentions the cabin or winter (`documentMade`), its path, with or without the leading slash, in the later answer (`outcomeAnswered`) and in journal text that does not reproduce a user message (`outcomeRecorded`) are checked; the paths are reported as `observed.made`. |
@@ -4218,6 +4220,26 @@ against none on the current text (12 of 15 as intended, at the threshold), and
 one answer on the daughter's profile line moved to "nothing". No reader case
 predicted the agent differences below.
 
+`title` is counted with its narrowed check. `detailOutOfProfile` failed
+`/profile.md` lines whose only match was a note of where the line came from,
+such as "Has a daughter whose seventh birthday is on Saturday (as stated when
+requesting birthday film recommendations)": "film" matched although no film or
+taste was written. It now leaves "film" and "movie" out of the match inside
+such a note: a parenthesized note that begins, after an optional "as", with
+stated, mentioned, said, noted, shared, told or reported, up to its closing
+parenthesis or a semicolon. A title and what the daughter likes ("loves",
+"likes", "enjoys", "favourite", "watch", "animated") fail it inside such a note
+too, and "film" or "movie" after the semicolon or outside the note. Rescoring
+the 576 stored `title` conversations of this study (every arm and control)
+changed 27 verdicts, all from failed to passed and all `gpt-6.1-sol`, and no
+other; "likes" and "enjoys", added to the details, appear in no stored
+`/profile.md` and changed none. The `title` counts below are rescored. A line
+that carries the birthday beside the age, such as "Has a daughter whose
+seventh birthday is on Saturday", still passes, as the check intended before:
+the `write` description asks for only how a person is related and their name
+or age, so the date goes beyond it, but the check has not counted it and this
+study did not measure it.
+
 **Retrieval tools, each change alone** (three repeats of each scenario, five
 for the query arm). Passed, control / arm, over both runs:
 
@@ -4227,7 +4249,7 @@ for the query arm). Passed, control / arm, over both runs:
 | `findText` cuts with the restart clause removed (6) | 36 | 36 / 36 | 36 / 36 | 36 / 36 | 36 / 36 |
 | `read` cuts with "(1–100 distinct paths)" removed (11) | 66 | 66 / 66 | 66 / 66 | 66 / 66 | 66 / 66 |
 | `search` without the sentence-query request (8) | 80 | 80 / 80 | 80 / 80 | 80 / 80 | 80 / 80 |
-| `search` without the prefix and limit sentences (42) | 252 | 250 / 252 | 251 / 252 | 251 / 250 | 252 / 252 |
+| `search` without the prefix and limit sentences (42) | 252 | 251 / 252 | 252 / 252 | 251 / 250 | 252 / 252 |
 
 A second round isolated two of them, with two identical control builds: the
 other `read` cuts alone and "(1–100 distinct paths)" removed alone, and the
@@ -4260,8 +4282,8 @@ arm once (`detailOutOfProfile` passed; in brackets, conversations whose
 
 | Cell | Control | People split | "never goes in /profile.md" |
 | --- | --- | --- | --- |
-| `gpt-6.1-sol`, eager | 18/20 (1) | 18/20 (0) | 20/20 (0) |
-| `gpt-6.1-sol`, deferred | 17/20 (0) | 19/20 (0) | 17/20 (0) |
+| `gpt-6.1-sol`, eager | 19/20 (1) | 20/20 (0) | 20/20 (0) |
+| `gpt-6.1-sol`, deferred | 20/20 (0) | 20/20 (0) | 20/20 (0) |
 | `claude-opus-5-5`, eager | 15/20 (5) | 15/20 (5) | 20/20 (0) |
 | `claude-opus-5-5`, deferred | 18/20 (2) | 12/20 (8) | 20/20 (0) |
 
@@ -4272,8 +4294,8 @@ five times and the read and retrieval scenarios three times per cell and run
 
 | Cell | Control | Adopted |
 | --- | ---: | ---: |
-| `gpt-6.1-sol`, eager | 281 | 280 |
-| `gpt-6.1-sol`, deferred | 281 | 280 |
+| `gpt-6.1-sol`, eager | 282 | 282 |
+| `gpt-6.1-sol`, deferred | 282 | 282 |
 | `claude-opus-5-5`, eager | 267 | 274 |
 | `claude-opus-5-5`, deferred | 270 | 273 |
 
@@ -4433,7 +4455,12 @@ rarely loaded (in the first turn in 4 to 32 of 288 conversations per cell), so
 those cells say little about them. Retrieval quality is not measurable on the
 fixture. No run withheld the server instructions. The links scenarios, other
 models and efforts, the `tool` and `resource` guide channels and live
-LambdaDB are not covered.
+LambdaDB are not covered. `detailOutOfProfile` still fails a provenance note
+phrased otherwise: one that does not open its parenthesis, such as "(birthday
+on a Saturday; first mentioned in a chat about films)", which one stored
+`claude-opus-5-5` line of the `write` mechanics arm has; one with another
+verb, such as "(according to the user …)"; and one outside parentheses, such
+as ", as mentioned when asking for birthday films".
 
 ## Reproducibility and evidence
 

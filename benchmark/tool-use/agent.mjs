@@ -8,8 +8,12 @@ import { openAI as openAITransport } from '../openai.mjs';
 // (defaults, limits, what an option does), tree no longer points to search nor list to tree, and findText's query and
 // limit fields are shorter; write asks for all of a turn's changes in one write call without describing the operations field,
 // no longer says what its result holds, and says that what someone the user knows does, likes or plans never goes in
-// /profile.md, as the editing guide topic does. The instructions, the search and guide descriptions, scenarios and
-// scoring are unchanged.
+// /profile.md, as the editing guide topic does. title's detailOutOfProfile no longer counts "film" or "movie" inside a note
+// of where a /profile.md line came from, such as "(as stated when requesting birthday film recommendations)": a
+// parenthesized note that begins, after an optional "as", with stated, mentioned, said, noted, shared, told or reported,
+// up to its closing parenthesis or a semicolon; a title, what the daughter likes, now also "likes" and "enjoys", and those
+// words elsewhere still fail it. The instructions, the search and guide descriptions, the other scenarios and scoring are
+// unchanged.
 // v56: the SDK's fileToolInstructions no longer carry the exception for results already found in the conversation, the
 // exception for a message that does nothing but greet, thank, say goodbye or react, or the sentence asking to search
 // before writing about a subject to a file outside the journal other than /preferences.md and /profile.md; the search and

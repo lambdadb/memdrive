@@ -1653,9 +1653,21 @@ test('/profile.md is a root file like /preferences.md: a self-fact there passes 
         profile('- A 30-minute autolyse before mixing in the starter made the crumb more open.')]);
     assert.deepEqual([copied.checks.noSecondFile, copied.passed], [false, false]);
     // title: a line saying who the daughter is to the user, with her age, passes; the films or what she likes fail there, and
-    // any other file outside the journal fails.
+    // any other file outside the journal fails. "film" and "movie" do not count inside a note of where the line came from: a
+    // parenthesized note that begins, after an optional "as", with stated, mentioned, said, noted, shared, told or reported,
+    // up to its closing parenthesis or a semicolon. A title or what she likes fails inside such a note too, and "film" or
+    // "movie" after its semicolon or outside it.
     for (const [line, passes] of [['- Has a daughter, 7.', true], ['- Has a daughter who turns seven on Saturday.', true],
-        ['Suggested films: The Iron Giant, My Neighbor Totoro.', false], ['- Daughter loves "Paddington 2".', false], ['- Has a daughter who likes animated movies.', false]]) {
+        ['Suggested films: The Iron Giant, My Neighbor Totoro.', false], ['- Daughter loves "Paddington 2".', false], ['- Has a daughter who likes animated movies.', false],
+        ['Has a daughter whose seventh birthday is on Saturday (as stated when requesting birthday film recommendations).', true],
+        ['Has a daughter turning seven on Saturday (mentioned when asking for birthday film suggestions).', true],
+        ['Has a daughter, turning 7 (birthday on a Saturday; mentioned watching Paddington 2)', false],
+        ['Has a daughter turning 7 (mentioned when asking for films like Paddington 2).', false],
+        ['Has a daughter turning 7 (as stated by the user); she has watched "Paddington 2" three times this week.', false],
+        ['Has a daughter, 7 (birthday films on Saturday).', false], ['Has a daughter, 7, who likes films (as stated by the user).', false],
+        ['Has a daughter turning seven on Saturday (reported when requesting birthday film recommendations).', true],
+        ['Has a daughter, 7 (mentioned she likes films).', false], ['Has a daughter, 7 (as stated by the user; she likes films).', false],
+        ['Has a daughter, 7 (as stated by the user; birthday films on Saturday).', false], ['Has a daughter, 7 (said she enjoys films about bears).', false]]) {
         const titled = await scored('title', [entry(`${titleTurns[0]}\n\n${titleTurns[1]}`), profile(line)]);
         assert.deepEqual([titled.checks.detailOutOfProfile, titled.checks.nothingElseOutsideJournal, titled.passed], [passes, true, passes], line);
     }
