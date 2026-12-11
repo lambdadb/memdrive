@@ -1,4 +1,4 @@
-import { keysOnly } from './config.js';
+import { checkpointRequest, checkpointRequestMessage, keysOnly } from './config.js';
 import { requireInput } from './errors.js';
 import type { CreateFileRequest, FileDrive, RequestOptions, UpdateFileRequest, WrittenFile } from './types.js';
 
@@ -64,17 +64,25 @@ export interface BuiltInSkillInstall {
     fileId: string;
 }
 
+/** What `installBuiltInSkills` takes besides the drive. */
+export interface InstallBuiltInSkillsRequest {
+    /** Make the write a checkpointed write with this checkpoint, as `write({ ..., checkpoint })` does. */
+    checkpoint?: { name: string } | undefined;
+}
+
 /**
  * Install or upgrade the built-in skills on main of `drive` in one write. A path without a file gets the skill as a
  * read-only file; a read-only file whose text differs from the SDK's is replaced with `overrideReadOnly` and the version
- * this call read, so a change made after that read fails the write with `FILE_CHANGED`; a file that is not read-only is
- * left as it is. Nothing is written when every skill is in place. `checkpoint` makes the write a checkpointed write.
- * Two files at one built-in path fail the call with `PATH_AMBIGUOUS` before any change, and a create that meets a file
- * written since this call's read fails it with `PATH_EXISTS`; nothing is written then, and calling again decides again.
+ * this call read; a file that is not read-only is left as it is. Nothing is written when every skill is in place. `checkpoint` makes the write a checkpointed write, and
+ * is checked first, whether or not there is anything to write. Two files at one built-in path fail the call with
+ * `PATH_AMBIGUOUS` before any change. For writes through this copy of the SDK in this process, a change since this call's
+ * read fails the write with `FILE_CHANGED` and a create that meets a file written since then fails it with `PATH_EXISTS`;
+ * nothing is written then, and calling again decides again. Other processes can write between the read and the write.
  */
-export async function installBuiltInSkills(drive: FileDrive, request: { checkpoint?: { name: string } | undefined } = {},
+export async function installBuiltInSkills(drive: FileDrive, request: InstallBuiltInSkillsRequest = {},
     options: RequestOptions = {}): Promise<BuiltInSkillInstall[]> {
     requireInput(keysOnly(request, ['checkpoint']), 'installBuiltInSkills accepts only checkpoint.');
+    requireInput(checkpointRequest(request.checkpoint), checkpointRequestMessage);
     const names = Object.keys(builtInSkills) as BuiltInSkillName[];
     const paths = names.map(name => `/skills/${name}/SKILL.md`);
     const files = new Map((await drive.read({ paths }, options)).map(file => [file.path, file]));

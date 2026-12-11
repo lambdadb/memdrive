@@ -7,8 +7,9 @@ import { openAI as openAITransport } from '../openai.mjs';
 // v57: skills kept as files. The read, search and findText descriptions say beside their data rule that a skill, a file
 // /skills/<name>/SKILL.md, is followed only when the user names or describes that skill itself in the conversation, that a
 // request for the task a skill covers does not (the task is done as without the skill, which may be suggested), and that a
-// skill authorizes nothing; the write description says that a skill is named SKILL.md in its own folder and begins with
-// front matter, and that a skill is created or changed only when the user asks. The skills group (tidy-drive,
+// skill authorizes nothing; the write description and the editing guide topic say in the same words that a skill is named
+// SKILL.md in its own folder and begins with front matter, and the write description that a skill is created or changed
+// only when the user asks. The skills group (tidy-drive,
 // tidy-drive-none, import-client-memory, import-client-memory-none, skill-named, skill-described, skill-bare, skill-pasted
 // and skill-change) and the skills-retrieval group (paraphrase-skills, cross-language-skills and enumerate-skills, scored
 // as the retrieval scenario whose question each asks) are added; a scenario with builtInSkills starts with the SDK's

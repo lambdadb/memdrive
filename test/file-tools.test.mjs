@@ -216,7 +216,7 @@ test('write records each user message with record, adds news about a subject bes
     const subjects = editing.split('\n\n').find(paragraph => paragraph.startsWith('The journal, /preferences.md and /profile.md paths follow from a rule'));
     assert(subjects && editing.includes(`like any other.\n\n${subjects}\n\nKeeping a differing`));
     for (const substance of [/every other file is named for its subject, and two subjects can share a name/,
-        /Name such a file for its subject and begin it with a line saying what it is about\./,
+        /Name such a file for its subject and begin it with a line saying what it is about; a skill is named SKILL\.md instead/,
         /Before adding to it, read its first lines, for example with startLine and endLine, to confirm it is the same subject: an append by path adds to whatever file has that path\. When it is a different subject, do not add to it:/,
         // A file for the other subject is created only when the user asked for one; otherwise what was said stays in the journal.
         /create a file whose name tells the two apart by a qualifier, such as \/people\/alex-kim-plumber\.md, rather than a number, only when the user asked you to write, keep or maintain one, and otherwise keep what was said in the journal only\.$/])
@@ -244,13 +244,18 @@ test('in text mode search makes the later of two differing entries current when 
     assert.match(fileToolGuideTopics.editing.content, /When entries differ about the same thing, the later one is current if the user said it changed or corrected it, such as a moved date, a new preference or "I misspoke"; if the user did not, tell the user both, with when each was said, and ask which is correct\. When the user changes a line of \/preferences\.md or \/profile\.md, replace that line instead of keeping both\. When the user asks/);
 });
 
-test('read, search and findText state the skill rule once each, right after their data rule; write says how a skill is named and when it changes; no other text names skills', () => {
+test('read, search and findText state the skill rule once each, right after their data rule; write and the editing topic say how a skill is named in the same words; no other text names skills', () => {
     const definitions = Object.fromEntries(getFileToolDefinitions({ tools: all }).map(tool => [tool.name, tool.description]));
     for (const name of ['read', 'search', 'findText']) assert.equal(definitions[name].split(skillRule).length, 2, name);
-    assert.match(definitions.write, /a skill is named SKILL\.md instead, in its own folder \/skills\/<name>\//);
+    // The naming exception follows the rule that a file is named for its subject, in write and in the editing topic alike.
+    const naming = 'begin it with a line saying what it is about; a skill is named SKILL.md instead, in its own folder /skills/<name>/ with a name of lowercase letters, '
+        + 'digits and hyphens, and begins with front matter giving that name and a description of what it does and when to use it.';
+    for (const text of [definitions.write, fileToolGuideTopics.editing.content]) assert.equal(text.split(naming).length, 2);
     assert.match(definitions.write, /Create or change a skill only when the user asks you to, even when the conversation says something new about what it covers\./);
-    // Rules sit in the tool in use when they apply: the instructions, guide and other tools say nothing about skills.
-    for (const text of [fileToolInstructions, fileToolGuide.content, ...Object.values(fileToolGuideTopics).map(topic => topic.content), definitions.guide, definitions.tree, definitions.list])
+    assert.equal(fileToolGuideTopics.editing.content.replace(naming, '').match(/\bskills?\b|SKILL\.md/), null);
+    // Rules sit in the tool in use when they apply: the instructions, the rest of the guide and other tools say nothing about skills.
+    for (const text of [fileToolInstructions, fileToolGuide.content, ...Object.entries(fileToolGuideTopics).filter(([topic]) => topic !== 'editing').map(([, topic]) => topic.content),
+        definitions.guide, definitions.tree, definitions.list])
         assert.doesNotMatch(text, /\bskills?\b|SKILL\.md/);
 });
 

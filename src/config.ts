@@ -10,6 +10,14 @@ export const keysOnly = (value: unknown, keys: string[]): value is Record<string
 /** Whether a write request without its at, by, time and checkpoint is a batch alone or no batch, and its message. */
 export const batchOnly = (body: Record<string, unknown>) => !('operations' in body) || keysOnly(body, ['operations']) && Array.isArray(body.operations);
 export const batchOnlyMessage = 'A batch write accepts only at, by, time, checkpoint and an operations array.';
+export const checkpointPrefix = 'checkpoint-';
+// LambdaDB ref names have at most 52 characters, and a checkpoint's tag adds its prefix.
+export const validName = (name: unknown, maxLength = 52): name is string =>
+    typeof name === 'string' && name.length >= 3 && name.length <= maxLength && /^[A-Za-z0-9_-]+$/.test(name);
+export const validCheckpointName = (name: unknown): name is string => validName(name, 52 - checkpointPrefix.length);
+/** Whether a write's checkpoint is absent or `{ name }` with a valid checkpoint name, and its message. */
+export const checkpointRequest = (checkpoint: unknown): checkpoint is { name: string } | undefined => checkpoint === undefined || keysOnly(checkpoint, ['name']) && validCheckpointName(checkpoint.name);
+export const checkpointRequestMessage = 'checkpoint must be { name } with 3–41 letters, digits, underscores or hyphens.';
 
 const formatTag = 'memdrive.format';
 export const format = 'files-v2';

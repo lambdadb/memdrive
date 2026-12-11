@@ -1870,7 +1870,8 @@ user asks, also when the conversation says something new about what it covers.
 
 The SDK ships two skills, `tidy-drive` and `import-client-memory`.
 `builtInSkills` holds the text of each one's `SKILL.md`, and
-`installBuiltInSkills(drive, { checkpoint? }, { signal? })` keeps them on main
+`installBuiltInSkills(drive, { checkpoint? }, { signal? })` (the request type is
+`InstallBuiltInSkillsRequest`) keeps them on main
 of a drive as [read-only files](#read-only-files) in one write: it reads both
 paths, creates a missing skill read-only, replaces a read-only skill whose text
 differs from this SDK version's (passing `overrideReadOnly` and the version it
@@ -1897,7 +1898,9 @@ write with `FILE_CHANGED` or `PATH_EXISTS` and nothing is written; calling
 again decides again. When the file tools run with a `checkpoint` hook, pass
 `checkpoint` so that the install is a checkpointed write and main's latest
 checkpoint, which the read tools read, holds the skills (see
-[Read-only files](#read-only-files)). As for any read-only file, every process
+[Read-only files](#read-only-files)); a `checkpoint` that `write` would reject
+fails with `INVALID_INPUT` before anything is read, also when nothing would be
+written. As for any read-only file, every process
 that writes to the drive must run this version first, since earlier versions do
 not check the attribute and their full rewrites drop it.
 

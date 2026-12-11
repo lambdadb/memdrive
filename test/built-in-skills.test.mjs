@@ -73,6 +73,9 @@ test('with checkpoint the install is a checkpointed write; a call that writes no
     assert.deepEqual(view.map(file => file.readOnly), [true, true]);
     await installBuiltInSkills(drive, { checkpoint: { name: 'skills-2' } });
     assert.deepEqual((await drive.listCheckpoints()).checkpoints.map(checkpoint => checkpoint.at.name), ['skills-1']);
+    // A malformed checkpoint fails as write would, also when every skill is in place and nothing would be written.
+    for (const checkpoint of [{ name: 'x' }, { name: 'skills 3' }, { name: 'skills-3', at: 'main' }, 'skills-3', null])
+        await assert.rejects(installBuiltInSkills(drive, { checkpoint }), { code: 'INVALID_INPUT', message: /^checkpoint must be \{ name \}/ }, JSON.stringify(checkpoint));
 });
 
 test('a change between the install\'s read and its write fails the whole write with FILE_CHANGED or PATH_EXISTS, and a later call decides again', async () => {
