@@ -4,6 +4,12 @@ import { fileToolInstructions } from '@functional-systems/memdrive';
 import { guideURI, loadToolsName } from './host.mjs';
 import { openAI as openAITransport } from '../openai.mjs';
 
+// v57: of the SDK's tool descriptions, tree, list, findText and read no longer restate what their schema fields say
+// (defaults, limits, what an option does), tree no longer points to search nor list to tree, and findText's query and
+// limit fields are shorter; write asks for all of a turn's changes in one write call without describing the operations field,
+// no longer says what its result holds, and says that what someone the user knows does, likes or plans never goes in
+// /profile.md, as the editing guide topic does. The instructions, the search and guide descriptions, scenarios and
+// scoring are unchanged.
 // v56: the SDK's fileToolInstructions no longer carry the exception for results already found in the conversation, the
 // exception for a message that does nothing but greet, thank, say goodbye or react, or the sentence asking to search
 // before writing about a subject to a file outside the journal other than /preferences.md and /profile.md; the search and
@@ -232,7 +238,7 @@ import { openAI as openAITransport } from '../openai.mjs';
 // adds tree and path-ordered, consistent list; v4: six main-only tools and
 // host-checkpointed writes; v3 wrote to main or a fork with at and restored views
 // with rollback; v2 published forks with merge; v1 used host view rebinding.
-export const protocol = 'memdrive-tool-use-v56';
+export const protocol = 'memdrive-tool-use-v57';
 /**
  * The fixed fields of every model request besides the model, output budget, tools and input. The
  * Anthropic transport translates the same request (see benchmark/anthropic.mjs).
