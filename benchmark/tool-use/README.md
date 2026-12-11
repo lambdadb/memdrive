@@ -560,9 +560,10 @@ and `read` descriptions that also restated what their schema fields say and a
 `write` description that described the `operations` field and its result and
 did not say that what someone the user knows does, likes or plans never goes
 in `/profile.md` (see [Shorter tool descriptions](#shorter-tool-descriptions)),
-and failed `title`'s `detailOutOfProfile` on a note of where a `/profile.md`
-line came from that names the films the user asked for, with the same
-instructions and other scenarios and scoring. None
+failed `title`'s `detailOutOfProfile` on a note of where a `/profile.md`
+line came from that names the films the user asked for, and sent `--instruction
+workflow` and `user` texts that said "the relevant originals" instead of "the
+relevant files", with the same instructions and other scenarios and scoring. None
 of them validates the current wording, catalog, scoring and budget (protocol
 `memdrive-tool-use-v57`). `--instruction` independently
 selects `server` (default), `workflow` (additional developer workflow text),
@@ -3469,9 +3470,9 @@ they concern, and are not returned by the tools.
 
 Not covered by this change: the benchmark's `--instruction workflow` and
 `--instruction user` texts (`workflowInstructions` and `userReminder` in
-[agent.mjs](agent.mjs)) still say "the relevant originals"; they are harness
-text outside the SDK and were left unchanged so that this protocol changes no
-harness text.
+[agent.mjs](agent.mjs)) still said "the relevant originals"; they are harness
+text outside the SDK and were left unchanged so that this protocol changed no
+harness text. From protocol v57 they say "the relevant files".
 
 ## Another memory of the user
 

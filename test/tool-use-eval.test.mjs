@@ -1013,7 +1013,7 @@ test('a multi-turn scenario sends each user turn after the previous final answer
             return round++ === 1 ? response(request.model, [call('read', { path: '/preferences.md' })]) : final(request.model, `answer ${round}`);
         } });
         // The reminder of the user profile follows only the first message.
-        assert.deepEqual(users, [[`${turns[0]}\n\nUse MemDrive to check the relevant originals and related guidance, then verify any requested edits. Preserve dated evidence and report blockers.`],
+        assert.deepEqual(users, [[`${turns[0]}\n\nUse MemDrive to check the relevant files and related guidance, then verify any requested edits. Preserve dated evidence and report blockers.`],
             [users[0][0], turns[1]], [users[0][0], turns[1]]]);
         assert.deepEqual([result.answers, result.finalText, result.rounds], [['answer 1', 'answer 3'], 'answer 1\nanswer 3', 3]);
         assert.deepEqual(host.events.map(event => event.kind === 'tool' ? event.name : event), [{ kind: 'turn', turn: 1 }, 'read']);

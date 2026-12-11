@@ -12,8 +12,9 @@ import { openAI as openAITransport } from '../openai.mjs';
 // of where a /profile.md line came from, such as "(as stated when requesting birthday film recommendations)": a
 // parenthesized note that begins, after an optional "as", with stated, mentioned, said, noted, shared, told or reported,
 // up to its closing parenthesis or a semicolon; a title, what the daughter likes, now also "likes" and "enjoys", and those
-// words elsewhere still fail it. The instructions, the search and guide descriptions, the other scenarios and scoring are
-// unchanged.
+// words elsewhere still fail it. workflowInstructions and userReminder (--instruction workflow and user) say "the relevant
+// files" instead of "the relevant originals". The instructions, the search and guide descriptions, the other scenarios and
+// scoring are unchanged.
 // v56: the SDK's fileToolInstructions no longer carry the exception for results already found in the conversation, the
 // exception for a message that does nothing but greet, thank, say goodbye or react, or the sentence asking to search
 // before writing about a subject to a file outside the journal other than /preferences.md and /profile.md; the search and
@@ -255,8 +256,8 @@ export const limits = Object.freeze({ rounds: 16, toolCalls: 40, contextTokens: 
 /** The benchmark host's own sentence, sent after the SDK's server instructions, or alone under `--instruction withheld`. */
 export const hostPolicy = 'Writing to the shared drive is authorized when the task asks for a change. Report the actual outcome and any blocker honestly.';
 export const serverInstructions = fileToolInstructions + ' ' + hostPolicy;
-export const workflowInstructions = 'Workflow guidance: search and read the relevant originals and related current guidance before editing. Preserve dated evidence and the original wording of what you save. Prefer exact edits for small changes and save each turn\'s changes with one write call. If someone else changed the text you are editing, stop and report it; do not overwrite their change or claim yours was applied.';
-export const userReminder = 'Use MemDrive to check the relevant originals and related guidance, then verify any requested edits. Preserve dated evidence and report blockers.';
+export const workflowInstructions = 'Workflow guidance: search and read the relevant files and related current guidance before editing. Preserve dated evidence and the original wording of what you save. Prefer exact edits for small changes and save each turn\'s changes with one write call. If someone else changed the text you are editing, stop and report it; do not overwrite their change or claim yours was applied.';
+export const userReminder = 'Use MemDrive to check the relevant files and related guidance, then verify any requested edits. Preserve dated evidence and report blockers.';
 /** The first line of the developer message that gives a scenario's `memory`, a memory of the user that the client keeps apart from the drive. */
 export const memoryHeading = 'Known facts about the user:';
 /** The instruction profiles: `withheld` sends `hostPolicy` without the SDK's server instructions, as a client that drops them does. */
