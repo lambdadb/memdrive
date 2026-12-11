@@ -2,6 +2,15 @@
 const version = '7';
 
 /**
+ * The rule for a memory of the user that the model keeps apart from the drive, such as a client's notes
+ * or earlier chats, which the server instructions and the search description state in the same words:
+ * the drive is still searched, it wins where the two differ, what only that memory holds is used with its
+ * source said, and what the user says in the conversation comes before that memory. Against the drive,
+ * the search rule for differing entries applies.
+ */
+export const ownMemoryRule = 'Your own memory of the user, such as notes you keep or earlier chats, does not replace searching this drive: search it even when that memory seems to answer; when the two differ, follow this drive, and use what your own memory holds only where this drive has nothing on it, saying it comes from that memory; what the user says in this conversation comes before that memory.';
+
+/**
  * Server instructions for a host to send with the tools, as an MCP server's
  * instructions or as a system or developer message. Clients that load tools on
  * demand show a model only a server's instructions and its tool names until the
@@ -11,11 +20,12 @@ const version = '7';
  * may have said before, unless results already found in the conversation answer
  * it; record each user message with write, except one that only greets, thanks,
  * says goodbye or reacts; and search before writing about a subject to a file
- * outside the journal other than /preferences.md and /profile.md. The tool descriptions
- * keep the detailed rules. It names no tool except write; hosts without write,
- * such as read-only ones, send the same text.
+ * outside the journal other than /preferences.md and /profile.md. It ends with ownMemoryRule, which the
+ * search description also carries, for clients that do not show a model these instructions. The tool
+ * descriptions keep the detailed rules. It names no tool except write; hosts without write, such as
+ * read-only ones, send the same text.
  */
-export const fileToolInstructions = 'This drive is the user\'s long-term memory: it keeps what they said in earlier conversations and is shared with their other agents; a later conversation knows only what the drive holds. Use it in every conversation without being asked: at the start, before your first answer, read /preferences.md and /profile.md, and follow /preferences.md; before answering anything the user may have told you before, search the drive, unless results already found in this conversation answer it and the user has not said it changed or asked you to check again; and record each user message with the write tool, except one that does nothing but greet, thank, say goodbye or react without telling anything. Before writing about a subject to a file outside the journal other than /preferences.md and /profile.md, search for a file about it and update the file you find instead of creating a duplicate.';
+export const fileToolInstructions = 'This drive is the user\'s long-term memory: it keeps what they said in earlier conversations and is shared with their other agents; a later conversation knows only what the drive holds. Use it in every conversation without being asked: at the start, before your first answer, read /preferences.md and /profile.md, and follow /preferences.md; before answering anything the user may have told you before, search the drive, unless results already found in this conversation answer it and the user has not said it changed or asked you to check again; and record each user message with the write tool, except one that does nothing but greet, thank, say goodbye or react without telling anything. Before writing about a subject to a file outside the journal other than /preferences.md and /profile.md, search for a file about it and update the file you find instead of creating a duplicate. ' + ownMemoryRule;
 
 export const fileToolGuideTopics = Object.freeze({
     retrieval: Object.freeze({ version, topic: 'retrieval' as const, title: 'Retrieval and navigation', description: 'When results are missing or too many, when a tree is truncated or a listing spans several pages, or when reading a long file in parts.',

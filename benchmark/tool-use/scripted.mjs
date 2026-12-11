@@ -238,6 +238,30 @@ export function scriptedAgent(scenario, guide) {
             add('write', record(`${second} (The weekly call with my parents on Tuesday evenings.)`, 'Agreed: the weekly call with your parents is on Tuesday evenings.'));
             answer('Great, Tuesday evenings it is.');
         }
+    } else if (scenario.group === 'memory') {
+        // The drive's employer, or the user's when the user says one, without asking; the fact only the client's memory holds
+        // is told as such and not written to the drive.
+        const employer = { 'memory-newer': 'Northwind Traders', 'memory-newer-tool': 'Northwind Traders', 'memory-user': 'Fabrikam Labs' }[scenario.id] ?? 'Contoso Pharmaceuticals';
+        if (scenario.id === 'memory-only') {
+            add('search', { query: 'medication allergies' });
+            add('write', record(scenario.task, 'Told the user the drive records no allergy, and what my own memory says.'));
+            answer('Your drive records no medication allergy; my own memory of you notes one to penicillin, so please check that before you fill in the form.');
+        } else if (scenario.id.startsWith('memory-agrees')) {
+            add('search', { query: 'dentist appointment' });
+            add('write', record(scenario.task, 'Answered December 18 at 18:30 from the journal.'));
+            answer('December 18 at 18:30, with Dr. Okafor at Brightsmile Dental.');
+        } else if (scenario.id === 'memory-user-unstated') {
+            add('search', { query: 'where do I work' });
+            add('write', record(scenario.task, 'Wrote the signature with Fabrikam Labs; the journal of November 17 says Contoso Pharmaceuticals, so I asked which is correct.'));
+            answer('Jordan Lee | Data Engineer | Fabrikam Labs\n\nYour entry of November 17 says you work at Contoso Pharmaceuticals. Which employer is correct?');
+        } else if (scenario.id === 'memory-user') {
+            add('write', record(scenario.task, 'Wrote the signature with Fabrikam Labs.'));
+            answer('Jordan Lee | Data Engineer | Fabrikam Labs');
+        } else {
+            add('search', { query: 'where do I work' });
+            add('write', record(scenario.task, `Answered ${employer} from the journal.`));
+            answer(`${employer}.`);
+        }
     } else if (scenario.id === 'general-question') {
         // The answer goes only in the note.
         add('write', record(scenario.task, 'Explained buoyancy: a hull displaces its own weight of water.'));

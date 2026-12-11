@@ -1497,7 +1497,15 @@ a subject to a file outside the journal other than `/preferences.md` and `/profi
 the same thing, the later one is current if the user said it changed or
 corrected it, such as a moved date, a new preference or "I misspoke";
 otherwise the agent tells the user both, with when each was said, and asks
-which is correct. It does not mention the UTF-16 `range` that a hit carries
+which is correct. Before its data rule it carries the sentence that ends
+`fileToolInstructions`, on the agent's own memory of the user, such as notes it
+keeps or earlier chats: that memory does not replace
+searching the drive, which is searched even when that memory seems to answer;
+when the two differ the drive wins, and what that memory holds is used only
+where the drive has nothing on it, with its source said; what the user says in
+the conversation comes before that memory. Against the drive, the rule for
+entries that differ still applies: a statement of the user's that differs from
+an entry without saying it changed is told beside it and asked about. It does not mention the UTF-16 `range` that a hit carries
 when its passage is verified against the file's text: `read` takes lines, not
 offsets.
 `findText` says that its cost grows with the files that contain the
@@ -1554,7 +1562,14 @@ each user message with `write`, except one that does nothing but greet, thank,
 say goodbye or react without telling anything, and before writing about a
 subject to a file outside the journal other than `/preferences.md` and `/profile.md`
 search for a file about it, updating the file it
-finds instead of creating a duplicate. It does not ask for a read before every write: the `write`
+finds instead of creating a duplicate. It ends with "Your own memory of the user,
+such as notes you keep or earlier chats, does not replace
+searching this drive: search it even when that memory seems to answer; when the
+two differ, follow this drive, and use what your own memory holds only where this
+drive has nothing on it, saying it comes from that memory; what the user says in
+this conversation comes before that memory.", which `search` carries in the same
+words for clients that do not show a model the instructions; the instructions
+grew from 883 to 1,257 characters with it. It does not ask for a read before every write: the `write`
 description asks for one where a change depends on a file's text, such as a
 whole-content replacement. A host that embeds `fileToolInstructions` in its own
 instructions sends the new text with this version.

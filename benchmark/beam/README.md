@@ -356,7 +356,7 @@ writes: every append chunks and embeds its whole file again, as it did in the
 run.
 
 The run must be a finished LambdaDB replay (`summary.json` reports `cleanup:
-"retained"`) of protocol `memdrive-beam-session-replay-v3` to `-v9` or `-v11` to `-v37`, whose
+"retained"`) of protocol `memdrive-beam-session-replay-v3` to `-v9` or `-v11` to `-v38`, whose
 write events share one format, made with checkpointed writes, with a ledger of
 `memdrive-beam-session-replay-store-v3` (some v3 and v4 runs have `-store-v2`
 ledgers and are refused); other protocols, fixture runs and unfinished runs are
@@ -620,7 +620,9 @@ tool name, and `perTurn`, the model request time and tool-call time of each
 turn, in milliseconds. Wall time per turn is not recorded. Fixture timings
 show only local overhead.
 
-This is protocol `memdrive-beam-session-replay-v37`: the `write` description
+This is protocol `memdrive-beam-session-replay-v38`: the `search` description and `fileToolInstructions` carry the same sentence, the instructions at their end and the search description before its data rule: the model's own memory of the user, such as notes it keeps or earlier chats, does not replace searching this drive, which is searched even when that memory seems to answer; when the two differ, follow this drive, and use what that memory holds only where this drive has nothing on it, saying it comes from that memory; what the user says in the conversation comes before that memory. Runs of
+`memdrive-beam-session-replay-v37` sent both without that sentence; they are
+otherwise the same, with the same tools and store layout. Since v37, the `write` description
 says that something new about the subject of an existing file outside the
 journal other than `/preferences.md` and `/profile.md` goes in that file beside
 what it says unless the user asks to change the file, also when the two differ
@@ -909,7 +911,7 @@ node benchmark/beam/replay.mjs --questions --run artifacts/beam-replay/live-1 \
   --output artifacts/beam-replay/live-1-questions --env-file /path/to/evaluation.env
 ```
 
-The run must use replay protocol `memdrive-beam-session-replay-v37`, `-v36`, `-v35`, `-v34`, `-v33`, `-v32`, `-v31`, `-v30`, `-v29`, `-v28`, `-v27`, `-v26`, `-v25`, `-v24`, `-v23`, `-v22`, `-v21`, `-v20`, `-v19`, `-v18`, `-v17`, `-v16`, `-v15`, `-v14`, `-v13`, `-v12`, `-v11`, `-v9`, `-v8`, `-v7`, `-v6`, `-v5`, `-v4` or `-v3`
+The run must use replay protocol `memdrive-beam-session-replay-v38`, `-v37`, `-v36`, `-v35`, `-v34`, `-v33`, `-v32`, `-v31`, `-v30`, `-v29`, `-v28`, `-v27`, `-v26`, `-v25`, `-v24`, `-v23`, `-v22`, `-v21`, `-v20`, `-v19`, `-v18`, `-v17`, `-v16`, `-v15`, `-v14`, `-v13`, `-v12`, `-v11`, `-v9`, `-v8`, `-v7`, `-v6`, `-v5`, `-v4` or `-v3`
 (whose stores hold the same documents, but a store of a v16 run or earlier opens
 only after cleanup and a restore, see above; the stage offers its own current read
 tools whatever the run offered) and `--backend lambdadb`, have
@@ -1023,7 +1025,8 @@ unjudged (failed or with a failed judge request). Compare classes separately.
 Injected test transports report `measured: false`. With `--amendments on`
 (default) the stage also judges amended rubric items and reports
 `amendedScores` beside `scores`; see [amendments](#amendments). The stage
-protocol is `memdrive-beam-replay-questions-v29`. Of what the stage sends with its
+protocol is `memdrive-beam-replay-questions-v30`: of what the stage sends, the `search` description and `fileToolInstructions` carry the same sentence, the instructions at their end and the search description before its data rule: the model's own memory of the user, such as notes it keeps or earlier chats, does not replace searching this drive, which is searched even when that memory seems to answer; when the two differ, follow this drive, and use what that memory holds only where this drive has nothing on it, saying it comes from that memory; what the user says in the conversation comes before that memory.
+`-v29` was the same stage without that sentence. Since v29, of what the stage sends with its
 `guide`, `read`, `tree`, `list`, `search` and `findText` tools, these changed: the
 instructions and the `search` description name the files that searching before a
 write leaves out as "outside the journal other than `/preferences.md` and

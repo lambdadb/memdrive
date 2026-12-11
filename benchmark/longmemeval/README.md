@@ -310,7 +310,8 @@ answers the memory arm and `full-user` on a stratified subset. Both commands
 skip recorded work and resume after an interruption; a recorded failure (an
 answer or judgment that failed, or a question whose store failed to build twice)
 stays recorded, so delete its directory or `memory.json` to ask it again.
-The run protocol is `memdrive-longmemeval-memory-arm-v19`. Of what the memory
+The run protocol is `memdrive-longmemeval-memory-arm-v20`: of what the memory
+arm sends, the `search` description and `fileToolInstructions` carry the same sentence, the instructions at their end and the search description before its data rule: the model's own memory of the user, such as notes it keeps or earlier chats, does not replace searching this drive, which is searched even when that memory seems to answer; when the two differ, follow this drive, and use what that memory holds only where this drive has nothing on it, saying it comes from that memory; what the user says in the conversation comes before that memory. Since v19, of what the memory
 arm sends with its `guide`, `read`, `tree`, `list`, `search` and `findText`
 tools, these changed: its instructions and `search` description name the files
 that searching before a write leaves out as "outside the journal other than
@@ -375,7 +376,7 @@ does not offer), whose keyword and
 hybrid search match each chunk's embedded text (a Markdown boundary chunk's
 heading path with its text), whose search tool keeps its results within the
 tools' result size limit; `memory` refuses a run directory of the earlier
-`-v18` (with the earlier text of those sentences), whose reference arms
+`-v19` (without the sentence on the model's own memory of the user) or `-v18` (also with the earlier text of those sentences), whose reference arms
 `reference` continues, since their answer rules are unchanged; `memory` and
 `reference` refuse a run directory of
 the earlier `-v17` (with the earlier differing-statements text and answer
