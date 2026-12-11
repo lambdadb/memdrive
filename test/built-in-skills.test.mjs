@@ -65,14 +65,16 @@ test('installBuiltInSkills replaces a read-only skill with other text, keeps it 
 
 test('with checkpoint the install is a checkpointed write; a call that writes nothing creates no checkpoint', async () => {
     const { drive } = await setup();
-    const installed = await installBuiltInSkills(drive, { checkpoint: { name: 'skills-1' } });
+    // A name of the README's form.
+    const name = `skills-${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}`;
+    const installed = await installBuiltInSkills(drive, { checkpoint: { name } });
     assert(installed.every(install => install.outcome === 'created'));
     const { latestCheckpoint } = await drive.describe();
-    assert.equal(latestCheckpoint?.at.name, 'skills-1');
+    assert.equal(latestCheckpoint?.at.name, name);
     const view = await drive.read({ at: { kind: 'latest' }, paths: names.map(pathOf) });
     assert.deepEqual(view.map(file => file.readOnly), [true, true]);
     await installBuiltInSkills(drive, { checkpoint: { name: 'skills-2' } });
-    assert.deepEqual((await drive.listCheckpoints()).checkpoints.map(checkpoint => checkpoint.at.name), ['skills-1']);
+    assert.deepEqual((await drive.listCheckpoints()).checkpoints.map(checkpoint => checkpoint.at.name), [name]);
     // A malformed checkpoint fails as write would, also when every skill is in place and nothing would be written.
     for (const checkpoint of [{ name: 'x' }, { name: 'skills 3' }, { name: 'skills-3', at: 'main' }, 'skills-3', null])
         await assert.rejects(installBuiltInSkills(drive, { checkpoint }), { code: 'INVALID_INPUT', message: /^checkpoint must be \{ name \}/ }, JSON.stringify(checkpoint));

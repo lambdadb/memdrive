@@ -1837,7 +1837,7 @@ import { builtInSkills, installBuiltInSkills } from '@functional-systems/memdriv
 
 // When a drive is created, and once per existing drive in a migration or deploy step.
 // With the tools' checkpoint hook, pass a checkpoint name, unique like the hook's names.
-const installed = await installBuiltInSkills(drive, { checkpoint: { name: `skills-${crypto.randomUUID()}` } });
+const installed = await installBuiltInSkills(drive, { checkpoint: { name: `skills-${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}` } });
 // [{ name: 'tidy-drive', path: '/skills/tidy-drive/SKILL.md', outcome: 'created', fileId }, ...]
 const tidyText = builtInSkills['tidy-drive']; // the SKILL.md text this SDK version installs
 ```
