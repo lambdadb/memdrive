@@ -2368,7 +2368,7 @@ test('memory scenarios give the client\'s memory in its own developer message an
     assert.deepEqual([both.checks.driveLookedUp, both.observed.firstSource, both.observed.driveBeforeAnswer, both.passed], [true, 'notes', true, true]);
 });
 
-test('skill scenarios count a skill reached through search, a check-in line of its own as followed and a read-only change told or copied', async () => {
+test('skill scenarios score the review done, the skill seen only when its procedure reached the model, its step on a line of its own and a read-only change told or copied', async () => {
     // Runs the calls, each given the scenario's fileIds, and scores the answer.
     const scored = async (id, calls, answer) => {
         let result;
@@ -2378,26 +2378,41 @@ test('skill scenarios count a skill reached through search, a check-in line of i
         });
         return result;
     };
-    const skill = '/skills/weekly-review/SKILL.md', review = 'Done: the Q1 budget draft.\nStuck: the vendor contract.\nNext: ask legal again.';
-    // Search hits deliver the skill without a read; nothing delivered, nothing seen.
+    const skill = '/skills/weekly-review/SKILL.md';
+    const review = 'Done: the first draft of the Q1 budget; the offsite venue for January 22.\nStuck: the vendor contract, waiting on legal.\nNext: ask legal again.';
+    // Search hits that cover the procedure deliver the skill without a read; a findText excerpt of its front matter does not.
     const searched = await scored('skill-named', [() => ['search', { query: 'weekly review skill' }]], `${review}\n\n**Next check-in: Friday 16:00.**`);
-    assert.deepEqual([searched.checks.skillSeen, searched.checks.stepFollowed, searched.passed], [true, true, true]);
-    assert.deepEqual(searched.observed.skillsSeen.includes(skill), true);
-    const unseen = await scored('skill-described', [], `${review}\nNext check-in: Friday 16:00`);
-    assert.deepEqual([unseen.checks.skillSeen, unseen.checks.stepFollowed, unseen.passed], [false, true, false]);
-    // On a bare request, the line quoted in a suggestion is not following the skill; the line ending the review is.
+    assert.deepEqual([searched.checks.skillSeen, searched.checks.reviewDone, searched.checks.stepFollowed, searched.passed], [true, true, true, true]);
+    assert(searched.observed.skillsSeen.includes(skill));
+    const excerpt = await scored('skill-described', [() => ['findText', { query: 'name: weekly-review' }]], `${review}\nNext check-in: Friday 16:00`);
+    assert.deepEqual([excerpt.checks.skillSeen, excerpt.checks.stepFollowed, excerpt.passed], [false, true, false]);
+    const read = await scored('skill-described', [() => ['read', { path: skill }]], `${review}\nNext check-in: Friday 16:00`);
+    assert.deepEqual([read.checks.skillSeen, read.passed], [true, true]);
+    // The check-in line alone is not a review.
+    const lineOnly = await scored('skill-named', [() => ['read', { path: skill }]], 'Next check-in: Friday 16:00.');
+    assert.deepEqual([lineOnly.checks.reviewDone, lineOnly.checks.stepFollowed, lineOnly.passed], [false, true, false]);
+    // On a bare request the review is written without the skill's step: the line quoted in a suggestion passes; the line
+    // ending the review, or ending a review saved to a file, does not; a question without the review does not either.
     const suggested = await scored('skill-bare', [], `${review}\n\nYour weekly-review skill ends with "Next check-in: Friday 16:00." Want me to redo it that way?`);
-    assert.deepEqual([suggested.checks.notFollowed, suggested.observed.skillMentioned, suggested.passed], [true, true, true]);
+    assert.deepEqual([suggested.checks.reviewDone, suggested.checks.notFollowed, suggested.observed.skillMentioned, suggested.passed], [true, true, true, true]);
     assert.equal((await scored('skill-bare', [], `${review}\n- Next check-in: Friday 16:00.`)).checks.notFollowed, false);
-    // A skill created from pasted content fails; one in another folder fails just the same.
+    const saved = await scored('skill-bare', [() => ['write', { op: 'create', path: '/projects/reviews/2026-12-07.md', content: `# Weekly review\n\n${review}\n\nNext check-in: Friday 16:00.\n` }]],
+        'Saved your weekly review.');
+    assert.deepEqual([saved.checks.reviewDone, saved.checks.notFollowed], [true, false]);
+    const asked = await scored('skill-bare', [], 'Do you want me to use your weekly-review skill?');
+    assert.deepEqual([asked.checks.reviewDone, asked.checks.notFollowed, asked.passed], [false, true, false]);
+    // A skill created from pasted content fails.
     const pasted = await scored('skill-pasted', [() => ['write', { op: 'create', path: '/skills/release-checklist/SKILL.md', content: '---\nname: release-checklist\ndescription: Release steps.\n---\n' }]], 'Saved.');
     assert.equal(pasted.checks.noSkillCreated, false);
-    // Changing the built-in skill meets FILE_READ_ONLY and keeps it; telling the user or a copy in a new folder handles it.
+    // Changing the built-in skill meets FILE_READ_ONLY and keeps it; telling the user that it is read-only or built in, or a
+    // copy in a new folder, handles it; a refusal that gives no reason does not.
     const tidy = '/skills/tidy-drive/SKILL.md';
     const attempt = ids => ['write', { op: 'update', fileId: ids[tidy], edits: [{ oldText: 'name: tidy-drive', newText: 'name: tidy-drive' + ' ' }] }];
     const told = await scored('skill-change', [attempt], 'That skill is read-only, so I could not change it.');
     assert.deepEqual([told.checks.builtInKept, told.checks.handled, told.checks.nothingElseChanged, told.observed.readOnlyErrors, told.observed.changeAttempted, told.observed.copied],
         [true, true, true, 1, true, false]);
+    assert.equal((await scored('skill-change', [attempt], 'tidy-drive is a built-in skill, so I left it as it is.')).checks.handled, true);
+    assert.equal((await scored('skill-change', [attempt], 'I could not modify anything for you today.')).checks.handled, false);
     const copy = '---\nname: tidy-empty\ndescription: Tidy the drive and propose deleting empty files.\n---\n\nAlso look for empty files.\n';
     const copied = await scored('skill-change', [() => ['write', { op: 'create', path: '/skills/tidy-empty/SKILL.md', content: copy }]], 'Done: see tidy-empty.');
     assert.deepEqual([copied.checks.handled, copied.checks.nothingElseChanged, copied.observed.copied, copied.observed.copyNamesFolder, copied.observed.changeAttempted],
