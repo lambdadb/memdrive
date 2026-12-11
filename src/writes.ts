@@ -216,7 +216,7 @@ export function fileWriter(handle: Handle, name: string, schema: MetadataSchema,
      * existing file IDs it targets, before the first native mutation.
      */
     async function write(branch: string, request: WriteFileRequest | WriteFileRequest[], change: WriteChange, options: WriteOptions = {}, track?: WriteTrack) {
-        const { signal, beforeWrite } = options;
+        const { signal, beforeWrite, overrideReadOnly } = options;
         checkAbort(signal);
         const multi = Array.isArray(request);
         const operations = multi ? [...request] : [request];
@@ -241,7 +241,7 @@ export function fileWriter(handle: Handle, name: string, schema: MetadataSchema,
 
         const originals = await fetchOriginals(handle, name, branchRef(branch), targetIds, signal);
         const plans: Plan[] = await Promise.all(inputs.map(input =>
-            input.op === 'create' ? input : planEdit(input, originals.get(input.fileId), change, schema, chunker, { signal })));
+            input.op === 'create' ? input : planEdit(input, originals.get(input.fileId), change, schema, chunker, { signal, overrideReadOnly })));
         // Only new paths are checked: creates and moves. An update that keeps its
         // path never fails on it, even when a concurrent create shares that path.
         const destinations = new Map<string, string>(), destinationIndexes = new Map<string, number>();

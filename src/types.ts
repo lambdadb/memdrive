@@ -30,7 +30,7 @@ export interface PlannedFileWrite {
     readonly after: PlannedFileContent | null;
 }
 
-/** Options of `write`: the request signal and `beforeWrite`. */
+/** Options of `write`: the request signal, `beforeWrite` and `overrideReadOnly`. */
 export interface WriteOptions extends RequestOptions {
     /**
      * Awaited once per `write` call, in the branch's queue turn after
@@ -48,6 +48,12 @@ export interface WriteOptions extends RequestOptions {
      * and the restore after a failed checkpointed write do not invoke it.
      */
     beforeWrite?: ((files: readonly PlannedFileWrite[]) => void | Promise<void>) | undefined;
+    /**
+     * Let this call update, append to, move or delete read-only files, and clear
+     * their `readOnly` attribute. Without it such an operation fails with
+     * `FILE_READ_ONLY` before any change. The file tools never pass it.
+     */
+    overrideReadOnly?: boolean | undefined;
 }
 
 export interface ChunkingOptions { strategy: 'auto' | 'boundary' | 'none' | 'docling' }
@@ -96,7 +102,7 @@ export interface FileListEntry {
     createdAt: string;
     /** The actor that created the file, when the creating write named one. */
     createdBy?: FileActor | undefined;
-    /** When the file's path, content or metadata last changed. */
+    /** When the file's path, content, metadata or read-only attribute last changed. */
     modifiedAt: string;
     /** The actor of the write that set `modifiedAt`; absent when that write named none. */
     modifiedBy?: FileActor | undefined;
@@ -108,6 +114,13 @@ export interface FileListEntry {
      */
     path: string;
     metadata?: Metadata | undefined;
+    /**
+     * Present, and `true`, only for a read-only file: `write` refuses to update,
+     * append to or delete it with `FILE_READ_ONLY` unless the call passes
+     * `overrideReadOnly`. Set it with `readOnly` on `create` or `update`.
+     * `search` and `findText` hits leave it out.
+     */
+    readOnly?: true | undefined;
 }
 
 export interface DriveFile extends FileListEntry {
@@ -221,6 +234,8 @@ export interface CreateFileRequest {
     path: string;
     content: string;
     metadata?: Metadata | undefined;
+    /** Make the file read-only (see `FileListEntry.readOnly`). */
+    readOnly?: boolean | undefined;
 }
 
 export interface TextEdit {
@@ -241,6 +256,12 @@ export type UpdateFileRequest = {
     /** Normalized to Unicode NFC (see `FileListEntry.path`). */
     newPath?: string | undefined;
     metadata?: Metadata | undefined;
+    /**
+     * Make the file read-only with `true`, or writable again with `false`;
+     * omitted, the file keeps its attribute. Clearing it, like any change of a
+     * read-only file, requires the write option `overrideReadOnly`.
+     */
+    readOnly?: boolean | undefined;
 } & (
     { content?: string | undefined; edits?: never }
     | { content?: never; edits: TextEdit[] }

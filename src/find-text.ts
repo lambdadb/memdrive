@@ -179,7 +179,8 @@ export function fileTextFinder(handle: Handle, name: string, schema: MetadataSch
         /** Collect one file's matches from offset, returning the page if the hit limit stops inside or after it. */
         async function examine(file: DriveFile, id: string, offset: number): Promise<Page | undefined> {
             checkAbort(signal);
-            const { content, ...entry } = file;
+            // Hits leave the read-only attribute out; read and list show it.
+            const { content, readOnly: _readOnly, ...entry } = file;
             if (!file.path.startsWith(prefix)) return undefined;
             find.lastIndex = offset;
             let match = find.exec(content);

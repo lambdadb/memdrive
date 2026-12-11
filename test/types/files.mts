@@ -90,6 +90,20 @@ export async function fileConsumer(client: LambdaDBClient, options: OpenFileStor
     // @ts-expect-error Listings carry no version.
     void (await reopened.list({ at })).files[0]?.version;
     void read; void readVersions; void rangePage;
+    // Create or update sets readOnly; reads and listings show it as true or absent; overrideReadOnly is a write option.
+    const shipped = await reopened.write({ op: 'create', path: '/shipped.md', content: 'Shipped.', readOnly: true });
+    const shippedReadOnly: true | undefined = shipped.readOnly;
+    const listedReadOnly: true | undefined = (await reopened.list()).files[0]?.readOnly;
+    const readReadOnly: true | undefined = (await reopened.read({ fileId: shipped.fileId }))?.readOnly;
+    await reopened.write({ op: 'update', fileId: shipped.fileId, readOnly: false }, { overrideReadOnly: true });
+    await reopened.write({ op: 'delete', fileId: shipped.fileId }, { overrideReadOnly: true, beforeWrite() {} });
+    // @ts-expect-error An append keeps the file's read-only attribute.
+    await reopened.write({ op: 'append', fileId: shipped.fileId, content: 'Entry.', readOnly: true });
+    // @ts-expect-error overrideReadOnly is an option of the call, not of an operation.
+    await reopened.write({ op: 'delete', fileId: shipped.fileId, overrideReadOnly: true });
+    // @ts-expect-error Reads take only signal.
+    await reopened.read({ fileId: shipped.fileId }, { overrideReadOnly: true });
+    void shippedReadOnly; void listedReadOnly; void readReadOnly;
     // Omitted at writes to main.
     const onMain: FileListEntry = await reopened.write({ op: 'create', path: '/main.md', content: '' });
     await reopened.write({ at: { kind: 'main' }, operations: [{ op: 'delete', fileId: onMain.fileId }] });

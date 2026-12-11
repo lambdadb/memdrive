@@ -26,7 +26,7 @@ export function editRequest(request: unknown, schema: MetadataSchema): EditReque
         return request.fileId === undefined ? { op: 'append', path: path as string, content, join }
             : { op: 'append', fileId: request.fileId, content, join };
     }
-    requireInput(keysOnly(request, ['op', 'fileId', 'version', 'newPath', 'metadata', 'content', 'edits']) && validFileId(request.fileId),
+    requireInput(keysOnly(request, ['op', 'fileId', 'version', 'newPath', 'metadata', 'content', 'edits', 'readOnly']) && validFileId(request.fileId),
         'Update and delete require a fileId returned by MemDrive.');
     // A version is a stored revision: a random UUID like a fileId.
     requireInput(request.version === undefined || validFileId(request.version), 'Provide a version returned by a read or write.');
@@ -40,10 +40,12 @@ export function editRequest(request: unknown, schema: MetadataSchema): EditReque
     const base = { op: 'update' as const, fileId: request.fileId, ...version, ...(newPath === undefined ? {} : { newPath }) };
     requireInput((request.content === undefined || validText(request.content))
         && !(request.edits !== undefined && request.content !== undefined)
-        && [request.newPath, request.content, request.edits, request.metadata].some(value => value !== undefined),
+        && [request.newPath, request.content, request.edits, request.metadata, request.readOnly].some(value => value !== undefined),
     'Update requires a valid path, metadata or exactly one content replacement or edits array.');
     const metadata = metadataValues(request.metadata, schema);
-    const textBase = { ...base, ...(request.metadata === undefined ? {} : { metadata: metadata ?? {} }) };
+    requireInput(request.readOnly === undefined || typeof request.readOnly === 'boolean', 'readOnly must be a boolean.');
+    const textBase = { ...base, ...(request.metadata === undefined ? {} : { metadata: metadata ?? {} }),
+        ...(request.readOnly === undefined ? {} : { readOnly: request.readOnly }) };
     if (request.edits === undefined) return { ...textBase, ...(request.content === undefined ? {} : { content: request.content }) };
     requireInput(Array.isArray(request.edits) && request.edits.length > 0, 'Edits require a nonempty array.');
     const edits: TextEdit[] = [...request.edits].map(edit => {
@@ -112,10 +114,16 @@ export function appended(existing: string, content: string, join: AppendJoin) {
     return `${existing.slice(0, end)}\n\n${content}\n`;
 }
 
+/**
+ * Plan an update, delete or append of the file whose stored original is `doc`. A read-only file fails with
+ * `FILE_READ_ONLY` before its version is compared, unless `overrideReadOnly` is set.
+ */
 export async function planEdit(edit: EditRequest | AppendById, doc: Record<string, unknown> | undefined, change: WriteChange,
-    schema: MetadataSchema, chunker: TextChunker, options?: { signal?: AbortSignal | undefined }) {
+    schema: MetadataSchema, chunker: TextChunker, { signal, overrideReadOnly }: { signal?: AbortSignal | undefined; overrideReadOnly?: boolean | undefined } = {}) {
     const { fileId } = edit;
     const current = doc?.kind === 'file' ? decodeFile(doc, schema) : undefined;
+    if (current?.readOnly && !overrideReadOnly)
+        throw new MemDriveError('FILE_READ_ONLY', 'The file is read-only and cannot be changed or deleted.', { details: { fileId, path: current.path } });
     // An absent file has no version to compare: deleting it succeeds and updating it fails as without one.
     if (current && edit.op !== 'append' && edit.version !== undefined && edit.version !== doc?.revision)
         throw new MemDriveError('FILE_CHANGED', edit.op === 'delete' ? 'The file changed after the version you read. Read it again and decide again whether to delete it.'
@@ -128,20 +136,23 @@ export async function planEdit(edit: EditRequest | AppendById, doc: Record<strin
         ? { op: 'update', fileId, content: appended(current.content, edit.content, edit.join) } : edit;
     const path = request.newPath ?? current.path;
     const metadata = request.metadata === undefined ? current.metadata : metadataValues(request.metadata, schema);
-    const settings = { path, ...(metadata === undefined ? {} : { metadata }) };
+    const readOnly = request.readOnly ?? current.readOnly === true;
+    const settings = { path, ...(metadata === undefined ? {} : { metadata }), ...(readOnly ? { readOnly: true as const } : {}) };
     const revision = globalThis.crypto.randomUUID();
     const content = request.edits ? replaceExact(current.content, request.edits)
         : request.content ?? current.content;
     const generationValue = doc?.generation;
     if (generationValue !== undefined && !validFileId(generationValue))
         throw new MemDriveError('INVALID_RESULT', 'Read returned invalid file generation data.');
-    const replace = content !== current.content || JSON.stringify(metadataKey(metadata)) !== JSON.stringify(metadataKey(current.metadata));
+    // A changed read-only attribute rewrites the whole original, since a patch cannot remove the field.
+    const replace = content !== current.content || JSON.stringify(metadataKey(metadata)) !== JSON.stringify(metadataKey(current.metadata))
+        || readOnly !== (current.readOnly === true);
     const generation = replace ? revision : generationValue;
     const { fields, newModifier } = updatedFields(current, change, replace || path !== current.path);
     const file = { ...fields, ...settings, content };
     const tracking = { revision, generation, chunking: resolvedChunking(doc?.chunking) };
     const base = { op: 'update' as const, file, generation };
     return replace
-        ? { ...base, moveOnly: false as const, records: await fileRecords(file, tracking, chunker, options) }
+        ? { ...base, moveOnly: false as const, records: await fileRecords(file, tracking, chunker, { signal }) }
         : { ...base, moveOnly: true as const, newModifier, original: fileOriginal(file, tracking) };
 }

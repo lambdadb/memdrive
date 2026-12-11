@@ -94,17 +94,19 @@ export function resultDocs(response: unknown, collection: string, maximum: numbe
 }
 
 /** The original fields that `decodeFileEntry` reads, for queries that project fields. */
-export const fileEntryFields = ['id', 'kind', 'fileId', 'path', 'createdAt', 'createdBy', 'modifiedAt', 'modifiedBy', 'metadata'];
+export const fileEntryFields = ['id', 'kind', 'fileId', 'path', 'createdAt', 'createdBy', 'modifiedAt', 'modifiedBy', 'metadata', 'readOnly'];
 
 export function decodeFileEntry(doc: Record<string, unknown>, schema: MetadataSchema): FileListEntry {
+    // Only a read-only original stores `readOnly`, as `true`.
     if (doc.kind !== 'file' || !validFileId(doc.fileId) || doc.id !== originalId(doc.fileId)
-        || !validPath(doc.path) || !validDate(doc.createdAt) || !validDate(doc.modifiedAt))
+        || !validPath(doc.path) || !validDate(doc.createdAt) || !validDate(doc.modifiedAt) || (doc.readOnly !== undefined && doc.readOnly !== true))
         throw new MemDriveError('INVALID_RESULT', 'Read returned an invalid file.');
     const createdBy = storedActor(doc.createdBy), modifiedBy = storedActor(doc.modifiedBy);
     try {
         const metadata = metadataValues(doc.metadata, schema);
         return { fileId: doc.fileId, path: doc.path, createdAt: doc.createdAt, ...(createdBy === undefined ? {} : { createdBy }),
-            modifiedAt: doc.modifiedAt, ...(modifiedBy === undefined ? {} : { modifiedBy }), ...(metadata === undefined ? {} : { metadata }) };
+            modifiedAt: doc.modifiedAt, ...(modifiedBy === undefined ? {} : { modifiedBy }), ...(metadata === undefined ? {} : { metadata }),
+            ...(doc.readOnly ? { readOnly: true as const } : {}) };
     } catch (cause) {
         throw new MemDriveError('INVALID_RESULT', 'Read returned invalid file metadata.', { cause });
     }
@@ -125,14 +127,16 @@ export async function contentHash(content: string): Promise<string> {
 export const validText = (value: unknown): value is string => typeof value === 'string' && !/\p{Surrogate}/u.test(value);
 
 export async function createRecords(request: CreateFileRequest, change: WriteChange, schema: MetadataSchema, chunker: TextChunker, options?: { signal?: AbortSignal | undefined }) {
-    requireInput(keysOnly(request, ['op', 'path', 'content', 'metadata']) && request.op === 'create',
+    requireInput(keysOnly(request, ['op', 'path', 'content', 'metadata', 'readOnly']) && request.op === 'create',
         'Create requires a path and text.');
     const path = requirePath(request.path);
     requireInput(validText(request.content), 'File content must be UTF-8 text.');
     const metadata = metadataValues(request.metadata, schema);
+    requireInput(request.readOnly === undefined || typeof request.readOnly === 'boolean', 'readOnly must be a boolean.');
     const created = modification(change);
     const file: DriveFile = { fileId: globalThis.crypto.randomUUID(), path, createdAt: created.modifiedAt,
-        ...(change.by === undefined ? {} : { createdBy: { ...change.by } }), ...created, content: request.content, ...(metadata === undefined ? {} : { metadata }) };
+        ...(change.by === undefined ? {} : { createdBy: { ...change.by } }), ...created, content: request.content, ...(metadata === undefined ? {} : { metadata }),
+        ...(request.readOnly ? { readOnly: true as const } : {}) };
     return fileRecords(file, undefined, chunker, options);
 }
 
@@ -153,7 +157,7 @@ type FileTracking = {
 };
 
 export function fileOriginal(file: DriveFile, tracking?: FileTracking) {
-    const { fileId, path, createdAt, createdBy, modifiedAt, modifiedBy, metadata } = file;
+    const { fileId, path, createdAt, createdBy, modifiedAt, modifiedBy, metadata, readOnly } = file;
     const parts = path.slice(1).split('/');
     const fileName = parts.pop()!;
     const ancestorPaths = ['/'];
@@ -165,7 +169,7 @@ export function fileOriginal(file: DriveFile, tracking?: FileTracking) {
     const { revision } = tracking ?? {};
     const shared = { fileId, path, fileName, ancestorPaths, createdAt, ...(createdBy === undefined ? {} : { createdBy }),
         modifiedAt, ...(modifiedBy === undefined ? {} : { modifiedBy }), ...(metadata === undefined ? {} : { metadata }),
-        ...(revision === undefined ? {} : { revision }) };
+        ...(readOnly ? { readOnly } : {}), ...(revision === undefined ? {} : { revision }) };
     return { id: originalId(fileId), kind: 'file' as const, ...shared, body: file.content, ...tracking };
 }
 

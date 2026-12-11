@@ -203,6 +203,8 @@ Because a write runs in its branch's turn, an `update` or `delete` that passes
 the `version` of the file it read (see [File versions](#file-versions)) fails
 with `FILE_CHANGED` when a write queued through the same copy of the SDK in this
 process changed the file after that read, instead of overwriting the change.
+Likewise, a change of a file that a write queued before it made read-only fails
+with `FILE_READ_ONLY` (see [Read-only files](#read-only-files)).
 
 Separate processes, and separate copies of the SDK in one process (for example
 its ESM and CommonJS builds loaded side by side), are not coordinated. Ordering
@@ -657,6 +659,53 @@ again. A fork copies the revisions of its source. The comparison covers only
 writes through the same copy of the SDK in this process (see
 [Concurrent calls](#concurrent-calls)).
 
+### Read-only files
+
+```ts
+const shipped = await drive.write({ op: 'create', path: '/docs/policy.md', content: policy, readOnly: true });
+// shipped.readOnly === true; reads and listings show it too.
+await drive.write({ op: 'delete', fileId: shipped.fileId }); // fails with FILE_READ_ONLY
+await drive.write({ op: 'update', fileId: shipped.fileId, content: policyV2 }, { overrideReadOnly: true });
+```
+
+A host can make a file read-only, so that it stays as the host wrote it until
+the host changes it. `readOnly: true` on a `create` or an `update` sets the
+attribute; `readOnly: false` on an `update` clears it; an update without
+`readOnly`, and every append, keeps it. The original stores `readOnly: true`
+only for a read-only file, so every file written without it, including every
+file stored before this attribute existed, is writable as before. Chunks do not
+carry it.
+
+`write` refuses every `update` (content, edits, metadata, a move or
+`readOnly`), every `append` (by `fileId`, or by a path that resolves to the
+file) and every `delete` of a read-only file with `FILE_READ_ONLY` and
+`details: { fileId, path }`, for every caller. The check uses the original the
+write reads in the branch's queue turn, before the `version` comparison, so a
+read-only file is reported even when the version is stale, and nothing is
+written: like `FILE_CHANGED`, a batch fails as a whole and a checkpointed write
+fails before its checkpoint. A create at the path of a read-only file fails
+with `PATH_EXISTS`, as at any occupied path. Making a writable file read-only
+needs no option.
+
+`overrideReadOnly: true` in the second argument of `drive.write`
+(`WriteOptions`, beside `beforeWrite`) lets that call change, move, append to,
+delete and clear read-only files; it changes nothing for writable files. The
+file tools neither accept `readOnly` nor pass this option (see
+[Shared file tools](#shared-file-tools)), so a model can read a read-only file
+but not change or delete it. The restore after a failed checkpointed write
+deletes the files that write created, read-only ones included.
+
+`read` results, range pages included, `list` entries and write results carry
+`readOnly: true` for a read-only file and omit the field otherwise; `search` and
+`findText` hits omit it. A change of the attribute is a change of the file: it
+writes the whole original, which a native patch cannot do since it cannot
+remove a field, so like a metadata change it creates a new chunk generation,
+can re-embed unchanged text and updates `modifiedAt` and `modifiedBy`. Forks,
+checkpoints and rollbacks copy the stored original, the attribute included.
+Like the `version` comparison, the check covers only writes through the same
+copy of the SDK in this process; a writer in another process that read the
+file before it became read-only can still change it.
+
 ## File attribution
 
 ```ts
@@ -678,7 +727,7 @@ actor, `createdBy` and `modifiedBy`. Write results, `read`, `list`, `search` and
 
 - `createdAt` and `createdBy` are set when the file is created and never change.
 - `modifiedAt` changes, as before, when a write changes the file's path, content
-  or metadata. `modifiedBy`
+  or metadata, and when it changes the file's `readOnly` attribute. `modifiedBy`
   is the actor of the write that set `modifiedAt`, and is removed when that
   write named none, so an earlier modifier is never credited with a later
   change. A write that changes nothing keeps both.
@@ -775,7 +824,7 @@ second tag creation after a moved head). The alias is not read beforehand. A
 plain `write` sends no tag, alias or rollback requests.
 
 Errors raised before the write sends its first mutation, such as
-`INVALID_INPUT`, `PATH_EXISTS`, `EDIT_CONFLICT`, `FILE_CHANGED`, `FILE_NOT_FOUND` or an abort, are
+`INVALID_INPUT`, `PATH_EXISTS`, `EDIT_CONFLICT`, `FILE_CHANGED`, `FILE_READ_ONLY`, `FILE_NOT_FOUND` or an abort, are
 thrown unchanged and the branch is untouched. Any later failure (a rejected or partial write,
 `WRITE_UNCONFIRMED`, a failed tag creation including `CHECKPOINT_CONFLICT`, or a
 failed alias move) restores the branch, then throws:
@@ -1174,7 +1223,12 @@ together beyond the noise, a
 model has no basis to choose reranking per call, and no tool tells it which
 metadata fields a drive declares. `drive.search()`, `drive.findText()` and `drive.write()` keep these
 options; a file's metadata stays unchanged by the tools' writes and still
-appears in `read` and `list` results. `write` accepts one SDK operation or
+appears in `read` and `list` results. Likewise a `write` operation with
+`readOnly` fails with `INVALID_INPUT` before any storage request, and
+`execute` takes only `signal`, so the tools never pass `overrideReadOnly`: a
+model's change or delete of a read-only file fails with `FILE_READ_ONLY` (see
+[Read-only files](#read-only-files)), while `read` and `list` results show
+`readOnly: true`. `write` accepts one SDK operation or
 `{ operations: [...] }`, including `append`, and returns the SDK's plain
 write result: one result or an array in operation order, in which each
 written file is a `FileListEntry` without `content` and each deletion is
@@ -1800,7 +1854,7 @@ for (;;) {
 }
 ```
 
-`prefix` matches the beginning of the full path. `nameContains` checks a case-sensitive literal substring of the filename, including its extension. Omit `delimiter` for recursive results; the `'/'` delimiter shows each immediate subfolder once in `prefixes` instead of its files. Results carry file IDs, paths, creation and modification times with their recorded actors, and any declared metadata. For text files, use `read` to retrieve the exact original. Listing does not expose datastore or file versions or file sizes. Use `tree` for folder structure and file counts; `list` has no total count.
+`prefix` matches the beginning of the full path. `nameContains` checks a case-sensitive literal substring of the filename, including its extension. Omit `delimiter` for recursive results; the `'/'` delimiter shows each immediate subfolder once in `prefixes` instead of its files. Results carry file IDs, paths, creation and modification times with their recorded actors, any declared metadata and `readOnly: true` for a read-only file. For text files, use `read` to retrieve the exact original. Listing does not expose datastore or file versions or file sizes. Use `tree` for folder structure and file counts; `list` has no total count.
 
 `list` reads the projected file fields through ordered LambdaDB document pages.
 It reads main and forks consistently, including files written just before the
