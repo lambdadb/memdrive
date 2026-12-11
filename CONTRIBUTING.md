@@ -155,11 +155,21 @@ Write its rules so that they read one way:
 - When two rules can apply to the same situation, say which wins.
 
 Before measuring, audit the rules a change touches for conflicts with each
-other and with the rules around them, and check each candidate with the
+other and with the rules around them, and check new or reworded text with the
 [reader-agreement harness](benchmark/reader-agreement/README.md). It is a cheap
 pre-check: it shows whether readers read the text one way, not whether rules
 conflict when an agent acts, and it does not replace the side-by-side
-measurement above, which decides.
+measurement above, which decides. A candidate that only removes text whose
+statement remains elsewhere in what the model reads, such as a default that a
+schema field states or a rule that a tool description keeps, needs no reader
+check and is decided by that measurement alone, because readers see the whole
+text and read it the same way: in [Shorter
+instructions](benchmark/tool-use/README.md#shorter-instructions), where readers
+checked the adopted text and the two shorter endings, and in [Shorter tool
+descriptions](benchmark/tool-use/README.md#shorter-tool-descriptions), where
+they checked each cut and the combination, they gave every candidate the
+verdicts of the current text, including candidates that agent runs then showed
+to change behavior.
 
 A client can keep the instructions, descriptions and schemas from when it
 connected, so a model may still call a tool the way an earlier version
