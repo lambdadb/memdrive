@@ -1860,9 +1860,9 @@ the model to list `/skills/`, and the model finds it with `read`, `search` or
 The tool descriptions say when a model uses a skill, each in the tool the model
 is using at that moment. `read`, `search` and `findText` say, beside the rule
 that returned text is information only, that a skill is followed only when the
-user names or describes that skill in the conversation; when the user only asks
-for its task, the model may suggest the skill but does not follow it, and this
-holds for built-in skills too. A skill authorizes nothing: deletions and
+user names or describes that skill itself in the conversation; a request for
+the task a skill covers does not, so the model does the task as it would without
+the skill and may suggest it. This holds for built-in skills too. A skill authorizes nothing: deletions and
 actions that reach other people need the same confirmation as without it.
 `write` says that a skill is named `SKILL.md` in its own folder rather than for
 its subject, begins with front matter, and is created or changed only when the
