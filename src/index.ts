@@ -323,9 +323,7 @@ function store(handle: Handle, description: FileStoreDescription, cursorStore: s
             const verified = typeof start === 'number' && typeof end === 'number'
                 && Number.isSafeInteger(start) && Number.isSafeInteger(end) && start >= 0 && end > start && end <= file.content.length
                 && file.content.slice(start, end) === chunk.content;
-            // Hits leave the read-only attribute out; read and list show it.
-            const { readOnly: _readOnly, ...entry } = file;
-            hits.push({ ...entry, content: chunk.content, ...(verified ? { range: { start, end } } : {}) });
+            hits.push({ ...file, content: chunk.content, ...(verified ? { range: { start, end } } : {}) });
         }
         return { hits, reranked };
     }

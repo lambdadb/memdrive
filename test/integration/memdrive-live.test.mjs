@@ -517,7 +517,7 @@ test('live file store writes main and forks, searches, lists, checkpoints and ro
     if (failure) throw failure;
 });
 
-test('live read-only files refuse plain updates, keep the attribute through an override, a checkpoint and a fork, and clearing removes the stored field', {
+test('live read-only files refuse plain updates, keep the attribute through an override, a checkpoint and a fork, and clearing patches only the original', {
     skip: enabled ? false : 'Set MEMDRIVE_RUN_LIVE_TESTS=1 to permit live resources.',
     timeout: 600_000,
 }, async t => {
@@ -540,6 +540,9 @@ test('live read-only files refuse plain updates, keep the attribute through an o
         // The stored original on main, read natively and whole, so a missing field is seen as missing.
         const storedOriginal = async fileId => (await client.collection(name).docs.fetch({ ids: [`file:${fileId}`],
             ref: { kind: 'branch', name: 'main' }, consistentRead: true }, options())).docs[0]?.doc;
+        // The store holds one file, so these are its chunks on main.
+        const chunkIds = async () => (await client.collection(name).query({ ref: { kind: 'branch', name: 'main' }, consistentRead: true, size: 100,
+            fields: { include: ['id'] }, query: { queryString: { query: '"chunk"', defaultField: 'kind' } } }, options())).docs.map(hit => hit.doc.id).sort();
 
         phase = 'create a read-only file';
         const created = await drive.write({ op: 'create', path: '/shipped/policy.md', content: 'Shipped policy v1.', readOnly: true }, options());
@@ -569,12 +572,16 @@ test('live read-only files refuse plain updates, keep the attribute through an o
         assert.equal((await storedOriginal(fileId))?.readOnly, true);
 
         phase = 'clear the attribute with the override';
+        const before = { generation: (await storedOriginal(fileId))?.generation, chunks: await chunkIds() };
+        assert(before.chunks.length > 0);
         const cleared = await drive.write({ op: 'update', fileId, readOnly: false }, override());
         assert.equal(Object.hasOwn(cleared, 'readOnly'), false);
         assert.equal(Object.hasOwn(await drive.read({ fileId }, options()), 'readOnly'), false);
         assert.equal(Object.hasOwn((await drive.list({ prefix: '/shipped/' }, options())).files[0], 'readOnly'), false);
+        // Clearing patches only the original: it stores readOnly: false, and the generation and chunks stay.
         const original = await storedOriginal(fileId);
-        assert.deepEqual([original?.body, Object.hasOwn(original, 'readOnly')], ['Shipped policy v2.', false]);
+        assert.deepEqual([original?.body, original?.readOnly, original?.generation, await chunkIds()],
+            ['Shipped policy v2.', false, before.generation, before.chunks]);
         // The fork keeps its own copy of the read-only original, and main is writable again.
         assert.equal((await drive.read({ at: copy, fileId }, options()))?.readOnly, true);
         await drive.write({ op: 'append', fileId, content: 'Appended after clearing.' }, options());

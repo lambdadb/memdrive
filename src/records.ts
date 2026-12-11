@@ -97,16 +97,16 @@ export function resultDocs(response: unknown, collection: string, maximum: numbe
 export const fileEntryFields = ['id', 'kind', 'fileId', 'path', 'createdAt', 'createdBy', 'modifiedAt', 'modifiedBy', 'metadata', 'readOnly'];
 
 export function decodeFileEntry(doc: Record<string, unknown>, schema: MetadataSchema): FileListEntry {
-    // Only a read-only original stores `readOnly`, as `true`.
+    // A read-only original stores `readOnly: true`; a patch that cleared the attribute leaves `false`.
     if (doc.kind !== 'file' || !validFileId(doc.fileId) || doc.id !== originalId(doc.fileId)
-        || !validPath(doc.path) || !validDate(doc.createdAt) || !validDate(doc.modifiedAt) || (doc.readOnly !== undefined && doc.readOnly !== true))
+        || !validPath(doc.path) || !validDate(doc.createdAt) || !validDate(doc.modifiedAt) || (doc.readOnly !== undefined && typeof doc.readOnly !== 'boolean'))
         throw new MemDriveError('INVALID_RESULT', 'Read returned an invalid file.');
     const createdBy = storedActor(doc.createdBy), modifiedBy = storedActor(doc.modifiedBy);
     try {
         const metadata = metadataValues(doc.metadata, schema);
         return { fileId: doc.fileId, path: doc.path, createdAt: doc.createdAt, ...(createdBy === undefined ? {} : { createdBy }),
             modifiedAt: doc.modifiedAt, ...(modifiedBy === undefined ? {} : { modifiedBy }), ...(metadata === undefined ? {} : { metadata }),
-            ...(doc.readOnly ? { readOnly: true as const } : {}) };
+            ...(doc.readOnly === true ? { readOnly: true as const } : {}) };
     } catch (cause) {
         throw new MemDriveError('INVALID_RESULT', 'Read returned invalid file metadata.', { cause });
     }

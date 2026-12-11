@@ -577,8 +577,8 @@ The call stores exactly the plan the callback was given: it does not plan again
 after the callback returns, each file it writes gets the `after` content and
 `version` it was shown, and the write result reports that `version`. One
 exception involves writers outside this process: a move, or an update that
-leaves content and metadata unchanged, changes only the stored original's path
-and version, so if another process or SDK copy replaced the original in
+leaves content and metadata unchanged, changes only the stored original's path,
+`readOnly` attribute and version, so if another process or SDK copy replaced the original in
 between, its text stays under the planned `version`. No file is
 changed by the call unless the callback returns without throwing: if it throws
 or rejects, the write sends no mutation, also when checkpointed, and rejects
@@ -673,10 +673,11 @@ await drive.write({ op: 'update', fileId: shipped.fileId, content: policyV2 }, {
 A host can make a file read-only, so that it stays as the host wrote it until
 the host changes it. `readOnly: true` on a `create` or an `update` sets the
 attribute; `readOnly: false` on an `update` clears it; an update without
-`readOnly`, and every append, keeps it. The original stores `readOnly: true`
-only for a read-only file, so every file written without it, including every
-file stored before this attribute existed, is writable as before. Chunks do not
-carry it.
+`readOnly`, and every append, keeps it. The original of a read-only file stores
+`readOnly: true`; once the attribute is cleared it can hold `readOnly: false`,
+which reads as writable. Every file written without it, including every file
+stored before this attribute existed, is writable as before. Chunks do not carry
+it.
 
 `write` refuses every `update` (content, edits, metadata, a move or
 `readOnly`), every `append` (by `fileId`, or by a path that resolves to the
@@ -697,20 +698,23 @@ file tools neither accept `readOnly` nor pass this option (see
 but not change or delete it. The restore after a failed checkpointed write
 deletes the files that write created, read-only ones included.
 
-`read` results, range pages included, `list` entries and write results carry
-`readOnly: true` for a read-only file and omit the field otherwise; `search` and
-`findText` hits omit it. A change of the attribute is a change of the file: it
-writes the whole original, which a native patch cannot do since it cannot
-remove a field, so like a metadata change it creates a new chunk generation,
-can re-embed unchanged text and updates `modifiedAt` and `modifiedBy`. Forks,
+`read` results, range pages included, `list` entries, `search` and `findText`
+hits and write results carry `readOnly: true` for a read-only file and omit the
+field otherwise. A change of only the attribute is a change of the file that the
+SDK patches like a move: since a native patch cannot remove a field, it sends
+`readOnly: true` or `readOnly: false` to the stored original, keeps the chunks
+and their generation, and stores a new version and the call's `modifiedAt` and
+`modifiedBy`. As for a move, a nonempty file whose chunks are missing is chunked
+again instead. An update that also changes content or metadata writes the
+whole original, which then stores the field only when it is `true`. Forks,
 checkpoints and rollbacks copy the stored original, the attribute included.
 
 Every writer on this version checks the attribute, in its queue turn. Like the
 `version` comparison, the check cannot see a write from another process or SDK
 copy that loaded the file before the attribute was set. Such a write can remove
-the protection, not only change the content: a full rewrite, for a content,
-metadata or attribute change or an append, stores the original it planned,
-without `readOnly`, while a move-only patch keeps the field. Under such a race
+the protection, not only change the content: a full rewrite, for a content or
+metadata change or an append, stores the original it planned, without
+`readOnly`, while a move keeps the field. Under such a race
 the host's write result, which shows `readOnly: true`, does not guarantee the
 final state; read the file to confirm it. Builds of the SDK before this
 attribute do not check it, and their full rewrites drop it, so a model's update
@@ -1244,8 +1248,8 @@ appears in `read` and `list` results. Likewise a `write` operation with
 `readOnly` fails with `INVALID_INPUT` before any storage request, and
 `execute` takes only `signal`, so the tools never pass `overrideReadOnly`: a
 model's change or delete of a read-only file fails with `FILE_READ_ONLY` (see
-[Read-only files](#read-only-files)), while `read` and `list` results show
-`readOnly: true`. `write` accepts one SDK operation or
+[Read-only files](#read-only-files)), while `read`, `list`, `search` and
+`findText` results show `readOnly: true`. `write` accepts one SDK operation or
 `{ operations: [...] }`, including `append`, and returns the SDK's plain
 write result: one result or an array in operation order, in which each
 written file is a `FileListEntry` without `content` and each deletion is

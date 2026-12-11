@@ -39,7 +39,7 @@ export interface WriteOptions extends RequestOptions {
      * file that does not exist has no entry. The
      * call then stores exactly that plan, and its result reports the planned
      * versions; only a move, or an update that keeps content and metadata,
-     * patches the stored original's path and version and so keeps text that
+     * patches the stored original's path, read-only attribute and version and so keeps text that
      * another process wrote in between. If the callback throws or rejects, no
      * file is changed and its error is thrown unchanged. Returning does not
      * mean the write will succeed: it can still fail, for example with
@@ -118,7 +118,6 @@ export interface FileListEntry {
      * Present, and `true`, only for a read-only file: `write` refuses to update,
      * append to or delete it with `FILE_READ_ONLY` unless the call passes
      * `overrideReadOnly`. Set it with `readOnly` on `create` or `update`.
-     * `search` and `findText` hits leave it out.
      */
     readOnly?: true | undefined;
 }

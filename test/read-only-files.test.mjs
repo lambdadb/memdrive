@@ -24,7 +24,7 @@ async function setup() {
     return { fixture, drive, other, docs, original, mutations, locked, plain };
 }
 
-test('create stores readOnly on the original only; write results, reads and list entries show it, search and findText hits do not', async () => {
+test('create stores readOnly on the original only; write results, reads, list entries and search and findText hits show it', async () => {
     const { drive, docs, original, locked, plain } = await setup();
     assert.equal(locked.readOnly, true);
     assert.equal(Object.hasOwn(plain, 'readOnly'), false);
@@ -46,11 +46,18 @@ test('create stores readOnly on the original only; write results, reads and list
     const { content: _content, ...entry } = reads[0];
     assert.deepEqual(listed[0], (({ version: _version, ...rest }) => rest)(entry));
 
-    const hits = (await drive.search({ query: 'Locked text' })).hits.filter(hit => hit.fileId === locked.fileId);
-    assert(hits.length > 0 && hits.every(hit => !Object.hasOwn(hit, 'readOnly')));
-    const found = (await drive.findText({ query: 'locked' })).hits;
-    assert(found.length > 0 && found.every(hit => !Object.hasOwn(hit, 'readOnly')));
-    // A stored value other than true is invalid data.
+    const hits = (await drive.search({ query: 'text' })).hits;
+    assert.deepEqual(new Set(hits.map(hit => `${hit.path} ${hit.readOnly}`)), new Set(['/locked.md true', '/plain.md undefined', '/unlocked.md undefined']));
+    assert(hits.every(hit => hit.readOnly === true || !Object.hasOwn(hit, 'readOnly')));
+    const found = (await drive.findText({ query: 'text' })).hits;
+    assert.deepEqual(new Set(found.map(hit => `${hit.path} ${hit.readOnly}`)), new Set(['/locked.md true', '/plain.md undefined', '/unlocked.md undefined']));
+    assert(found.every(hit => hit.readOnly === true || !Object.hasOwn(hit, 'readOnly')));
+    // A stored false, which a patch that cleared the attribute leaves, reads as writable without the field.
+    original(locked.fileId).readOnly = false;
+    for (const file of [await drive.read({ fileId: locked.fileId }), (await drive.list()).files[0], (await drive.search({ query: 'Locked text' })).hits[0]])
+        assert.equal(Object.hasOwn(file, 'readOnly'), false);
+    await drive.write({ op: 'append', fileId: locked.fileId, content: 'Writable.' });
+    // A stored value other than a boolean is invalid data.
     original(locked.fileId).readOnly = 'yes';
     await assert.rejects(drive.read({ fileId: locked.fileId }), { code: 'INVALID_RESULT' });
 });
@@ -122,14 +129,17 @@ test('overrideReadOnly lets a host change, move, append to, clear and delete a r
     // Setting readOnly: true again changes nothing, so modifiedAt stays.
     const same = await drive.write({ op: 'update', fileId: locked.fileId, readOnly: true }, override);
     assert.equal(same.modifiedAt, appended.modifiedAt);
-    // Clearing the attribute rewrites the whole original without the field, as a change of the file.
+    // Clearing the attribute is a change of the file, patched like a move: the original stores readOnly: false.
     start = fixture.calls.length;
     const cleared = await drive.write({ op: 'update', fileId: locked.fileId, readOnly: false, by: { agent: 'host' } }, override);
-    assert(!fixture.calls.slice(start).some(call => call.kind === 'update'), 'clearing is not a patch');
+    assert(fixture.calls.slice(start).some(call => call.kind === 'update'), 'clearing is a patch');
     assert.equal(Object.hasOwn(cleared, 'readOnly'), false);
-    assert.equal(Object.hasOwn(original(locked.fileId), 'readOnly'), false);
+    assert.equal(original(locked.fileId).readOnly, false);
     assert.deepEqual(cleared.modifiedBy, { agent: 'host' });
+    assert.notEqual(cleared.modifiedAt, same.modifiedAt);
     assert.equal((await drive.write({ op: 'append', fileId: locked.fileId, content: 'Now writable.' })).readOnly, undefined);
+    // A full rewrite stores the field only when it is true.
+    assert.equal(Object.hasOwn(original(locked.fileId), 'readOnly'), false);
     // An update makes a writable file read-only without the override, and the override deletes it.
     const made = await drive.write({ op: 'update', fileId: plain.fileId, readOnly: true });
     assert.equal(made.readOnly, true);
@@ -140,6 +150,23 @@ test('overrideReadOnly lets a host change, move, append to, clear and delete a r
     // The override changes nothing for writable files or a batch of them.
     const results = await drive.write({ operations: [{ op: 'create', path: '/a.md', content: 'A' }, { op: 'update', fileId: locked.fileId, content: 'B' }] }, override);
     assert.equal(results.length, 2);
+});
+
+test('setting or clearing only readOnly keeps the chunk IDs and generation, and still sets a new version', async () => {
+    const { fixture, drive, docs, original, plain } = await setup();
+    const chunkIds = () => [...docs().values()].filter(doc => doc.kind === 'chunk' && doc.fileId === plain.fileId).map(doc => doc.id).sort();
+    const ids = chunkIds(), generation = original(plain.fileId).generation;
+    assert(ids.length > 0);
+    let version = plain.version;
+    for (const [readOnly, options] of [[true, {}], [false, override], [true, {}]]) {
+        const start = fixture.calls.length;
+        const result = await drive.write({ op: 'update', fileId: plain.fileId, readOnly }, options);
+        assert(!fixture.calls.slice(start).some(call => call.kind === 'upsert'), 'no chunk or original is rewritten');
+        assert.deepEqual([chunkIds(), original(plain.fileId).generation, original(plain.fileId).readOnly], [ids, generation, readOnly]);
+        assert.notEqual(result.version, version);
+        version = result.version;
+        assert.equal((await drive.read({ fileId: plain.fileId })).readOnly, readOnly || undefined);
+    }
 });
 
 test('a read-only file whose chunks are missing is chunked again on a move and keeps readOnly', async () => {
@@ -171,7 +198,7 @@ test('readOnly and overrideReadOnly are validated before any storage request', a
     assert.equal(fixture.calls.length, start);
 });
 
-test('the file tools take no readOnly or override, report FILE_READ_ONLY, and show readOnly in read and list results only', async () => {
+test('the file tools take no readOnly or override, report FILE_READ_ONLY, and show readOnly in read, list, search and findText results', async () => {
     const { fixture, drive, locked, plain } = await setup();
     const tools = createFileTools({ timeZone: 'UTC', agentName: 'Assistant', drive, tools: ['read', 'list', 'search', 'findText', 'write'] });
     const start = fixture.calls.length;
@@ -190,8 +217,8 @@ test('the file tools take no readOnly or override, report FILE_READ_ONLY, and sh
     assert.equal((await tools.execute('read', { fileId: locked.fileId })).readOnly, true);
     assert.equal((await tools.execute('read', { paths: ['/locked.md'] })).files[0].readOnly, true);
     assert.equal((await tools.execute('list', {})).files.find(file => file.fileId === locked.fileId).readOnly, true);
-    assert((await tools.execute('search', { query: 'Locked text' })).hits.every(hit => !Object.hasOwn(hit, 'readOnly')));
-    assert((await tools.execute('findText', { query: 'locked' })).hits.every(hit => !Object.hasOwn(hit, 'readOnly')));
+    assert((await tools.execute('search', { query: 'Locked text' })).hits.some(hit => hit.fileId === locked.fileId && hit.readOnly === true));
+    assert((await tools.execute('findText', { query: 'locked' })).hits.every(hit => hit.fileId === locked.fileId && hit.readOnly === true));
     // A record adds to the day's journal file by path; if a host made that file read-only, the whole call fails.
     const time = new Date('2026-03-02T10:00:00.000Z');
     await drive.write({ op: 'create', path: '/journal/2026-03-02.md', content: '- 09:00 Earlier.\n', readOnly: true });
@@ -249,4 +276,18 @@ test('the restore after a failed first checkpointed write deletes the read-only 
     assert.equal(error.code, 'CHECKPOINT_WRITE_FAILED');
     assert.deepEqual([error.details.restored, error.details.restoredTo], [true, null]);
     assert.equal(await drive.read({ path: '/locked.md' }), null);
+});
+
+test('a docling store clears readOnly on a file whose format it can no longer chunk, since only the original is patched', async () => {
+    const fixture = fileClient();
+    const chunker = { id: 'synthetic-docling-v1', async chunk() { return [{ text: 'Shipped.', contextualized: 'Heading\nShipped.' }]; } };
+    const drive = await MemDrive.create({ client: fixture.client, name, chunking: { strategy: 'docling' }, chunker });
+    const file = await drive.write({ op: 'create', path: '/skills/guide.md', content: '# Heading\n\nShipped.\n', readOnly: true });
+    // A move keeps the chunks, so a .txt path that Docling cannot chunk is accepted.
+    await drive.write({ op: 'update', fileId: file.fileId, newPath: '/skills/guide.txt' }, override);
+    await assert.rejects(drive.write({ op: 'update', fileId: file.fileId, content: 'Changed.' }, override), { code: 'UNSUPPORTED_FORMAT' });
+    const cleared = await drive.write({ op: 'update', fileId: file.fileId, readOnly: false }, override);
+    assert.equal(Object.hasOwn(cleared, 'readOnly'), false);
+    const set = await drive.write({ op: 'update', fileId: file.fileId, readOnly: true });
+    assert.equal(set.readOnly, true);
 });
