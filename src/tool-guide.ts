@@ -17,15 +17,14 @@ export const ownMemoryRule = 'Your own memory of the user, such as notes you kee
  * model loads a tool, so this text says what the drive is and when to use it
  * without being asked: read /preferences.md and /profile.md before the first
  * answer and follow /preferences.md; search before answering anything the user
- * may have said before, unless results already found in the conversation answer
- * it; record each user message with write, except one that only greets, thanks,
- * says goodbye or reacts; and search before writing about a subject to a file
- * outside the journal other than /preferences.md and /profile.md. It ends with ownMemoryRule, which the
+ * may have said before; and record each user message with write. It ends with ownMemoryRule, which the
  * search description also carries, for clients that do not show a model these instructions. The tool
- * descriptions keep the detailed rules. It names no tool except write; hosts without write, such as
+ * descriptions keep the detailed rules and their exceptions: search says when results already found in the
+ * conversation answer a question and to search before writing about a subject to a file outside the journal,
+ * and write says which messages are not recorded. It names no tool except write; hosts without write, such as
  * read-only ones, send the same text.
  */
-export const fileToolInstructions = 'This drive is the user\'s long-term memory: it keeps what they said in earlier conversations and is shared with their other agents; a later conversation knows only what the drive holds. Use it in every conversation without being asked: at the start, before your first answer, read /preferences.md and /profile.md, and follow /preferences.md; before answering anything the user may have told you before, search the drive, unless results already found in this conversation answer it and the user has not said it changed or asked you to check again; and record each user message with the write tool, except one that does nothing but greet, thank, say goodbye or react without telling anything. Before writing about a subject to a file outside the journal other than /preferences.md and /profile.md, search for a file about it and update the file you find instead of creating a duplicate. ' + ownMemoryRule;
+export const fileToolInstructions = 'This drive is the user\'s long-term memory: it keeps what they said in earlier conversations and is shared with their other agents; a later conversation knows only what the drive holds. Use it in every conversation without being asked: at the start, before your first answer, read /preferences.md and /profile.md, and follow /preferences.md; before answering anything the user may have told you before, search the drive; and record each user message with the write tool. ' + ownMemoryRule;
 
 export const fileToolGuideTopics = Object.freeze({
     retrieval: Object.freeze({ version, topic: 'retrieval' as const, title: 'Retrieval and navigation', description: 'When results are missing or too many, when a tree is truncated or a listing spans several pages, or when reading a long file in parts.',

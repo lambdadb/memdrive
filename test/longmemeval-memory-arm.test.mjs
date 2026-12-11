@@ -251,6 +251,11 @@ test('a run builds, answers, judges and deletes each question\'s store, and refe
     await assert.rejects(runMemoryArm({ run, connect, ask, judge, profile, ids: ['q1'] }),
         /made with memdrive-longmemeval-memory-arm-v19, an earlier protocol .* prepare a new run directory/);
     await runReferenceArm({ run, arm: 'oracle-user', model: 'sol-x', ask: async () => assert.fail('asked again'), judge, profile });
+    // A v20 run, whose instructions also carried the exceptions that the search description states, likewise.
+    await writeFile(manifestFile, JSON.stringify({ ...current, protocol: 'memdrive-longmemeval-memory-arm-v20' }));
+    await assert.rejects(runMemoryArm({ run, connect, ask, judge, profile, ids: ['q1'] }),
+        /made with memdrive-longmemeval-memory-arm-v20, an earlier protocol .* prepare a new run directory/);
+    await runReferenceArm({ run, arm: 'oracle-user', model: 'sol-x', ask: async () => assert.fail('asked again'), judge, profile });
 });
 
 test('database requests rejected with HTTP 429 are sent again with their body; other statuses pass through', async () => {

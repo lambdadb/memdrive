@@ -4,6 +4,12 @@ import { fileToolInstructions } from '@functional-systems/memdrive';
 import { guideURI, loadToolsName } from './host.mjs';
 import { openAI as openAITransport } from '../openai.mjs';
 
+// v56: the SDK's fileToolInstructions no longer carry the exception for results already found in the conversation, the
+// exception for a message that does nothing but greet, thank, say goodbye or react, or the sentence asking to search
+// before writing about a subject to a file outside the journal other than /preferences.md and /profile.md; the search and
+// write descriptions still state them. memory-only's observed.answer.sourceSaid also counts the agent's own memory
+// named in other words, in the line that introduces the fact or in a later sentence that refers back to where the fact
+// came from. Tools, scenarios and scoring are unchanged.
 // v55: the memory scenarios (memory-older, memory-newer, memory-user, memory-user-unstated, memory-only, memory-none,
 // memory-agrees, memory-agrees-tool and memory-newer-tool) give a memory of the user that the client keeps apart from
 // the drive, which a scenario's `memory` fills: in a developer message of its own, or with `memoryTool` through the
@@ -226,7 +232,7 @@ import { openAI as openAITransport } from '../openai.mjs';
 // adds tree and path-ordered, consistent list; v4: six main-only tools and
 // host-checkpointed writes; v3 wrote to main or a fork with at and restored views
 // with rollback; v2 published forks with merge; v1 used host view rebinding.
-export const protocol = 'memdrive-tool-use-v55';
+export const protocol = 'memdrive-tool-use-v56';
 /**
  * The fixed fields of every model request besides the model, output budget, tools and input. The
  * Anthropic transport translates the same request (see benchmark/anthropic.mjs).
