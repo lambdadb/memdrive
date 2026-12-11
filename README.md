@@ -1556,20 +1556,20 @@ server's instructions (MCP `instructions`) or as a system or developer message.
 It says what the drive is and when to use it without being asked: read
 `/preferences.md` and `/profile.md` before the first answer and follow
 `/preferences.md`, search before answering anything the
-user may have said before, unless results already found in the conversation
-answer it and the user has not said it changed or asked to check again, record
-each user message with `write`, except one that does nothing but greet, thank,
-say goodbye or react without telling anything, and before writing about a
-subject to a file outside the journal other than `/preferences.md` and `/profile.md`
-search for a file about it, updating the file it
-finds instead of creating a duplicate. It ends with "Your own memory of the user,
+user may have said before, and record each user message with `write`. The
+exceptions to the last two (results already found in the conversation that
+answer it, and a message that does nothing but greet, thank, say goodbye or
+react) and the search before writing about a subject to a file outside the
+journal other than `/preferences.md` and `/profile.md` are in the `search` and
+`write` descriptions only, which a model reads once it has loaded those tools. It ends with "Your own memory of the user,
 such as notes you keep or earlier chats, does not replace
 searching this drive: search it even when that memory seems to answer; when the
 two differ, follow this drive, and use what your own memory holds only where this
 drive has nothing on it, saying it comes from that memory; what the user says in
 this conversation comes before that memory.", which `search` carries in the same
 words for clients that do not show a model the instructions; the instructions
-grew from 883 to 1,257 characters with it. It does not ask for a read before every write: the `write`
+grew from 883 to 1,257 characters with it, and are 843 characters without the
+exceptions and the search before writing. It does not ask for a read before every write: the `write`
 description asks for one where a change depends on a file's text, such as a
 whole-content replacement. A host that embeds `fileToolInstructions` in its own
 instructions sends the new text with this version.

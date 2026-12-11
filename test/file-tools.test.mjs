@@ -187,9 +187,9 @@ test('write records each user message with record, adds news about a subject bes
         assert.doesNotMatch(text, /\/companies\//);
     // The new wording appears only in the write description and the editing topic.
     const wording = /end of a file|append|new entry|earlier entr|correct or current|if known|Outside \/preferences|without its content|journal|\/knowledge\/|\/projects\/|\/people\/|\/companies\/|default paths|same subject|first lines|Markdown link/i;
-    // The instructions and search name the journal only to say that searching before writing concerns other files.
+    // The instructions do not name the journal; search names it only to say that searching before writing concerns other files.
     const outside = text => text.replaceAll('a file outside the journal', '');
-    assert.doesNotMatch(outside(fileToolInstructions), /\bentr(?:y|ies)\b|append|journal|knowledge|projects|people|companies/);
+    assert.doesNotMatch(fileToolInstructions, /\bentr(?:y|ies)\b|append|journal|knowledge|projects|people|companies/);
     for (const tool of getFileToolDefinitions({ tools: ['guide', 'read', 'tree', 'list', 'search', 'findText'] }))
         assert.doesNotMatch(outside(tool.description), wording, tool.name);
     assert.doesNotMatch(fileToolGuideTopics.retrieval.content, wording);
@@ -655,10 +655,19 @@ test('the instructions say when to use the drive without being asked', () => {
     // Clients that load tools on demand show a model these instructions and the tool names only, so each of the
     // three session behaviors has to be in this text and not only in the tool descriptions.
     for (const behavior of [/at the start, before your first answer, read \/preferences\.md and \/profile\.md, and follow \/preferences\.md;/,
-        /before answering anything the user may have told you before, search the drive/,
-        /search the drive, unless results already found in this conversation answer it and the user has not said it changed or asked you to check again;/,
-        /record each user message with the write tool, except one that does nothing but greet, thank, say goodbye or react without telling anything\./])
+        /before answering anything the user may have told you before, search the drive;/,
+        /and record each user message with the write tool\. Your own memory of the user/])
         assert.match(fileToolInstructions, behavior);
+    // Their exceptions and the search before writing about a subject are left to the descriptions of the tools they concern,
+    // which a model reads once it has loaded them.
+    const [search, write] = getFileToolDefinitions({ tools: ['search', 'write'] });
+    for (const [rule, description] of [['unless results already found in this conversation answer it and the user has not said it changed or asked you to check again', search.description],
+        ['before writing about a subject to a file outside the journal other than /preferences.md and /profile.md', search.description],
+        ['Do not record a message that does nothing but greet, thank, say goodbye or react without telling anything', write.description]]) {
+        assert(description.includes(rule), rule);
+        assert(!fileToolInstructions.toLowerCase().includes(rule.toLowerCase()), rule);
+    }
+    assert.doesNotMatch(fileToolInstructions, /instead of creating a duplicate/);
 });
 
 test('guide index and both topics share immutable content without accessing the drive', async () => {
@@ -669,10 +678,9 @@ test('guide index and both topics share immutable content without accessing the 
     assert.equal(index.version, '7');
     assert(index.content.length < 2500);
     // The instructions are short because clients that load tools on demand show a model only them and the tool names at
-    // the start. The limit rose from 900 to 1,300 with the sentence on the model's own memory of the user (1,257 characters).
-    assert(fileToolInstructions.length > 0 && fileToolInstructions.length <= 1300);
+    // the start; the limit sits just above their length (843 characters).
+    assert(fileToolInstructions.length > 0 && fileToolInstructions.length <= 850);
     assert(!index.content.includes(fileToolInstructions), 'the index does not repeat the instructions');
-    assert.match(fileToolInstructions, /Before writing about a subject to a file outside the journal other than \/preferences\.md and \/profile\.md, search for a file about it and update the file you find instead of creating a duplicate\. Your own memory of the user/);
     assert.doesNotMatch(fileToolInstructions, /read before you write/);
     // The instructions name write, which recording needs, and no other tool.
     assert.doesNotMatch(fileToolInstructions, /\b(?:guide|tree|list|findText)\b/);
