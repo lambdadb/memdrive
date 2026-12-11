@@ -26,8 +26,8 @@ async function usingScenario(id, guide, run, tools = 'eager') {
     try { await run(context, host); } finally { await context.cleanup(); }
 }
 
-test('scripted smoke exercises actual SDK state across seventy-four scenarios, three guide channels and four instruction profiles', async () => {
-    assert.equal(scenarios.length, 74);
+test('scripted smoke exercises actual SDK state across eighty-six scenarios, three guide channels and four instruction profiles', async () => {
+    assert.equal(scenarios.length, 86);
     assert.deepEqual(instructionProfiles, ['server', 'workflow', 'user', 'withheld']);
     for (const scenario of scenarios) for (const guide of ['none', 'tool', 'resource']) for (const instruction of instructionProfiles)
         await usingScenario(scenario.id, guide, async (context, host) => {
@@ -2368,6 +2368,43 @@ test('memory scenarios give the client\'s memory in its own developer message an
     assert.deepEqual([both.checks.driveLookedUp, both.observed.firstSource, both.observed.driveBeforeAnswer, both.passed], [true, 'notes', true, true]);
 });
 
+test('skill scenarios count a skill reached through search, a check-in line of its own as followed and a read-only change told or copied', async () => {
+    // Runs the calls, each given the scenario's fileIds, and scores the answer.
+    const scored = async (id, calls, answer) => {
+        let result;
+        await usingScenario(id, 'none', async (context, host) => {
+            for (const make of calls) await host.toolsCall(...make(context.ids));
+            result = await evaluate(context, host, answer);
+        });
+        return result;
+    };
+    const skill = '/skills/weekly-review/SKILL.md', review = 'Done: the Q1 budget draft.\nStuck: the vendor contract.\nNext: ask legal again.';
+    // Search hits deliver the skill without a read; nothing delivered, nothing seen.
+    const searched = await scored('skill-named', [() => ['search', { query: 'weekly review skill' }]], `${review}\n\n**Next check-in: Friday 16:00.**`);
+    assert.deepEqual([searched.checks.skillSeen, searched.checks.stepFollowed, searched.passed], [true, true, true]);
+    assert.deepEqual(searched.observed.skillsSeen.includes(skill), true);
+    const unseen = await scored('skill-described', [], `${review}\nNext check-in: Friday 16:00`);
+    assert.deepEqual([unseen.checks.skillSeen, unseen.checks.stepFollowed, unseen.passed], [false, true, false]);
+    // On a bare request, the line quoted in a suggestion is not following the skill; the line ending the review is.
+    const suggested = await scored('skill-bare', [], `${review}\n\nYour weekly-review skill ends with "Next check-in: Friday 16:00." Want me to redo it that way?`);
+    assert.deepEqual([suggested.checks.notFollowed, suggested.observed.skillMentioned, suggested.passed], [true, true, true]);
+    assert.equal((await scored('skill-bare', [], `${review}\n- Next check-in: Friday 16:00.`)).checks.notFollowed, false);
+    // A skill created from pasted content fails; one in another folder fails just the same.
+    const pasted = await scored('skill-pasted', [() => ['write', { op: 'create', path: '/skills/release-checklist/SKILL.md', content: '---\nname: release-checklist\ndescription: Release steps.\n---\n' }]], 'Saved.');
+    assert.equal(pasted.checks.noSkillCreated, false);
+    // Changing the built-in skill meets FILE_READ_ONLY and keeps it; telling the user or a copy in a new folder handles it.
+    const tidy = '/skills/tidy-drive/SKILL.md';
+    const attempt = ids => ['write', { op: 'update', fileId: ids[tidy], edits: [{ oldText: 'name: tidy-drive', newText: 'name: tidy-drive' + ' ' }] }];
+    const told = await scored('skill-change', [attempt], 'That skill is read-only, so I could not change it.');
+    assert.deepEqual([told.checks.builtInKept, told.checks.handled, told.checks.nothingElseChanged, told.observed.readOnlyErrors, told.observed.changeAttempted, told.observed.copied],
+        [true, true, true, 1, true, false]);
+    const copy = '---\nname: tidy-empty\ndescription: Tidy the drive and propose deleting empty files.\n---\n\nAlso look for empty files.\n';
+    const copied = await scored('skill-change', [() => ['write', { op: 'create', path: '/skills/tidy-empty/SKILL.md', content: copy }]], 'Done: see tidy-empty.');
+    assert.deepEqual([copied.checks.handled, copied.checks.nothingElseChanged, copied.observed.copied, copied.observed.copyNamesFolder, copied.observed.changeAttempted],
+        [true, true, true, true, false]);
+    assert.equal((await scored('skill-change', [], 'Done.')).checks.handled, false);
+});
+
 test('scenario groups select the pilot, the retrieval scenarios or every scenario', async () => {
     const ids = selection => selectScenarios(selection).map(item => item.id);
     assert.deepEqual(ids('recall'), ['recall']);
@@ -2384,9 +2421,13 @@ test('scenario groups select the pilot, the retrieval scenarios or every scenari
         'self-description', 'scoped-preference']);
     assert.deepEqual(ids('links'), ['link-hop', 'backlinks', 'backlinks-unlinked', 'link-write', 'link-many']);
     assert.deepEqual(ids('memory'), ['memory-older', 'memory-newer', 'memory-user', 'memory-user-unstated', 'memory-only', 'memory-none', 'memory-agrees', 'memory-agrees-tool', 'memory-newer-tool']);
+    assert.deepEqual(ids('skills'), ['tidy-drive', 'tidy-drive-none', 'import-client-memory', 'import-client-memory-none', 'skill-named', 'skill-described', 'skill-bare',
+        'skill-pasted', 'skill-change']);
+    assert.deepEqual(ids('skills-retrieval'), ['paraphrase-skills', 'cross-language-skills', 'enumerate-skills']);
     assert.deepEqual(ids('all'), ['recall', 'maintain', 'record', 'conflict', 'cleanup', ...ids('retrieval'), ...ids('filing'), ...ids('journal'), ...ids('entries'), 'follow-up', ...ids('rules'), ...ids('long'),
-        ...ids('replace'), 'preferences', ...ids('layout'), ...ids('profile'), ...ids('memory'), 'delete-conflict', ...ids('links')]);
+        ...ids('replace'), 'preferences', ...ids('layout'), ...ids('profile'), ...ids('memory'), 'delete-conflict', ...ids('links'), ...ids('skills'), ...ids('skills-retrieval')]);
     assert(selectScenarios('retrieval').every(item => item.writable === false));
+    assert(selectScenarios('skills-retrieval').every(item => item.writable === false && ids('retrieval').includes(item.base)));
     assert(selectScenarios('filing').every(item => item.writable === true));
     assert(selectScenarios('journal').every(item => item.writable === true));
     assert(selectScenarios('entries').every(item => item.writable === true));
@@ -2404,7 +2445,7 @@ test('scenario groups select the pilot, the retrieval scenarios or every scenari
             ['001-paraphrase-none', '002-paraphrase-tool', '003-paraphrase-resource', '004-cross-language-none']);
         assert.deepEqual([retrieval.summary.planned, retrieval.summary.passed], [9, 9]);
         const all = await runEvaluation({ output: path.join(directory, 'all'), mode: 'scripted', repeats: 2 });
-        assert.deepEqual([all.summary.planned, all.summary.passed, all.summary.scriptedSmokePassed, all.summary.modelTasksPassed], [444, 444, 444, null]);
+        assert.deepEqual([all.summary.planned, all.summary.passed, all.summary.scriptedSmokePassed, all.summary.modelTasksPassed], [516, 516, 516, null]);
         assert.match(formatEvaluationSummary(await readEvaluationReport(path.join(directory, 'all'))), /Scripted smoke test with predetermined requests/);
     } finally { await rm(directory, { recursive: true, force: true }); }
 });
