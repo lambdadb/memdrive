@@ -96,7 +96,8 @@ that checkpoint, deletes the refs it created (deleting a fork before its latest
 checkpoint), creates a read-only file in a separate store and checks that `read`,
 `list`, a checkpoint and a fork show it, that a plain update fails with
 `FILE_READ_ONLY`, that an overriding content update keeps it and that clearing
-it removes the field from the stored original, and destroys every store,
+it patches only the stored original, to `readOnly: false`, keeping its
+generation and chunks, and destroys every store,
 confirming each collection's deletion with a native not-found response.
 
 Opt-in flags extend it, each cleaning up what it creates:

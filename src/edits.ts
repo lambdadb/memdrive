@@ -144,15 +144,15 @@ export async function planEdit(edit: EditRequest | AppendById, doc: Record<strin
     const generationValue = doc?.generation;
     if (generationValue !== undefined && !validFileId(generationValue))
         throw new MemDriveError('INVALID_RESULT', 'Read returned invalid file generation data.');
-    // A changed read-only attribute rewrites the whole original, since a patch cannot remove the field.
-    const replace = content !== current.content || JSON.stringify(metadataKey(metadata)) !== JSON.stringify(metadataKey(current.metadata))
-        || readOnly !== (current.readOnly === true);
+    const replace = content !== current.content || JSON.stringify(metadataKey(metadata)) !== JSON.stringify(metadataKey(current.metadata));
+    // Chunks do not carry the read-only attribute, so changing only it patches the original like a move.
+    const newReadOnly = readOnly !== (current.readOnly === true);
     const generation = replace ? revision : generationValue;
-    const { fields, newModifier } = updatedFields(current, change, replace || path !== current.path);
+    const { fields, newModifier } = updatedFields(current, change, replace || path !== current.path || newReadOnly);
     const file = { ...fields, ...settings, content };
     const tracking = { revision, generation, chunking: resolvedChunking(doc?.chunking) };
     const base = { op: 'update' as const, file, generation };
     return replace
         ? { ...base, moveOnly: false as const, records: await fileRecords(file, tracking, chunker, { signal }) }
-        : { ...base, moveOnly: true as const, newModifier, original: fileOriginal(file, tracking) };
+        : { ...base, moveOnly: true as const, newModifier, newReadOnly, original: fileOriginal(file, tracking) };
 }
