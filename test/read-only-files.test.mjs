@@ -226,11 +226,12 @@ test('writes queued in one process see a readOnly that an earlier queued write s
     assert.equal(made.status, 'fulfilled');
     assert.equal(appended.reason?.code, 'FILE_READ_ONLY');
     assert.equal((await drive.read({ fileId: plain.fileId })).content, 'Plain text.');
-    // In the other order the append runs first and the file then becomes read-only with the appended text.
+    // An append queued before the host clears the attribute still finds the file read-only.
     const [first, cleared] = await Promise.allSettled([other.write({ op: 'append', fileId: locked.fileId, content: 'Early.' }),
         drive.write({ op: 'update', fileId: locked.fileId, readOnly: false }, override)]);
     assert.equal(first.reason?.code, 'FILE_READ_ONLY');
     assert.equal(cleared.status, 'fulfilled');
+    // In the other order the append runs first and the file then becomes read-only with the appended text.
     const [appendedFirst, locking] = await Promise.allSettled([other.write({ op: 'append', fileId: locked.fileId, content: 'Early.' }),
         drive.write({ op: 'update', fileId: locked.fileId, readOnly: true })]);
     assert.deepEqual([appendedFirst.status, locking.status], ['fulfilled', 'fulfilled']);

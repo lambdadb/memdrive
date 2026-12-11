@@ -211,7 +211,9 @@ its ESM and CommonJS builds loaded side by side), are not coordinated. Ordering
 their writers is the caller's job until LambdaDB offers conditional writes; the
 repair paths in [Edit files](#edit-files) cover what racing writers leave behind.
 A `version` does not protect against them: another process or SDK copy can
-write between the version check and the write.
+write between the version check and the write. Nor does a read-only attribute:
+a write that loaded a file before the attribute was set can change or delete
+the file and remove the attribute (see [Read-only files](#read-only-files)).
 
 ## What the SDK does not do
 
@@ -702,9 +704,24 @@ writes the whole original, which a native patch cannot do since it cannot
 remove a field, so like a metadata change it creates a new chunk generation,
 can re-embed unchanged text and updates `modifiedAt` and `modifiedBy`. Forks,
 checkpoints and rollbacks copy the stored original, the attribute included.
-Like the `version` comparison, the check covers only writes through the same
-copy of the SDK in this process; a writer in another process that read the
-file before it became read-only can still change it.
+
+Every writer on this version checks the attribute, in its queue turn. Like the
+`version` comparison, the check cannot see a write from another process or SDK
+copy that loaded the file before the attribute was set. Such a write can remove
+the protection, not only change the content: a full rewrite, for a content,
+metadata or attribute change or an append, stores the original it planned,
+without `readOnly`, while a move-only patch keeps the field. Under such a race
+the host's write result, which shows `readOnly: true`, does not guarantee the
+final state; read the file to confirm it. Builds of the SDK before this
+attribute do not check it, and their full rewrites drop it, so a model's update
+or append through an older build succeeds and removes it: every process that
+writes to a drive must run this version before a host makes files read-only.
+
+A failed checkpointed write restores its branch by rolling it back to the
+branch's latest checkpoint (see [Checkpointed writes](#checkpointed-writes)),
+which also undoes every plain write made after that checkpoint, including one
+that set `readOnly`. When the file tools run with a `checkpoint` hook, set the
+attribute with a checkpointed write, so that the latest checkpoint holds it.
 
 ## File attribution
 

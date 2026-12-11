@@ -93,8 +93,11 @@ publication workflow runs the live suite against the exact installed tarball.
 The default suite creates stores, forks them, writes on forks and on main,
 reads, lists files and counts folders with `tree` right after writing, searches and matches text, appends by path to a new file and to that file, lists files by ASCII and Korean filename substrings on main, a fork, a checkpoint and a latest view, including after a move, checks that LambdaDB's substring filters select the one original of 20 that holds a `findText` literal (one page without `next`, with no read sent again without the filter) and the one matching filename for `list`, creates a file by a decomposed (NFD) path, finds it by the composed (NFC) path and a decomposed filename substring and refuses a second file at the composed path, checks that a batch stores nothing before its `beforeWrite` callback returns, then stores exactly the plan it was shown, and nothing when the callback throws, checkpoints a fork and rolls it back to
 that checkpoint, deletes the refs it created (deleting a fork before its latest
-checkpoint), and destroys every store, confirming each collection's deletion
-with a native not-found response.
+checkpoint), creates a read-only file in a separate store and checks that `read`,
+`list`, a checkpoint and a fork show it, that a plain update fails with
+`FILE_READ_ONLY`, that an overriding content update keeps it and that clearing
+it removes the field from the stored original, and destroys every store,
+confirming each collection's deletion with a native not-found response.
 
 Opt-in flags extend it, each cleaning up what it creates:
 `MEMDRIVE_RUN_LIVE_CHECKPOINT_TESTS=1` adds checkpoint conflicts and reads,

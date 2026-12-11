@@ -517,6 +517,97 @@ test('live file store writes main and forks, searches, lists, checkpoints and ro
     if (failure) throw failure;
 });
 
+test('live read-only files refuse plain updates, keep the attribute through an override, a checkpoint and a fork, and clearing removes the stored field', {
+    skip: enabled ? false : 'Set MEMDRIVE_RUN_LIVE_TESTS=1 to permit live resources.',
+    timeout: 600_000,
+}, async t => {
+    for (const key of required) assert(process.env[key]?.trim(), `Missing live configuration: ${key}`);
+    const httpClient = new HTTPClient();
+    httpClient.addHook('response', (response, request) => {
+        const { pathname } = new URL(request.url);
+        if (!response.ok && response.status !== 404) t.diagnostic(`${request.method} ${pathname} -> HTTP ${response.status}`);
+    });
+    const client = new LambdaDBClient({ httpClient, baseUrl: process.env.LAMBDADB_BASE_URL,
+        projectName: process.env.LAMBDADB_PROJECT_NAME, projectApiKey: process.env.LAMBDADB_PROJECT_API_KEY,
+        timeoutMs: 60_000, retryConfig: { strategy: 'none' }, debugLogger: { log() {}, group() {}, groupEnd() {} } });
+    const name = `memdrive-smoke-readonly-${randomUUID().replaceAll('-', '').slice(0, 16)}`;
+    const override = () => ({ ...options(), overrideReadOnly: true });
+    const shipped = { kind: 'checkpoint', name: 'shipped' };
+    const copy = { kind: 'fork', name: 'copy' };
+    let failure, collision = false, phase = 'create the store';
+    try {
+        const drive = await MemDrive.create({ client, name }, options());
+        // The stored original on main, read natively and whole, so a missing field is seen as missing.
+        const storedOriginal = async fileId => (await client.collection(name).docs.fetch({ ids: [`file:${fileId}`],
+            ref: { kind: 'branch', name: 'main' }, consistentRead: true }, options())).docs[0]?.doc;
+
+        phase = 'create a read-only file';
+        const created = await drive.write({ op: 'create', path: '/shipped/policy.md', content: 'Shipped policy v1.', readOnly: true }, options());
+        const { fileId } = created;
+        assert.equal(created.readOnly, true);
+        assert.equal((await storedOriginal(fileId))?.readOnly, true);
+        assert.equal((await drive.read({ fileId }, options()))?.readOnly, true);
+        assert.equal((await drive.read({ path: '/shipped/policy.md' }, options()))?.readOnly, true);
+        assert.deepEqual((await drive.list({ prefix: '/shipped/' }, options())).files.map(file => [file.fileId, file.readOnly]), [[fileId, true]]);
+
+        phase = 'refuse a plain update';
+        await assert.rejects(drive.write({ op: 'update', fileId, content: 'Changed.' }, options()),
+            { code: 'FILE_READ_ONLY', details: { fileId, path: '/shipped/policy.md' } });
+        assert.equal((await drive.read({ fileId }, options()))?.content, 'Shipped policy v1.');
+
+        phase = 'keep the attribute in a checkpoint and a fork';
+        assert.deepEqual(await drive.checkpoint({ name: 'shipped' }, options()), { at: shipped });
+        assert.deepEqual(await drive.fork({ name: 'copy' }, options()), { at: copy });
+        assert.equal((await drive.read({ at: shipped, fileId }, options()))?.readOnly, true);
+        assert.equal((await drive.read({ at: copy, fileId }, options()))?.readOnly, true);
+
+        phase = 'replace the content with the override';
+        const replaced = await drive.write({ op: 'update', fileId, content: 'Shipped policy v2.' }, override());
+        assert.equal(replaced.readOnly, true);
+        const read = await drive.read({ fileId }, options());
+        assert.deepEqual([read?.content, read?.readOnly], ['Shipped policy v2.', true]);
+        assert.equal((await storedOriginal(fileId))?.readOnly, true);
+
+        phase = 'clear the attribute with the override';
+        const cleared = await drive.write({ op: 'update', fileId, readOnly: false }, override());
+        assert.equal(Object.hasOwn(cleared, 'readOnly'), false);
+        assert.equal(Object.hasOwn(await drive.read({ fileId }, options()), 'readOnly'), false);
+        assert.equal(Object.hasOwn((await drive.list({ prefix: '/shipped/' }, options())).files[0], 'readOnly'), false);
+        const original = await storedOriginal(fileId);
+        assert.deepEqual([original?.body, Object.hasOwn(original, 'readOnly')], ['Shipped policy v2.', false]);
+        // The fork keeps its own copy of the read-only original, and main is writable again.
+        assert.equal((await drive.read({ at: copy, fileId }, options()))?.readOnly, true);
+        await drive.write({ op: 'append', fileId, content: 'Appended after clearing.' }, options());
+        assert.equal((await drive.read({ fileId }, options()))?.content, 'Shipped policy v2.\n\nAppended after clearing.\n');
+        t.diagnostic('A read-only file was refused, overridden, kept by a checkpoint and a fork, and cleared from the stored original.');
+
+        phase = 'destroy the store';
+        await MemDrive.destroy({ client, name }, options());
+        await assert.rejects(client.collection(name).get(options()), cause => statusOf(cause) === 404);
+    } catch (error) {
+        collision = error?.code === 'STORE_EXISTS';
+        failure = safeFailure(`Read-only file smoke (${phase})`, error);
+    } finally {
+        if (!collision) {
+            try { await client.collection(name).delete(options()); }
+            catch (error) {
+                if (statusOf(error) !== 404) {
+                    const cleanup = safeFailure(`Cleanup of ${name}`, error);
+                    failure = failure ? new AggregateError([failure, cleanup], 'Smoke and cleanup failed.') : cleanup;
+                }
+            }
+            try {
+                await assert.rejects(client.collection(name).get(options()), error => statusOf(error) === 404);
+                t.diagnostic(`Temporary collection ${name} deletion verified with HTTP 404.`);
+            } catch (error) {
+                const cleanup = safeFailure(`Deletion verification for ${name}`, error);
+                failure = failure ? new AggregateError([failure, cleanup], 'Smoke or cleanup verification failed.') : cleanup;
+            }
+        }
+    }
+    if (failure) throw failure;
+});
+
 test('live checkpointed writes record the latest checkpoint and restore it after an injected failure', {
     skip: !enabled ? 'Set MEMDRIVE_RUN_LIVE_TESTS=1 to permit live resources.'
         : !verifyCheckpoints ? 'Checkpointed writes are opt-in through MEMDRIVE_RUN_LIVE_CHECKPOINT_TESTS=1.' : false,
