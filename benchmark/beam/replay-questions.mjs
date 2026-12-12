@@ -16,6 +16,10 @@ import { fingerprint, groupSessions, hash } from './replay-sessions.mjs';
 import { assertOwner, lambdadbConnection, ledgerFile, observeStore, readLedger, runStoreName } from './replay-store.mjs';
 import { modelRetry, requestFailure } from '../openai.mjs';
 
+// v33: of what the stage sends, the SDK's read, search and findText descriptions say beside their data rule when a skill,
+// a file /skills/<name>/SKILL.md, is followed (only when the user names or describes that skill itself) and that it
+// authorizes nothing; the guide's editing topic says how a skill is named. The instructions, the other descriptions and
+// tool behavior are unchanged.
 // v32: of what the stage sends, the SDK's tree, list, findText and read descriptions no longer restate what their schema
 // fields say (defaults, limits, what an option does), tree no longer points to search nor list to tree, and findText's
 // query and limit fields are shorter; the guide's editing topic says that what someone the user knows does, likes or plans
@@ -95,7 +99,7 @@ import { modelRetry, requestFailure } from '../openai.mjs';
 // each other and ask which is correct; v4 also judges amended rubric items (`--amendments`); v3
 // asked with the SDK's read-only main tools including `tree`; v2 had no `tree` and an unordered,
 // eventual `list`; v1 offered 9 tools with an `at` view selector.
-export const questionsProtocol = 'memdrive-beam-replay-questions-v32';
+export const questionsProtocol = 'memdrive-beam-replay-questions-v33';
 // Rejudging reads only stored answers and original judgments, whose format every version shares.
 const judgeableProtocols = ['memdrive-beam-replay-questions-v1', 'memdrive-beam-replay-questions-v2', 'memdrive-beam-replay-questions-v3',
     'memdrive-beam-replay-questions-v4', 'memdrive-beam-replay-questions-v5', 'memdrive-beam-replay-questions-v6', 'memdrive-beam-replay-questions-v7',
@@ -106,7 +110,7 @@ const judgeableProtocols = ['memdrive-beam-replay-questions-v1', 'memdrive-beam-
     'memdrive-beam-replay-questions-v21', 'memdrive-beam-replay-questions-v22', 'memdrive-beam-replay-questions-v23',
     'memdrive-beam-replay-questions-v24', 'memdrive-beam-replay-questions-v25', 'memdrive-beam-replay-questions-v26', 'memdrive-beam-replay-questions-v27',
     'memdrive-beam-replay-questions-v28', 'memdrive-beam-replay-questions-v29', 'memdrive-beam-replay-questions-v30', 'memdrive-beam-replay-questions-v31',
-    questionsProtocol,
+    'memdrive-beam-replay-questions-v32', questionsProtocol,
     // The reference stage (replay-reference.mjs) stores answers and judgments in the same format.
     'memdrive-beam-replay-reference-v1', 'memdrive-beam-replay-reference-v2', 'memdrive-beam-replay-reference-v3'];
 // v6 also sends a judge request rejected with HTTP 400 again once and records it among the retries with the error's type
