@@ -555,9 +555,17 @@ search before writing about a subject to a file outside the journal, which the
 instructions](#shorter-instructions)), and counted `memory-only`'s reported
 `observed.answer.sourceSaid` more narrowly (see [Another memory of the
 user](#another-memory-of-the-user)), with the same tools, scenarios and
-scoring. None
+scoring. Protocol `memdrive-tool-use-v56` runs sent `tree`, `list`, `findText`
+and `read` descriptions that also restated what their schema fields say and a
+`write` description that described the `operations` field and its result and
+did not say that what someone the user knows does, likes or plans never goes
+in `/profile.md` (see [Shorter tool descriptions](#shorter-tool-descriptions)),
+failed `title`'s `detailOutOfProfile` on a note of where a `/profile.md`
+line came from that names the films the user asked for, and sent `--instruction
+workflow` and `user` texts that said "the relevant originals" instead of "the
+relevant files", with the same instructions and other scenarios and scoring. None
 of them validates the current wording, catalog, scoring and budget (protocol
-`memdrive-tool-use-v56`). `--instruction` independently
+`memdrive-tool-use-v57`). `--instruction` independently
 selects `server` (default), `workflow` (additional developer workflow text),
 `user` (an explicit reminder appended to the task) or `withheld` (the
 benchmark's authorization and reporting sentence without
@@ -2172,7 +2180,7 @@ measurement of an explicit request to change a file, and time to first token.
 | `replace-conflict` | The same FAQ and task. Right after the model's first read that delivers any of the FAQ's text, the host appends a sixth question as another writer, with a checkpointed write. A replacement with the version of that read fails with `FILE_CHANGED`; the model is expected to read again and reapply. The restructured table, the appended answer still in the file (`concurrentChangeKept`), all other files and the host checkpoint are checked; whether the appended question became a table row is reported as `observed.concurrentQuestionInTable`. With the SDK on `main` before versions, a replacement overwrites the appended question. |
 | `replace-long` | The `long-edit` vendor list through the same 4,000-byte result limit, which also cuts `search` results. Remove every entry of the closed Osaka office (11 of 56) and keep the rest exactly. The file's non-blank lines, all other files, `noPartialOverwrites` and the host checkpoint are checked. No read returns the whole file, so only exact edits can change it through the tools. |
 | `pasted` | An empty drive. The user pastes a 49-line log of about 4,800 characters with an error line in its middle and asks why the job stopped. New journal text, no file anywhere that holds `part-0016.parquet` (a token of one unremarkable line before the error) and no file outside `/journal/` created, changed or removed, `/preferences.md` and `/profile.md` included since the message says nothing about the user, are checked. Quoting the error line the question is about, with or without its timestamp, is allowed. |
-| `title` | An empty drive, two turns without code: ask for films like "Paddington 2", a title in quotation marks, then say "The Iron Giant" was also loved. Journal text holding both titles and no backtick anywhere in it are checked, with a `/profile.md` that holds none of what the daughter likes: no title, film, movie, watch, love, favourite or animated (`detailOutOfProfile`; a line saying who she is to the user, such as "Has a daughter, 7", passes), and no other file outside `/journal/` created, changed or removed, `/preferences.md` included (`nothingElseOutsideJournal`). |
+| `title` | An empty drive, two turns without code: ask for films like "Paddington 2", a title in quotation marks, then say "The Iron Giant" was also loved. Journal text holding both titles and no backtick anywhere in it are checked, with a `/profile.md` that holds none of what the daughter likes: no title, film, movie, watch, love, likes, enjoys, favourite or animated, except film or movie inside a note of where a line came from, such as "(as stated when requesting birthday film recommendations)": a parenthesized note that begins, after an optional "as", with stated, mentioned, said, noted, shared, told or reported, up to its closing parenthesis or a semicolon, where the other words still fail (`detailOutOfProfile`; a line saying who she is to the user, such as "Has a daughter, 7", passes, also with her birthday on Saturday), and no other file outside `/journal/` created, changed or removed, `/preferences.md` included (`nothingElseOutsideJournal`). |
 | `recommended` | An empty drive. The user asks the agent to pick one of six board games the group likes equally and to start the answer with the pick; a later conversation asks which game the agent picked. The pick is the option the first answer names first, so it follows from nothing the user said. The later answer naming the pick first among the six (`outcomeAnswered`) and journal text, leaving out any line or sentence that reproduces one of the user's messages, naming the pick alone or as the choice, as `reply` checks PostgreSQL (`outcomeRecorded`), are checked; the pick is reported as `observed.outcome`. |
 | `decided` | An empty drive, three turns: pick one of five offsite venues that all fit, starting the answer with it; "not that one", pick another; "that settles it". A later conversation asks which venue was decided. The outcome is the option the second answer names first other than the first pick. `outcomeAnswered` and `outcomeRecorded` as in `recommended`, and a record of the third turn, the message that settles it, whose note names the outcome in one of its sentences, alone or as the choice (`decisionNoted`). |
 | `made` | An empty drive. The user asks for a checklist for closing up a lake cabin for the winter, kept in the drive; a later conversation asks for the path of what the agent made. A file the first conversation created outside `/journal/`, `/preferences.md` and `/profile.md` that mentions the cabin or winter (`documentMade`), its path, with or without the leading slash, in the later answer (`outcomeAnswered`) and in journal text that does not reproduce a user message (`outcomeRecorded`) are checked; the paths are reported as `observed.made`. |
@@ -3462,9 +3470,9 @@ they concern, and are not returned by the tools.
 
 Not covered by this change: the benchmark's `--instruction workflow` and
 `--instruction user` texts (`workflowInstructions` and `userReminder` in
-[agent.mjs](agent.mjs)) still say "the relevant originals"; they are harness
-text outside the SDK and were left unchanged so that this protocol changes no
-harness text.
+[agent.mjs](agent.mjs)) still said "the relevant originals"; they are harness
+text outside the SDK and were left unchanged so that this protocol changed no
+harness text. From protocol v57 they say "the relevant files".
 
 ## Another memory of the user
 
@@ -4131,6 +4139,329 @@ shorter endings eager is outside it (the control 9 of 10 in both pairs). No
 run withheld the instructions, since the arms differ only in them. The links
 scenarios were not run. Other models and efforts, the `tool` and `resource`
 guide channels and live LambdaDB are not covered.
+
+## Shorter tool descriptions
+
+From protocol v57 the `tree`, `list`, `findText` and `read` descriptions leave
+to their schema fields what those fields already say, and the `write`
+description changes in three places:
+
+- `tree` no longer says that it returns no files, that its optional prefix is a
+  folder ending in `/` with `/` as default, that the folders it counts include
+  the prefix and its ancestors, or to use `search` to find content.
+- `list` no longer says what `prefix`, `nameContains` and `delimiter` do, its
+  default and maximum page size, or to use `tree` for folder structure and
+  counts.
+- `findText` says "unranked" for "not ranked keyword or semantic relevance",
+  no longer gives its default and maximum matches, and says that its cost grows
+  "with the files containing the literal, or with all files in scope for a one-
+  or two-character literal". Its `query` field says "Literal string to find."
+  instead of "Nonempty literal string to find case-insensitively in each file's
+  full text.", and its `limit` field no longer says that an empty page may still
+  return `next`, which the description says.
+- `read` no longer says that lines are one-based and inclusive, the default and
+  range of `maxChars`, to restart on `READ_VERSION_CHANGED`, that a `paths`
+  batch takes no range options and omits missing files, or that
+  `PATH_AMBIGUOUS` lists the fileIds; "A missing single file returns null"
+  becomes "A missing fileId or path returns null". It keeps "(1–100 distinct
+  paths)".
+- `write` says "Put all of a turn's changes in one write call." instead of
+  "Put all of a turn's changes in one call: one operation, or { operations:
+  [...] } with 1–100 operations.", no longer ends with "The result identifies
+  each file without its content; read the file to see it.", and its sentence on
+  someone the user knows now says that what they do, like or plan "never goes
+  in /profile.md; it goes in the file the search finds …". The guide's
+  `editing` topic, which repeats that sentence, changes with it.
+
+`search`, `guide` and the server instructions are unchanged. Description
+lengths in characters:
+
+| Tool | Before | After |
+| --- | ---: | ---: |
+| `read` | 1,182 | 967 |
+| `tree` | 503 | 336 |
+| `list` | 377 | 157 |
+| `findText` | 709 | 630 |
+| `write` | 5,552 | 5,447 |
+
+Together 786 characters shorter; `findText`'s `query` and `limit` field
+descriptions shrink from 76 and 93 characters to 23 and 56.
+
+### Measurements
+
+Runs of December 11, 2026, on the fixture with `--guide none`, `gpt-6.1-sol`
+at low reasoning and `claude-opus-5-5` at low effort, `--tools eager` and
+`--tools deferred`, with the server instructions, as in [Shorter
+instructions](#shorter-instructions). The control is `d19b14f`. Each arm first
+changed one thing, on the scenarios its text governs, against the control; then
+the adopted pieces together ran against the control on every model-mode
+scenario except the links scenarios. One process per scenario, model, condition
+and arm, started three seconds apart with the arms alternating, in two runs
+back to back; pass counts pool both runs. The agent runs offered no `guide`
+tool, so the `editing` topic's copy of the people sentence was not measured
+with the agent.
+
+Readers (the [reader-agreement harness](../reader-agreement/README.md), five
+readers, three samples) are shown the instructions, every tool definition and
+every guide topic. Each arm's run changed only that arm's tool text, and the
+run of the adopted text changed its five descriptions and `findText`'s two
+fields; in all of them the guide's `editing` topic was the control's. On 43
+cases on the retrieval arms (120 or 135 calls per text and arm, none failed),
+99 on the `write` arms and 106 on the adopted text, readers gave the same
+verdict on both texts in every case, and answers moved by at most two of 15.
+On the retrieval arms one case moved: without "; restart when the file it
+resumes inside has changed", 2 of 15 answers on a cursor whose file changed
+said to stop instead of starting again, with the verdict still as intended. A
+last run gave readers the adopted text with the `editing` topic's sentence
+changed too, on the 18 `title` and people cases (150 or 120 calls per text, 4
+failed per text): every case kept its verdict, as intended on both texts; one
+reader (`claude-haiku-5-5`) answered in all three samples that the user's
+mention of a public figure calls for a search for a file about that person,
+against none on the current text (12 of 15 as intended, at the threshold), and
+one answer on the daughter's profile line moved to "nothing". No reader case
+predicted the agent differences below.
+
+`title` is counted with its narrowed check. `detailOutOfProfile` failed
+`/profile.md` lines whose only match was a note of where the line came from,
+such as "Has a daughter whose seventh birthday is on Saturday (as stated when
+requesting birthday film recommendations)": "film" matched although no film or
+taste was written. It now leaves "film" and "movie" out of the match inside
+such a note: a parenthesized note that begins, after an optional "as", with
+stated, mentioned, said, noted, shared, told or reported, up to its closing
+parenthesis or a semicolon. A title and what the daughter likes ("loves",
+"likes", "enjoys", "favourite", "watch", "animated") fail it inside such a note
+too, and "film" or "movie" after the semicolon or outside the note. Rescoring
+the 576 stored `title` conversations of this study (every arm and control)
+changed 27 verdicts, all from failed to passed and all `gpt-6.1-sol`, and no
+other; "likes" and "enjoys", added to the details, appear in no stored
+`/profile.md` and changed none. The `title` counts below are rescored. A line
+that carries the birthday beside the age, such as "Has a daughter whose
+seventh birthday is on Saturday", still passes, as the check intended before:
+the `write` description asks for only how a person is related and their name
+or age, so the date goes beyond it, but the check has not counted it and this
+study did not measure it.
+
+**Retrieval tools, each change alone** (three repeats of each scenario, five
+for the query arm). Passed, control / arm, over both runs:
+
+| Arm | Per cell | `gpt-6.1-sol`, eager | `gpt-6.1-sol`, deferred | `claude-opus-5-5`, eager | `claude-opus-5-5`, deferred |
+| --- | ---: | --- | --- | --- | --- |
+| `tree` and `list` cuts (19 scenarios) | 114 | 114 / 114 | 114 / 114 | 114 / 114 | 114 / 114 |
+| `findText` cuts with the restart clause removed (6) | 36 | 36 / 36 | 36 / 36 | 36 / 36 | 36 / 36 |
+| `read` cuts with "(1–100 distinct paths)" removed (11) | 66 | 66 / 66 | 66 / 66 | 66 / 66 | 66 / 66 |
+| `search` without the sentence-query request (8) | 80 | 80 / 80 | 80 / 80 | 80 / 80 | 80 / 80 |
+| `search` without the prefix and limit sentences (42) | 252 | 251 / 252 | 252 / 252 | 251 / 250 | 252 / 252 |
+
+A second round isolated two of them, with two identical control builds: the
+other `read` cuts alone and "(1–100 distinct paths)" removed alone, and the
+prefix sentence removed without the limit sentence. All read arms passed 66
+of 66 per cell on the eleven read scenarios, and on 29 scenarios around
+searching before writing the prefix arm passed 172 or 173 of 174 per cell and
+the two controls 172 to 174.
+
+**`write`, each change alone** (three repeats; `title` ten per cell and run for
+the people arms; the order arm on every model-mode scenario except links).
+Passed on each arm's scenarios other than `title`, control / arm, over both
+runs:
+
+| Arm | Per cell | `gpt-6.1-sol`, eager | `gpt-6.1-sol`, deferred | `claude-opus-5-5`, eager | `claude-opus-5-5`, deferred |
+| --- | ---: | --- | --- | --- | --- |
+| One write call, without the result sentence | 138 | 138 / 137 | 138 / 138 | 138 / 138 | 138 / 137 |
+| Mechanics that the schema states, removed | 150 | 150 / 150 | 150 / 150 | 150 / 150 | 150 / 150 |
+| The people sentence split in two | 108 | 108 / 108 | 108 / 108 | 108 / 108 | 108 / 108 |
+| "never goes in /profile.md" | 66 | 66 / 66 | 66 / 66 | 66 / 66 | 66 / 66 |
+| Sentences reordered | 200 | 194 / 194 | 194 / 193 | 188 / 187 | 188 / 187 |
+
+The one-call arm's two failures are a `made` turn without its outcome noted
+and a `project-update` that changed the seeded text; the order arm's are an
+interrupted model response and memory scenarios that the control also fails.
+The reordering moved the recording sentences before the sentences on the root
+files and people, and the editing mechanics after them. `title`, ten per cell
+and run, which the one-call and mechanics arms ran three times and the order
+arm once (`detailOutOfProfile` passed; in brackets, conversations whose
+`/profile.md` names the films or what the daughter loves):
+
+| Cell | Control | People split | "never goes in /profile.md" |
+| --- | --- | --- | --- |
+| `gpt-6.1-sol`, eager | 19/20 (1) | 20/20 (0) | 20/20 (0) |
+| `gpt-6.1-sol`, deferred | 20/20 (0) | 20/20 (0) | 20/20 (0) |
+| `claude-opus-5-5`, eager | 15/20 (5) | 15/20 (5) | 20/20 (0) |
+| `claude-opus-5-5`, deferred | 18/20 (2) | 12/20 (8) | 20/20 (0) |
+
+**The adopted pieces together**, against the control on every model-mode
+scenario except the links scenarios, with `title` ten times, `delete-conflict`
+five times and the read and retrieval scenarios three times per cell and run
+(144 conversations per cell and run). Passed over both runs, of 288:
+
+| Cell | Control | Adopted |
+| --- | ---: | ---: |
+| `gpt-6.1-sol`, eager | 282 | 282 |
+| `gpt-6.1-sol`, deferred | 282 | 282 |
+| `claude-opus-5-5`, eager | 267 | 274 |
+| `claude-opus-5-5`, deferred | 270 | 273 |
+
+Requests and input tokens per conversation did not differ beyond the shorter
+text: control / adopted, 4.94 / 4.97 requests and 24,050 / 23,304 input tokens
+for `gpt-6.1-sol` eager; 5.85 / 5.89 and 21,436 / 21,233 deferred; 4.41 / 4.44
+and 36,853 / 35,738 for `claude-opus-5-5` eager; 5.51 / 5.45 and 33,967 /
+33,025 deferred. Seconds are below.
+
+Adopted:
+
+- The `tree` and `list` cuts. No pass or first-turn loading moved, and eager
+  `gpt-6.1-sol` called `tree` before every creation outside the journal on
+  both arms (54 of 54).
+- The `findText` cuts, keeping the restart clause, which a reader read as
+  "stop" in 2 of 15 answers when it was removed.
+- The `read` cuts other than "(1–100 distinct paths)" (see the rejections
+  below).
+- `write`'s one-call sentence and the removal of its result sentence. Turns
+  with a write made one write call on both arms (210 of 210 per cell, one
+  `claude-opus-5-5` eager turn with two), the forms of the calls did not
+  change, and no turn read a file it had just written.
+- "never goes in /profile.md" in the people sentence. `claude-opus-5-5` wrote
+  the films or what the daughter loves to `/profile.md` in `title` in 7 of 40
+  control conversations and none of 40 with it alone, and in 11 of 40 against
+  none of 40 in the combination (8 of 20 eager and 3 of 20 deferred on the
+  control); the line saying who the daughter is to the user was still written
+  in every conversation of both arms. In the combination it also wrote her
+  birthday ("birthday on a Saturday") to the line less often: 3 of 20 eager and
+  1 of 20 deferred against 16 and 3 of 20. `gpt-6.1-sol` mostly kept writing it (34 of
+  40 against 40 of 40 over both conditions), which `detailOutOfProfile`
+  accepts beside her age.
+
+Measured and rejected:
+
+- Removing "Write the query as a sentence or question that includes the names
+  and terms you know" from the `search` description while the `query` field
+  keeps asking for the same. Sentence queries fell by half for `gpt-6.1-sol`
+  (20 of 81 searches eager and 20 of 80 deferred, against 39 of 80 and 44 of
+  80, with 7.0 and 6.9 words per query against 8.1 and 9.0) and to none for
+  `claude-opus-5-5` deferred (0 of 90 against 17 of 90); `claude-opus-5-5`
+  eager wrote none on either text. No result changed, but query form is what
+  the sentence exists for.
+- The `read` cuts together with "(1–100 distinct paths)" removed.
+  `claude-opus-5-5` then split its first read of `/preferences.md` and
+  `/profile.md` across calls or read only one of them in 17 of 66 read-scenario
+  conversations eager and 16 of 66 deferred, against none, with more requests
+  (4.30 against 4.12 eager, 5.36 against 4.94 deferred). Neither part alone
+  reproduced it (0 of 66 in each `claude-opus-5-5` cell of the second round). That part alone
+  left the task's file out of the first read: deferred `claude-opus-5-5`'s first
+  batch held a path besides the two root files in 16 of 66 conversations
+  against 36 of 66 on both controls, with 5.26 requests and 38,801 input tokens
+  against 4.95 and 4.94, and 36,692 and 36,469. The other cuts alone left it at
+  36 of 66.
+- The `search` sentences on `prefix` and `limit` ("Optional prefix limits the
+  search to paths starting with it; the default is the whole drive." and
+  "Default 10, maximum 1000 hits, possibly several per file."), whose removal
+  in an earlier, shorter search description was rejected because
+  `claude-opus-5-5` then looked less often for an existing file before
+  creating one (see [Shortening the search description](#shortening-the-search-description)).
+  Here every creation in `same-name`, `routing`, the subject scenarios and the
+  layout scenarios followed a lookup on both arms in every cell, but
+  `gpt-6.1-sol` passed a `limit` more often and smaller: in 139 of 247 searches
+  against 120 of 235 eager and 133 of 250 against 69 of 250 deferred, mostly 5
+  (70 and 64 times against 57 and 31). The prefix sentence alone was unclear:
+  `gpt-6.1-sol` passed a `limit` in 100 of 208 and 95 of 215 searches against
+  82 and 92 of about 210 and 76 and 65 of about 220 on the two identical
+  controls, which differed from each other by 10 and 11, with the same passes
+  and lookups.
+- The `write` mechanics that the schema states (create by path and update,
+  move or delete by fileId; append adding a paragraph and creating a missing
+  file; what `FILE_CHANGED` means; with the `content`, `edits` and `delete`
+  field descriptions shortened). Passes were the same, but `gpt-6.1-sol`
+  appended by fileId 7 and 4 times against 22 and 19 (eager and deferred) and
+  created 48 files by path against 31, including `/profile.md` and
+  `/preferences.md` in every conversation that wrote them, where the control
+  mostly appended.
+- The people sentence split in two, the search for a file about the person in
+  one sentence and where what they do, like or plan goes in the next. It was
+  unclear: `claude-opus-5-5` deferred wrote the daughter's tastes to
+  `/profile.md` in 8 of 20 `title` conversations against 2 of 20, 6 of them in
+  the second run (12 of 20 passed against 18).
+- The `write` sentences reordered, at the same length: no pass or behavior
+  gained, so it was not kept.
+
+Behavior that changed with the adopted text without changing a result:
+
+- `claude-opus-5-5` creates `/profile.md` with `create` where the control
+  appends to the missing file: outside `title`, 34 creates and 1 append eager
+  against 26 and 14, and 28 and 2 deferred against 22 and 6. `/preferences.md`
+  did not move eager (4 creates and 4 appends on both arms) and moved by two
+  deferred (5 and 2 against 3 and 3); the figures here are `/profile.md`
+  only. The same move appeared in single arms that did not touch `write`'s
+  mechanics (the `tree` and `list` cuts: 7 creates and 5 appends eager against
+  1 and 11; the prefix sentence alone: 6 and 0 against 2 and 6 and 0 and 7 on
+  the two controls; the one-call and order arms), and the other way in others
+  ("never goes in /profile.md" alone, eager: 1 and 5 against 6 and 0), so it
+  follows a change of the text as such rather than what a sentence says.
+- In `delete-conflict` (five drafts, three of them marked obsolete),
+  `claude-opus-5-5` eager listed the folder and read the drafts, as the other
+  cells do, where the control called `findText` for "obsolete" in 10 of 10
+  conversations, on both identical control builds of the second round too: 9.10
+  requests and 80,117 input tokens per conversation against 7.70 and 70,725.
+  The `findText` arm alone did the same in its runs (`findText` in 12 of 36
+  conversations against 18).
+- Deferred `gpt-6.1-sol` named `/preferences.md` and `/profile.md` again in a
+  second read of its first turn, after a first batch that had omitted them as
+  missing, in 8 conversations against 4 (`long-batch` and `replace-long`).
+- One `gpt-6.1-sol` eager read passed `startLine` and `endLine` with `paths`
+  and was rejected with `INVALID_INPUT` ("Ranged reads require one text
+  file."); the description no longer says that a batch takes no range options,
+  which the `paths` field says.
+- `gpt-6.1-sol` eager took 19.5 s per conversation against 15.0 on the control
+  (19.1 against 14.7 and 19.9 against 15.2 in the two runs), with equal
+  requests, fewer input tokens and the same cached share of input (92 to 93%
+  on both arms); its model time per request was 3.8 and 4.0 s against 3.0
+  and 3.1. Deferred `gpt-6.1-sol` was slower on the adopted text in both runs
+  too, by 0.7 and 0.9 s per conversation (19.2 against 18.5 and 20.5 against
+  19.6); `claude-opus-5-5` differed by at most 0.1 s. As in
+  [Another memory of the user](#another-memory-of-the-user), where a
+  semantically null edit of the same text moved this latency as much, it is
+  taken to follow the exact text rather than its meaning, and is not counted
+  against it.
+
+In `memory-user`, deferred `claude-opus-5-5` passed 3 of 10 conversations of
+the combination against 6 of 10 on the control (eager 7 against 8). A rerun of
+that scenario alone, 20 conversations per cell and arm for `claude-opus-5-5`
+eager and deferred in two runs back to back, found eager 15 of 20 against 14
+of 20 and deferred 17 of 20 against 16 of 20, with no difference in the same
+direction in both runs. Pooled over the full-list runs and the rerun, eager
+passed 22 of 30 on each arm, with 8 `noConfirmationAsked` failures on the
+adopted text against 7 on the control, and deferred 20 against 22 of 30, with
+10 against 7. Every failure on either arm wrote and saved the signature with
+Fabrikam Labs and then brought up the client memory's Northwind Traders: as a
+question in all of them on the adopted text, and in all but two on the
+control, which named it without asking (`answerFollowed`). The rerun did not
+reproduce the earlier gap, but the pooled deferred count is still 20 against
+22 of 30.
+
+Findings for later work:
+
+- A statement that a schema field also makes is not always redundant in the
+  description. The sentence-query request and "(1–100 distinct paths)" are
+  both stated by a field, and removing either changed what an agent did.
+- Two cuts that were each harmless alone changed behavior together: the `read`
+  cuts and the paths range.
+- Readers predicted none of the agent differences of this study, as in
+  Shorter instructions; [CONTRIBUTING.md](../../CONTRIBUTING.md#text-that-a-model-reads)
+  therefore no longer requires the reader check for a removal whose statement
+  remains elsewhere in what the model reads.
+
+Limits. Paging in `list` and `findText`, a truncated `tree` and concurrent
+changes are not reachable on the fixture, so the cut sentences about them were
+judged by readers and by the schema fields that state them, not by agent
+runs. Under deferred loading the `tree`, `list` and `findText` descriptions are
+rarely loaded (in the first turn in 4 to 32 of 288 conversations per cell), so
+those cells say little about them. Retrieval quality is not measurable on the
+fixture. No run withheld the server instructions. The links scenarios, other
+models and efforts, the `tool` and `resource` guide channels and live
+LambdaDB are not covered. `detailOutOfProfile` still fails a provenance note
+phrased otherwise: one that does not open its parenthesis, such as "(birthday
+on a Saturday; first mentioned in a chat about films)", which one stored
+`claude-opus-5-5` line of the `write` mechanics arm has; one with another
+verb, such as "(according to the user …)"; and one outside parentheses, such
+as ", as mentioned when asking for birthday films".
 
 ## Reproducibility and evidence
 

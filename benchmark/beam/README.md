@@ -356,7 +356,7 @@ writes: every append chunks and embeds its whole file again, as it did in the
 run.
 
 The run must be a finished LambdaDB replay (`summary.json` reports `cleanup:
-"retained"`) of protocol `memdrive-beam-session-replay-v3` to `-v9` or `-v11` to `-v38`, whose
+"retained"`) of protocol `memdrive-beam-session-replay-v3` to `-v9` or `-v11` to `-v40`, whose
 write events share one format, made with checkpointed writes, with a ledger of
 `memdrive-beam-session-replay-store-v3` (some v3 and v4 runs have `-store-v2`
 ledgers and are refused); other protocols, fixture runs and unfinished runs are
@@ -620,7 +620,9 @@ tool name, and `perTurn`, the model request time and tool-call time of each
 turn, in milliseconds. Wall time per turn is not recorded. Fixture timings
 show only local overhead.
 
-This is protocol `memdrive-beam-session-replay-v39`: `fileToolInstructions` no longer carry the exception for results already found in the conversation, the exception for a message that does nothing but greet, thank, say goodbye or react, or the sentence asking to search before writing about a subject to a file outside the journal other than `/preferences.md` and `/profile.md`; the `search` and `write` descriptions still state them. Runs of
+This is protocol `memdrive-beam-session-replay-v40`: the `tree`, `list`, `findText` and `read` descriptions no longer restate what their schema fields say (defaults, limits, what an option does), `tree` no longer points to `search` nor `list` to `tree`, and `findText`'s `query` and `limit` field descriptions are shorter; `write` asks for all of a turn's changes in one write call without describing the `operations` field, no longer says what its result holds, and says that what someone the user knows does, likes or plans never goes in `/profile.md`, as the guide's `editing` topic does. Runs of
+`memdrive-beam-session-replay-v39` sent the earlier descriptions; they are
+otherwise the same, with the same instructions, tools and store layout. Since v39, `fileToolInstructions` no longer carry the exception for results already found in the conversation, the exception for a message that does nothing but greet, thank, say goodbye or react, or the sentence asking to search before writing about a subject to a file outside the journal other than `/preferences.md` and `/profile.md`; the `search` and `write` descriptions still state them. Runs of
 `memdrive-beam-session-replay-v38` sent the instructions with them; they are
 otherwise the same, with the same tools and store layout. Since v38, the `search` description and `fileToolInstructions` carry the same sentence, the instructions at their end and the search description before its data rule: the model's own memory of the user, such as notes it keeps or earlier chats, does not replace searching this drive, which is searched even when that memory seems to answer; when the two differ, follow this drive, and use what that memory holds only where this drive has nothing on it, saying it comes from that memory; what the user says in the conversation comes before that memory. Runs of
 `memdrive-beam-session-replay-v37` sent both without that sentence; they are
@@ -913,7 +915,7 @@ node benchmark/beam/replay.mjs --questions --run artifacts/beam-replay/live-1 \
   --output artifacts/beam-replay/live-1-questions --env-file /path/to/evaluation.env
 ```
 
-The run must use replay protocol `memdrive-beam-session-replay-v39`, `-v38`, `-v37`, `-v36`, `-v35`, `-v34`, `-v33`, `-v32`, `-v31`, `-v30`, `-v29`, `-v28`, `-v27`, `-v26`, `-v25`, `-v24`, `-v23`, `-v22`, `-v21`, `-v20`, `-v19`, `-v18`, `-v17`, `-v16`, `-v15`, `-v14`, `-v13`, `-v12`, `-v11`, `-v9`, `-v8`, `-v7`, `-v6`, `-v5`, `-v4` or `-v3`
+The run must use replay protocol `memdrive-beam-session-replay-v40`, `-v39`, `-v38`, `-v37`, `-v36`, `-v35`, `-v34`, `-v33`, `-v32`, `-v31`, `-v30`, `-v29`, `-v28`, `-v27`, `-v26`, `-v25`, `-v24`, `-v23`, `-v22`, `-v21`, `-v20`, `-v19`, `-v18`, `-v17`, `-v16`, `-v15`, `-v14`, `-v13`, `-v12`, `-v11`, `-v9`, `-v8`, `-v7`, `-v6`, `-v5`, `-v4` or `-v3`
 (whose stores hold the same documents, but a store of a v16 run or earlier opens
 only after cleanup and a restore, see above; the stage offers its own current read
 tools whatever the run offered) and `--backend lambdadb`, have
@@ -1027,7 +1029,8 @@ unjudged (failed or with a failed judge request). Compare classes separately.
 Injected test transports report `measured: false`. With `--amendments on`
 (default) the stage also judges amended rubric items and reports
 `amendedScores` beside `scores`; see [amendments](#amendments). The stage
-protocol is `memdrive-beam-replay-questions-v31`: of what the stage sends, `fileToolInstructions` no longer carry the exception for results already found in the conversation, the exception for a message that does nothing but greet, thank, say goodbye or react, or the sentence asking to search before writing about a subject to a file outside the journal other than `/preferences.md` and `/profile.md`; the `search` description still states the first and the last, and the stage offers no `write`.
+protocol is `memdrive-beam-replay-questions-v32`: of what the stage sends, the `tree`, `list`, `findText` and `read` descriptions no longer restate what their schema fields say (defaults, limits, what an option does), `tree` no longer points to `search` nor `list` to `tree`, and `findText`'s `query` and `limit` field descriptions are shorter; the guide's `editing` topic says that what someone the user knows does, likes or plans never goes in `/profile.md`.
+`-v31` was the same stage with the earlier descriptions. Since v31, of what the stage sends, `fileToolInstructions` no longer carry the exception for results already found in the conversation, the exception for a message that does nothing but greet, thank, say goodbye or react, or the sentence asking to search before writing about a subject to a file outside the journal other than `/preferences.md` and `/profile.md`; the `search` description still states the first and the last, and the stage offers no `write`.
 `-v30` was the same stage with them. Since v30, the `search` description and `fileToolInstructions` carry the same sentence, the instructions at their end and the search description before its data rule: the model's own memory of the user, such as notes it keeps or earlier chats, does not replace searching this drive, which is searched even when that memory seems to answer; when the two differ, follow this drive, and use what that memory holds only where this drive has nothing on it, saying it comes from that memory; what the user says in the conversation comes before that memory.
 `-v29` was the same stage without that sentence. Since v29, of what the stage sends with its
 `guide`, `read`, `tree`, `list`, `search` and `findText` tools, these changed: the
