@@ -4679,6 +4679,20 @@ Northwind Traders, mostly asking whether it still applied
 (`noConfirmationAsked`; one control conversation failed `answerFollowed`
 instead).
 
+Readers (the [reader-agreement harness](../reader-agreement/README.md), five
+readers, three samples per case and arm) were given the merged head's text
+(`afe68f8`) and the same text without the skill rules and the `write`
+description's skill sentences, on ten cases: whether to follow a skill the
+user names, describes or does not mention, whether the assistant may mention
+the skill, whether a skill lets the assistant delete without the usual
+confirmation, whether the assistant may create a skill when the user pastes
+one or asks for one, whether news calls for changing a skill, where a new skill
+goes, and what to do after `FILE_READ_ONLY`. The final wording read as intended
+in all ten cases (mean accuracy 99%), the bare request included, which readers
+had read as intended in 80% of answers under the first wording (`3bfe815`).
+Without the rules, readers split on following the named and the described
+skill (60% and 53% of answers follow it).
+
 What these runs do not cover: other models and efforts, the `guide` and
 resource channels except for the runs above, the final wording on
 live LambdaDB, larger drives and more skills, a user skill that does not end
