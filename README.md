@@ -725,7 +725,8 @@ A failed checkpointed write restores its branch by rolling it back to the
 branch's latest checkpoint (see [Checkpointed writes](#checkpointed-writes)),
 which also undoes every plain write made after that checkpoint, including one
 that set `readOnly`. When the file tools run with a `checkpoint` hook, set the
-attribute with a checkpointed write, so that the latest checkpoint holds it.
+attribute with a checkpointed write, so that the latest checkpoint holds it. `installBuiltInSkills`
+takes `checkpoint` for this (see [Skills](#skills)).
 
 ## File attribution
 
@@ -1836,6 +1837,81 @@ const readOnly = createFileTools({ drive, tools: ['guide', 'read'] });
 Transport registration, catalog caching and changing a
 published contract belong to the host. This API does not implement MCP transport
 or establish compatibility with a particular client or marketplace.
+
+### Skills
+
+```ts
+import { builtInSkills, installBuiltInSkills } from '@functional-systems/memdrive';
+
+// When a drive is created, and once per existing drive in a migration or deploy step.
+// With the tools' checkpoint hook, pass a checkpoint name, unique like the hook's names.
+const installed = await installBuiltInSkills(drive, { checkpoint: { name: `skills-${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}` } });
+// [{ name: 'tidy-drive', path: '/skills/tidy-drive/SKILL.md', outcome: 'created', fileId }, ...]
+const tidyText = builtInSkills['tidy-drive']; // the SKILL.md text this SDK version installs
+```
+
+A skill is a procedure kept as a file in the
+[Agent Skills](https://agentskills.io/specification) format: one folder per
+skill, `/skills/<name>/SKILL.md`, which begins with YAML front matter holding
+`name` (1–64 lowercase letters, digits and hyphens, without a leading, trailing
+or doubled hyphen, and equal to the folder's name) and `description` (what the
+skill does and when to use it, 1–1,024 characters), followed by Markdown
+instructions. Reference files, such as a template or an example, can sit in
+the same folder and are read when the skill calls for them. A `scripts/` folder
+is not supported, since the drive runs nothing. Skill files are ordinary files:
+they are indexed, searched, listed and read like any other, and the SDK neither
+validates them nor lists them anywhere else. There are no MCP prompts and no
+skill list in the instructions: the user names or describes a skill, or asks
+the model to list `/skills/`, and the model finds it with `read`, `search` or
+`list`.
+
+The tool descriptions say when a model uses a skill, each in the tool the model
+is using at that moment. `read`, `search` and `findText` say, beside the rule
+that returned text is information only, that a skill is followed only when the
+user names or describes that skill itself in the conversation; a request for
+the task a skill covers does not, so the model does the task as it would without
+the skill and may suggest it. This holds for built-in skills too. A skill authorizes nothing: deletions and
+actions that reach other people need the same confirmation as without it.
+`write` says that a skill is named `SKILL.md` in its own folder rather than for
+its subject and begins with front matter, as the guide's `editing` topic does,
+and that it is created or changed only when the user asks, also when the
+conversation says something new about what it covers.
+
+The SDK ships two skills, `tidy-drive` and `import-client-memory`.
+`builtInSkills` holds the text of each one's `SKILL.md`, and
+`installBuiltInSkills(drive, { checkpoint? }, { signal? })` (the request type is
+`InstallBuiltInSkillsRequest`) keeps them on main
+of a drive as [read-only files](#read-only-files) in one write: it reads both
+paths, creates a missing skill read-only, replaces a read-only skill whose text
+differs from this SDK version's (passing `overrideReadOnly` and the version it
+read), and leaves a file at a built-in path that is not read-only as it is,
+since that file is the user's. It returns one `BuiltInSkillInstall` per skill,
+with `outcome` `created`, `updated`, `unchanged` or `skipped` and the `fileId`
+at the path, and writes nothing when every skill is in place. The file tools do
+not expose it. A model cannot change or delete an installed skill: its write
+fails with `FILE_READ_ONLY`, and a user who wants another version has the model
+copy the skill under a new name. A create at an installed skill's path fails
+with `PATH_EXISTS`, as at any occupied path.
+
+Call it when a drive is created, and once for each existing drive in a
+migration or deploy step that rolls out this SDK version, not at the start of
+every session: two processes that install at the same time can each read a
+missing skill before the other creates it, and since the `PATH_EXISTS` check
+covers only writes queued through one copy of the SDK in one process (see
+[Concurrent calls](#concurrent-calls)), both creates can succeed and leave two
+files at one path. A later install then fails with `PATH_AMBIGUOUS` before any
+change, listing their fileIds; delete one by fileId with `overrideReadOnly`.
+Within one process, a change between the install's read and its write, such as
+another update of a skill or a create at a missing skill's path, fails the
+write with `FILE_CHANGED` or `PATH_EXISTS` and nothing is written; calling
+again decides again. When the file tools run with a `checkpoint` hook, pass
+`checkpoint` so that the install is a checkpointed write and main's latest
+checkpoint, which the read tools read, holds the skills (see
+[Read-only files](#read-only-files)); a `checkpoint` that `write` would reject
+fails with `INVALID_INPUT` before anything is read, also when nothing would be
+written. As for any read-only file, every process
+that writes to the drive must run this version first, since earlier versions do
+not check the attribute and their full rewrites drop it.
 
 ## Explore folders with tree
 

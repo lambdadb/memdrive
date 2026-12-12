@@ -6,10 +6,10 @@ import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs, parseEnv } from 'node:util';
-import { MemDrive, fileToolGuide, fileToolGuideTopics } from '@functional-systems/memdrive';
+import { MemDrive, builtInSkills, fileToolGuide, fileToolGuideTopics } from '@functional-systems/memdrive';
 import { createHost } from './host.mjs';
 import { prepareScenario, scenarios, selectScenarios, evaluate, retrievalMetrics, aggregateRetrieval, aggregatePlacement, aggregateReadBeforeChange, aggregateLinks,
-    linkSeeds, newStoreName } from './scenarios.mjs';
+    linkSeeds, liveGroups, newStoreName } from './scenarios.mjs';
 import { runAgent, openAI, AgentFailure, agentFailureCodes, protocol, limits, requestSettings, parallelRequestSettings, requestsByTurn, serverInstructions, workflowInstructions,
     userReminder, hostPolicy, memoryHeading, instructionProfiles } from './agent.mjs';
 import { anthropic, anthropicEfforts, anthropicSettings } from '../anthropic.mjs';
@@ -25,7 +25,7 @@ const providers = Object.freeze({ openai: Object.freeze({ model: 'gpt-6.1-sol', 
     anthropic: Object.freeze({ model: 'claude-opus-5-5', transport: 'anthropic-messages' }) });
 /** Transports whose requests reach a model provider: their results are model measurements. */
 const measuredTransports = new Set(Object.values(providers).map(provider => provider.transport));
-/** The store backends: the in-process native-client fixture, or live LambdaDB for the links scenarios. */
+/** The store backends: the in-process native-client fixture, or live LambdaDB for the links and retrieval scenarios. */
 const backends = Object.freeze({ fixture: 'native-client-fixture', lambdadb: 'lambdadb' });
 /** Ownership labels of a live conversation store: the protocol that made it and an owner ID its ledger also records. */
 const storeLabels = owner => ({ 'tool-eval.application': protocol, 'tool-eval.owner': owner });
@@ -95,7 +95,7 @@ export function summarize(manifest, cases) {
         modelTasksPassed: measuredTransports.has(manifest.transport) ? passed : null,
         scriptedSmokePassed: manifest.mode === 'scripted' ? passed : null, groups,
         limitations: ['Synthetic scenario task checks with literal final-answer checks, not general model quality or a semantic judge.',
-            ...(live ? ['Real public SDK on live LambdaDB, one new store per conversation; only the links scenarios run on it.']
+            ...(live ? ['Real public SDK on live LambdaDB, one new store per conversation; only the links, retrieval and skills-retrieval scenarios run on it.']
                 : ['Real public SDK on an immediate-visibility native-client fixture; not live LambdaDB retrieval or consistency.',
                     'Fixture search returns the same candidates for every query; retrieval counts describe tool selection, not retrieval relevance.',
                     ...(linksPlanned ? ['In the links scenarios fixture search ignores the query, so a fixture run checks their machinery only, not how a model finds or follows references between files.'] : [])]),
@@ -130,7 +130,7 @@ async function removeStore(directory, ledger, client) {
  * transport: `openai` (OpenAI Responses with `key`) or `anthropic` (the Claude Messages API with
  * `anthropicKey` when given, else the Anthropic SDK's own credentials, and an optional `effort`);
  * tests inject `askFactory`, or an Anthropic SDK `anthropicClient` behind the real translation.
- * `backend` `lambdadb` runs each conversation, of links scenarios only, on a new store of the LambdaDB project that
+ * `backend` `lambdadb` runs each conversation, of links, retrieval and skills-retrieval scenarios only, on a new store of the LambdaDB project that
  * `connect(env)` gives; tests inject `connect`.
  * `tools` `deferred` makes the host offer only `load_tools` until the model loads drive tools by name (see host.mjs).
  * `parallelToolCalls` lets a model response hold several tool calls, and with it `concurrentToolCalls` starts the calls of
@@ -158,9 +158,9 @@ export async function runEvaluation({ output, mode = 'model', provider = 'openai
     // A model run of `all` leaves the links scenarios out: on the fixture, whose search ignores the query, their results say
     // nothing about the model, and their token bounds are four times the others'. Select them on their own to run them.
     const selected = selectScenarios(scenario).filter(item => !(mode === 'model' && scenario === 'all' && item.group === 'links'));
-    const outsideLinks = selected.some(item => item.group !== 'links');
     // The other scenarios rely on fixture hooks: a query-independent search order, concurrent writers between tool calls.
-    assert(backend === 'fixture' || !outsideLinks, '--backend lambdadb runs only the links scenarios; select them with --scenario links');
+    assert(backend === 'fixture' || selected.every(item => liveGroups.includes(item.group)),
+        '--backend lambdadb runs only the links, retrieval and skills-retrieval scenarios; select one of those groups with --scenario');
     // Validate credentials before creating an artifact directory or any SDK state.
     const claude = mode === 'model' && provider === 'anthropic';
     const modelAsk = mode !== 'model' || askFactory ? undefined
@@ -190,7 +190,7 @@ export async function runEvaluation({ output, mode = 'model', provider = 'openai
         linkSeeds: selected.some(item => item.group === 'links') ? linkSeeds : null,
         package: JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8')),
         sourceCommit: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(),
-        sources, guide: fileToolGuide, guideTopics: fileToolGuideTopics, prompts: { serverInstructions, workflowInstructions, userReminder, hostPolicy, memoryHeading }, scenarios };
+        sources, guide: fileToolGuide, guideTopics: fileToolGuideTopics, builtInSkills, prompts: { serverInstructions, workflowInstructions, userReminder, hostPolicy, memoryHeading }, scenarios };
     output = path.resolve(output);
     await mkdir(path.dirname(output), { recursive: true });
     await mkdir(output); // Existing runs cannot be overwritten or replayed as fresh measurements.

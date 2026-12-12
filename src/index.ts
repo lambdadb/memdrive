@@ -2,7 +2,8 @@ import type { CheckpointAt, CheckpointedWriteResult, ConnectionOptions, CreateFi
     FileStoreDescription, FindTextRequest, ForkAt, LatestAt, ListFilesRequest, TreeRequest, OpenFileStoreOptions, ReadFileRequest, ReadFilesRequest, RequestOptions,
     SearchFilesRequest, WritableAt, WriteFileRequest, WriteOptions } from './types.js';
 import { checkAbort, databaseError, errorSummary, MemDriveError, mutationOptions, nativeOptions, nativeRequest, operationOptions, requireInput } from './errors.js';
-import { batchOnly, batchOnlyMessage, isObject, keysOnly, parseStore, snapshotRetentionInDays, storeConfiguration } from './config.js';
+import { batchOnly, batchOnlyMessage, checkpointPrefix, checkpointRequest, checkpointRequestMessage, isObject, keysOnly, parseStore, snapshotRetentionInDays,
+    storeConfiguration, validCheckpointName, validName } from './config.js';
 import { contentHash, decodeFile, normalizedPath, requireActor, requireTime, resultDocs, validFileId, validPath,
     type WriteChange } from './records.js';
 import { branchRef, fetchOriginals, pathQuery, viewRead, type Handle, type ViewRef, type WithoutAt } from './storage-reads.js';
@@ -25,6 +26,8 @@ export { MemDriveError } from './errors.js';
 export { createFileTools, getFileToolDefinitions, fileToolError, fileToolGuide, fileToolGuideTopics } from './tools.js';
 export { fileToolInstructions } from './tool-guide.js';
 export type { FileToolGuideTopic } from './tool-guide.js';
+export { builtInSkills, installBuiltInSkills } from './skills.js';
+export type { BuiltInSkillInstall, BuiltInSkillName, InstallBuiltInSkillsRequest } from './skills.js';
 export type { FileToolCheckpoint, FileToolDefinition, FileToolErrorResult, FileToolName, FileToolReadBatch, FileToolReadPage, FileTools } from './tools.js';
 
 type RefAt = ForkAt | CheckpointAt;
@@ -34,7 +37,6 @@ type SourceRef = Exclude<ViewRef, { kind: 'alias' }>;
 class WriteGuardFailure extends Error {}
 
 const forkPrefix = 'fork-';
-const checkpointPrefix = 'checkpoint-';
 /**
  * Each branch has one SDK-reserved alias, `latest-<branch>` (`latest-main`,
  * `latest-fork-<name>`), naming its latest checkpoint. The SDK exposes no
@@ -42,11 +44,8 @@ const checkpointPrefix = 'checkpoint-';
  */
 const latestPrefix = 'latest-';
 const latestAlias = (branch: string) => latestPrefix + branch;
-const validName = (name: unknown, maxLength = 52): name is string =>
-    typeof name === 'string' && name.length >= 3 && name.length <= maxLength && /^[A-Za-z0-9_-]+$/.test(name);
 // LambdaDB ref names have at most 52 characters, and a fork's reserved alias must fit.
 const validForkName = (name: unknown): name is string => validName(name, 52 - latestPrefix.length - forkPrefix.length) && name !== 'main';
-const validCheckpointName = (name: unknown): name is string => validName(name, 52 - checkpointPrefix.length);
 /** Rows fetched by a path read: enough to expose files that share a path. */
 const pathReadSize = 1000;
 const refToken = 'r1';
@@ -704,8 +703,7 @@ function store(handle: Handle, description: FileStoreDescription, cursorStore: s
             requireInput(at.kind !== 'latest', 'A latest view is read-only. Write to main or a fork.');
             const { checkpoint, by, time, ...body } = rest;
             requireInput(batchOnly(body), batchOnlyMessage);
-            requireInput(checkpoint === undefined || keysOnly(checkpoint, ['name']) && validCheckpointName(checkpoint.name),
-                'checkpoint must be { name } with 3–41 letters, digits, underscores or hyphens.');
+            requireInput(checkpointRequest(checkpoint), checkpointRequestMessage);
             const change = { ...(by === undefined ? {} : { by: requireActor(by, 'by') }),
                 ...(time === undefined ? {} : { time: requireTime(time) }) };
             const branch = branchOf(at);

@@ -26,6 +26,10 @@ import { answerRules, developerText, referenceFrames, sessionBlock, turnText, wi
 import { assertOwner, findStore, lambdadbConnection } from '../beam/replay-store.mjs';
 import { modelRetry, requestFailure } from '../openai.mjs';
 
+// v23: of what the memory arm sends, the SDK's read, search and findText descriptions say beside their data rule when a
+// skill, a file /skills/<name>/SKILL.md, is followed (only when the user names or describes that skill itself) and that
+// it authorizes nothing; the guide's editing topic says how a skill is named. The instructions, the other descriptions,
+// tool behavior and the reference arms' answer rules are unchanged, so the reference arms also continue runs of v18 to v22.
 // v22: of what the memory arm sends, the SDK's tree, list, findText and read descriptions no longer restate what their
 // schema fields say (defaults, limits, what an option does), tree no longer points to search nor list to tree, and
 // findText's query and limit fields are shorter; the guide's editing topic says that what someone the user knows does,
@@ -97,10 +101,10 @@ import { modelRetry, requestFailure } from '../openai.mjs';
 // mode, and its description and schema say so; v2: each search tool result keeps its ranked hits within the tools' result size limit (40,000 bytes of JSON),
 // with a notice counting the lowest-ranked hits left out; v1 returned every ranked hit. Up to v17 the reference arms, which
 // use no tools, also resumed and read runs of earlier protocols.
-const runProtocol = 'memdrive-longmemeval-memory-arm-v22';
+const runProtocol = 'memdrive-longmemeval-memory-arm-v23';
 /** Run protocols whose reference arms this code continues: those that share its answer rules, from v18 on. */
 const referenceProtocols = Object.freeze(['memdrive-longmemeval-memory-arm-v18', 'memdrive-longmemeval-memory-arm-v19', 'memdrive-longmemeval-memory-arm-v20',
-    'memdrive-longmemeval-memory-arm-v21', runProtocol]);
+    'memdrive-longmemeval-memory-arm-v21', 'memdrive-longmemeval-memory-arm-v22', runProtocol]);
 const storeProtocol = 'memdrive-longmemeval-journal-store-v1';
 const questionTypes = Object.freeze(['single-session-user', 'single-session-assistant', 'single-session-preference', 'multi-session',
     'temporal-reasoning', 'knowledge-update']);

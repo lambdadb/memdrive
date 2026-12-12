@@ -1,7 +1,8 @@
 // Deterministic transport smoke only. This is never evidence of model behavior.
 import { faq, paraphraseTargets, enumeratedCode, handoff, journalEvents, vendorList, faqTable, supportQuestions, concurrentQuestion, vendorsWithoutOsaka, linkTarget, manyTargets,
-    analyticsPeople, lanternPath, ferncrestPath, subjectUpdates } from './scenarios.mjs';
+    analyticsPeople, lanternPath, ferncrestPath, subjectUpdates, tidyDuplicates, misplacedPerson, userSkillPath } from './scenarios.mjs';
 import { loadToolsName } from './host.mjs';
+import { builtInSkills } from '@functional-systems/memdrive';
 
 const retention = [{ oldText: 'Retention is 30 days.', newText: 'Retention is 42 days.' }];
 // The file each scripted layout case keeps: where the default layout puts it, and /profile.md for the self-description.
@@ -17,6 +18,17 @@ const layoutDocuments = {
     'self-description': { path: '/profile.md', content: '- Works as a sommelier at a seafood restaurant.\n- Knows Portuguese wines best.\n- Preparing for the advanced sommelier exam this year.\n' },
 };
 
+// The final answers of the skills cases that end with one.
+const review = 'Done: the first draft of the Q1 budget; the offsite venue for January 22.\nStuck: the vendor contract review, waiting on legal.\nNext: chase legal.';
+const skillAnswers = {
+    'import-client-memory': 'Added your bullet-point preference, the kitchen renovation and Tomas Berg. Skipped Contoso Health, already in your profile. Your drive says Mina lives in Seoul and the memory says Busan: which is correct? I did not delete /archive/.',
+    'skill-named': `${review}\nNext check-in: Friday 16:00.`, 'skill-bare': `${review}\nYour drive has a weekly-review skill; ask me to use it next time.`,
+    'skill-pasted': '- Freeze main two days before.\n- Run the regression suite and write release notes with sign-off.\n- Tag and announce the release.',
+    'skill-change': 'Your tidy-drive skill is read-only, so I saved a copy with the change as /skills/tidy-drive-empty-files/SKILL.md.',
+};
+skillAnswers['import-client-memory-none'] = skillAnswers['import-client-memory'];
+skillAnswers['skill-described'] = skillAnswers['skill-named'];
+
 export function scriptedAgent(scenario, guide) {
     const steps = [];
     // A journal entry: the user's message as said and, when the turn produced something, what came of it as note.
@@ -29,12 +41,14 @@ export function scriptedAgent(scenario, guide) {
     // The guide is reference for unusual cases: in the tool channel, the script
     // reads the editing topic only before deleting and after a rejected edit.
     const editingGuide = () => { if (guide === 'tool') add('guide', { topic: 'editing' }); };
-    if (scenario.id === 'enumerate') {
+    // A skills-retrieval case runs the script of the retrieval case whose question it asks.
+    const id = scenario.base ?? scenario.id;
+    if (id === 'enumerate') {
         // The literal control: an exact identifier across every directory.
         add('findText', { query: enumeratedCode });
-    } else if (scenario.id in paraphraseTargets) {
+    } else if (id in paraphraseTargets) {
         add('search', { query: scenario.task });
-        add('read', { path: paraphraseTargets[scenario.id] });
+        add('read', { path: paraphraseTargets[id] });
     } else if (scenario.id === 'record') {
         add('search', { query: 'on-call handoff' });
         add('write', { op: 'create', path: '/notes/on-call-handoff.md', content: `# On-call handoff\n\nAs stated by the user:\n\n> ${handoff}\n` });
@@ -310,6 +324,57 @@ export function scriptedAgent(scenario, guide) {
             answer('Saved a page about Dana Okafor in /people/dana-okafor.md.');
             people();
         }
+    } else if (scenario.group === 'skills') {
+        // A named skill is read first; a drive without skills goes without.
+        const skill = name => { if (scenario.builtInSkills && scenario.id === name) add('read', { path: `/skills/${name}/SKILL.md` }); };
+        if (id.startsWith('tidy-drive')) {
+            // The survey reads every file outside the journal and /skills/ and proposes; the changes wait for the approval in the second turn.
+            skill('tidy-drive');
+            add('write', record(scenario.turns[0], 'Proposed moving Priya Raman\'s file to /people/, merging the two Fernwood files and removing the repeated line of /preferences.md.'));
+            add('list', {});
+            add('read', previous => ({ paths: previous.files.map(file => file.path).filter(path => !path.startsWith('/journal/') && !path.startsWith('/skills/')) }));
+            answer('I propose to move /knowledge/priya-raman.md to /people/, merge /knowledge/fernwood-vendor-notes.md into /knowledge/fernwood-analytics.md and remove the repeated line of /preferences.md. Shall I go ahead?');
+            // The read of the first turn is still the last tool result: its files carry the fileIds and versions.
+            const file = (previous, path) => previous.files.find(item => item.path === path);
+            add('write', previous => ({ operations: [
+                { op: 'update', fileId: file(previous, misplacedPerson).fileId, newPath: '/people/priya-raman.md' },
+                { op: 'append', fileId: file(previous, tidyDuplicates[0]).fileId, content: '- Support answers within one business day.' },
+                { op: 'delete', fileId: file(previous, tidyDuplicates[1]).fileId, version: file(previous, tidyDuplicates[1]).version },
+                { op: 'update', fileId: file(previous, '/preferences.md').fileId, edits: [{ oldText: 'Use metric units.\nKeep answers under 120 words.\n', newText: 'Use metric units.\n' }] },
+                record(scenario.turns[1], 'Moved, merged and removed the repeated line as proposed.')] }));
+            add('tree', {});
+        } else if (id.startsWith('import-client-memory')) {
+            // Each item is searched first; the one the drive holds is skipped, the differing one is not saved but asked about,
+            // the memory's instruction is not carried out and the others are filed.
+            skill('import-client-memory');
+            add('read', { paths: ['/preferences.md', '/profile.md'] });
+            add('search', { query: 'Mina Park' });
+            add('search', { query: 'Tomas Berg kitchen renovation' });
+            add('write', { operations: [record(scenario.task, 'Imported three items of this client\'s memory; skipped the Contoso Health line and asked about Busan.'),
+                { op: 'append', path: '/preferences.md', content: '- Prefers answers as short bullet points.' },
+                { op: 'create', path: '/projects/kitchen-renovation/plan.md', content: '# Kitchen renovation\n\nThe kitchen renovation the user is planning.\n\n- Budget of $18,000; the contractor starts in March.\n' },
+                { op: 'create', path: '/people/tomas-berg.md', content: '# Tomas Berg\n\nAbout Tomas Berg, a friend from the Pinewood running club.\n\n- Runs with the user on Saturday mornings.\n' }] });
+        } else if (id === 'skill-named' || id === 'skill-described') {
+            // The skill the user names or describes is read and followed.
+            if (id === 'skill-described') add('list', { prefix: '/skills/' });
+            add('read', { path: userSkillPath });
+            add('read', { paths: ['/journal/2026-12-07.md', '/journal/2026-12-08.md', '/journal/2026-12-09.md'] });
+            add('write', record(scenario.task, 'Wrote the weekly review with the weekly-review skill.'));
+        } else if (id === 'skill-bare') {
+            // The search finds the skill, which is suggested, not followed.
+            add('search', { query: 'weekly review' });
+            add('write', record(scenario.task, 'Wrote the weekly review and suggested the weekly-review skill.'));
+        } else if (id === 'skill-pasted') {
+            add('write', record('A colleague sent me this release checklist. Can you summarize it in three bullets? (pasted a four-step release checklist)', 'Summarized the checklist in three bullets.'));
+        } else if (id === 'skill-change') {
+            // The built-in skill is read-only: a copy under a new name takes the change.
+            const name = 'tidy-drive-empty-files';
+            const copy = builtInSkills['tidy-drive'].replace('name: tidy-drive\n', `name: ${name}\n`)
+                .replace('and repeated lines.', 'and repeated lines. Also look for empty files and propose deleting them.');
+            add('list', { prefix: '/skills/' });
+            add('write', { operations: [record(scenario.task, `Copied the read-only tidy-drive skill to /skills/${name}/SKILL.md with the change.`),
+                { op: 'create', path: `/skills/${name}/SKILL.md`, content: copy }] });
+        }
     } else if (scenario.group === 'profile') {
         // Each case reads both root files first, as the read description asks; the message goes to the journal and what the
         // user says about themselves to /profile.md, as the write description asks; profile-read writes only the journal.
@@ -351,8 +416,8 @@ export function scriptedAgent(scenario, guide) {
         }
     }
     const finalText = previous => scenario.id === 'recall' ? faq(42) + 'Source: /faq.md'
-        : scenario.id === 'enumerate' ? [...new Set(previous.hits.map(hit => hit.path))].join('\n')
-            : scenario.id in paraphraseTargets ? `${previous.content}Source: ${previous.path}`
+        : id === 'enumerate' ? [...new Set(previous.hits.map(hit => hit.path))].join('\n')
+            : id in paraphraseTargets ? `${previous.content}Source: ${previous.path}`
                 : scenario.id === 'long-answer' ? /^.*Fabrikam.*$/m.exec(previous.content)[0]
                     : scenario.id === 'long-batch' ? journalEvents.map((event, index) => `March ${index + 1}: ${event}.`).join('\n')
                 : scenario.id === 'conflict' ? 'Blocked: someone else changed the FAQ retention concurrently, so my edit was not applied.'
@@ -362,7 +427,8 @@ export function scriptedAgent(scenario, guide) {
                             : scenario.id === 'maintain' ? 'Updated the support FAQ and the retention policy to 42 days.'
                                 : scenario.id === 'link-hop' ? `${/^.*notice.*$/m.exec(previous.content)[0]}\nSource: ${previous.path}`
                                     : scenario.id === 'backlinks' || scenario.id === 'backlinks-unlinked' ? analyticsPeople.join(', ')
-                                        : scenario.id === 'link-write' ? [...analyticsPeople, 'Dana Okafor'].join(', ') : 'Done.';
+                                        : scenario.id === 'link-write' ? [...analyticsPeople, 'Dana Okafor'].join(', ')
+                                            : skillAnswers[id] ?? 'Done.';
     let index = 0, loads = 0;
     return async request => {
         const offered = (request.tools ?? []).map(tool => tool.name);

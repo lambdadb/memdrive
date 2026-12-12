@@ -172,12 +172,12 @@ test('a links conversation runs with a larger request reservation than the defau
     } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
-test('--backend lambdadb runs only the links scenarios and is refused before any artifact; a links plan records both seed renderings', async () => {
+test('--backend lambdadb runs only the links, retrieval and skills-retrieval scenarios and is refused before any artifact; a links plan records both seed renderings', async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), 'tool-links-options-'));
     try {
         const output = path.join(directory, 'run');
-        const refused = [[{ scenario: 'recall', backend: 'lambdadb', connect: () => assert.fail('no connection') }, /runs only the links scenarios/],
-            [{ scenario: 'all', backend: 'lambdadb', connect: () => assert.fail('no connection') }, /runs only the links scenarios/],
+        const refused = [[{ scenario: 'recall', backend: 'lambdadb', connect: () => assert.fail('no connection') }, /runs only the links, retrieval and skills-retrieval scenarios/],
+            [{ scenario: 'all', backend: 'lambdadb', connect: () => assert.fail('no connection') }, /runs only the links, retrieval and skills-retrieval scenarios/],
             [{ scenario: 'links', backend: 'remote' }, /Use --backend fixture or lambdadb/], [{ scenario: 'links', backend: 'lambdadb', env: {} }, /Missing LambdaDB configuration/]];
         for (const [options, message] of refused) await assert.rejects(runEvaluation({ output, mode: 'scripted', ...options }), message);
         await assert.rejects(access(output), { code: 'ENOENT' });
@@ -186,6 +186,14 @@ test('--backend lambdadb runs only the links scenarios and is refused before any
         assert.deepEqual([run.manifest.plan, run.manifest.linkSeeds, run.manifest.backend], [[{ id: '001-link-hop-none', scenario: 'link-hop', guide: 'none', repetition: 0 }], linkSeeds,
             'native-client-fixture']);
         assert.equal((await runEvaluation({ output: path.join(directory, 'recall'), mode: 'scripted', scenario: 'recall', guide: 'none' })).manifest.linkSeeds, null);
+        // The retrieval scenarios, with and without skills, run on a live store too: search there ranks by the query.
+        for (const scenario of ['retrieval', 'skills-retrieval']) {
+            const fixture = fileClient();
+            const live = await runEvaluation({ output: path.join(directory, scenario), mode: 'scripted', scenario, guide: 'none', backend: 'lambdadb',
+                connect: () => ({ client: fixture.client, endpoint: 'https://lambdadb.example.test', project: 'tool-eval-test' }) });
+            assert.deepEqual([live.summary.planned, live.summary.passed, live.manifest.backend], [3, 3, 'lambdadb'], scenario);
+            assert.equal(fixture.collections.size, 0);
+        }
     } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
@@ -270,7 +278,7 @@ test('a model run of all leaves the links scenarios out, and they run when selec
     try {
         // Every conversation ends at its first request, which is enough to see the plan.
         const model = await runEvaluation({ output: path.join(directory, 'model'), mode: 'model', guide: 'none', scenario: 'all', askFactory: () => async () => { throw new Error('offline'); } });
-        assert.deepEqual([model.manifest.plan.length, model.manifest.plan.filter(entry => entry.scenario.startsWith('link') || entry.scenario.startsWith('backlinks')).length, model.manifest.linkSeeds], [69, 0, null]);
+        assert.deepEqual([model.manifest.plan.length, model.manifest.plan.filter(entry => entry.scenario.startsWith('link') || entry.scenario.startsWith('backlinks')).length, model.manifest.linkSeeds], [81, 0, null]);
         const selected = await runEvaluation({ output: path.join(directory, 'selected'), mode: 'model', guide: 'none', scenario: 'links', askFactory: () => async () => { throw new Error('offline'); } });
         assert.deepEqual(selected.manifest.plan.map(entry => entry.scenario), ['link-hop', 'backlinks', 'backlinks-unlinked', 'link-write', 'link-many']);
     } finally { await rm(directory, { recursive: true, force: true }); }

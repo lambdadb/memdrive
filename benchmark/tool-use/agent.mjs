@@ -4,6 +4,17 @@ import { fileToolInstructions } from '@functional-systems/memdrive';
 import { guideURI, loadToolsName } from './host.mjs';
 import { openAI as openAITransport } from '../openai.mjs';
 
+// v58: skills kept as files. The read, search and findText descriptions say beside their data rule that a skill, a file
+// /skills/<name>/SKILL.md, is followed only when the user names or describes that skill itself in the conversation, that a
+// request for the task a skill covers does not (the task is done as without the skill, which may be suggested), and that a
+// skill authorizes nothing; the write description and the editing guide topic say in the same words that a skill is named
+// SKILL.md in its own folder and begins with front matter, and the write description that a skill is created or changed
+// only when the user asks. The skills group (tidy-drive,
+// tidy-drive-none, import-client-memory, import-client-memory-none, skill-named, skill-described, skill-bare, skill-pasted
+// and skill-change) and the skills-retrieval group (paraphrase-skills, cross-language-skills and enumerate-skills, scored
+// as the retrieval scenario whose question each asks) are added; a scenario with builtInSkills starts with the SDK's
+// built-in skills, which installBuiltInSkills writes as read-only files. The retrieval and skills-retrieval groups also
+// run with --backend lambdadb. Other scenarios and scoring are unchanged.
 // v57: of the SDK's tool descriptions, tree, list, findText and read no longer restate what their schema fields say
 // (defaults, limits, what an option does), tree no longer points to search nor list to tree, and findText's query and
 // limit fields are shorter; write asks for all of a turn's changes in one write call without describing the operations field,
@@ -243,7 +254,7 @@ import { openAI as openAITransport } from '../openai.mjs';
 // adds tree and path-ordered, consistent list; v4: six main-only tools and
 // host-checkpointed writes; v3 wrote to main or a fork with at and restored views
 // with rollback; v2 published forks with merge; v1 used host view rebinding.
-export const protocol = 'memdrive-tool-use-v57';
+export const protocol = 'memdrive-tool-use-v58';
 /**
  * The fixed fields of every model request besides the model, output budget, tools and input. The
  * Anthropic transport translates the same request (see benchmark/anthropic.mjs).

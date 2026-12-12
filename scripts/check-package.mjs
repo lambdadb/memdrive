@@ -37,7 +37,7 @@ try {
     assert.equal(installed.memdriveSourceCommit, pkg.memdriveSourceCommit, 'Installed source commit differs');
     assert.deepEqual(Object.keys(installed.exports).sort(), ['.', './docling', './package.json']);
     assert.deepEqual(Object.keys(installed.dependencies), ['@functional-systems/lambdadb']);
-    const assertion = `for (const key of ['create', 'open', 'destroy', 'MemDriveError', 'createFileTools', 'getFileToolDefinitions', 'fileToolError', 'LambdaDBClient', 'HTTPClient']) {
+    const assertion = `for (const key of ['create', 'open', 'destroy', 'MemDriveError', 'createFileTools', 'getFileToolDefinitions', 'fileToolError', 'installBuiltInSkills', 'LambdaDBClient', 'HTTPClient']) {
         if (typeof sdk[key] !== 'function') throw new Error('Missing export: ' + key);
     }
     if (sdk.MemDrive.create !== sdk.create || sdk.MemDrive.open !== sdk.open || sdk.MemDrive.destroy !== sdk.destroy) throw new Error('Missing static factory');
@@ -52,6 +52,7 @@ try {
     }
     if (!sdk.fileToolGuide.version || !sdk.fileToolGuide.content || !sdk.fileToolGuideTopics.editing.content) throw new Error('Missing file-tool guide');
     if (typeof sdk.fileToolInstructions !== 'string' || !sdk.fileToolInstructions) throw new Error('Missing shared file-tool instructions');
+    if (!Object.isFrozen(sdk.builtInSkills) || Object.keys(sdk.builtInSkills).join() !== 'tidy-drive,import-client-memory') throw new Error('Missing built-in skills');
     for (const { topic } of sdk.fileToolGuide.topics) {
         if (sdk.fileToolGuideTopics[topic].version !== sdk.fileToolGuide.version) throw new Error('Mismatched guide version');
     }`;
@@ -80,8 +81,9 @@ try {
     copyFileSync(join(root, 'test/checkpointed-writes.test.mjs'), join(temporary, 'test/checkpointed-writes.test.mjs'));
     copyFileSync(join(root, 'test/file-authorship.test.mjs'), join(temporary, 'test/file-authorship.test.mjs'));
     copyFileSync(join(root, 'test/latest-reads.test.mjs'), join(temporary, 'test/latest-reads.test.mjs'));
+    copyFileSync(join(root, 'test/built-in-skills.test.mjs'), join(temporary, 'test/built-in-skills.test.mjs'));
     run(process.execPath, ['--test', 'test/memdrive-files.test.mjs', 'test/file-tools.test.mjs', 'test/lifecycle.test.mjs', 'test/read-range.test.mjs',
-        'test/find-text.test.mjs', 'test/checkpointed-writes.test.mjs', 'test/file-authorship.test.mjs', 'test/latest-reads.test.mjs']);
+        'test/find-text.test.mjs', 'test/checkpointed-writes.test.mjs', 'test/file-authorship.test.mjs', 'test/latest-reads.test.mjs', 'test/built-in-skills.test.mjs']);
     // Core consumers above work without the optional native package. Test its
     // separate entry point only after explicitly installing the pinned backend.
     run('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund', '--save-exact', 'docling.rs@2.85.0']);
