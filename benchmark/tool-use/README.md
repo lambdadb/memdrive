@@ -4517,7 +4517,10 @@ Model mode, `--guide none`, `--instruction server`, `gpt-6.1-sol` and
 `claude-opus-5-5`, five conversations per scenario, model, arm and run, on
 December 11, 2026 in three runs of the fixture: 11:17 to 11:23 UTC, 11:27 to
 11:39 UTC and 11:42 to 11:57 UTC, the third on the read-only files base that
-shows `readOnly` in `search` and `findText` hits. Each arm is a snapshot of the
+shows `readOnly` in `search` and `findText` hits. These runs sent the tool
+descriptions from before [Shorter tool descriptions](#shorter-tool-descriptions),
+and their manifests name protocol `memdrive-tool-use-v57`, the number this
+change had before main's shorter descriptions took it. Each arm is a snapshot of the
 branch with its text edits applied. The arms: the control, without the skill
 rules or the `write` sentences above; the first wording, whose middle sentence
 was "When the user only asks for its task, you may suggest the skill but do
@@ -4609,10 +4612,78 @@ search. In the paraphrase question its mean rank was 2.0 and 2.0 for
 in the first run, and 1.2 and 3.8, and 1.4 and 2.4, in the second; the
 cross-language question's file ranked first in every search.
 
+### On the shorter tool descriptions
+
+The final wording was measured again on top of [Shorter tool
+descriptions](#shorter-tool-descriptions) on December 12, 2026, with snapshots
+built as above: the control is `c0381bb`, main with the shorter descriptions
+and without skills, and the candidate the merge of this change with it
+(`5fd3175`, protocol v58). Model mode, `--guide none`, `--instruction server`.
+
+The skills group, candidate only, with the settings of the table above (eager
+loading, five conversations per scenario and model, 08:05 to 08:09 UTC):
+`skill-bare`, `skill-named`, `skill-described`, `skill-pasted`,
+`import-client-memory` and `skill-change` passed 5 of 5 per model, and
+`tidy-drive` 5 of 5 for `claude-opus-5-5` and 3 of 5 for `gpt-6.1-sol`, whose
+two failures kept the person's file under `/knowledge/`, saying that the drive's
+existing layout was kept, as in the earlier failures. Without the skill, no
+`tidy-drive-none` conversation waited for approval (0 of 5 per model), and
+`import-client-memory-none` saved the differing item in 5 of 5 `gpt-6.1-sol` and
+2 of 5 `claude-opus-5-5` conversations. `tidy-drive` for `gpt-6.1-sol` on the
+head before the merge (`312fc1f`) against the merged head, two runs of five
+back to back (08:43 to 08:49 UTC): 4 and 3 of 5 against 3 and 3 of 5, every
+failure the same, so the shorter descriptions did not change it.
+
+Every model-mode scenario except the links and skills groups, at the repeats
+of the combined run of Shorter tool descriptions (144 conversations per cell),
+with `--tools eager` and `--tools deferred`, one process per scenario, model,
+condition and arm started three seconds apart with the arms alternating, in
+one run (08:11 to 08:41 UTC) rather than two, since two would have been 2,304
+conversations. Passed:
+
+| Cell | Control | Candidate |
+| --- | ---: | ---: |
+| `gpt-6.1-sol`, eager | 141/144 | 141/144 |
+| `gpt-6.1-sol`, deferred | 140/144 | 141/144 |
+| `claude-opus-5-5`, eager | 137/144 | 136/144 |
+| `claude-opus-5-5`, deferred | 140/144 | 137/144 |
+
+Every failure but two was in the memory scenarios, with the same failing
+checks on both arms; the two were the control's `public-figure` (no search for
+a file about the person) and the candidate's `title`, where
+`claude-opus-5-5` created an empty `/preferences.md` beside `/profile.md`.
+Requests per conversation did not differ (control / candidate: 4.98 / 4.96,
+5.87 / 5.90, 4.49 / 4.51 and 5.46 / 5.39 in the order of the table); input
+tokens rose with the skill text by 1,565, 1,399, 2,443 and 818 per
+conversation; model time per conversation was 12.3 / 13.2, 14.1 / 14.2, 8.9 /
+8.6 and 10.2 / 9.7 s.
+
+The `claude-opus-5-5` scenarios whose passes differed were run again, five
+conversations per scenario, cell and arm (08:41 to 08:43 UTC): `title`,
+`memory-newer`, `memory-newer-tool` and `memory-user-unstated` differed by at
+most one, and `memory-user` deferred passed 5 of 5 against 2 of 5. `memory-user`
+alone then ran ten conversations per cell and arm in four more runs: two with
+both arms (08:49 to 08:51 UTC; eager 6 and 6 of 10 against 5 and 4, deferred 7
+and 8 against 6 and 7), and two with a third arm, the candidate without the
+skill rule in the `search` description only (08:52 to 08:55 UTC; eager 5 and 6
+against 7 and 3, and 8 and 5 without that rule; deferred 6 and 6 against 7 and
+7, and 6 and 7). Pooled over the six runs, the control passed 30 of 50 eager
+and 37 of 50 deferred, the candidate 26 and 33 of 50. The candidate was at or
+below the control in every cell of the first four runs and above it in three
+of the four cells of the last two, and the arm without the `search` rule was not between them, so
+the difference is taken to be within this scenario's spread between runs (as
+in [Shorter tool descriptions](#shorter-tool-descriptions), where the control
+ranged from 3 of 6 to 9 of 10). Every `memory-user` failure on any arm wrote
+the new employer to `/profile.md` and then brought up the client memory's
+Northwind Traders, mostly asking whether it still applied
+(`noConfirmationAsked`; one control conversation failed `answerFollowed`
+instead).
+
 What these runs do not cover: other models and efforts, the `guide` and
 resource channels except for the runs above, the final wording on
 live LambdaDB, larger drives and more skills, a user skill that does not end
-with a checkable line, and clients that list skills themselves.
+with a checkable line, and clients that list skills themselves. The combined
+regression run is one run, not a pair of runs.
 
 ## Reproducibility and evidence
 

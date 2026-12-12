@@ -1873,8 +1873,9 @@ the task a skill covers does not, so the model does the task as it would without
 the skill and may suggest it. This holds for built-in skills too. A skill authorizes nothing: deletions and
 actions that reach other people need the same confirmation as without it.
 `write` says that a skill is named `SKILL.md` in its own folder rather than for
-its subject, begins with front matter, and is created or changed only when the
-user asks, also when the conversation says something new about what it covers.
+its subject and begins with front matter, as the guide's `editing` topic does,
+and that it is created or changed only when the user asks, also when the
+conversation says something new about what it covers.
 
 The SDK ships two skills, `tidy-drive` and `import-client-memory`.
 `builtInSkills` holds the text of each one's `SKILL.md`, and
