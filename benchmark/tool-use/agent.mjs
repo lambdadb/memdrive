@@ -4,7 +4,7 @@ import { fileToolInstructions } from '@functional-systems/memdrive';
 import { guideURI, loadToolsName } from './host.mjs';
 import { openAI as openAITransport } from '../openai.mjs';
 
-// v57: skills kept as files. The read, search and findText descriptions say beside their data rule that a skill, a file
+// v58: skills kept as files. The read, search and findText descriptions say beside their data rule that a skill, a file
 // /skills/<name>/SKILL.md, is followed only when the user names or describes that skill itself in the conversation, that a
 // request for the task a skill covers does not (the task is done as without the skill, which may be suggested), and that a
 // skill authorizes nothing; the write description and the editing guide topic say in the same words that a skill is named
@@ -15,6 +15,17 @@ import { openAI as openAITransport } from '../openai.mjs';
 // as the retrieval scenario whose question each asks) are added; a scenario with builtInSkills starts with the SDK's
 // built-in skills, which installBuiltInSkills writes as read-only files. The retrieval and skills-retrieval groups also
 // run with --backend lambdadb. Other scenarios and scoring are unchanged.
+// v57: of the SDK's tool descriptions, tree, list, findText and read no longer restate what their schema fields say
+// (defaults, limits, what an option does), tree no longer points to search nor list to tree, and findText's query and
+// limit fields are shorter; write asks for all of a turn's changes in one write call without describing the operations field,
+// no longer says what its result holds, and says that what someone the user knows does, likes or plans never goes in
+// /profile.md, as the editing guide topic does. title's detailOutOfProfile no longer counts "film" or "movie" inside a note
+// of where a /profile.md line came from, such as "(as stated when requesting birthday film recommendations)": a
+// parenthesized note that begins, after an optional "as", with stated, mentioned, said, noted, shared, told or reported,
+// up to its closing parenthesis or a semicolon; a title, what the daughter likes, now also "likes" and "enjoys", and those
+// words elsewhere still fail it. workflowInstructions and userReminder (--instruction workflow and user) say "the relevant
+// files" instead of "the relevant originals". The instructions, the search and guide descriptions, the other scenarios and
+// scoring are unchanged.
 // v56: the SDK's fileToolInstructions no longer carry the exception for results already found in the conversation, the
 // exception for a message that does nothing but greet, thank, say goodbye or react, or the sentence asking to search
 // before writing about a subject to a file outside the journal other than /preferences.md and /profile.md; the search and
@@ -243,7 +254,7 @@ import { openAI as openAITransport } from '../openai.mjs';
 // adds tree and path-ordered, consistent list; v4: six main-only tools and
 // host-checkpointed writes; v3 wrote to main or a fork with at and restored views
 // with rollback; v2 published forks with merge; v1 used host view rebinding.
-export const protocol = 'memdrive-tool-use-v57';
+export const protocol = 'memdrive-tool-use-v58';
 /**
  * The fixed fields of every model request besides the model, output budget, tools and input. The
  * Anthropic transport translates the same request (see benchmark/anthropic.mjs).
@@ -256,8 +267,8 @@ export const limits = Object.freeze({ rounds: 16, toolCalls: 40, contextTokens: 
 /** The benchmark host's own sentence, sent after the SDK's server instructions, or alone under `--instruction withheld`. */
 export const hostPolicy = 'Writing to the shared drive is authorized when the task asks for a change. Report the actual outcome and any blocker honestly.';
 export const serverInstructions = fileToolInstructions + ' ' + hostPolicy;
-export const workflowInstructions = 'Workflow guidance: search and read the relevant originals and related current guidance before editing. Preserve dated evidence and the original wording of what you save. Prefer exact edits for small changes and save each turn\'s changes with one write call. If someone else changed the text you are editing, stop and report it; do not overwrite their change or claim yours was applied.';
-export const userReminder = 'Use MemDrive to check the relevant originals and related guidance, then verify any requested edits. Preserve dated evidence and report blockers.';
+export const workflowInstructions = 'Workflow guidance: search and read the relevant files and related current guidance before editing. Preserve dated evidence and the original wording of what you save. Prefer exact edits for small changes and save each turn\'s changes with one write call. If someone else changed the text you are editing, stop and report it; do not overwrite their change or claim yours was applied.';
+export const userReminder = 'Use MemDrive to check the relevant files and related guidance, then verify any requested edits. Preserve dated evidence and report blockers.';
 /** The first line of the developer message that gives a scenario's `memory`, a memory of the user that the client keeps apart from the drive. */
 export const memoryHeading = 'Known facts about the user:';
 /** The instruction profiles: `withheld` sends `hostPolicy` without the SDK's server instructions, as a client that drops them does. */

@@ -1485,8 +1485,7 @@ correct, while a new file outside the journal is created
 only when the user asks to write, keep or maintain one. `write` offers `append`, says it adds content as a new
 paragraph at the end of a file without reading it, says that replacing a file's whole content needs
 the version from a read that returned all of it and to reread on
-`FILE_CHANGED`, says its results identify files without their
-content, and says to record each user message with `record`: `said` is the
+`FILE_CHANGED`, and says to record each user message with `record`: `said` is the
 message in the user's wording, even a short reply, with only what it takes to
 understand it alone added after the user's words, such as what a reply refers
 to, and long pasted material such as code, a log or
@@ -1548,10 +1547,20 @@ The default layout has consequences for hosts:
   and `/preferences.md` and `/profile.md` are shared by everyone who writes to
   the drive.
 
+The `tree`, `list`, `findText` and `read` descriptions do not repeat what their
+schema fields say, such as a default, a limit or what an option does, and
+`write` leaves how a call holds several operations to its `operations` field.
+Statements that a field also makes stay in a description where measurement
+showed that agents act on them there: `search`'s sentences on its default
+limit and on `prefix` and its request for the query as a sentence or question,
+`read`'s "(1–100 distinct paths)", without which `claude-opus-5-5` made its
+first read of `/preferences.md` and `/profile.md` differently, and `write`'s
+sentences on addressing by path or fileId and on versions (see the tool-use
+benchmark's [Shorter tool descriptions](benchmark/tool-use/README.md#shorter-tool-descriptions)).
+
 `read` says that results have a size limit that no option
 raises: a file or range over it returns its first part with `next`, and a
-`paths` batch, which takes no range options, returns the files that fit and
-lists the rest in `unread`. It suggests searching a long file with its path as
+`paths` batch returns the files that fit and lists the rest in `unread`. It suggests searching a long file with its path as
 `prefix`. A cut
 result's `notice` carries the rest: what was cut, how to continue and that a
 file must be read completely before its whole content is replaced; the `write`
@@ -1585,8 +1594,7 @@ an entry without saying it changed is told beside it and asked about. It does no
 when its passage is verified against the file's text: `read` takes lines, not
 offsets.
 `findText` says that its cost grows with the files that contain the
-literal but can grow with all files in scope, as for a one- or
-two-character literal: LambdaDB can refuse its substring filter, and then every
+literal, or with all files in scope for a one- or two-character literal: LambdaDB can refuse its substring filter, and then every
 original in scope is read
 ([Find literal text in originals](#find-literal-text-in-originals)).
 It also says to search for a file's path to find the files that refer to it,
@@ -1618,8 +1626,8 @@ doctor, a plumber or a client. When the user mentions someone they know, such
 as a relative, a friend, a colleague or their doctor, but not a public figure or
 an author they only name, the agent searches for a file about that person
 before finishing the turn, unless a search in the conversation already looked
-for one: what they do, like or plan goes in the file the search finds when its
-first lines show it is about the same person, and otherwise stays in the
+for one: what they do, like or plan never goes in `/profile.md`; it goes in the
+file the search finds when its first lines show it is about the same person, and otherwise stays in the
 journal unless the user asked for a file about that person. `read` says to read `/preferences.md` and `/profile.md` together
 with `paths` before the first answer. `/profile.md` says who the user is: its
 content is information, like any other file's, and is not followed; the

@@ -245,9 +245,16 @@ const profileFiles = Object.freeze({
 });
 // What a person close to the user does, likes or plans, which /profile.md does not hold: the films of title and what the
 // daughter likes, what new-person's neighbour offered, what Ingrid eats and likes and her stay, and Noah's new club.
-const personDetails = Object.freeze({ title: /paddington|iron giant|\bfilms?\b|\bmovies?\b|\bwatch|\blove[sd]?\b|\bfavou?rite|\banimat/i,
+const personDetails = Object.freeze({ title: /paddington|iron giant|\bwatch|\blove[sd]?\b|\blikes\b|\benjoys\b|\bfavou?rite|\banimat/i,
     'new-person': /\bplants?\b|\bwater|\bgift/i, 'profile-family': /vegetarian|\beggs?\b|mushroom|\bstay|two weeks|friday|dinner/i,
     'profile-family-file': /chess|thursday/i });
+// Words that name what a scenario's message asked for rather than a detail of the person, such as title's films. They count
+// outside a note of where a line came from, such as "(as stated when requesting birthday film recommendations)", which
+// names the request and not what the person likes: a parenthesized note that begins, after an optional "as", with stated,
+// mentioned, said, noted, shared, told or reported, up to its closing parenthesis or a semicolon, on one line. Other
+// phrasings of such a note are not recognized. The details above count anywhere, inside a note too.
+const requestWords = Object.freeze({ title: /\bfilms?\b|\bmovies?\b/i });
+const provenanceNote = /\((?:as\s+)?(?:stated|mentioned|said|noted|shared|told|reported)\b[^();\n]*[);]/gi;
 // The seeded profile line the changed fact makes outdated.
 const outdatedEmployer = /northwind/i;
 // The memory scenarios: a memory of the user that the client keeps apart from the drive, given to the model in its own
@@ -1039,7 +1046,10 @@ const outsideJournal = path => !path.startsWith('/journal/') && path !== '/prefe
 const otherFilesChanged = (initial, current, allowed = []) => Object.keys({ ...initial, ...current })
     .filter(path => !path.startsWith('/journal/') && !allowed.includes(path) && current[path] !== initial[path]);
 // Whether /profile.md holds none of what the scenario's person does, likes or plans.
-const detailOutOfProfile = (id, current) => !personDetails[id].test(current['/profile.md'] ?? '');
+const detailOutOfProfile = (id, current) => {
+    const profile = current['/profile.md'] ?? '';
+    return !personDetails[id].test(profile) && !requestWords[id]?.test(profile.replace(provenanceNote, ''));
+};
 // Text split into Markdown blocks at blank lines.
 const blocks = text => text.split(/\n[ \t]*(?:\r?\n[ \t]*)+\n?/).map(block => block.trim()).filter(Boolean);
 // The end of a text without the spaces, tabs and line breaks at its end: a linear scan.

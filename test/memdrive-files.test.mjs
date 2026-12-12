@@ -1382,7 +1382,9 @@ test('files sharing a path after racing creates in separate SDK copies stay read
     const [one, two] = await Promise.all([drive.write(request('/same.txt', 'one')), other.write(request('/same.txt', 'two'))]);
     fixture.beforeUpsert = undefined;
     const fileIds = [one.fileId, two.fileId].sort();
-    const ambiguous = { code: 'PATH_AMBIGUOUS', details: { paths: [{ path: '/same.txt', fileIds }] } };
+    // The read tool's description no longer says what this error carries; its message and details do.
+    const ambiguous = { code: 'PATH_AMBIGUOUS', message: 'Several files share a requested path. Read or change them by fileId.',
+        details: { paths: [{ path: '/same.txt', fileIds }] } };
     await assert.rejects(drive.read({ path: '/same.txt' }), ambiguous);
     await assert.rejects(drive.read({ paths: ['/same.txt', '/missing.txt'] }), ambiguous);
     await assert.rejects(drive.read({ path: '/same.txt', maxChars: 10 }), ambiguous);
