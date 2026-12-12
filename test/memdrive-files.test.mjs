@@ -668,7 +668,7 @@ test('list returns files and folders in one path-ordered sequence with consisten
         assert([100, 101].includes(size));
         assert.deepEqual(native, { ref: { kind: 'branch', name: 'fork-research' }, consistentRead: true,
             includeVectors: false, sort: [{ path: 'asc' }],
-            fields: { include: ['id', 'kind', 'fileId', 'path', 'createdAt', 'createdBy', 'modifiedAt', 'modifiedBy', 'metadata'] } });
+            fields: { include: ['id', 'kind', 'fileId', 'path', 'createdAt', 'createdBy', 'modifiedAt', 'modifiedBy', 'metadata', 'readOnly'] } });
         assert.deepEqual(filter.bool[0], { queryString: { query: '"file"', defaultField: 'kind' }, occur: 'filter' });
     }
 });

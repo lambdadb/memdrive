@@ -541,15 +541,16 @@ function store(handle: Handle, description: FileStoreDescription, cursorStore: s
                 throw fail('CHECKPOINT_WRITE_FAILED', `${applied}; the branch was restored to its latest checkpoint.`,
                     { restored: true, restoredTo, ...await removeTag() });
             }
-            // No latest checkpoint yet: remove the files this call created. Updates
-            // and deletions of existing files cannot be undone without a checkpoint.
+            // No latest checkpoint yet: remove the files this call created, read-only
+            // ones included. Updates and deletions of existing files cannot be undone
+            // without a checkpoint.
             const removal = await removeTag();
             const details = error.details ?? {};
             const touched = stage === 'write' ? new Set([...(Array.isArray(details.completedFileIds) ? details.completedFileIds : []),
                 ...[details.incompleteTargets, details.targets].flatMap(targets => Array.isArray(targets) ? targets.map(item => item?.fileId) : [])]) : undefined;
             // A write that sent no change, such as deleting an absent file, left every file as it was.
             const unrestoredFileIds = track.dispatched ? track.changed.filter(fileId => !touched || touched.has(fileId)) : [];
-            try { if (track.created.length) await writer.write(branch, track.created.map(fileId => ({ op: 'delete' as const, fileId })), {}); }
+            try { if (track.created.length) await writer.write(branch, track.created.map(fileId => ({ op: 'delete' as const, fileId })), {}, { overrideReadOnly: true }); }
             catch (restoreError) { throw notRestored(partial, restoreError, { restoredTo: null, createdFileIds: [...track.created], unrestoredFileIds, ...removal }); }
             if (unrestoredFileIds.length) throw notRestored(`${applied}. The branch has no earlier checkpoint, so its created files were removed but changes to existing files remain.`,
                 undefined, { restoredTo: null, unrestoredFileIds, ...removal });
@@ -695,8 +696,9 @@ function store(handle: Handle, description: FileStoreDescription, cursorStore: s
         async write(request: unknown, options?: WriteOptions) {
             const { signal } = operationOptions(options, true);
             checkAbort(signal);
-            const { beforeWrite } = options ?? {};
+            const { beforeWrite, overrideReadOnly } = options ?? {};
             requireInput(beforeWrite === undefined || typeof beforeWrite === 'function', 'beforeWrite must be a function.');
+            requireInput(overrideReadOnly === undefined || typeof overrideReadOnly === 'boolean', 'overrideReadOnly must be a boolean.');
             const { at, rest } = target(request, 'Write requires a request object.');
             requireInput(at.kind !== 'checkpoint', 'Checkpoints are read-only. Write to main or a fork.');
             requireInput(at.kind !== 'latest', 'A latest view is read-only. Write to main or a fork.');
@@ -712,7 +714,7 @@ function store(handle: Handle, description: FileStoreDescription, cursorStore: s
             const guarded: WriteOptions = { signal, beforeWrite: beforeWrite === undefined ? undefined : async files => {
                 try { await beforeWrite(files); }
                 catch (cause) { throw new WriteGuardFailure('The beforeWrite guard rejected the write.', { cause }); }
-            } };
+            }, overrideReadOnly };
             // Nothing above waits, so a write takes its place in the branch's queue in the order write was called; the file
             // tools rely on this to apply overlapping calls in the order of their times.
             try {

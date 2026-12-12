@@ -479,7 +479,10 @@ function recordConflict(cause: unknown, appended: { index: number; path: string 
  * input with `mode`, `embeddingQuery`, `rerank` or `filter`, a `findText` input
  * with `filter` and a `write` operation with `metadata` fail with
  * `INVALID_INPUT` before any storage request. `drive.read`, `drive.search`,
- * `drive.findText` and `drive.write` are unaffected. Appends the `write` tool
+ * `drive.findText` and `drive.write` are unaffected. A `write` operation with
+ * `readOnly` fails the same way, and the tools never pass the write option
+ * `overrideReadOnly`, so a model can neither make a file read-only nor change
+ * or delete one. Appends the `write` tool
  * sends use the SDK's default join, a new paragraph; an input with `join` fails
  * with `INVALID_INPUT`.
  *
@@ -564,6 +567,9 @@ export function createFileTools(options: { drive: FileDrive; tools: readonly Fil
             // A model is not told which metadata fields a drive declares, so the tools write none; drive.write still takes metadata.
             requireInput(operations.every(operation => !isObject(operation) || !Object.hasOwn(operation, 'metadata')),
                 'Write operations take no metadata; omit it.');
+            // Only the host makes files read-only, through drive.write, which also takes the option that overrides it.
+            requireInput(operations.every(operation => !isObject(operation) || !Object.hasOwn(operation, 'readOnly')),
+                'Write operations take no readOnly; omit it.');
             // drive.write's message for an update that changes nothing offers metadata, which the tools do not take.
             requireInput(operations.every(operation => !isObject(operation) || operation.op !== 'update'
                 || ['newPath', 'content', 'edits'].some(key => Object.hasOwn(operation, key))), 'Update requires newPath, content or edits.');

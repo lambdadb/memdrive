@@ -79,16 +79,18 @@ export function writeBatches(records: { docs: WriteRecord[] }[], branch: string)
 /**
  * Patch the chunks and original of a file whose text and metadata are unchanged.
  * A native patch deep-merges into the stored original and cannot remove a field,
- * so a new modifier is sent with both names, `null` for a missing one.
+ * so a new modifier is sent with both names, `null` for a missing one, and a
+ * changed read-only attribute as `readOnly: true` or `false`.
  */
-function moveRecords(original: ReturnType<typeof fileOriginal>, ids: string[], newModifier: boolean): { docs: WriteRecord[] } {
+function moveRecords(original: ReturnType<typeof fileOriginal>, ids: string[], newModifier: boolean, newReadOnly: boolean): { docs: WriteRecord[] } {
     requireInput(bytes(original) <= 5 * 1024 * 1024, 'The file exceeds the 5 MiB limit of a stored file, text and metadata included.');
     const { id, fileId, path, fileName, ancestorPaths, modifiedAt, modifiedBy, revision } = original;
     const shared = { fileId, path, fileName, ancestorPaths, modifiedAt, revision };
     const modifier = newModifier ? { modifiedBy: { user: modifiedBy?.user ?? null, agent: modifiedBy?.agent ?? null } } : {};
+    const readOnly = newReadOnly ? { readOnly: original.readOnly === true } : {};
     const patches = [
         ...ids.map(id => ({ id, kind: 'chunk' as const, ...shared })),
-        { id, kind: 'file' as const, ...shared, ...modifier },
+        { id, kind: 'file' as const, ...shared, ...modifier, ...readOnly },
     ];
     return { docs: patches.map(doc => ({ doc, inputBytes: 0, wireBytes: bytes(doc) + 1 })) };
 }
@@ -216,7 +218,7 @@ export function fileWriter(handle: Handle, name: string, schema: MetadataSchema,
      * existing file IDs it targets, before the first native mutation.
      */
     async function write(branch: string, request: WriteFileRequest | WriteFileRequest[], change: WriteChange, options: WriteOptions = {}, track?: WriteTrack) {
-        const { signal, beforeWrite } = options;
+        const { signal, beforeWrite, overrideReadOnly } = options;
         checkAbort(signal);
         const multi = Array.isArray(request);
         const operations = multi ? [...request] : [request];
@@ -241,7 +243,7 @@ export function fileWriter(handle: Handle, name: string, schema: MetadataSchema,
 
         const originals = await fetchOriginals(handle, name, branchRef(branch), targetIds, signal);
         const plans: Plan[] = await Promise.all(inputs.map(input =>
-            input.op === 'create' ? input : planEdit(input, originals.get(input.fileId), change, schema, chunker, { signal })));
+            input.op === 'create' ? input : planEdit(input, originals.get(input.fileId), change, schema, chunker, { signal, overrideReadOnly })));
         // Only new paths are checked: creates and moves. An update that keeps its
         // path never fails on it, even when a concurrent create shares that path.
         const destinations = new Map<string, string>(), destinationIndexes = new Map<string, number>();
@@ -290,7 +292,7 @@ export function fileWriter(handle: Handle, name: string, schema: MetadataSchema,
                     const ids = plan.moveOnly
                         ? await listChunkIds(handle, name, branchRef(branch), plan.file.fileId, { generation: plan.generation }, signal) : [];
                     if (plan.moveOnly && (ids.length || !plan.file.content.trim())) {
-                        batches = writeBatches([moveRecords(plan.original, ids, plan.newModifier)], branch);
+                        batches = writeBatches([moveRecords(plan.original, ids, plan.newModifier, plan.newReadOnly)], branch);
                         patch = true;
                     } else {
                         // A nonempty original without chunks in its generation, for
