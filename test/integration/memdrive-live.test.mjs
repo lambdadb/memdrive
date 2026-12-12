@@ -792,16 +792,21 @@ test('live latest checkpoint view reads the head before a checkpoint, then only 
         assert(reads.every(read => read.ref === 'alias' && read.status === 200), JSON.stringify(reads));
 
         phase = 'read during a checkpointed write and after its restore';
-        // The same client, except that each tag creation and alias move first reads the view and main, and the third alias move fails.
-        const seen = [], head = [];
+        // The same client, except that each tag creation and alias move first reads the view and main, and the second alias move fails.
+        // Each observation is labeled with its step: LambdaDB answers a tag creation with a 409 when main's head moved meanwhile,
+        // and the SDK then sends it once more, so a tag step can be observed twice.
+        const observations = [];
         let moves = 0;
-        const observe = async () => { seen.push(await both(drive, latest)); head.push(await both(drive, { kind: 'main' })); };
+        const observe = async step => { observations.push([step, await both(drive, latest), await both(drive, { kind: 'main' })]); };
         const observed = { collection(collection) {
             const handle = client.collection(collection);
             return Object.assign(Object.create(handle), {
-                tags: Object.assign(Object.create(handle.tags), { create: async (...args) => { await observe(); return handle.tags.create(...args); } }),
+                tags: Object.assign(Object.create(handle.tags), { create: async (...args) => {
+                    await observe(`tag ${args[0].tagName}`);
+                    return handle.tags.create(...args);
+                } }),
                 aliases: Object.assign(Object.create(handle.aliases), { retarget: async (...args) => {
-                    await observe();
+                    await observe(`alias ${args[1].target.name}`);
                     if (++moves === 2) throw Object.assign(new Error('Injected alias failure'), { statusCode: 503 });
                     return handle.aliases.retarget(...args);
                 } }),
@@ -814,10 +819,15 @@ test('live latest checkpoint view reads the head before a checkpoint, then only 
         const error = await writer.write({ operations: [{ op: 'update', fileId: ids[0], content: 'a lost' }, { op: 'update', fileId: ids[1], content: 'b lost' }],
             checkpoint: { name: 'three' } }, options()).catch(cause => cause);
         assert.deepEqual([error?.code, error?.details?.stage, error?.details?.restored], ['CHECKPOINT_WRITE_FAILED', 'alias', true]);
-        seen.push(await both(drive, latest));
-        // Main held each write before its checkpoint; the view showed only completed checkpoints.
-        assert.deepEqual(head, [['a two', 'b two'], ['a two', 'b two'], ['a lost', 'b lost'], ['a lost', 'b lost']]);
-        assert.deepEqual(seen, [[`a one ${token}`, `b one ${token}`], [`a one ${token}`, `b one ${token}`], ['a two', 'b two'], ['a two', 'b two'], ['a two', 'b two']]);
+        assert.deepEqual(await both(drive, latest), ['a two', 'b two']);
+        // Main held each write before its checkpoint; the view showed only completed checkpoints, on every attempt of each step.
+        const one = [`a one ${token}`, `b one ${token}`], two = ['a two', 'b two'], lost = ['a lost', 'b lost'];
+        const expected = { 'tag checkpoint-two': [one, two], 'alias checkpoint-two': [one, two], 'tag checkpoint-three': [two, lost], 'alias checkpoint-three': [two, lost] };
+        // Each step once, in order; only a tag step may repeat, right after its first attempt.
+        const steps = observations.map(([step]) => step);
+        assert.deepEqual(steps.filter((step, i) => step !== steps[i - 1]), Object.keys(expected));
+        assert(steps.every((step, i) => step !== steps[i - 1] || step.startsWith('tag ')), steps.join(', '));
+        assert.deepEqual(observations, observations.map(([step]) => [step, ...expected[step]]));
 
         phase = 'destroy the store';
         await MemDrive.destroy({ client, name }, options());
