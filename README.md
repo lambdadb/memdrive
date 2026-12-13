@@ -1,5 +1,14 @@
 # MemDrive
 
+> **This repository is no longer developed.** In December 2026 the SDK, its file
+> tools and its benchmarks moved into the repository of the MemDrive MCP server,
+> which is private and was the SDK's only consumer. `@functional-systems/memdrive`
+> is no longer updated: `0.1.0` is the last stable version and `0.1.1-dev.149`,
+> built from commit `4098bb4`, the last development version. This repository
+> stays available for its history, including the benchmark records under
+> [`benchmark/`](benchmark/). The rest of this document describes the SDK as of
+> that commit.
+
 TypeScript file SDK backed by LambdaDB. MemDrive accepts an initialized LambdaDB client. The application owns connection credentials and transport.
 
 The package is `@functional-systems/memdrive`, licensed under Apache-2.0. It supports ESM, CommonJS and TypeScript consumers on Node.js 22 or later.
